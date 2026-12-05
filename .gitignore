@@ -93,6 +93,7 @@ target/
 .cache/
 node_modules/
 /client-artifact/
+/android-candidate/
 /client-downloads/
 /client-preview-assets/
 /native-candidate/

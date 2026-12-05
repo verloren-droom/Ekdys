@@ -73,10 +73,11 @@ def download(destination):
     opener = urllib.request.build_opener(NoRedirect())
     request = urllib.request.Request(SOURCE_URL, headers={"Accept-Encoding": "identity"})
     with opener.open(request, timeout=30) as response, destination.open("xb") as output:
+        content_length = response.headers.get("Content-Length")
         for valid, reason in ((response.status == 200, "status"),
                 (response.geturl() == SOURCE_URL, "origin"),
                 (response.headers.get("Content-Encoding", "identity") == "identity", "encoding"),
-                (response.headers.get("Content-Length") == str(SOURCE_BYTES), "length")):
+                (content_length is None or content_length == str(SOURCE_BYTES), "length")):
             if not valid:
                 raise NativeBuildError("sqlcipher_download_response", "download",
                     "Official source response rejected before extraction.", reason=reason)

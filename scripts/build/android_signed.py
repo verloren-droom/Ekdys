@@ -16,6 +16,7 @@ from zipfile import ZipFile
 from scripts import ROOT
 from scripts.checks.client import APP, EVIDENCE
 from scripts.ekdys_tools.android_runtime import ABI, android_toolchain, verify_runtime
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
 from scripts.ekdys_tools.checksums import file_sha256
 
 
@@ -69,10 +70,37 @@ def verify_apk(apk, sdk, readelf, expected_signer, runtime, work):
     return {'application_id': package[1], 'version_code': int(package[2]), 'version': package[3]}
 
 
+def load_candidate(directory, destination):
+    source = directory / 'unsigned.apk'
+    receipt = directory / 'candidate.json'
+    if any(path.is_symlink() or not path.is_file() for path in (source, receipt)):
+        raise ValueError('The unsigned APK or its build receipt is missing.')
+    build = json.loads(receipt.read_text())
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if (not isinstance(build, dict) or set(build) != {'artifact', 'source_revision', 'flutter_revision', 'bytes', 'sha256', 'runtime'}
+            or build['artifact'] != source.name or build['source_revision'] != revision
+            or build['flutter_revision'] != FLUTTER_REVISION
+            or type(build['bytes']) is not int or build['bytes'] <= 0
+            or not isinstance(build['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', build['sha256'])):
+        raise ValueError('The unsigned APK receipt does not select this build.')
+    runtime = build['runtime']
+    if (not isinstance(runtime, dict)
+            or set(runtime) != {'ekdys-cli', 'ekdys-worker', 'account-transport'}
+            or any(not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest) for digest in runtime.values())):
+        raise ValueError('The unsigned APK receipt does not select this build.')
+    shutil.copyfile(source, destination)
+    if destination.stat().st_size != build['bytes'] or file_sha256(destination) != build['sha256']:
+        raise ValueError('The unsigned APK differs from its build receipt.')
+    verify_runtime(destination, runtime)
+    return build
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--flutter', type=Path, required=True)
-    parser.add_argument('--ndk', type=Path, required=True)
+    parser.add_argument('--flutter', type=Path)
+    parser.add_argument('--ndk', type=Path)
+    parser.add_argument('--candidate-dir', type=Path, help='Sign a verified unsigned CI candidate from this revision')
+    parser.add_argument('--readelf', type=Path, help='ELF inspection tool for a prebuilt candidate')
     parser.add_argument('--build-tools', type=Path, required=True, help='Android SDK Build Tools 35.0.0 or newer')
     parser.add_argument('--keystore', type=Path, required=True, help='Release PKCS#12 keystore')
     parser.add_argument('--alias', required=True)
@@ -83,6 +111,11 @@ def main():
     parser.add_argument('--pub-hosted-url')
     parser.add_argument('--offline', action='store_true', help='Use cached Flutter and Cargo dependencies')
     args = parser.parse_args()
+    if args.candidate_dir:
+        if not args.readelf or args.flutter or args.ndk or args.pub_cache or args.pub_hosted_url or args.offline:
+            parser.error('--candidate-dir requires --readelf and no build options')
+    elif not args.flutter or not args.ndk or args.readelf:
+        parser.error('A local build requires --flutter and --ndk')
     if sys.platform not in ('darwin', 'linux'):
         parser.error('The Android ARM64 runtime build requires macOS or Linux.')
     fingerprint = args.certificate_sha256.replace(':', '').lower()
@@ -90,37 +123,40 @@ def main():
         parser.error('--certificate-sha256 must be a SHA-256 certificate fingerprint.')
     import fcntl
 
-    flutter, ndk, sdk, keystore = (path.expanduser().resolve(strict=True)
-                                   for path in (args.flutter, args.ndk, args.build_tools, args.keystore))
-    readelf = android_toolchain(ndk) / 'llvm-readelf'
-    for tool in (flutter, readelf, *(sdk / name for name in ('apksigner', 'zipalign', 'aapt2'))):
+    sdk, keystore = (path.expanduser().resolve(strict=True) for path in (args.build_tools, args.keystore))
+    flutter = args.flutter.expanduser().resolve(strict=True) if args.flutter else None
+    ndk = args.ndk.expanduser().resolve(strict=True) if args.ndk else None
+    readelf = args.readelf.resolve(strict=True) if args.readelf else android_toolchain(ndk) / 'llvm-readelf'
+    for tool in (readelf, *(sdk / name for name in ('apksigner', 'zipalign', 'aapt2')), *([flutter] if flutter else [])):
         if not tool.is_file() or not os.access(tool, os.X_OK):
             raise ValueError(f'Missing executable: {tool}')
     output = args.output.expanduser().absolute()
     if output.exists():
         raise ValueError(f'Output directory already exists: {output}')
 
-    builder = [sys.executable, '-m', 'scripts.checks.client']
-    options = ['--flutter', flutter]
-    if args.pub_cache:
-        options += ['--pub-cache', args.pub_cache.expanduser().resolve()]
-    if args.pub_hosted_url:
-        options += ['--pub-hosted-url', args.pub_hosted_url]
-    if args.offline:
-        options += ['--offline']
-    EVIDENCE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.ekdys-android-', dir=output.parent.resolve(strict=True)) as directory:
         work = Path(directory)
-        with (EVIDENCE / 'android-signing.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            run(*builder, 'prepare', *options, timeout=240)
-            run(*builder, 'android', '--android-unsigned', '--ndk', ndk, *options, timeout=1860)
-            build = json.loads((EVIDENCE / 'android-package.json').read_text())
-            source = ROOT / build['apk']
-            candidate = work / 'unsigned.apk'
-            shutil.copyfile(source, candidate)
-            if file_sha256(candidate) != build['sha256']:
-                raise ValueError('The Android candidate changed before signing.')
+        candidate = work / 'unsigned.apk'
+        if args.candidate_dir:
+            build = load_candidate(args.candidate_dir.resolve(strict=True), candidate)
+        else:
+            builder = [sys.executable, '-m', 'scripts.checks.client']
+            options = ['--flutter', flutter]
+            if args.pub_cache:
+                options += ['--pub-cache', args.pub_cache.expanduser().resolve()]
+            if args.pub_hosted_url:
+                options += ['--pub-hosted-url', args.pub_hosted_url]
+            if args.offline:
+                options += ['--offline']
+            EVIDENCE.mkdir(parents=True, exist_ok=True)
+            with (EVIDENCE / 'android-signing.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                run(*builder, 'prepare', *options, timeout=240)
+                run(*builder, 'android', '--android-unsigned', '--ndk', ndk, *options, timeout=1860)
+                build = json.loads((EVIDENCE / 'android-package.json').read_text())
+                shutil.copyfile(ROOT / build['apk'], candidate)
+                if file_sha256(candidate) != build['sha256']:
+                    raise ValueError('The Android candidate changed before signing.')
         aligned = work / 'aligned.apk'
         run(sdk / 'zipalign', '-P', '16', '-f', '4', candidate, aligned)
         if args.password_stdin:
@@ -142,6 +178,8 @@ def main():
         digest = file_sha256(apk)
         receipt = {**metadata, 'artifact': apk.name, 'abi': ABI, 'bytes': apk.stat().st_size, 'sha256': digest,
                    'certificate_sha256': fingerprint, 'runtime': build['runtime']}
+        if args.candidate_dir:
+            receipt.update(source_revision=build['source_revision'], flutter_revision=build['flutter_revision'])
         (result / 'SHA256SUMS').write_text(f'{digest}  {apk.name}\n')
         (result / 'package.json').write_text(json.dumps(receipt, indent=2) + '\n')
         result.rename(output)

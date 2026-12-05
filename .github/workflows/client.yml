@@ -14,6 +14,9 @@ concurrency:
   group: client-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
+env:
+  PUB_HOSTED_URL: https://pub.dev
+
 jobs:
   macos:
     runs-on: macos-15
@@ -31,7 +34,8 @@ jobs:
           node-version: '24.22.2'
           package-manager-cache: false
       - name: Check and build local signed development bundle
-        run: python3 -m scripts.build.client_ci macos > client-build.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.build.client_ci macos 2>&1 | tee client-build.log
       - name: Save development bundle and provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -61,17 +65,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Use runner JDK and build ARM64 development APK
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy --target aarch64-linux-android
-          ndk_version=28.2.13676358
-          sdkmanager --install "ndk;$ndk_version"
-          sudo apt-get update
-          sudo apt-get install -y libclang-dev
-          python3 -m scripts.build.client_ci android --ndk "$ANDROID_HOME/ndk/$ndk_version" > client-build.log 2>&1
+      - uses: ./.github/actions/setup-android
+      - name: Build ARM64 development APK
+        shell: bash
+        run: python3 -u -m scripts.build.client_ci android --ndk "$ANDROID_HOME/ndk/28.2.13676358" 2>&1 | tee -a client-build.log
       - name: Save development APK and provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -84,7 +81,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-android-results
-          path: client-build.log
+          path: |
+            client-build.log
+            .cache/client-checks/*.log
+            .cache/client-checks/*.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
   platform-builds:
@@ -113,16 +114,20 @@ jobs:
           persist-credentials: false
       - name: Prepare Linux dependencies
         if: matrix.platform == 'linux'
+        shell: bash
         run: |
-          toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
-          sudo apt-get update
-          sudo apt-get install -y clang cmake libclang-dev libgtk-3-dev libstdc++-12-dev ninja-build pkg-config
+          (
+            set -euo pipefail
+            toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+            rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
+            sudo apt-get update
+            sudo apt-get install -y clang cmake libclang-dev libgtk-3-dev libstdc++-12-dev ninja-build pkg-config
+          ) 2>&1 | tee client-build.log
       - name: Build platform bundle
         env:
           CLIENT_PLATFORM: ${{ matrix.platform }}
         shell: bash
-        run: python -u -m scripts.build.client_ci "$CLIENT_PLATFORM" > client-build.log 2>&1
+        run: python -u -m scripts.build.client_ci "$CLIENT_PLATFORM" 2>&1 | tee -a client-build.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

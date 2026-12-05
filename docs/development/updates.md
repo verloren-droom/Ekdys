@@ -8,7 +8,7 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ## Flutter 客户端构建与发布
 
-[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与 Pub 依赖固定。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。失败日志单独保留。
+[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
 
 | 目标 | 构建产物 | 发布位置 |
 | --- | --- | --- |
@@ -54,17 +54,21 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ### Android 正式构建自动化
 
-[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。它核对标签与 Flutter 版本配置，上传验证通过的 ARM64 APK、SHA-256 和构建回执到 Actions Artifacts。
+[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。两个 Ubuntu 托管 Runner 分别构建未签候选和执行签名，自动准备固定 Flutter、Rust、JDK 21、Android SDK 和 NDK。签名任务只在 `android-production` 环境内读取签名秘密，核对同次运行的候选提交、Flutter 版本、APK 摘要及原生运行程序，最后上传验签通过的 ARM64 APK、SHA-256 和收据。普通分支、PR 和预览构建不读取发行密钥。
 
-在专用 macOS Runner 上配置项目固定的 Flutter 和 Rust 工具链、`aarch64-linux-android` Rust 目标、JDK 21 和 Android SDK。`ANDROID_HOME` 需包含 Android 平台 36、Build Tools `36.0.0` 与 NDK `28.2.13676358`。为机器配置 `ekdys-android-signing` 标签，允许 `ekdys-release-signers` 组访问 `verloren-droom/Ekdys/.github/workflows/client-android-sign.yml@refs/heads/main`。将 `android-production` 环境的部署来源限定为正式标签。PKCS#12 及密码由签名机保管，密码通过钥匙串和匿名管道传给签名工具。
+在 GitHub 仓库 Settings → Environments 创建 `android-production`。将部署来源限定为 `client-v*` 标签，并保护相应发行标签和 `main`。按下表添加环境 Variables 与 Environment secrets。
 
-| `android-production` 环境变量 | 值 |
+| Environment variables | 值 |
 | --- | --- |
-| `ANDROID_FLUTTER` | 固定 Flutter SDK 可执行文件的绝对路径 |
-| `ANDROID_RELEASE_KEYSTORE` | 签名机上 PKCS#12 发行密钥库的绝对路径 |
-| `ANDROID_RELEASE_KEY_ALIAS` | 发行密钥别名 |
+| `ANDROID_RELEASE_KEY_ALIAS` | 发行密钥别名，默认为 `ekdys-release` |
 | `ANDROID_RELEASE_CERT_SHA256` | 已独立核对的发行证书 SHA-256 指纹 |
-| `ANDROID_RELEASE_KEYCHAIN_SERVICE` | Runner 用户钥匙串中保存 PKCS#12 密码的通用密码条目名称 |
+
+| Environment secrets | 值 |
+| --- | --- |
+| `ANDROID_RELEASE_KEYSTORE_BASE64` | 长期 PKCS#12 发行密钥库的单行 Base64 内容 |
+| `ANDROID_RELEASE_KEYSTORE_PASSWORD` | 同一密钥库的密码 |
+
+在本机将密钥库编码到剪贴板并直接粘贴到 Secret 值中。macOS 可执行 `base64 -i /private/path/ekdys-release.p12 \| tr -d '\\n' \| pbcopy`。密码通过本机钥匙串或既有保管渠道取得。发行密钥库本地保留备份，密钥库和密码均不写入 Git、日志或构建制品。签名任务在私有临时目录解码密钥库，以匿名管道输入密码，结束后清理临时文件。独立本机签名入口仍可使用原路径配置和离线保管方式。
 
 正式客户端发布可采用`client-v0.1.1`等tag。客户端“检查更新”只读取[项目Releases](https://github.com/verloren-droom/Ekdys/releases)的稳定客户端tag，不与`build-N-TARGET-FLAVOR`原生发行混淆。当前更新器识别 `Ekdys-macos-arm64.zip`、`Ekdys-macos-x64.zip`、`Ekdys-android-arm64.apk` 和 `Ekdys-linux-x64.tar.gz`；GitHub返回的asset ID、uploaded状态、大小及sha256摘要必须完整，不能从不明下载地址取包。用户点“下载更新”后在应用内流式下载、核对大小／摘要并系统选址保存，无需浏览器。该同源摘要不替代原签名发行记录，也不代表已安装；客户端整体签名、公证、安装生命周期及独立发布根仍待正式交付，不复用server／CLI四文件记录来冒充GUI安装器。
 
@@ -112,11 +116,11 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 ## 工作流
 
-[Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 运行 Rust、SDK、合成夹具、第一方插件构建与测试、Python 工具及文档检查。后续步骤验证原生更新、私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`，工作区每个步骤的期限为 180 秒。失败日志保存在 Actions 制品中。
+[Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。后续步骤验证原生更新、私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`，工作区每个步骤的期限为 180 秒。准备和验证日志同时输出到 Actions 步骤和制品。
 
 Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。手动运行的第一方插件工作流由同一源码提交构建插件，并用 CLI 记录包摘要。发布任务核对检出的源码提交、待发布目录和包摘要，将通过验证的安装文件写入制品分支。校验收据留在本次 Actions 制品中。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
-原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，并在验收计时前构建测试与 worker。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
+原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，提前生成 TypeScript 夹具，并在验收计时前构建测试与 worker。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
 
 外部 Actions 按完整提交固定。普通检查使用 `contents: read`，检出时禁用凭据保留。发布权限由发布任务单独持有。各平台和目标环境的实际资格见[进度](progress.md)。
 

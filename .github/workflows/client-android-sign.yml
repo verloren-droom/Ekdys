@@ -7,80 +7,123 @@ permissions:
   contents: read
 
 jobs:
-  signing:
+  candidate:
     if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
-    runs-on:
-      group: ekdys-release-signers
-      labels: ekdys-android-signing
-    environment: android-production
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
+      CI: 'true'
       CARGO_INCREMENTAL: '0'
       GRADLE_OPTS: '-Dorg.gradle.daemon=false'
+      PUB_HOSTED_URL: https://pub.dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify release tag and Flutter revision
-        env:
-          ANDROID_FLUTTER: ${{ vars.ANDROID_FLUTTER }}
+      - name: Verify the release tag
         run: |
           python3 - <<'PY'
-          import json
           import os
+          import re
           from pathlib import Path
-          import subprocess
-          import tempfile
-
-          from scripts import ROOT
-          from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
-          from scripts.ekdys_tools.client_metadata import write_client_metadata
-
-          with tempfile.TemporaryDirectory() as directory:
-              metadata = Path(directory) / 'version.json'
-              write_client_metadata(ROOT / 'apps/ekdys-client', destination=metadata)
-              version = json.loads(metadata.read_text())['client']['version']
-          if os.environ['GITHUB_REF_NAME'] != f'client-v{version}':
-              raise SystemExit(f'Expected release tag client-v{version}.')
-          flutter = os.environ['ANDROID_FLUTTER']
-          if not Path(flutter).is_absolute():
-              raise SystemExit('Set ANDROID_FLUTTER to the absolute path of the pinned Flutter executable.')
-          output = subprocess.check_output([flutter, '--suppress-analytics', '--version', '--machine'], timeout=30)
-          if json.loads(output)['frameworkRevision'] != FLUTTER_REVISION:
-              raise SystemExit('Flutter SDK revision does not match the client build revision.')
+          version = re.search(r'^version: (\d+\.\d+\.\d+)\+\d+$', Path('apps/ekdys-client/pubspec.yaml').read_text(), re.M)
+          if not version or os.environ['GITHUB_REF_NAME'] != f'client-v{version[1]}':
+              raise SystemExit('Release tag must match the client version.')
           PY
-      - name: Build, sign and verify Release APK
+      - uses: ./.github/actions/setup-android
+      - name: Build the unsigned ARM64 release candidate
         shell: bash
+        run: python3 -u -m scripts.build.client_ci android --android-unsigned --ndk "$ANDROID_HOME/ndk/28.2.13676358" 2>&1 | tee -a client-build.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned-candidate
+          path: android-candidate/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-release-build-results
+          path: |
+            client-build.log
+            .cache/client-checks/*.log
+            .cache/client-checks/*.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+  signing:
+    needs: candidate
+    runs-on: ubuntu-24.04
+    environment: android-production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+        with:
+          build-runtime: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned-candidate
+          path: android-candidate
+      - name: Sign and verify the same-run candidate
         env:
-          ANDROID_FLUTTER: ${{ vars.ANDROID_FLUTTER }}
-          ANDROID_RELEASE_KEYSTORE: ${{ vars.ANDROID_RELEASE_KEYSTORE }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ vars.ANDROID_RELEASE_KEY_ALIAS }}
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
-          ANDROID_RELEASE_KEYCHAIN_SERVICE: ${{ vars.ANDROID_RELEASE_KEYCHAIN_SERVICE }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
         run: |
-          : "${ANDROID_HOME:?Configure the Android SDK on the signing runner}"
-          : "${ANDROID_RELEASE_KEYSTORE:?Set the local PKCS#12 release keystore path}"
-          : "${ANDROID_RELEASE_KEY_ALIAS:?Set the release key alias}"
-          : "${ANDROID_RELEASE_CERT_SHA256:?Set the expected SHA-256 certificate fingerprint}"
-          : "${ANDROID_RELEASE_KEYCHAIN_SERVICE:?Set the macOS Keychain password item name}"
-          output="$RUNNER_TEMP/ekdys-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          printf 'ANDROID_RELEASE_OUTPUT=%s\n' "$output" >> "$GITHUB_ENV"
-          security find-generic-password -s "$ANDROID_RELEASE_KEYCHAIN_SERVICE" -w | \
-            python3 -m scripts.build.android_signed \
-              --flutter "$ANDROID_FLUTTER" \
-              --ndk "$ANDROID_HOME/ndk/28.2.13676358" \
-              --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
-              --keystore "$ANDROID_RELEASE_KEYSTORE" \
-              --alias "$ANDROID_RELEASE_KEY_ALIAS" \
-              --certificate-sha256 "$ANDROID_RELEASE_CERT_SHA256" \
-              --password-stdin --output "$output"
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          encoded = os.environ.pop('ANDROID_RELEASE_KEYSTORE_BASE64', '')
+          password = os.environ.pop('ANDROID_RELEASE_KEYSTORE_PASSWORD', '')
+          alias = os.environ.get('ANDROID_RELEASE_KEY_ALIAS', 'ekdys-release') or 'ekdys-release'
+          fingerprint = os.environ.get('ANDROID_RELEASE_CERT_SHA256', '')
+          if not encoded or not password or not fingerprint:
+              raise SystemExit('Configure both Android signing secrets and the expected certificate fingerprint.')
+          try:
+              keystore_bytes = base64.b64decode(encoded, validate=True)
+          except binascii.Error:
+              raise SystemExit('The Android keystore secret must be single-line Base64.') from None
+          del encoded
+          if not keystore_bytes or '\r' in password or '\n' in password:
+              raise SystemExit('Android signing material is invalid.')
+          runner_temp = Path(os.environ['RUNNER_TEMP'])
+          output = runner_temp / 'ekdys-android-release'
+          readelf = shutil.which('readelf')
+          if not readelf:
+              raise SystemExit('GNU readelf is required for native library verification.')
+          with tempfile.TemporaryDirectory(prefix='ekdys-signing-', dir=runner_temp) as directory:
+              key = Path(directory) / 'release.p12'
+              descriptor = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+              with os.fdopen(descriptor, 'wb') as target:
+                  target.write(keystore_bytes)
+              del keystore_bytes
+              subprocess.run([
+                  sys.executable, '-m', 'scripts.build.android_signed',
+                  '--candidate-dir', 'android-candidate', '--readelf', readelf,
+                  '--build-tools', str(Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'),
+                  '--keystore', str(key), '--alias', alias, '--certificate-sha256', fingerprint,
+                  '--password-stdin', '--output', str(output),
+              ], input=(password + '\n').encode(), check=True)
+          del password
+          PY
       - name: Upload the verified release APK and receipts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ekdys-android-arm64-release
           path: |
-            ${{ env.ANDROID_RELEASE_OUTPUT }}/Ekdys-android-arm64.apk
-            ${{ env.ANDROID_RELEASE_OUTPUT }}/SHA256SUMS
-            ${{ env.ANDROID_RELEASE_OUTPUT }}/package.json
+            ${{ runner.temp }}/ekdys-android-release/Ekdys-android-arm64.apk
+            ${{ runner.temp }}/ekdys-android-release/SHA256SUMS
+            ${{ runner.temp }}/ekdys-android-release/package.json
           if-no-files-found: error
           retention-days: 30

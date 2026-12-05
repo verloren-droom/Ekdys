@@ -105,6 +105,10 @@ class CheckCliTests(unittest.TestCase):
         commands = [call.args[0] for call in initial[1]]
         build_fixtures = commands.index(["npm", "--prefix", "sdk/ts", "run", "build:fixtures"])
         self.assertEqual(commands[build_fixtures + 1], ["npm", "--prefix", "sdk/ts", "run", "test:built"])
+        self.assertLess(build_fixtures, commands.index([
+            selected_environment["CARGO"], "clippy", "--workspace", "--all-targets",
+            "--locked", "--offline", "--", "-D", "warnings",
+        ]))
         self.assertLess(build_fixtures, commands.index(["node", "plugins/build.mjs"]))
         self.assertLess(
             commands.index([selected_environment["CARGO"], "build", "--workspace", "--locked", "--offline"]),

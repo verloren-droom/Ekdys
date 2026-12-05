@@ -1,0 +1,47 @@
+name: Prepare Android SDK
+description: Install the pinned Android SDK tools on an Ubuntu runner
+inputs:
+  build-runtime:
+    description: Install the Android platform, NDK and native build dependencies
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUILD_RUNTIME: ${{ inputs.build-runtime }}
+      run: |
+        (
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?The runner must provide JDK 21}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          tools_archive="$RUNNER_TEMP/android-command-line-tools.zip"
+          # Google Android SDK Command-line Tools 20.0, with the fixed archive digest.
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 300 \
+            https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip \
+            --output "$tools_archive"
+          echo "04453066b540409d975c676d781da1477479dde3761310f1a7eb92a1dfb15af7  $tools_archive" | sha256sum --check
+          tools_dir=$(mktemp -d "$RUNNER_TEMP/android-tools.XXXXXX")
+          unzip -q "$tools_archive" -d "$tools_dir"
+          if [[ ! -d "$ANDROID_HOME/cmdline-tools/20.0" ]]; then
+            cp -R "$tools_dir/cmdline-tools" "$ANDROID_HOME/cmdline-tools/20.0"
+          fi
+          sdkmanager="$tools_dir/cmdline-tools/bin/sdkmanager"
+          packages=('build-tools;36.0.0')
+          if [[ "$BUILD_RUNTIME" == true ]]; then
+            packages+=(platform-tools 'platforms;android-36' 'ndk;28.2.13676358')
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses < <(yes)
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${packages[@]}"
+          if [[ "$BUILD_RUNTIME" == true ]]; then
+            toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+            rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy --target aarch64-linux-android
+            sudo apt-get update
+            sudo apt-get install -y libclang-dev
+          fi
+          printf 'JAVA_HOME=%s\nANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$JAVA_HOME" "$ANDROID_HOME" "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" "$ANDROID_HOME/platform-tools" "$tools_dir/cmdline-tools/bin" >> "$GITHUB_PATH"
+        ) 2>&1 | tee -a client-build.log

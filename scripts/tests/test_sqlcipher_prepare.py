@@ -178,6 +178,28 @@ class SQLCipherPrepareTests(unittest.TestCase):
                     run.assert_not_called()
                     self.assertFalse((args.output / "receipt.json").exists())
 
+    def test_chunked_download_still_requires_the_exact_pinned_size(self):
+        class Response(io.BytesIO):
+            status = 200
+            headers = {"Transfer-Encoding": "chunked"}
+            def geturl(self):
+                return prepare_sqlcipher.SOURCE_URL
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(prepare_sqlcipher, "SOURCE_BYTES", 3), \
+                patch.object(prepare_sqlcipher.urllib.request, "build_opener") as opener:
+            for body, code in ((b"abc", None), (b"ab", "sqlcipher_download_incomplete"),
+                               (b"abcd", "sqlcipher_download_size")):
+                target = Path(temporary) / str(len(body))
+                opener.return_value.open.return_value = Response(body)
+                if code is None:
+                    prepare_sqlcipher.download(target)
+                    self.assertEqual(target.read_bytes(), body)
+                else:
+                    with self.assertRaises(prepare_sqlcipher.NativeBuildError) as failure:
+                        prepare_sqlcipher.download(target)
+                    self.assertEqual(failure.exception.code, code)
+
     def test_download_rejects_a_read_completing_after_deadline(self):
         class Response(io.BytesIO):
             status = 200

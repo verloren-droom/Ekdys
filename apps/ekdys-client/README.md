@@ -173,7 +173,7 @@ python3 -m scripts.checks.client build --flutter /path/to/flutter/bin/flutter
 python3 -m scripts.checks.client android --flutter /path/to/flutter/bin/flutter --ndk /path/to/android/ndk
 ```
 
-已有离线缓存时添加`--pub-cache DIR --offline`；若缓存来自明确镜像，再传`--pub-hosted-url URL`，不自动切换源。`prepare`按锁文件解析依赖；`ui`针对界面修改复用已构建的CLI／worker，运行Dart与Flutter回归；`check`执行Rust格式／严格Clippy、桥接测试、真实CLI／worker构建、Dart格式／分析及Flutter界面／真实进程／帧协议回归和文档检查。原控件回归、核心和平台资格仍属于对应检查，不能由GUI通过替代。
+已有官方 Pub 源的离线缓存时添加 `--pub-cache DIR --offline`。`prepare` 强制校验使用 `https://pub.dev` 的锁文件，CI 和本机使用同一依赖来源、版本及摘要。`ui` 针对界面修改复用已构建的 CLI／worker，运行 Dart 与 Flutter 回归，`check` 执行 Rust 格式／严格 Clippy、桥接测试、真实 CLI／worker 构建、Dart 格式／分析及 Flutter 界面／真实进程／帧协议回归和文档检查。原控件回归、核心和平台资格仍属于对应检查。
 
 使用实际插件包的授权及工作区回归见对应的插件构建说明。 [插件目录](../../plugins/README.md)
 

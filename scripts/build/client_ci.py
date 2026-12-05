@@ -15,6 +15,7 @@ from scripts.ekdys_tools.client_artifacts import (
     CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, PREVIEW_ASSETS, artifact_receipt,
 )
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digests, write_client_metadata
+from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.processes import run_process_group
 
 APP = ROOT / 'apps/ekdys-client'
@@ -45,9 +46,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=['macos', 'android', 'linux', 'windows', 'ios'])
     parser.add_argument('--ndk', type=Path)
+    parser.add_argument('--android-unsigned', action='store_true', help='Prepare the unsigned release candidate for a separate signing job')
     args = parser.parse_args()
     if (args.ndk is not None) != (args.platform == 'android'):
         parser.error('--ndk is required for Android builds')
+    if args.android_unsigned and args.platform != 'android':
+        parser.error('--android-unsigned requires Android')
     host = {'macos': 'darwin', 'ios': 'darwin', 'android': 'linux', 'linux': 'linux', 'windows': 'win32'}
     if sys.platform != host[args.platform]:
         parser.error(f'{args.platform} requires a {host[args.platform]} runner')
@@ -66,7 +70,7 @@ def main():
     targets = {'android': 'aarch64-linux-android', 'windows': 'x86_64-pc-windows-msvc', 'ios': 'aarch64-apple-ios'}
     write_client_metadata(APP, client_target=targets.get(args.platform))
     run([flutter, '--suppress-analytics', 'pub', 'get', '--enforce-lockfile'], APP)
-    output = ROOT / 'client-artifact'
+    output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'
     if args.platform == 'macos':
@@ -84,7 +88,20 @@ def main():
     elif args.platform == 'android':
         run([flutter, '--suppress-analytics', 'analyze', '--no-pub'], APP)
         run([sys.executable, '-m', 'scripts.checks.client', 'android', '--flutter', flutter,
-             '--ndk', str(args.ndk.resolve(strict=True))], timeout=1200)
+             '--ndk', str(args.ndk.resolve(strict=True)),
+             *(['--android-unsigned'] if args.android_unsigned else [])], timeout=1200)
+        if args.android_unsigned:
+            package = json.loads((ROOT / CLIENT_CHECKS_DIRECTORY / 'android-package.json').read_text())
+            artifact = output / 'unsigned.apk'
+            shutil.copy2(ROOT / package['apk'], artifact)
+            if artifact.stat().st_size != package['bytes'] or file_sha256(artifact) != package['sha256']:
+                raise RuntimeError('Unsigned APK differs from its build receipt')
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+            receipt = {**package, 'artifact': artifact.name, 'source_revision': revision,
+                       'flutter_revision': FLUTTER_REVISION}
+            del receipt['apk']
+            (output / 'candidate.json').write_text(json.dumps(receipt, indent=2) + '\n')
+            return
         artifact = output / PREVIEW_ASSETS['android']
         shutil.copy2(APP / 'build/app/outputs/flutter-apk/app-release.apk', artifact)
     else:

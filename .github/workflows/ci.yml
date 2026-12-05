@@ -34,15 +34,28 @@ jobs:
           node-version: '24.22.2'
           package-manager-cache: false
       - name: Prepare exact Rust and locked dependencies
-        run: python3 -m scripts.build.ci_dependencies
+        shell: bash
+        run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee validation.log
       - name: Worker without a JavaScript engine
+        id: worker_without_engine
         if: matrix.runner == 'ubuntu-24.04'
-        run: cargo test --locked --offline -p ekdys-worker --no-default-features > validation.log 2>&1
+        shell: bash
+        run: cargo test --locked --offline -p ekdys-worker --no-default-features 2>&1 | tee -a validation.log
+      - name: Diagnose unexpected worker process exit
+        if: failure() && steps.worker_without_engine.outcome == 'failure'
+        shell: bash
+        run: |
+          if command -v strace >/dev/null; then
+            strace -f -e trace=process -o worker-process.log \
+              cargo test --locked --offline -p ekdys-worker --no-default-features --test protocol -- --nocapture 2>&1 | tee -a validation.log
+          fi
       - name: Run workspace checks
-        run: python3 -m scripts.checks.workspace >> validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.workspace 2>&1 | tee -a validation.log
       - name: Pack and verify the TypeScript plugin SDK
         if: matrix.runner == 'ubuntu-24.04'
-        run: python3 -m scripts.build.plugin_sdk --output "$RUNNER_TEMP/plugin-sdk" >> validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.build.plugin_sdk --output "$RUNNER_TEMP/plugin-sdk" 2>&1 | tee -a validation.log
       - name: Upload verified plugin SDK
         if: matrix.runner == 'ubuntu-24.04'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -52,17 +65,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Real native update journey
-        run: python3 -m scripts.checks.native_update --binaries target/debug >> validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.native_update --binaries target/debug 2>&1 | tee -a validation.log
       - name: Real private account terminal journey
-        run: python3 -m scripts.checks.account_terminal >> validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.account_terminal 2>&1 | tee -a validation.log
       - name: Durable account and mail windows and recovery
-        run: python3 -m scripts.checks.account_budget >> validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.account_budget 2>&1 | tee -a validation.log
       - name: Preserve result including failures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checks-${{ runner.os }}-${{ runner.arch }}
-          path: validation.log
+          path: |
+            validation.log
+            worker-process.log
           if-no-files-found: error
           retention-days: 14
   native-storage:
@@ -76,14 +94,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
       - name: Prepare exact Rust and locked dependencies
-        run: python3 -m scripts.build.ci_dependencies --rust-only
+        shell: bash
+        run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee native-validation.log
+      - name: Build TypeScript test fixtures
+        shell: bash
+        run: npm --prefix sdk/ts run build:fixtures 2>&1 | tee -a native-validation.log
       - name: Build pinned official static SQLCipher
-        run: python3 -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher > native-validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher 2>&1 | tee -a native-validation.log
       - name: Compile native test artifacts before the original acceptance budget
-        run: python3 -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json --prepare-only >> native-validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json --prepare-only 2>&1 | tee -a native-validation.log
       - name: Original complete native storage plan
-        run: python3 -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json >> native-validation.log 2>&1
+        shell: bash
+        run: python3 -u -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json 2>&1 | tee -a native-validation.log
       - name: Preserve native result including failures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

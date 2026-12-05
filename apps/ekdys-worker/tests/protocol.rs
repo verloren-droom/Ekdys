@@ -9,14 +9,19 @@ use std::time::Duration;
 const SOURCE: &str = include_str!("../../../tests/fixtures/plugins/probe-js/plugin.js");
 
 fn worker<'a>(source: impl Into<PluginProgram<'a>>, input: &str) -> Result<String, ExecutorError> {
-    ekdys_executor::execute(
+    let mut report = ExecutionReport::default();
+    let result = ekdys_executor::execute(
         WorkerCommand::new(env!("CARGO_BIN_EXE_ekdys-worker")),
         source,
         input,
         Duration::from_secs(3),
         &Cancellation::default(),
-        &mut ExecutionReport::default(),
-    )
+        &mut report,
+    );
+    if result.is_err() {
+        eprintln!("worker execution: {report:?}");
+    }
+    result
 }
 
 #[cfg(feature = "quickjs")]
@@ -50,16 +55,17 @@ fn unsupported_entry_never_runs_js_or_opens_a_peer_exchange() {
             ..SOURCE.into()
         };
         assert_eq!(worker(program, "null").unwrap_err().code(), unavailable);
+        let mut report = ExecutionReport::default();
         let result = execute_interactive(
             WorkerCommand::new(env!("CARGO_BIN_EXE_ekdys-worker")),
             program,
             "null",
             Instant::now() + Duration::from_secs(3),
             &Cancellation::default(),
-            &mut ExecutionReport::default(),
+            &mut report,
             |_| panic!("unavailable backend requested an exchange"),
         );
-        assert_eq!(result.unwrap_err(), unavailable);
+        assert_eq!(result.unwrap_err(), unavailable, "{report:?}");
     }
     #[cfg(feature = "quickjs")]
     assert!(worker(SOURCE, "null").is_ok());

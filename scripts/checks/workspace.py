@@ -40,9 +40,10 @@ def main():
         return 1
     commands = [
         [env["CARGO"], "fmt", "--all", "--check"],
-        [env["CARGO"], "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"],
+        # Rust integration tests embed the generated TypeScript fixtures.
         ["npm", "--prefix", "sdk/ts", "run", "build:fixtures"],
         ["npm", "--prefix", "sdk/ts", "run", "test:built"],
+        [env["CARGO"], "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"],
         ["node", "plugins/build.mjs"],
         [sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "discover",
          "-s", "plugins/chat-ts/test/integration"],

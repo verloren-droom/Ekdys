@@ -6,6 +6,16 @@
 
 ## 当前结论与下一步
 
+### 跨平台持续集成与 Android 正式构建（2026-12-05）
+
+初次提交 `c5307a7` 的用户下载制品显示：macOS 工作区 Clippy 先于 TypeScript 夹具生成，四个 Flutter 平台的 Pub 官方源与镜像锁文件不一致，macOS SQLCipher 下载响应使用分块传输，Android 准备阶段未找到 `sdkmanager`。已调整夹具生成顺序、将 Flutter 锁文件统一至 `pub.dev`、允许 SQLCipher 缺少 Content-Length 的响应并保留固定总长度与 SHA-256 验证、显式准备经摘要校验的 Android SDK 固定工具版本。正常 CI 输出同步保存准备及构建日志。[工作流](updates.md#工作流)
+
+真实 SQLCipher 下载与本机静态构建通过。Flutter 官方源在线按原版本和摘要完成 `--enforce-lockfile`，静态分析通过。新增脚本回归通过。默认并发工作区复验中执行器边界测试超时，定向复验通过；四线程复验完成 1,039 项 Rust 测试、39 项忽略及 88 项 SDK 测试，在 Rust 文档测试阶段耗尽原 180 秒检查期限。独立 212 项 Python 回归和 159 份文档检查通过，整套默认计划待重新通过。
+
+GitHub Ubuntu x64 的无引擎 Worker 测试返回 `worker_exited`。同一固定 Rust 版本的 GNU/Linux ARM64 和 x64 虚拟机测试均通过，未复现 GitHub 的错误，保留原失败记录及隔离门槛。新增测试报告及 CI 失败后的进程退出诊断，待 GitHub 新运行确认。日志位于 `.cache/ci-diagnosis-20261205/`。
+
+Android 正式签名改用独立的托管构建和签名任务。签名环境维护公开证书指纹与别名，以及两个 GitHub 环境秘密。未签候选绑定源码提交、Flutter 版本及 APK 与原生运行时摘要；签名后保留原证书、包名、版本、签名方案、架构、对齐及原生内容核验。新的候选收据及拒绝回归在本机通过，托管签名结果待 GitHub Actions 真实运行。[配置说明](updates.md#android-正式构建自动化)
+
 ### 统一项目版本至 0.1.1（2026-12-05）
 
 客户端、服务端、原生工具、TypeScript SDK 和第一方插件统一为 `0.1.1`。插件清单校验、依赖声明和发行记录同步使用新包版本。客户端开发构建号为 `0`，协议、API 和存储格式编号沿用 `1`。回归夹具的归档和绑定摘要已按新版本重建。[工程约定](engineering.md#兼容性分层) · [客户端与原生发行](updates.md)
