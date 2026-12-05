@@ -1,0 +1,61 @@
+//! Canonical lowercase hexadecimal for bounded protocol metadata.
+//!
+//! Encoding and decoding provide no authenticity, authorization or freshness.
+//! Callers retain their own field lengths, purpose checks and secret owners.
+
+/// Decode exactly `SIZE` bytes. Uppercase, whitespace and non-ASCII are refused.
+/// No temporary string or heap allocation is needed; the caller owns the array.
+pub fn parse_hex<const SIZE: usize>(value: &str) -> Option<[u8; SIZE]> {
+    let mut decoded = [0; SIZE];
+    decode_hex(value, &mut decoded)?;
+    Some(decoded)
+}
+
+/// Decode canonical hex into a caller-sized buffer.
+pub fn decode_hex(value: &str, decoded: &mut [u8]) -> Option<()> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        }
+    }
+    if value.len() != decoded.len().checked_mul(2)? {
+        return None;
+    }
+    for (target, pair) in decoded.iter_mut().zip(value.as_bytes().as_chunks::<2>().0) {
+        *target = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    Some(())
+}
+
+/// Encode public metadata into one canonical string. Secret output needs a
+/// caller-owned zeroizing buffer instead of this ordinary returned String.
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_bytes_and_malformed_input_do_not_change_later_decoding() {
+        let bytes = std::array::from_fn::<_, 256, _>(|n| n as u8);
+        let text = encode_hex(&bytes);
+        assert_eq!(text.len(), 512);
+        assert_eq!(parse_hex::<256>(&text), Some(bytes));
+        for invalid in ["0", "000", "aA", "ff\n", " ff", "é", "ｆ", "0\0"] {
+            assert_eq!(parse_hex::<1>(invalid), None, "{invalid:?}");
+        }
+        assert_eq!(parse_hex::<0>(""), Some([]));
+        assert_eq!(parse_hex::<1>("00"), Some([0]));
+        assert_eq!(parse_hex::<1>("ff"), Some([255]));
+    }
+}

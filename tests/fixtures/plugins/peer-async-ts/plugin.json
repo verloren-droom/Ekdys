@@ -1,0 +1,13 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.peer",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "apiVersion": 1,
+  "target": "client",
+  "entry": "plugin.js",
+  "permissions": [
+    { "capability": "client.peer.connect", "scope": "self", "purpose": "Exchange this selected synthetic payload", "required": false },
+    { "capability": "client.peer.listen", "scope": "self", "purpose": "Accept one selected synthetic peer", "required": false }
+  ]
+}

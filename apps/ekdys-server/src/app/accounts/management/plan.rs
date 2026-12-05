@@ -1,0 +1,396 @@
+//! Independently selected deployment paths, commands and publication candidates.
+use super::super::super::{package_publication, startup};
+use super::users::plugin_application;
+use ekdys_core::encoding::{encode_hex, parse_hex};
+use ekdys_package::Package;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::ffi::OsString;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Plan {
+    #[serde(deserialize_with = "serve_selection")]
+    pub(super) serve: Option<Vec<String>>,
+    pub(super) publication: Option<Publication>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Publication {
+    pub(super) arguments: Vec<String>,
+    #[serde(deserialize_with = "serve_selection")]
+    pub(super) serve: Option<Vec<String>>,
+}
+
+fn serve_selection<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Option::deserialize(deserializer)
+}
+impl Publication {
+    pub(super) fn is_packages(&self) -> bool {
+        self.arguments[5] == "--publish-packages"
+    }
+}
+impl Plan {
+    pub(super) fn logo(
+        &self,
+        target: &ekdys_peer::account::management::PluginTarget,
+    ) -> Result<Value, &'static str> {
+        use ekdys_peer::account::management::PluginRole;
+        let stale = || json!({"state":"rejected", "code":"management_plugin_changed"});
+        for serve in [
+            self.serve.as_deref(),
+            self.publication
+                .as_ref()
+                .filter(|p| p.is_packages())
+                .and_then(|p| p.serve.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let (app, extension) = start_packages(&mut native(serve))?.load()?;
+            let selected = match target.role {
+                PluginRole::Application => Some(app),
+                PluginRole::Extension => extension,
+            };
+            if let Some(package) = selected.filter(|p| encode_hex(p.sha256()) == target.sha256) {
+                return Ok(
+                    json!({"state":"plugin_logo", "sha256":target.sha256, "png":package.logo().map(encode_hex)}),
+                );
+            }
+        }
+        Ok(stale())
+    }
+
+    pub(super) fn parse(raw: &[u8], deployment: &[u8; 32]) -> Result<Self, &'static str> {
+        let ekdys_core::JsonObject(plan): ekdys_core::JsonObject<Self> =
+            serde_json::from_slice(raw).map_err(|_| "management_plan_invalid")?;
+        if let Some(serve) = &plan.serve {
+            validate_arguments(serve, deployment)?;
+            start_packages(&mut native(serve))?;
+        }
+        if let Some(publication) = &plan.publication {
+            let mut serve = publication
+                .serve
+                .as_deref()
+                .map(|args| {
+                    validate_arguments(args, deployment)?;
+                    Ok(native(args))
+                })
+                .transpose()?;
+            let next = serve.as_mut().map(start_packages).transpose()?;
+            validate_arguments(&publication.arguments, deployment)?;
+            let raw = native(&publication.arguments);
+            let selected = ekdys_server::current::input::arguments(&raw)?
+                .ok_or("management_current_files_required")?;
+            match selected.first().and_then(|arg| arg.to_str()) {
+                Some("--publish-packages") => {
+                    if package_publication::selection(selected)?.1 != next {
+                        return Err("management_package_selection_mismatch");
+                    }
+                }
+                Some("--publish-credentials" | "--publish-authorization") if next.is_some() => {}
+                _ => return Err("management_plan_invalid"),
+            }
+        }
+        Ok(plan)
+    }
+    pub(super) fn follow_account_directory(&mut self, receipt: &serde_json::Value) {
+        let Some(args) = self
+            .serve
+            .as_mut()
+            .filter(|args| args.first().is_some_and(|arg| arg == "--plugin-account"))
+        else {
+            return;
+        };
+        if let Some(hash) = args.get_mut(3)
+            && let Some(committed) = receipt["recordHash"].as_str()
+        {
+            *hash = committed.into();
+        }
+    }
+    /// Carry forward only an authorization change confirmed by this very child.
+    /// Other control files and explicitly selected publication plans need their own selection.
+    pub(super) fn follow_authorization(&mut self, receipt: &serde_json::Value) {
+        let Some(args) = self.serve.as_mut() else {
+            return;
+        };
+        let raw = native(args);
+        let Ok(selected) = plugin_application::split(&raw) else {
+            return;
+        };
+        let prefix = selected.map_or(0, |(_, serve)| raw.len() - serve.len());
+        let Some(flag) = args
+            .iter()
+            .enumerate()
+            .skip(prefix + 6)
+            .find_map(|(i, arg)| (arg == "--authorization-state").then_some(i))
+        else {
+            return;
+        };
+        let Some(revision) = receipt["revision"].as_u64() else {
+            return;
+        };
+        if revision <= args[prefix + 2].parse().unwrap_or(u64::MAX) {
+            return;
+        }
+        let Some(path) = args.get(flag + 1) else {
+            return;
+        };
+        let Some(state) = args.get(flag + 2) else {
+            return;
+        };
+        if let Some(next) = ekdys_server::current::files::confirmed_authorization_hash(
+            receipt,
+            &args[prefix + 3],
+            std::path::Path::new(path),
+            state,
+        ) {
+            args[flag + 2] = next;
+            args[prefix + 2] = revision.to_string();
+            args[prefix + 3] = receipt["hash"]
+                .as_str()
+                .expect("verified manifest digest")
+                .into();
+        }
+    }
+    pub(super) fn publication_hash(&self) -> Result<Option<[u8; 32]>, &'static str> {
+        self.publication
+            .as_ref()
+            .map(|publication| {
+                let bytes =
+                    serde_json::to_vec(publication).map_err(|_| "management_plan_invalid")?;
+                let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+                digest.update(b"Ekdys managed publication\0\x01");
+                digest.update(&bytes);
+                Ok(digest.finish().as_ref().try_into().expect("SHA256"))
+            })
+            .transpose()
+    }
+}
+
+fn native(args: &[String]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+#[derive(Serialize)]
+pub(super) struct PackageSelection {
+    application: Option<PackageEntry>,
+    extension: Option<PackageEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "accountPlugin")]
+    account_plugin: Option<AccountPlugin>,
+}
+
+#[derive(Serialize)]
+struct AccountPlugin {
+    sha256: String,
+    action: String,
+}
+
+#[derive(Serialize)]
+struct PackageEntry {
+    id: String,
+    version: String,
+    publisher: String,
+    sha256: String,
+    #[serde(rename = "packageBytes")]
+    package_bytes: usize,
+    #[serde(rename = "hasLogo", skip_serializing_if = "std::ops::Not::not")]
+    has_logo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<String>,
+}
+
+impl PackageSelection {
+    pub(super) fn read(serve: Option<&[String]>) -> Result<Self, &'static str> {
+        let Some(serve) = serve else {
+            return Ok(Self {
+                application: None,
+                extension: None,
+                account_plugin: None,
+            });
+        };
+        let mut raw = native(serve);
+        let account_plugin = account_binding(&raw)?.map(|(sha256, action)| AccountPlugin {
+            sha256: encode_hex(&sha256),
+            action: action.into(),
+        });
+        let (application, extension) = start_packages(&mut raw)?.load()?;
+        Ok(Self {
+            application: Some(PackageEntry::from(application)),
+            extension: extension.map(PackageEntry::from),
+            account_plugin,
+        })
+    }
+}
+
+impl From<Package> for PackageEntry {
+    fn from(package: Package) -> Self {
+        let manifest = package.manifest();
+        Self {
+            id: manifest.id.clone(),
+            version: manifest.version.clone(),
+            publisher: manifest.publisher.clone(),
+            sha256: encode_hex(package.sha256()),
+            package_bytes: package.byte_len(),
+            has_logo: ekdys_package::declares_logo(manifest),
+            description: manifest.description.clone(),
+            repository: manifest.repository.clone(),
+        }
+    }
+}
+
+fn validate_arguments(args: &[String], deployment: &[u8; 32]) -> Result<(), &'static str> {
+    // The optional registration group adds a flag and four values.
+    let maximum = if args.first().is_some_and(|arg| arg == "--plugin-account") {
+        37
+    } else {
+        32
+    };
+    if args.is_empty()
+        || args.len() > maximum
+        || args
+            .iter()
+            .any(|a| a.is_empty() || a.len() > 4096 || a.contains(['\n', '\r', '\0']))
+    {
+        return Err("management_plan_invalid");
+    }
+    let raw = native(args);
+    let raw = if let Some((account, serve)) = plugin_application::split(&raw)? {
+        plugin_application::binding(account)?;
+        serve
+    } else {
+        &raw
+    };
+    ekdys_server::current::input::arguments(raw)?.ok_or("management_current_files_required")?;
+    if raw[1].to_str().and_then(parse_hex::<32>) != Some(*deployment) {
+        return Err("management_deployment_mismatch");
+    }
+    Ok(())
+}
+fn account_binding(raw: &[OsString]) -> Result<Option<([u8; 32], &str)>, &'static str> {
+    plugin_application::split(raw)?
+        .map(|(account, _)| plugin_application::binding(account))
+        .transpose()
+}
+
+fn start_packages(raw: &mut Vec<OsString>) -> Result<startup::PackagePaths<'_>, &'static str> {
+    if let Some((_, serve)) = plugin_application::split(raw)? {
+        let prefix = raw.len() - serve.len();
+        raw.drain(..prefix);
+    }
+    let selected =
+        ekdys_server::current::input::arguments(raw)?.ok_or("management_current_files_required")?;
+    if selected.first().is_none_or(|arg| arg != "--serve") {
+        return Err("management_plan_invalid");
+    }
+    drop(raw.drain(..5));
+    let provider = super::super::super::startup_provider_argument(raw)?;
+    let args = raw.as_slice();
+    let arguments = startup::Arguments::parse(&args[0], &args[1..], provider)?;
+    // A supervised restart must ask for fresh grants, including previously saved Allow.
+    if !arguments.has_persistent_authorization() {
+        return Err("management_persistent_authorization_required");
+    }
+    if let startup::Operation::Serve { packages, .. } = arguments.operation {
+        return Ok(packages);
+    }
+    Err("management_plan_invalid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_receipt_advances_only_the_running_selection() {
+        let old = "b".repeat(64);
+        let selected = "c".repeat(64);
+        let mut plan = Plan {
+            serve: Some(vec![
+                "--plugin-account".into(),
+                "/users".into(),
+                "a".repeat(64),
+                old.clone(),
+            ]),
+            publication: Some(Publication {
+                arguments: Vec::new(),
+                serve: None,
+            }),
+        };
+        plan.follow_account_directory(&serde_json::json!({"recordHash":selected}));
+        assert_eq!(plan.serve.as_ref().unwrap()[3], selected);
+        assert!(plan.publication.as_ref().unwrap().serve.is_none());
+
+        plan.serve.as_mut().unwrap()[0] = "--current-files".into();
+        plan.serve.as_mut().unwrap()[3] = old.clone();
+        plan.follow_account_directory(&serde_json::json!({"recordHash":selected}));
+        assert_eq!(plan.serve.unwrap()[3], old);
+    }
+
+    #[test]
+    fn plans_cannot_switch_deployment_or_inject_unbounded_arguments() {
+        let mut args = vec![
+            "--current-files".into(),
+            "a".repeat(64),
+            "1".into(),
+            "b".repeat(64),
+            "60".into(),
+            "--serve".into(),
+        ];
+        validate_arguments(&args, &[0xaa; 32]).unwrap();
+        assert_eq!(
+            validate_arguments(&args, &[0xcc; 32]),
+            Err("management_deployment_mismatch")
+        );
+        args.push("secret\ncommand".into());
+        assert_eq!(
+            validate_arguments(&args, &[0xaa; 32]),
+            Err("management_plan_invalid")
+        );
+        args.pop();
+        args[0] = "--serve".into();
+        assert_eq!(
+            validate_arguments(&args, &[0xaa; 32]),
+            Err("management_current_files_required")
+        );
+    }
+
+    #[test]
+    fn empty_selection_must_be_explicit_and_agree_with_the_publication() {
+        let deployment = [0xaa; 32];
+        assert!(Plan::parse(br#"{"publication":null}"#, &deployment).is_err());
+
+        let args = vec![
+            "--current-files".to_owned(),
+            "a".repeat(64),
+            "1".into(),
+            "b".repeat(64),
+            "60".into(),
+            "--publish-packages".into(),
+            "credentials".into(),
+            "checkpoint".into(),
+            "c".repeat(64),
+            "d".repeat(64),
+            "e".repeat(64),
+            "--authorization-state".into(),
+            "state".into(),
+            "f".repeat(64),
+        ];
+        let mut plan =
+            serde_json::json!({"serve":null,"publication":{"arguments":args,"serve":null}});
+        assert!(Plan::parse(&serde_json::to_vec(&plan).unwrap(), &deployment).is_ok());
+        plan["publication"]["arguments"]
+            .as_array_mut()
+            .unwrap()
+            .push("application".into());
+        assert_eq!(
+            Plan::parse(&serde_json::to_vec(&plan).unwrap(), &deployment).err(),
+            Some("management_package_selection_mismatch")
+        );
+    }
+}

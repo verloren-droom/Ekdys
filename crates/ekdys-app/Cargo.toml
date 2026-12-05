@@ -1,0 +1,28 @@
+[package]
+name = "ekdys-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+media = ["sqlcipher", "dep:ekdys-media", "ekdys-media/sqlcipher"]
+sqlcipher = ["dep:ekdys-storage", "ekdys-storage/sqlcipher", "dep:data-encoding", "dep:ring"]
+
+[dependencies]
+ekdys-core.workspace = true
+ekdys-media = { path = "../ekdys-media", optional = true }
+ekdys-executor.workspace = true
+ekdys-package.workspace = true
+ekdys-peer.workspace = true
+ekdys-storage = { workspace = true, optional = true }
+data-encoding = { version = "=2.11.1", optional = true }
+ring = { version = "=0.17.14", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+zeroize = "=1.9.1"
+
+[lints]
+workspace = true

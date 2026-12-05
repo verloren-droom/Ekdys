@@ -1,0 +1,99 @@
+name: Product checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  product:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Prepare exact Rust and locked dependencies
+        run: python3 -m scripts.build.ci_dependencies
+      - name: Worker without a JavaScript engine
+        if: matrix.runner == 'ubuntu-24.04'
+        run: cargo test --locked --offline -p ekdys-worker --no-default-features > validation.log 2>&1
+      - name: Run workspace checks
+        run: python3 -m scripts.checks.workspace >> validation.log 2>&1
+      - name: Pack and verify the TypeScript plugin SDK
+        if: matrix.runner == 'ubuntu-24.04'
+        run: python3 -m scripts.build.plugin_sdk --output "$RUNNER_TEMP/plugin-sdk" >> validation.log 2>&1
+      - name: Upload verified plugin SDK
+        if: matrix.runner == 'ubuntu-24.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ekdys-plugin-sdk
+          path: ${{ runner.temp }}/plugin-sdk/ekdys-plugin-sdk-*.tgz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Real native update journey
+        run: python3 -m scripts.checks.native_update --binaries target/debug >> validation.log 2>&1
+      - name: Real private account terminal journey
+        run: python3 -m scripts.checks.account_terminal >> validation.log 2>&1
+      - name: Durable account and mail windows and recovery
+        run: python3 -m scripts.checks.account_budget >> validation.log 2>&1
+      - name: Preserve result including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checks-${{ runner.os }}-${{ runner.arch }}
+          path: validation.log
+          if-no-files-found: error
+          retention-days: 14
+  native-storage:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare exact Rust and locked dependencies
+        run: python3 -m scripts.build.ci_dependencies --rust-only
+      - name: Build pinned official static SQLCipher
+        run: python3 -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher > native-validation.log 2>&1
+      - name: Compile native test artifacts before the original acceptance budget
+        run: python3 -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json --prepare-only >> native-validation.log 2>&1
+      - name: Original complete native storage plan
+        run: python3 -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json >> native-validation.log 2>&1
+      - name: Preserve native result including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-storage-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            native-validation.log
+            .cache/ci-sqlcipher/build.log
+            .cache/ci-sqlcipher/receipt.json
+            .cache/ci-sqlcipher/install/share/licenses/sqlcipher/LICENSE.md
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

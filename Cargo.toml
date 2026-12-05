@@ -1,0 +1,65 @@
+[workspace]
+members = [
+    "apps/ekdys-cli",
+    "apps/ekdys-server",
+    "apps/ekdys-worker",
+    "apps/ekdys-media-worker",
+    "crates/ekdys-media",
+    "crates/ekdys-core",
+    "crates/ekdys-app",
+    "crates/ekdys-executor",
+    "crates/ekdys-package",
+    "crates/ekdys-peer",
+    "crates/ekdys-private",
+    "crates/ekdys-protection",
+    "crates/ekdys-runtime",
+    "crates/ekdys-runtime-quickjs",
+    "crates/ekdys-storage",
+    "crates/ekdys-update",
+]
+exclude = ["tools/storage-check", "vendor/nix"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+rquickjs = { version = "=0.14.0", default-features = false }
+nix = { version = "=0.31.3", default-features = false }
+ekdys-core = { path = "crates/ekdys-core" }
+ekdys-app = { path = "crates/ekdys-app" }
+ekdys-runtime = { path = "crates/ekdys-runtime" }
+ekdys-runtime-quickjs = { path = "crates/ekdys-runtime-quickjs" }
+ekdys-executor = { path = "crates/ekdys-executor" }
+ekdys-package = { path = "crates/ekdys-package" }
+ekdys-protection = { path = "crates/ekdys-protection" }
+ekdys-private = { path = "crates/ekdys-private" }
+ekdys-peer = { path = "crates/ekdys-peer" }
+ekdys-storage = { path = "crates/ekdys-storage" }
+ekdys-update = { path = "crates/ekdys-update" }
+
+[patch.crates-io]
+# Keep the locked release; correct POSIX spawn setup's positive errno handling.
+nix = { path = "vendor/nix" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Keep the fixed password KDF practical in dev/test builds. This optimizes only
+# ring's implementation; debug symbols, assertions, overflow checks, the full
+# KDF work factor and every application deadline remain at their defaults.
+[profile.dev.package.ring]
+opt-level = 3
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"

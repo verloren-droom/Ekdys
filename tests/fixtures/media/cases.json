@@ -1,0 +1,158 @@
+{
+  "generator": "Installed Homebrew FFmpeg 9.0.2; synthetic 16x16 RGB and 440Hz mono sine; no user media.",
+  "cases": [
+    {
+      "name": "png",
+      "file": "png.bin",
+      "kind": "video",
+      "input_bytes": 103,
+      "input_sha256": "61178741e0dbc4ae6975fee48bba2dd0de5ba520c43ac3757566f727c2b86350",
+      "output_bytes": 1024,
+      "output_sha256": "d08befffaacd4a99dc06ac478279bff6041209adeb303e95f6287a1c3d7728ad"
+    },
+    {
+      "name": "jpeg",
+      "file": "jpeg.bin",
+      "kind": "video",
+      "input_bytes": 208,
+      "input_sha256": "720cdb7f5aab79b7b205df541047164c1198ee3572ef3e35b737a72d51541f06",
+      "output_bytes": 1024,
+      "output_sha256": "442dc0ce7b365d95f2b2e0fce9eaa663daa6c9364f7a8ed5e1aadf138240bab5"
+    },
+    {
+      "name": "h264",
+      "file": "h264.bin",
+      "kind": "video",
+      "input_bytes": 1573,
+      "input_sha256": "e65ee2bcb135c94666df6dac870f6b4afaffc061c3abdb278fc52e243a836fd7",
+      "output_bytes": 2048,
+      "output_sha256": "716cfc58626181711f4bc6c69ce2e1ef303fe614463b23ef1144271ab1e032d4"
+    },
+    {
+      "name": "hevc",
+      "file": "hevc.bin",
+      "kind": "video",
+      "input_bytes": 3286,
+      "input_sha256": "66e33660c187d11ce855e211b4d2a48df86d5f8c6a2788de4feedfe8acf9f6c0",
+      "output_bytes": 2048,
+      "output_sha256": "716cfc58626181711f4bc6c69ce2e1ef303fe614463b23ef1144271ab1e032d4"
+    },
+    {
+      "name": "mpeg4",
+      "file": "mpeg4.bin",
+      "kind": "video",
+      "input_bytes": 914,
+      "input_sha256": "6228b5b4810f28322dcb1dfd94fefe496e58005eb0a4ab19774925025d110ff3",
+      "output_bytes": 2048,
+      "output_sha256": "716cfc58626181711f4bc6c69ce2e1ef303fe614463b23ef1144271ab1e032d4"
+    },
+    {
+      "name": "vp8",
+      "file": "vp8.bin",
+      "kind": "video",
+      "input_bytes": 596,
+      "input_sha256": "21a0ad635d09eb3cb81392b8f60f74b9da118e104988f3c1b983c6dab68fb7ba",
+      "output_bytes": 2048,
+      "output_sha256": "716cfc58626181711f4bc6c69ce2e1ef303fe614463b23ef1144271ab1e032d4"
+    },
+    {
+      "name": "vp9",
+      "file": "vp9.bin",
+      "kind": "video",
+      "input_bytes": 581,
+      "input_sha256": "4e5b39bf40c9bbb831f4721e3f80896b49ab981c98aeb0e179f03399faa393d0",
+      "output_bytes": 2048,
+      "output_sha256": "716cfc58626181711f4bc6c69ce2e1ef303fe614463b23ef1144271ab1e032d4"
+    },
+    {
+      "name": "aac",
+      "file": "aac.bin",
+      "kind": "audio",
+      "input_bytes": 1333,
+      "input_sha256": "7d2728808f053749c80e4c9f71da15288774649925d106a000ee39349841c04a",
+      "output_bytes": 12288,
+      "output_sha256": "176f806d9964f92e3173b09ba2582885c44345f61416a83cd77e719f16fbd719"
+    },
+    {
+      "name": "mp3",
+      "file": "mp3.bin",
+      "kind": "audio",
+      "input_bytes": 1388,
+      "input_sha256": "e85e7649b69415bd284f12e8b2214515c0ce47f215fea2ec831fece5a44af5a7",
+      "output_bytes": 9600,
+      "output_sha256": "d8a3db9c3aa2583af8d104218cfb52a67faa40baa13f1c083b02355fe37b0c86"
+    },
+    {
+      "name": "flac",
+      "file": "flac.bin",
+      "kind": "audio",
+      "input_bytes": 9716,
+      "input_sha256": "e45e5123be71bde98e81ffc66d3d590e817ffde54e9f434aca4a116ce5645545",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    },
+    {
+      "name": "vorbis",
+      "file": "vorbis.bin",
+      "kind": "audio",
+      "input_bytes": 4204,
+      "input_sha256": "0bd6acc919de81b40e66bfad3d84acc276c87a3208b881124897af5a1b099892",
+      "output_bytes": 10240,
+      "output_sha256": "773834859fba1c1f5bd49b8d94ca997cdc5ee311358ceae465e8f226fcbf755b"
+    },
+    {
+      "name": "opus",
+      "file": "opus.bin",
+      "kind": "audio",
+      "input_bytes": 1540,
+      "input_sha256": "c71732ad844c4e632e88b4c93eb8cc91253538bf55bd5fc791a67d8c122ee477",
+      "output_bytes": 9600,
+      "output_sha256": "df6db43448a3d905caf74d4ac56bdbe25206ea96f0c841d7e2d591c39f463b31"
+    },
+    {
+      "name": "pcm_s16le",
+      "file": "pcm_s16le.bin",
+      "kind": "audio",
+      "input_bytes": 9678,
+      "input_sha256": "25d4eaac2cbdeb89c9a6d4cbfc9e80b5e7d2716cf5c4562011b3efb6b6df1c4a",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    },
+    {
+      "name": "pcm_s24le",
+      "file": "pcm_s24le.bin",
+      "kind": "audio",
+      "input_bytes": 14502,
+      "input_sha256": "824a94d7a8cb37dd7184c0caf676bfd1d0e1aaa4109b2e8c7079ef2b2b70d222",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    },
+    {
+      "name": "pcm_s32le",
+      "file": "pcm_s32le.bin",
+      "kind": "audio",
+      "input_bytes": 19302,
+      "input_sha256": "6d53d78e3b88a006a1135fe5c892ea03cc6a2a1c3b2f615d87353b3d00653eb4",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    },
+    {
+      "name": "pcm_f32le",
+      "file": "pcm_f32le.bin",
+      "kind": "audio",
+      "input_bytes": 19292,
+      "input_sha256": "8b75c0c0abc6f28e37e4a0e759a81f895e0ec4bc9258831755247b4d558a1d17",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    },
+    {
+      "name": "pcm_f64le",
+      "file": "pcm_f64le.bin",
+      "kind": "audio",
+      "input_bytes": 38492,
+      "input_sha256": "d56723e2ccac008210c76297dc0b948d9288a9a675c6039e5175fd74ef06678a",
+      "output_bytes": 9600,
+      "output_sha256": "fc0bfe7114a81d249d7b9e2a218cdb5b1b6ed217174179a2453ead8f30d3e46b"
+    }
+  ]
+}

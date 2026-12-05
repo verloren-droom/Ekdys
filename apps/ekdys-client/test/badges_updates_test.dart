@@ -1,0 +1,799 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:ekdys_client/updates/release_download.dart';
+
+import 'package:ekdys_client/build_info.dart';
+import 'package:ekdys_client/updates/client_updates.dart';
+import 'package:ekdys_client/navigation/navigation_badge.dart';
+import 'package:ekdys_client/presentation_preferences.dart';
+import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/theme/theme.dart';
+import 'package:ekdys_client/theme/theme_config.dart';
+import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
+import 'package:ekdys_client/widgets/navigation/navigation_badge.dart';
+import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
+import 'package:ekdys_client/widgets/settings/version_panel.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+Map<String, Object> release(
+  String tag, {
+  bool draft = false,
+  bool prerelease = false,
+}) => {
+  'tag_name': tag,
+  'draft': draft,
+  'prerelease': prerelease,
+  'html_url': 'https://attacker.invalid/ignored',
+  'assets': <Object>[],
+};
+
+const cli = CliBuildInfo(
+  version: '0.1.1',
+  target: 'aarch64-apple-darwin',
+  flavor: 'reference',
+  sha256: {
+    'ekdys-cli':
+        '1111111111111111111111111111111111111111111111111111111111111111',
+    'ekdys-worker':
+        '2222222222222222222222222222222222222222222222222222222222222222',
+  },
+);
+const info = ClientBuildInfo(
+  version: '0.1.1',
+  target: 'aarch64-apple-darwin',
+  cli: cli,
+);
+
+Map<String, Object> nativeRelease(
+  String sequence, {
+  String? flavor,
+  bool matches = false,
+  bool incomplete = false,
+  bool prerelease = false,
+}) {
+  final suffix = '${cli.target}-${flavor ?? cli.flavor}';
+  final names = [
+    'ekdys-cli-$suffix',
+    'ekdys-worker-$suffix',
+    'ekdys-server-$suffix',
+    'ekdys-key-provider-$suffix',
+    'release-$suffix.json',
+    if (!incomplete) 'release-$suffix.sig',
+  ];
+  return {
+    ...release('build-$sequence-$suffix', prerelease: prerelease),
+    'assets': [
+      for (final (index, name) in names.indexed)
+        {
+          'name': name,
+          'id': index + 1,
+          'size': name.endsWith('.sig') ? 128 : 200,
+          'state': 'uploaded',
+          'digest':
+              'sha256:${index == 1 || (index == 0 && matches) ? cli.sha256[index == 0 ? 'ekdys-cli' : 'ekdys-worker'] : '3' * 64}',
+        },
+    ],
+  };
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadClientLanguages);
+
+  test(
+    'badge aggregation keeps count and attention and ignores cleared items',
+    () {
+      expect(
+        NavigationBadge.combine([null, const NavigationBadge(count: 0)]),
+        isNull,
+      );
+      final combined = NavigationBadge.combine([
+        const NavigationBadge(count: 3),
+        const NavigationBadge(),
+        const NavigationBadge(count: 2),
+      ])!;
+      expect(combined.count, 5);
+      expect(combined.attention, isTrue);
+      expect(combined.countLabel(), '5');
+      final statuses = NavigationBadge.combine([
+        const NavigationBadge(updateAvailable: true),
+        const NavigationBadge(count: 7, packageMismatch: true),
+        const NavigationBadge(count: 2),
+      ])!;
+      expect(statuses.count, 9);
+      expect(statuses.attention, isFalse);
+      expect(statuses.primary(), NavigationBadgeType.mismatch);
+      expect(statuses.updateAvailable, isTrue);
+      expect(
+        NavigationBadge.combine([const NavigationBadge(updateAvailable: true)])
+            ?.primary(),
+        NavigationBadgeType.update,
+      );
+      expect(
+        const NavigationBadge(
+          count: 1,
+          updateAvailable: true,
+          order: [
+            NavigationBadgeType.update,
+            NavigationBadgeType.count,
+            NavigationBadgeType.mismatch,
+          ],
+        ).primary(),
+        NavigationBadgeType.update,
+      );
+    },
+  );
+
+  test('badge labels keep short counts exact and support compact limits', () {
+    expect(const NavigationBadge(count: 0).countLabel(), isNull);
+    expect(const NavigationBadge(count: 998).countLabel(), '998');
+    expect(const NavigationBadge(count: 999).countLabel(), '999');
+    expect(const NavigationBadge(count: 1000).countLabel(), '999+');
+    expect(
+      const NavigationBadge(count: 999, attention: true).countLabel(),
+      '999',
+    );
+    const compact = BadgeCountFormat.compact;
+    expect(
+      const NavigationBadge(count: 998).countLabel(format: compact),
+      '998',
+    );
+    expect(
+      const NavigationBadge(count: 1000).countLabel(format: compact),
+      '1k',
+    );
+    expect(
+      const NavigationBadge(count: 11000).countLabel(format: compact),
+      '1.1w',
+    );
+    expect(
+      const NavigationBadge(count: 1019)
+          .countLabel(format: compact, maxCount: 1000),
+      '1k+',
+    );
+    expect(
+      const NavigationBadge(count: 999999)
+          .countLabel(format: compact, maxCount: 10000),
+      '1w+',
+    );
+    expect(
+      const NavigationBadge(
+        count: 999999999,
+        attention: true,
+      ).countLabel(format: compact),
+      '999.9m',
+    );
+  });
+
+  testWidgets('navigation renders one marker in plugin order', (tester) async {
+    Future<void> show(NavigationBadge badge) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: NavigationBadgeLabel(badge: badge)),
+      ),
+    );
+    final semantics = tester.ensureSemantics();
+    try {
+      await show(
+        const NavigationBadge(
+          count: 11,
+          packageMismatch: true,
+          updateAvailable: true,
+        ),
+      );
+      expect(find.byIcon(Icons.priority_high_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+      expect(find.text('11'), findsNothing);
+      expect(
+        find.bySemanticsLabel(RegExp('11 notifications.*Update available')),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+    await show(const NavigationBadge(count: 11, updateAvailable: true));
+    expect(find.text('11'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    await show(const NavigationBadge(updateAvailable: true));
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+  });
+
+  test('badge themes allow bounded display changes only', () {
+    final config = ClientThemeConfig.read({
+      'name': 'Badges',
+      'badges': {
+        'visible': false,
+        'showCount': false,
+        'maxCount': 99,
+        'countFormat': 'compact',
+        'maxWidth': 30,
+        'dotSize': 8,
+        'background': '#1188aa',
+        'fontSize': 12,
+        'size': 20,
+      },
+    });
+    expect(config.badges.visible, isFalse);
+    expect(config.badges.countFormat, BadgeCountFormat.compact);
+    expect(config.badges.maxWidth, 30);
+    expect(config.badges.dotSize, 8);
+    expect(ClientThemeConfig.read(config.toJson()).toJson(), config.toJson());
+    for (final invalid in [
+      {'visible': 'false'},
+      {'count': 10},
+      {'permission': true},
+      {'size': 1000},
+      {'fontSize': 0},
+      {'offsetX': 100},
+      {'maxCount': 1},
+      {'maxWidth': 1000},
+      {'dotSize': 0},
+      {'countFormat': 'custom'},
+      {'icon': 'arbitrary'},
+      {'iconSize': 40},
+    ]) {
+      expect(
+        () => ClientThemeConfig.read({'name': 'Bad', 'badges': invalid}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('plugin badge preference preserves state on failed storage', () async {
+    var fail = false;
+    final preferences = PresentationPreferences(
+      persist: (_, _) async {
+        if (fail) throw StateError('disk_full');
+      },
+    );
+    addTearDown(preferences.dispose);
+    await preferences.hideBadge('dev.ekdys.test', true);
+    expect(preferences.hidesBadge('dev.ekdys.test'), isTrue);
+    fail = true;
+    await expectLater(
+      preferences.hideBadge('dev.ekdys.test', false),
+      throwsStateError,
+    );
+    expect(preferences.hidesBadge('dev.ekdys.test'), isTrue);
+    expect(preferences.busy, isFalse);
+  });
+
+  testWidgets(
+    'hidden built-in badges merge into avatar and stay per menu item',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      Widget page(double width) {
+        tester.view.physicalSize = Size(width, 600);
+        return MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: ClientNavigation(
+              strings: ClientStrings.resolve(const Locale('en')),
+              horizontal: true,
+              onAccountAction: () {},
+              pluginEntries: [
+                NavigationItem(
+                  id: 'chat',
+                  label: 'Chat',
+                  badge: const NavigationBadge(count: 1000),
+                  onPressed: () {},
+                ),
+              ],
+              builtInEntries: [
+                NavigationItem(
+                  id: 'plugins',
+                  label: 'Plugins',
+                  badge: const NavigationBadge(count: 3),
+                  onPressed: () {},
+                ),
+                NavigationItem(
+                  id: 'settings',
+                  label: 'Settings',
+                  badge: const NavigationBadge(),
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(page(200));
+      await tester.pumpAndSettle();
+      final avatar = find.byKey(const ValueKey('account-entry'));
+      expect(
+        find.descendant(of: avatar, matching: find.text('3')),
+        findsOneWidget,
+      );
+      expect(find.text('999+'), findsOneWidget);
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('account-plugins')),
+          matching: find.text('3'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('account-settings')),
+          matching: find.byType(NavigationBadgeLabel),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(page(390));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: avatar,
+          matching: find.byType(NavigationBadgeLabel),
+        ),
+        findsNothing,
+      );
+      Size badgeSize(String id) => tester.getSize(
+        find.descendant(
+          of: find.byKey(ValueKey('navigation-$id')),
+          matching: find.byType(NavigationBadgeLabel),
+        ),
+      );
+      final single = badgeSize('plugins');
+      final capped = badgeSize('chat');
+      expect(single.height, 16);
+      expect(single.width, lessThan(26));
+      expect(capped.height, single.height);
+      expect(capped.width, greaterThan(single.width));
+      expect(capped.width, lessThanOrEqualTo(40));
+      expect(badgeSize('settings'), const Size.square(7));
+      final settings = tester.renderObject<RenderParagraph>(
+        find.text('Settings'),
+      );
+      expect(settings.constraints.maxWidth, 56);
+      expect(settings.text.style?.fontSize, 11);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'counts, dots and icons share theme rules and keep badge meaning',
+    (tester) async {
+      Future<void> show(
+        NavigationBadge badge,
+        Map<String, Object?> fields,
+      ) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: clientTheme(
+              Brightness.light,
+              ClientThemeConfig.read({'name': 'Badge style', 'badges': fields}),
+            ),
+            home: Scaffold(
+              body: Center(child: NavigationBadgeLabel(badge: badge)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      const count = NavigationBadge(count: 42);
+      final box = find.byType(NavigationBadgeLabel);
+      await show(count, {'icon': 'restart'});
+      expect(find.text('42'), findsOneWidget);
+      expect(find.byIcon(Icons.restart_alt_rounded), findsNothing);
+      await show(count, {'showCount': false});
+      expect(find.text('42'), findsNothing);
+      expect(tester.getSize(box), const Size.square(7));
+      await show(count, {
+        'showCount': false,
+        'icon': 'restart',
+        'size': 12,
+        'iconSize': 16,
+      });
+      final restart = find.byIcon(Icons.restart_alt_rounded);
+      expect(tester.getSize(box), const Size.square(12));
+      expect(tester.getSize(restart), const Size.square(8));
+      expect(tester.getCenter(restart), tester.getCenter(box));
+      expect(find.bySemanticsLabel('42 notifications'), findsOneWidget);
+      const refresh = NavigationBadge(glyph: BadgeGlyph.refresh);
+      expect(NavigationBadge.combine([refresh])?.glyph, BadgeGlyph.refresh);
+      expect(NavigationBadge.combine([refresh, count])?.glyph, isNull);
+      await show(refresh, {});
+      expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+      await show(refresh, {'icon': 'dot'});
+      expect(tester.getSize(box), const Size.square(7));
+      await show(refresh, {'visible': false});
+      expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+      expect(tester.getSize(box), Size.zero);
+    },
+  );
+
+  test(
+    'release metadata ignores native tags and selects newest stable client',
+    () {
+      final value = parseClientReleases(
+        jsonEncode([
+          release('build-99-aarch64-apple-darwin'),
+          release('client-v9.0.0', draft: true),
+          release('client-v8.0.0', prerelease: true),
+          release('client-v0.2.0'),
+          release('client-v0.10.0'),
+        ]),
+      )!;
+      expect(value.version, '0.10.0');
+      expect(() => parseClientReleases('{}'), throwsFormatException);
+      expect(
+        () => parseClientReleases(
+          jsonEncode(List.filled(21, release('client-v0.2.0'))),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('checks keep bounded states, reject overlap and preserve available hint on failure', () async {
+    var source = jsonEncode([release('client-v0.2.0')]);
+    var fail = false;
+    final updates = ClientUpdates(
+      fetch: () async {
+        if (fail) throw StateError('offline');
+        return source;
+      },
+    );
+    addTearDown(updates.dispose);
+    await updates.check(info);
+    expect(updates.status, UpdateStatus.available);
+    fail = true;
+    await updates.check(info);
+    expect(updates.status, UpdateStatus.failed);
+    expect(updates.release!.version, '0.2.0');
+    fail = false;
+    source = jsonEncode([release('client-v0.1.1')]);
+    await updates.check(info);
+    expect(updates.status, UpdateStatus.current);
+    expect(updates.release, isNull);
+    source = '[]';
+    await updates.check(info);
+    expect(updates.status, UpdateStatus.unavailable);
+    final pending = Completer<String>();
+    var calls = 0;
+    final blocked = ClientUpdates(
+      fetch: () {
+        calls++;
+        return pending.future;
+      },
+    );
+    final first = blocked.check(info);
+    await blocked.check(info);
+    expect(calls, 1);
+    blocked.dispose();
+    pending.complete('[]');
+    await first;
+  });
+
+  test(
+    'CLI checks identify newer same-version builds and unknown local builds',
+    () async {
+      var source = jsonEncode([
+        nativeRelease('99', flavor: 'sqlcipher'),
+        nativeRelease('98', incomplete: true),
+        nativeRelease('97', prerelease: true),
+        release('client-v9.0.0'),
+        nativeRelease('7'),
+        nativeRelease('5', matches: true),
+      ]);
+      final updates = ClientUpdates(fetch: () async => source);
+      addTearDown(updates.dispose);
+      await updates.checkCli(cli);
+      expect(updates.status, UpdateStatus.idle);
+      expect(updates.cliStatus, UpdateStatus.available);
+      expect(updates.cliRelease, (
+        latest: BigInt.from(7),
+        installed: BigInt.from(5),
+      ));
+      expect(updates.hasUpdate, isTrue);
+      source = jsonEncode([nativeRelease('7')]);
+      await updates.checkCli(cli);
+      expect(updates.cliRelease, (latest: BigInt.from(7), installed: null));
+      expect(updates.hasUpdate, isFalse);
+      source = jsonEncode([
+        nativeRelease('7', matches: true),
+        nativeRelease('5'),
+      ]);
+      await updates.checkCli(cli);
+      expect(updates.cliStatus, UpdateStatus.current);
+      expect(updates.hasUpdate, isFalse);
+      source = jsonEncode([
+        nativeRelease('7', incomplete: true),
+        release('client-v9.0.0'),
+      ]);
+      await updates.checkCli(cli);
+      expect(updates.cliStatus, UpdateStatus.unavailable);
+      expect(updates.cliRelease, isNull);
+      expect(
+        () => parseCliReleases(
+          jsonEncode([nativeRelease('18446744073709551616')]),
+          cli,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'update actions show labels when a narrow settings row fits them',
+    (tester) async {
+      final updates = ClientUpdates(fetch: () async => '[]');
+      addTearDown(updates.dispose);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final strings = ClientStrings.resolve(const Locale('zh'));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: clientTheme(Brightness.dark),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 36),
+              child: VersionPanel(
+                strings: strings,
+                info: Future.value(info),
+                updates: updates,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final id in ['check-updates', 'check-cli-updates']) {
+        final control = find.byKey(ValueKey(id));
+        final button = find.descendant(
+          of: control,
+          matching: find.byType(OutlinedButton),
+        );
+        expect(
+          find.descendant(of: button, matching: find.text('检查更新')),
+          findsOneWidget,
+        );
+        expect(tester.getRect(button).right, 324);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'versions stay separate and update is offered only with matching asset metadata',
+    (tester) async {
+      final updates = ClientUpdates(
+        fetch: () async => jsonEncode([
+          release('client-v0.2.0'),
+          nativeRelease('7'),
+          nativeRelease('5', matches: true),
+        ]),
+      );
+      addTearDown(updates.dispose);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(280, 580);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: 1.5,
+            maxScaleFactor: 1.5,
+            child: child!,
+          ),
+          home: Scaffold(
+            body: VersionPanel(
+              strings: ClientStrings.resolve(const Locale('en')),
+              info: Future.value(info),
+              updates: updates,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final client = find.byKey(const ValueKey('client-version'));
+      final button = find.byKey(const ValueKey('check-updates'));
+      final cliLabel = find.byKey(const ValueKey('cli-version'));
+      final cliButton = find.byKey(const ValueKey('check-cli-updates'));
+      for (final (row, label, key) in [
+        (client, 'Client', 'client-version-value'),
+        (cliLabel, 'ekdys-cli', 'cli-version-value'),
+      ]) {
+        final name = find.descendant(of: row, matching: find.text(label));
+        final value = find.descendant(
+          of: row,
+          matching: find.byKey(ValueKey(key)),
+        );
+        expect(name, findsOneWidget);
+        expect(tester.widget<Text>(value).data, 'v0.1.1');
+        expect(
+          tester.getCenter(value).dy,
+          greaterThan(tester.getCenter(name).dy),
+        );
+      }
+      expect(find.byTooltip('Client · Check updates'), findsOneWidget);
+      expect(find.byTooltip('ekdys-cli · Check updates'), findsOneWidget);
+      expect(
+        tester.getCenter(cliButton).dy,
+        closeTo(tester.getCenter(cliLabel).dy, 1),
+      );
+      expect(tester.getRect(cliButton).right, tester.getRect(button).right);
+      expect(find.text('Versions & updates'), findsNothing);
+      expect(
+        tester.getCenter(button).dy,
+        closeTo(tester.getCenter(client).dy, 1),
+      );
+      expect(
+        tester.getCenter(button).dx,
+        greaterThan(tester.getCenter(client).dx),
+      );
+      final panel = find.byType(VersionPanel);
+      final height = tester.getSize(panel).height;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).height, height);
+      expect(find.byKey(const ValueKey('download-update')), findsNothing);
+      expect(
+        find.text(
+          'Update available: v0.2.0 · This release has no verified download metadata for this platform.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(cliButton);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Newer ekdys-cli release build #7'), findsOneWidget);
+      expect(find.byKey(const ValueKey('download-update')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  test(
+    'download verifies digest and full size and removes incomplete candidates',
+    () async {
+      final base = Directory('../../.cache/client-checks/download-tests');
+      await base.create(recursive: true);
+      final directory = await base.createTemp('stream-');
+      addTearDown(() => directory.delete(recursive: true));
+      final bytes = utf8.encode('synthetic update file');
+      final asset = ReleaseAsset(
+        id: 1,
+        name: 'Ekdys-macos-arm64.zip',
+        bytes: bytes.length,
+        sha256: sha256.convert(bytes).toString(),
+      );
+      final candidate = File('${directory.path}/candidate');
+      var received = 0;
+      await writeVerifiedDownload(
+        Stream.fromIterable([bytes.sublist(0, 4), bytes.sublist(4)]),
+        candidate,
+        asset,
+        (count) => received = count,
+      );
+      expect(await candidate.readAsBytes(), bytes);
+      expect(received, bytes.length);
+      await expectLater(
+        writeVerifiedDownload(
+          Stream.value([0]),
+          candidate,
+          asset,
+          (_) => fail('existing candidates must not receive progress'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await candidate.readAsBytes(), bytes);
+      await candidate.delete();
+      for (final chunks in [
+        [bytes.sublist(0, bytes.length - 1)],
+        [
+          bytes,
+          [1],
+        ],
+        [List.filled(bytes.length, 0)],
+      ]) {
+        await expectLater(
+          writeVerifiedDownload(
+            Stream.fromIterable(chunks),
+            candidate,
+            asset,
+            (_) {},
+          ),
+          throwsFormatException,
+        );
+        expect(await candidate.exists(), isFalse);
+      }
+      await expectLater(
+        writeVerifiedDownload(
+          Stream<List<int>>.error(StateError('cancelled')),
+          candidate,
+          asset,
+          (_) {},
+        ),
+        throwsStateError,
+      );
+      expect(await candidate.exists(), isFalse);
+      expect(
+        githubAssetRedirect(
+          'https://release-assets.githubusercontent.com/a?token=x',
+        ).host,
+        'release-assets.githubusercontent.com',
+      );
+      for (final uri in [
+        'http://release-assets.githubusercontent.com/a',
+        'https://release-assets.githubusercontent.com.evil/a',
+        'https://user@release-assets.githubusercontent.com/a',
+        'https://release-assets.githubusercontent.com:443/a',
+        'https://release-assets.githubusercontent.com/a#x',
+      ]) {
+        expect(() => githubAssetRedirect(uri), throwsFormatException);
+      }
+    },
+  );
+
+  test(
+    'release assets require exact platform, bound size and GitHub digest',
+    () {
+      final raw = release('client-v0.2.0');
+      final asset = <String, Object>{
+        'name': 'Ekdys-macos-arm64.zip',
+        'id': 1,
+        'size': 100,
+        'state': 'uploaded',
+        'digest': 'sha256:${'a' * 64}',
+      };
+      raw['assets'] = [asset];
+      final parsed = parseClientReleases(
+        jsonEncode([raw]),
+        target: info.target,
+      )!;
+      expect(parsed.asset!.name, 'Ekdys-macos-arm64.zip');
+      expect(
+        parseClientReleases(
+          jsonEncode([raw]),
+          target: 'aarch64-linux-android',
+        )!.asset,
+        isNull,
+      );
+      const linux = 'Ekdys-linux-x64.tar.gz';
+      raw['assets'] = [
+        asset,
+        {...asset, 'id': 2, 'name': linux},
+      ];
+      expect(
+        parseClientReleases(
+          jsonEncode([raw]),
+          target: 'x86_64-unknown-linux-gnu',
+        )!.asset?.name,
+        linux,
+      );
+      for (final patch in [
+        <String, Object>{'size': maxClientDownloadBytes + 1},
+        {'digest': 'sha256:bad'},
+        {'id': 0},
+        {'state': 'new'},
+      ]) {
+        raw['assets'] = [
+          {...asset, ...patch},
+        ];
+        expect(
+          () => parseClientReleases(jsonEncode([raw]), target: info.target),
+          throwsFormatException,
+        );
+      }
+      raw['assets'] = [asset, asset];
+      expect(
+        () => parseClientReleases(jsonEncode([raw]), target: info.target),
+        throwsFormatException,
+      );
+    },
+  );
+}

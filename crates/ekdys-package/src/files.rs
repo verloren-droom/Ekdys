@@ -1,0 +1,196 @@
+//! Bounded package reads; a Unix directory handle owns both entry lookups.
+
+use std::{
+    fs::{self, File, Metadata, OpenOptions},
+    io::Read,
+    path::Path,
+};
+
+pub(super) struct Directory {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
+    path: std::path::PathBuf,
+}
+
+impl Directory {
+    pub(super) fn open(path: &Path) -> Result<Self, &'static str> {
+        // Remove only ignorable trailing directory syntax before no-follow;
+        // keep the OS meaning of empty paths, ancestor links and `..`.
+        let path = path.components().as_path();
+        let metadata = fs::symlink_metadata(path).map_err(|_| "package_unreadable")?;
+        if !metadata.is_dir() {
+            return Err("package_directory_rejected");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(
+                    nix::libc::O_DIRECTORY
+                        | nix::libc::O_NOFOLLOW
+                        | nix::libc::O_NONBLOCK
+                        | nix::libc::O_CLOEXEC,
+                )
+                .open(path)
+                .map_err(|error| match error.raw_os_error() {
+                    Some(nix::libc::ELOOP | nix::libc::ENOTDIR) => "package_directory_rejected",
+                    _ => "package_unreadable",
+                })?;
+            if !file.metadata().map_err(|_| "package_unreadable")?.is_dir() {
+                return Err("package_directory_rejected");
+            }
+            Ok(Self { file })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self { path: path.into() })
+        }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn open_private(path: &Path) -> Result<Self, &'static str> {
+        use std::os::unix::fs::MetadataExt;
+        let directory = Self::open(path)?;
+        let metadata = directory
+            .file
+            .metadata()
+            .map_err(|_| "package_unreadable")?;
+        if metadata.uid() != nix::unistd::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+            return Err("package_destination_private_required");
+        }
+        Ok(directory)
+    }
+
+    pub(super) fn read(&self, name: &str, max: usize) -> Result<String, &'static str> {
+        let (file, metadata) = self.open_regular(name, max)?;
+        read_text(&file, &metadata, max)
+    }
+
+    pub(super) fn read_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>, &'static str> {
+        let (file, metadata) = self.open_regular(name, max)?;
+        read_bytes(&file, &metadata, max)
+    }
+
+    pub(super) fn open_regular(
+        &self,
+        name: &str,
+        max: usize,
+    ) -> Result<(File, Metadata), &'static str> {
+        // Package readers open only fixed filenames relative to the held directory.
+        if !matches!(
+            name,
+            crate::PLUGIN_MANIFEST_FILE | ekdys_core::PLUGIN_RESOURCES_FILE | "source.json"
+        ) && ekdys_core::PluginEntry::from_filename(name).is_none()
+        {
+            return Err("package_file_rejected");
+        }
+        #[cfg(unix)]
+        let file = {
+            use nix::{
+                fcntl::{AtFlags, OFlag, openat},
+                sys::stat::{Mode, SFlag, fstatat},
+            };
+
+            let metadata = fstatat(&self.file, name, AtFlags::AT_SYMLINK_NOFOLLOW)
+                .map_err(|_| "package_unreadable")?;
+            if SFlag::from_bits_truncate(metadata.st_mode) & SFlag::S_IFMT != SFlag::S_IFREG
+                || metadata.st_size < 0
+                || metadata.st_size as u64 > max as u64
+            {
+                return Err("package_file_rejected");
+            }
+            File::from(
+                openat(
+                    &self.file,
+                    name,
+                    OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| {
+                    if error == nix::errno::Errno::ELOOP {
+                        "package_file_rejected"
+                    } else {
+                        "package_unreadable"
+                    }
+                })?,
+            )
+        };
+        #[cfg(not(unix))]
+        let file = {
+            let path = self.path.join(name);
+            let metadata = fs::symlink_metadata(&path).map_err(|_| "package_unreadable")?;
+            if !metadata.is_file() || metadata.len() > max as u64 {
+                return Err("package_file_rejected");
+            }
+            OpenOptions::new()
+                .read(true)
+                .open(path)
+                .map_err(|_| "package_unreadable")?
+        };
+        let metadata = file.metadata().map_err(|_| "package_unreadable")?;
+        if !metadata.is_file() || metadata.len() > max as u64 {
+            return Err("package_file_rejected");
+        }
+        Ok((file, metadata))
+    }
+}
+
+pub(super) fn read_text(
+    file: &File,
+    metadata: &Metadata,
+    max: usize,
+) -> Result<String, &'static str> {
+    String::from_utf8(read_bytes(file, metadata, max)?).map_err(|_| "package_encoding")
+}
+
+fn read_bytes(file: &File, metadata: &Metadata, max: usize) -> Result<Vec<u8>, &'static str> {
+    // Allocate from the opened object's checked length, not an earlier path
+    // observation. A growing file still cannot cross the original limit + 1.
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "package_unreadable")?;
+    if bytes.len() > max {
+        return Err("package_file_rejected");
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+pub(super) fn verify_resource_file(
+    directory: &Directory,
+    resources: &[ekdys_core::PluginResource],
+    size: usize,
+) -> Result<(), &'static str> {
+    use std::io::{BufRead, BufReader, ErrorKind};
+
+    let (file, _) = directory.open_regular(ekdys_core::PLUGIN_RESOURCES_FILE, size)?;
+    let mut reader = BufReader::with_capacity(32 * 1024, file.take(size as u64 + 1));
+    for resource in resources {
+        let expected =
+            ekdys_core::encoding::parse_hex::<32>(&resource.sha256).ok_or("invalid_manifest")?;
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut remaining = resource.bytes;
+        while remaining != 0 {
+            let bytes = reader.fill_buf().map_err(|_| "package_unreadable")?;
+            if bytes.is_empty() {
+                return Err("package_resources_missing");
+            }
+            let count = bytes.len().min(remaining);
+            digest.update(&bytes[..count]);
+            reader.consume(count);
+            remaining -= count;
+        }
+        if digest.finish().as_ref() != expected {
+            return Err("package_resource_mismatch");
+        }
+    }
+    match reader.read_exact(&mut [0]) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(()),
+        Err(_) => Err("package_unreadable"),
+        Ok(()) => Err("package_file_rejected"),
+    }
+}

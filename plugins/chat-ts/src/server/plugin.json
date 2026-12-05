@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.chat-ts",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "repository": "https://github.com/verloren-droom/Ekdys#branch=plugin-packages&path=plugins/chat-ts/dist/server",
+  "description": "Server plugin for friend requests, direct messages, group conversations, and chat moderation.",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "contributions": [
+    { "type": "ui.administration" },
+    {
+      "type": "api.export",
+      "api": "conversation",
+      "version": 1,
+      "operation": "group-overview",
+      "input": [{ "name": "group", "maxBytes": 32 }],
+      "output": [
+        { "name": "name", "maxBytes": 80 },
+        { "name": "role", "maxBytes": 6 },
+        { "name": "count", "maxBytes": 2 }
+      ]
+    },
+    {
+      "type": "api.export",
+      "api": "conversation",
+      "version": 1,
+      "operation": "unread-by-key",
+      "input": [{ "name": "key", "maxBytes": 38 }],
+      "output": [{ "name": "count", "maxBytes": 2 }]
+    }
+  ],
+  "permissions": [
+    { "capability": "host.app.handle", "scope": "self", "purpose": "Authorize friend, private chat, and group chat operations", "required": true },
+    { "capability": "host.storage.read", "scope": "self", "purpose": "Read encrypted friendship, membership, and conversation records", "required": false },
+    { "capability": "host.storage.write", "scope": "self", "purpose": "Save encrypted friend requests, group membership, messages, and read progress", "required": false }
+  ]
+}

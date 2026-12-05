@@ -1,0 +1,179 @@
+# CI/CD与server／CLI更新
+
+server和CLI共用[原生更新契约](../contracts/host/self-update.md)，通过签名发行记录、逐文件SHA-256、实际平台及构建类型匹配进行更新。当前内部产品版本固定0.1.1，每次构建使用独立正整数sequence；不通过伪增产品版本区分内部构建。具体测试结果及正式待验项见[进度](history/server.md#原生更新与cicd)。
+
+## GitHub 下载渠道
+
+Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verloren-droom/Ekdys/releases)下载构建好的安装附件。Flutter 使用独立的客户端 tag，CLI／Server 共用已签名的原生发行记录。第一方插件直接使用[同一 GitHub 仓库的制品分支](../contracts/host/package-sources.md#客户端插件更新)。
+
+## Flutter 客户端构建与发布
+
+[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与 Pub 依赖固定。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。失败日志单独保留。
+
+| 目标 | 构建产物 | 发布位置 |
+| --- | --- | --- |
+| macOS arm64 | 含 CLI／worker 的 ad-hoc 签名 ZIP | Actions 与开发预览 Release |
+| Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
+| Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz | Actions 与开发预览 Release |
+| Windows x64 | Flutter 界面壳 ZIP | Actions |
+| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions |
+
+仓库启用 Actions 后，推送 `client-preview-N` 标签会触发整套构建。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
+
+含原生运行时的开发预览从当前源码构建 CLI 与 worker。macOS 和 Android 在封装时校对实际二进制，Linux 在归档前核对内置 CLI、worker 的摘要与本次构建元数据。第一方插件单独构建，交付前由同源码的 CLI 校验清单、入口和资源。 [客户端构建](../../apps/ekdys-client/README.md#构建与检查) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
+
+### 正式签名材料与接入点
+
+签名私钥、证书容器、口令及服务凭据由发布方留在专用签名环境。签名阶段消费已经构建并核对摘要的候选。发布任务使用独立选定的公共签名身份验证已签产物，并计算签名后的最终摘要。CI 的预览任务无需接触正式签名材料。
+
+| 对象 | 发布方准备 | 正式流程接入点 |
+| --- | --- | --- |
+| macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对从最终 ZIP 解压的 App。 [macOS 签名归档](../../apps/ekdys-client/README.md#macos-签名归档) |
+| Android | 直接分发使用发行密钥库和预期证书 SHA-256。Google Play 使用 Play App Signing 和上传密钥 | `python3 -m scripts.build.android_signed` 构建 ARM64 Release APK、对齐、签名并校验最终产物。 [Android 签名](../../apps/ekdys-client/README.md#android-签名) |
+| iOS | Apple Distribution 身份、与 Bundle ID 和 entitlement 对应的描述文件，以及目标渠道的发布权限 | 当前任务只生成无签名 `.app`。正式签名机执行 Xcode Archive／Export，按 TestFlight、App Store 或约定设备渠道分别验收 |
+| Windows | 支持 Authenticode 的签名服务或证书，以及 RFC 3161 时间戳服务 | 在最终 EXE／安装程序上签名并用 `signtool verify /pa` 检查发布者、签名及时间戳。Windows 运行时适配另验 |
+| Linux | 由发布方独立固定的发行公钥与对应私钥，或目标发行渠道的包签名身份 | 在最终归档计算 `SHA256SUMS`，对清单做分离签名，发行方独立交付可核对的公钥指纹 |
+| CLI／Server | 离线 Ed25519 私钥和独立可信的原始公钥 | 已有 `candidate` → 离线签名 → `promote`。签名方只接收公开 `signing-message`，返回公开签名。验证与发布见[原生工作流](#工作流) |
+
+正式客户端签名和公证仍需提供相应平台的签名环境及独立公开身份。对外提供测试材料时可分享应用 ID、Team ID、公钥及证书指纹。口令、可导出私钥与认证令牌通过对应签名工具的私密输入提交。
+
+### macOS 正式构建自动化
+
+[正式构建工作流](../../.github/workflows/client-macos-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)。它核对标签与 Flutter 版本配置，并把完成公证的 Release ZIP、SHA-256、打包回执和公证回执保存为 Actions Artifact。发布附件可沿既有客户端 Release 渠道交付。
+
+在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `client-v*` 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
+
+在 `client-production` 环境中设置以下普通变量。签名私钥和公证认证凭据由签名机的钥匙串保管。
+
+| 变量 | 值 |
+| --- | --- |
+| `MACOS_FLUTTER` | 固定 Flutter SDK 可执行文件的绝对路径 |
+| `MACOS_DEVELOPER_ID_SHA1` | `security find-identity -v -p codesigning` 输出的 Developer ID Application 证书指纹 |
+| `MACOS_PROVISIONING_PROFILE` | Developer ID `.provisionprofile` 在签名机上的绝对路径 |
+| `MACOS_NOTARY_PROFILE` | 签名机上 `notarytool store-credentials` 保存的钥匙串条目名称 |
+
+### Android 正式构建自动化
+
+[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。它核对标签与 Flutter 版本配置，上传验证通过的 ARM64 APK、SHA-256 和构建回执到 Actions Artifacts。
+
+在专用 macOS Runner 上配置项目固定的 Flutter 和 Rust 工具链、`aarch64-linux-android` Rust 目标、JDK 21 和 Android SDK。`ANDROID_HOME` 需包含 Android 平台 36、Build Tools `36.0.0` 与 NDK `28.2.13676358`。为机器配置 `ekdys-android-signing` 标签，允许 `ekdys-release-signers` 组访问 `verloren-droom/Ekdys/.github/workflows/client-android-sign.yml@refs/heads/main`。将 `android-production` 环境的部署来源限定为正式标签。PKCS#12 及密码由签名机保管，密码通过钥匙串和匿名管道传给签名工具。
+
+| `android-production` 环境变量 | 值 |
+| --- | --- |
+| `ANDROID_FLUTTER` | 固定 Flutter SDK 可执行文件的绝对路径 |
+| `ANDROID_RELEASE_KEYSTORE` | 签名机上 PKCS#12 发行密钥库的绝对路径 |
+| `ANDROID_RELEASE_KEY_ALIAS` | 发行密钥别名 |
+| `ANDROID_RELEASE_CERT_SHA256` | 已独立核对的发行证书 SHA-256 指纹 |
+| `ANDROID_RELEASE_KEYCHAIN_SERVICE` | Runner 用户钥匙串中保存 PKCS#12 密码的通用密码条目名称 |
+
+正式客户端发布可采用`client-v0.1.1`等tag。客户端“检查更新”只读取[项目Releases](https://github.com/verloren-droom/Ekdys/releases)的稳定客户端tag，不与`build-N-TARGET-FLAVOR`原生发行混淆。当前更新器识别 `Ekdys-macos-arm64.zip`、`Ekdys-macos-x64.zip`、`Ekdys-android-arm64.apk` 和 `Ekdys-linux-x64.tar.gz`；GitHub返回的asset ID、uploaded状态、大小及sha256摘要必须完整，不能从不明下载地址取包。用户点“下载更新”后在应用内流式下载、核对大小／摘要并系统选址保存，无需浏览器。该同源摘要不替代原签名发行记录，也不代表已安装；客户端整体签名、公证、安装生命周期及独立发布根仍待正式交付，不复用server／CLI四文件记录来冒充GUI安装器。
+
+客户端与ekdys-cli版本分别来自pubspec和本次实际构建CLI的`update build-info`，元数据构建时生成并嵌入。未提供随包CLI的平台仅显示客户端行。当前自有产品版本0.1.1、客户端构建号0。
+
+| 更新对象 | 更新入口与安装单位 |
+| --- | --- |
+| Flutter客户端 | 设置中的客户端检查／下载，只消费`client-v` tag及当前平台固定附件，下载保存不等于安装 |
+| 客户端随包CLI／worker | 设置单独显示ekdys-cli的版本并检查原生发行。当前仍随客户端整包更新，独立安装沿原生签名更新器 |
+| 独立安装的CLI／server | 沿下方`update check-github`／`apply-github`及原生签名发行记录更新；不消费客户端tag，不修改GUI应用包 |
+
+设置的ekdys-cli“检查更新”复用客户端公开GitHub查询。按实际目标和构建类型筛选`build-N-TARGET-FLAVOR`，对比签名前CLI／worker摘要以识别当前发行序号。同一0.1.1版本的后续构建也可提示。没有匹配本机的发行记录时，界面只列出可查的发行序号。检查本身不下载二进制或修改安装。推荐后续采用按桥接协议及实际必需能力判断的独立运行时更新：产品版本用于展示及定位，不要求GUI与CLI版本相等，也不单独用语义版本范围证明兼容。当前桥接已严格检查初始协议version=1；后续可在该边界增加必要能力声明。外置运行时必须位于应用包外的私有受管目录，来源签名、target／flavor、CLI与worker组合及平台执行资格完整验证后，先停止／观察旧进程退出，再由原安装owner显式启用；拒绝不兼容候选，不静默回滚或从PATH挑选其他程序。内置版本可作为首次安装和显式恢复的基线，不能在更新失败时自动恢复旧授权。当前GUI尚未接通外置运行时选择／启用，该方向不是已交付的独立安装功能。
+
+## 构建与发布文件
+
+服务端发行包标识为 `com.benfach.ekdys.serevr`，由服务端包元数据定义，构建回执以 `server_package_id` 报告。安装与运维命令使用 `ekdys-server`。
+
+`python3 -m scripts.release.native prepare --binaries target/release --output native-candidate --sequence 1`消费自己刚构建的四个程序，通过CLI／server的update build-info核对同一target／flavor，生成release.json、SHA256SUMS及公开signing-message。二进制完整复制后重新计算摘要，拒绝复制期间变化。公开记录包含版本、序号、源码提交或working-tree、平台、reference／sqlcipher类型、签发／到期及四个文件的精确大小和SHA-256。私钥不在本工具、argv、环境、发布包或普通CI中；离线签名方签署原signing-message，交回128位小写hex签名。
+
+`attach-signature`只附加公开release.sig并核对预期记录摘要；它不验证签名。必须再运行可信当前程序的`update verify-local PUBLIC_KEY native-candidate EXPECTED_CANDIDATE`，以原始记录验签并验证四个文件。不要执行下载的候选程序来验证自己。正式发布的SHA256SUMS-TARGET-FLAVOR涵盖完整元数据、签名及所有平台资产，签名发行记录仍是更新器的信任依据。摘要记录在发布构建的prepare步骤自动生成；普通本地cargo build不生成或签发Release。
+
+带SQLCipher的原生候选先准备固定官方源码及本机macOS CommonCrypto静态前缀，再消费由受信构建产生的收据：
+
+```text
+python3 -m scripts.build.sqlcipher --output NEW_NATIVE --source-archive OFFICIAL_SQLCIPHER_ARCHIVE
+python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUENCE --native-receipt NEW_NATIVE/receipt.json
+```
+
+可明确选择`--download`代替`--source-archive`；固定官方HTTPS来源、摘要、归档／展开上限和编译配置见[布局契约](../contracts/host/self-update.md#sqlcipher发行布局)。输出必须新目录；失败保留源码、部分构建和`build.log`，没有成功收据不能视为准备完成。当前自动准备只覆盖本机macOS arm64／x86_64，不为Linux静默换内核或降级reference。
+
+已有独立核对的官方原生前缀仍可使用以下入口；两个摘要须来自独立可信选择，不能从任意下载库临时计算后作为信任：
+
+```text
+python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUENCE --sqlcipher-prefix TRUSTED_NATIVE_PREFIX --native-library-sha256 LIBRARY_SHA256 --native-header-sha256 HEADER_SHA256
+```
+
+收据与前缀／独立摘要参数互斥；收据绑定固定目标、官方源码归档、配置、实际库／头／pkg-config／许可证，构建前后均复核。收据是受信本机构建记录，不是发布签名或远端信任根。默认Cargo产物目录为`target/native-release`，可用`--target-dir`显式选择。四程序同次构建，实际CLI／server类型一致后，候选准备器检查静态数据库与系统库依赖，才复制并生成原release.json／SHA256SUMS／signing-message。Darwin拒绝非系统库路径；Linux musl拒绝动态解释器／NEEDED，其余本机目标的SQLCipher布局缺资格时明确拒绝。完整[布局契约](../contracts/host/self-update.md#sqlcipher发行布局)与签名格式保持唯一来源。不选收据或原生前缀时构建reference候选；传递原生摘要却不选前缀明确拒绝。新输出目录拒绝覆盖，失败候选与原输入保留，不隐式修复或切换类型。
+
+| 文件 | 记录及用途 |
+| --- | --- |
+| release.json | 严格机器可读的版本、构建序号、来源、目标、类型、期限及四个程序的大小和SHA-256；签名绑定完整原字节 |
+| release.sig | 独立发布方的Ed25519签名，128个小写hex字符；更新器使用独立公钥核验 |
+| SHA256SUMS | 候选阶段记录四个程序和release.json；正式导出的SHA256SUMS-TARGET-FLAVOR再涵盖发布签名及六个实际资产名，供手动核对 |
+| signing-message | 候选阶段交给离线签名方的公开域绑定消息；不含私钥，不作为程序或安装脚本执行 |
+
+## 工作流
+
+[Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 运行 Rust、SDK、合成夹具、第一方插件构建与测试、Python 工具及文档检查。后续步骤验证原生更新、私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`，工作区每个步骤的期限为 180 秒。失败日志保存在 Actions 制品中。
+
+Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。手动运行的第一方插件工作流由同一源码提交构建插件，并用 CLI 记录包摘要。发布任务核对检出的源码提交、待发布目录和包摘要，将通过验证的安装文件写入制品分支。校验收据留在本次 Actions 制品中。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
+
+原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，并在验收计时前构建测试与 worker。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
+
+外部 Actions 按完整提交固定。普通检查使用 `contents: read`，检出时禁用凭据保留。发布权限由发布任务单独持有。各平台和目标环境的实际资格见[进度](progress.md)。
+
+[Native delivery](../../.github/workflows/delivery.yml)的candidate操作先复用完整CI，再构建Linux reference、macOS reference及macOS sqlcipher四程序未签候选；sqlcipher先准备固定官方前缀，再沿上述收据入口构建。候选artifact按`native-candidate-OS-ARCH-FLAVOR`区分类型，原生构建收据／诊断／许可证单独上传。reference不含SQLCipher功能，不能更新sqlcipher安装；所选目标资格及实际运行结果见[进度](progress.md)，配置存在不表示GitHub已执行或正式支持全部matrix。不可变产物记录默认365天有效，短期最新／撤销选择的正式治理仍开放，不能把此期限当作全局新鲜度保证。签名前须独立复核源码提交、产物、依赖、安全及摘要，不在普通CI保管发布私钥。
+
+promote操作独立选定runner／flavor、精确候选run／artifact、记录摘要及公开签名，进入native-release环境，使用环境变量NATIVE_RELEASE_PUBLIC_KEY作为独立公钥；缺失或错误即失败。应在仓库设置保护该环境的required reviewers、允许分支及公钥修改权。工作流从本次受信checkout编译与所选flavor匹配的验证器，对下载候选验签且核对全部字节，不执行候选程序。sqlcipher验证器只显式启用`ekdys-update/sqlcipher`以选择期待的发行类型，不打开数据库或消费候选原生库；期待类型不从待验记录自动学习。实际target／flavor不符仍拒绝，不能用默认reference验证器提升sqlcipher候选。默认只交付已验证artifact；显式publish=true后，自动创建`build-SEQUENCE-TARGET-FLAVOR` tag及Release，不改写现有tag，不部署／重启用户设备。签名sourceRevision必须等于本次promotion checkout，不能给另一提交贴tag。每个target／flavor独立Release，避免多个平台并发半发布；更新器查询最近20个Release中本平台的记录，不依赖GitHub的单一Latest标记。发布失败可能已创建远端对象，须人工查看，不自动重放或覆盖。
+
+工作流配置的本地验证与 GitHub 实际运行分别登记。保护环境、正式离线签发、GitHub 端发布、Apple 平台签名及 Windows 运行时适配分别验收。
+
+## 构建错误与定位
+
+新增原生准备／候选工具的已分类错误在stderr末行输出JSON，至少含`code`、`stage`、`message`，适用时附`exit_code`、`errno`、`cause_type`、`field`、`artifact(s)`、`reason`、`log`或精确字节计数；调用方以非零退出判断失败，错误码用于检索，不能只匹配说明文字。未知底层失败保留本地异常链，再输出明确的兜底错误码，不吞掉异常。构建诊断仅适用于公开源码与构建产物，不接收秘密；[私密输入脚本](private-setup.md)仍只生成原四字段去隐私日志，不能把构建traceback方案用于账号／邮件秘密。
+
+| 错误码 | 含义与下一步 |
+| --- | --- |
+| `sqlcipher_target_unsupported` | 当前目标无自动准备资格；使用已核对目标，不静默换目标或数据库 |
+| `sqlcipher_output_exists` | 已有输出被保留；另选新目录，不能覆盖失败资料 |
+| `sqlcipher_tools_missing` | `missing`列出缺失工具；显式准备工具后再用新目录 |
+| `sqlcipher_source_invalid` | 固定源码认证失败；查看静态`reason`与独立官方摘要，不从待验文件学习信任 |
+| `sqlcipher_archive_invalid` | 已认证归档不能在固定预算内安全展开；查看异常类型及本地原因，停止构建 |
+| `sqlcipher_download_redirect` | 固定官方来源出现禁止跳转；停止，不跟随未知来源 |
+| `sqlcipher_download_response` | 响应的`status/origin/encoding/length`之一不符；`reason`给出具体分类，不记录响应正文 |
+| `sqlcipher_download_http` | 官方源HTTP失败；`http_status`保留状态，无自动重试 |
+| `sqlcipher_download_transport` | HTTPS连接／证书／传输期限失败；查看安全的原因类型及errno，保留证书验证 |
+| `sqlcipher_download_timeout` | 超过60秒总下载期限；停止并保留部分归档 |
+| `sqlcipher_download_size`、`sqlcipher_download_incomplete` | 固定大小超限或截短；核对`expected_bytes/observed_bytes`，不解包部分归档 |
+| `sqlcipher_command_failed` | `stage`给出configure／make／cc／ar，`exit_code`及`build.log`保留实际失败 |
+| `sqlcipher_command_timeout` | 同阶段命令超过180秒；监督器完成适用回收，不能以超时当作成功 |
+| `sqlcipher_command_descendants` | 直接命令结束后仍有后代；回收后仍报告失败，查看退出码及日志 |
+| `sqlcipher_command_supervision` | 启动或进程组回收异常；查看原因类型、errno和日志，不能确认全部后代已退出 |
+| `sqlcipher_receipt_file`、`sqlcipher_receipt_json`、`sqlcipher_receipt_fields` | 收据文件／JSON／字段模式非法；不把待验收据当权威 |
+| `sqlcipher_receipt_configuration` | `field`指出format／target／source／flags不符；不忽略不匹配项 |
+| `sqlcipher_artifact_invalid`、`sqlcipher_receipt_artifacts` | 指定artifact不可用或与收据不同；不要复用／覆盖该前缀 |
+| `sqlcipher_result_delivery_failed` | 构建收据已写入但结果输出失败；先明确复核收据，不误报为构建未发生 |
+| `sqlcipher_preparation_failed` | 未分类的本地IO／准备异常；查看保留的异常链及资料，不推定成功 |
+| `native_sequence_invalid`、`native_output_exists` | 序号越界或输出已有；在Cargo启动前拒绝 |
+| `native_input_conflict`、`native_digest_required`、`native_prefix_required` | 输入互斥或缺失独立选择；按上述两种入口之一完整提供 |
+| `native_input_mismatch`、`native_input_changed` | 构建前或构建后原生输入不符；停止准备候选，保留现场 |
+| `native_build_failed`、`native_build_timeout`、`native_build_descendants` | Cargo非零、600秒超时或后代遗留；查前序Cargo输出、退出码与回收分类 |
+| `native_flavor_mismatch` | 实际构建类型不符；不让reference替代sqlcipher |
+| `native_candidate_failed` | 构建／链接／复制／候选校验等底层失败；保留原异常链与已有候选，不能因输出失败认定操作没发生 |
+| `native_test_compile_failed` | CI原生验收前编译失败或后代遗留；`step`对应Clippy／test --no-run／worker，检查退出码及前序输出 |
+
+这些是构建工具诊断，不改变更新协议、账号错误防枚举或原有Rust领域错误码。源码／编译失败在写成功收据前结束；收据或候选输出失败按实际已发生状态排查，不自动重试、清理或改写旧目录。
+
+## 使用
+
+两个程序具有相同的update子命令，`update --help`列出精确参数。首次安装先创建属于当前用户的0700目录，ROOTS_PEM及CRLS_PEM来自独立受信来源，不从待下载包获取。
+
+```sh
+ekdys-cli update check-github PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM
+ekdys-cli update apply-github PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM CURRENT_SHA256 CANDIDATE_SHA256
+ekdys-server update status PREFIX PUBLIC_KEY
+```
+
+未安装时CURRENT_SHA256为none；其余摘要取自独立核对的发行记录。check只读，不自动安装；先停止并观察所有托管实例退出，在无运行lease时显式apply，再启动PREFIX/current下的程序。服务运行期间apply明确busy，不在服务线程内自替换、继承旧会话或自动重启。实际顺序是先停止→执行update→观察结果→新程序启动。更新server不能授予管理员、Host或插件权限。
+
+可用check-local／apply-local消费离线签名目录；普通HTTPS自建源使用check／apply，保持无跳转与固定长度响应。GitHub路径只允许所列固定API／资产主机，系统DNS前后检查同一120秒期限，也可独立选定两个IPv4；其余协议与提供方拒绝。失败不自动换源、切P2P、降级或重放。公网GitHub实际下载不是本机回环功能测试的替代。
+
+结果未知时先status。selection已选候选而current未切完时，recoveryRequired=true；完整验证后的相同摘要可以显式recover PREFIX PUBLIC_KEY CANDIDATE_SHA256 CANDIDATE_SHA256继续完成。已完整暂存但尚未选定的更高序号可用原CURRENT_SHA256及候选摘要恢复。过期候选不能激活，须独立签发更高序号并显式apply；损坏密文／配置不由更新恢复或重置。旧目录保留供诊断，不把指针手工降回旧版当作受支持恢复。

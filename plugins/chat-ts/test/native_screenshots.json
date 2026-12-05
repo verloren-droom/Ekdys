@@ -1,0 +1,22 @@
+{
+  "EKDYS_PLUGIN_CACHE_IMAGE": "plugin-cache.png",
+  "EKDYS_PLUGIN_PERMISSIONS_IMAGE": "plugin-permissions.png",
+  "EKDYS_PLUGIN_ABOUT_IMAGE": "plugin-about.png",
+  "EKDYS_TIMED_ERROR_IMAGE": "timed-error.png",
+  "EKDYS_PERSISTENT_ERROR_IMAGE": "persistent-error.png",
+  "EKDYS_CHAT_CONSENT_IMAGE": "chat-consent.png",
+  "EKDYS_CHAT_IMAGE": "native-chat.png",
+  "EKDYS_CHAT_PHONE_IMAGE": "native-chat-phone.png",
+  "EKDYS_CONVERSATION_DESKTOP_IMAGE": "chat-desktop.png",
+  "EKDYS_CONVERSATION_MENTION_IMAGE": "chat-mention.png",
+  "EKDYS_GROUP_DETAILS_IMAGE": "chat-group-details.png",
+  "EKDYS_CONVERSATION_EDITOR_IMAGE": "chat-expanded-editor.png",
+  "EKDYS_CONVERSATION_BADGE_WARNING_IMAGE": "chat-package-mismatch.png",
+  "EKDYS_CONVERSATION_MENU_IMAGE": "chat-add-menu.png",
+  "EKDYS_CONTACT_SEARCH_IMAGE": "chat-contact-search.png",
+  "EKDYS_FRIEND_REQUESTS_IMAGE": "chat-friend-requests.png",
+  "EKDYS_FRIEND_REQUESTS_SENT_IMAGE": "chat-friend-requests-sent.png",
+  "EKDYS_CONVERSATION_LIST_IMAGE": "chat-phone-list.png",
+  "EKDYS_CONVERSATION_OPTIONS_IMAGE": "chat-conversation-options.png",
+  "EKDYS_CONVERSATION_IMAGE": "chat-phone-conversation.png"
+}

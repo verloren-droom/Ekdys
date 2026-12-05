@@ -1,0 +1,12 @@
+name: Build signed Android client release
+
+on:
+  push:
+    tags: ['client-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  signed-android:
+    uses: verloren-droom/Ekdys/.github/workflows/client-android-sign.yml@main

@@ -1,0 +1,282 @@
+import '../brand_logo.dart';
+import '../../navigation/navigation_badge.dart';
+import '../navigation/navigation_badge.dart';
+import '../client_notice.dart';
+
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../build_info.dart';
+import '../../display_text.dart';
+import 'settings_action_button.dart';
+import 'settings_row.dart';
+import '../../updates/client_updates.dart';
+import '../../updates/release_download.dart';
+import '../../strings.dart';
+import '../../updates/update_files.dart';
+
+/// Versions, public availability and explicit downloads; no executable install.
+class VersionPanel extends StatefulWidget {
+  const VersionPanel({
+    super.key,
+    required this.strings,
+    required this.info,
+    required this.updates,
+  });
+  final ClientStrings strings;
+  final Future<ClientBuildInfo> info;
+  final ClientUpdates updates;
+
+  @override
+  State<VersionPanel> createState() => _VersionPanelState();
+}
+
+class _VersionPanelState extends State<VersionPanel> {
+  ReleaseDownload? _download;
+  int _received = 0;
+  int _total = 0;
+
+  @override
+  void dispose() {
+    _download?.cancel();
+    super.dispose();
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _check(ClientBuildInfo info) async {
+    final updates = widget.updates;
+    await updates.check(info);
+    if (!mounted) return;
+    final release = updates.release;
+    final s = widget.strings;
+    final status = s.updateStatus(updates.status, release?.version);
+    if (status.isEmpty) return;
+    if (updates.status == UpdateStatus.failed) {
+      await showClientError(
+        context,
+        s,
+        status,
+        presentation: ErrorPresentation.timedToast,
+      );
+      return;
+    }
+    _showMessage(
+      updates.status == UpdateStatus.available && release?.asset == null
+          ? '$status · ${s.noPlatformAsset}'
+          : status,
+    );
+  }
+
+  Future<void> _checkCli(CliBuildInfo build) async {
+    final updates = widget.updates;
+    await updates.checkCli(build);
+    if (!mounted) return;
+    final message = widget.strings.cliUpdateStatus(
+      updates.cliStatus,
+      updates.cliRelease,
+    );
+    if (message.isEmpty) return;
+    if (updates.cliStatus == UpdateStatus.failed) {
+      await showClientError(
+        context,
+        widget.strings,
+        message,
+        presentation: ErrorPresentation.timedToast,
+      );
+    } else {
+      _showMessage(message);
+    }
+  }
+
+  Future<void> _downloadUpdate() async {
+    final asset = widget.updates.release?.asset;
+    if (asset == null || _download != null) return;
+    final download = ReleaseDownload();
+    setState(() {
+      _download = download;
+      _received = 0;
+      _total = asset.bytes;
+    });
+    Directory? temporary;
+    String? message;
+    try {
+      temporary = await (await getTemporaryDirectory()).createTemp(
+        'ekdys-update-',
+      );
+      final candidate = File('${temporary.path}/${asset.name}');
+      final progressClock = Stopwatch()..start();
+      await download.download(asset, candidate, (bytes) {
+        if (mounted &&
+            (bytes == asset.bytes ||
+                progressClock.elapsedMilliseconds >= 100)) {
+          progressClock.reset();
+          setState(() => _received = bytes);
+        }
+      });
+      if (!mounted) return;
+      final saved = await saveUpdateFile(candidate);
+      message = saved == null
+          ? widget.strings.downloadCancelled
+          : widget.strings.downloadSaved;
+    } catch (_) {
+      message = download.cancelled
+          ? widget.strings.downloadCancelled
+          : widget.strings.downloadFailed;
+    } finally {
+      try {
+        if (temporary != null && await temporary.exists()) {
+          await temporary.delete(recursive: true);
+        }
+      } catch (_) {
+        message = widget.strings.downloadCleanupFailed;
+      }
+      if (mounted) {
+        setState(() => _download = null);
+        final s = widget.strings;
+        if (message == s.downloadFailed || message == s.downloadCleanupFailed) {
+          await showClientError(
+            context,
+            s,
+            message!,
+            presentation: ErrorPresentation.dismissibleToast,
+          );
+        } else if (message != null) {
+          _showMessage(message);
+        }
+      }
+    }
+  }
+
+  Widget _versionRow({
+    required String id,
+    required String name,
+    required String? version,
+    required Widget leading,
+    required String actionId,
+    required bool checking,
+    required bool updateAvailable,
+    required VoidCallback? onCheck,
+  }) {
+    final theme = Theme.of(context);
+    final label = checking
+        ? widget.strings.checkingUpdates
+        : widget.strings.checkUpdates;
+    final indicator = checking
+        ? const SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.refresh_rounded, size: 18);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: SettingsRow(
+        leading: leading,
+        label: MergeSemantics(
+          key: ValueKey(id),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: theme.textTheme.titleSmall),
+              Text(
+                displayVersion(version),
+                key: ValueKey('$id-value'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+        control: SettingsActionButton(
+          key: ValueKey(actionId),
+          label: label,
+          tooltip: '$name · $label',
+          onPressed: onCheck,
+          icon: NavigationBadgeIcon(
+            badge: updateAvailable
+                ? const NavigationBadge(updateAvailable: true)
+                : null,
+            child: indicator,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return FutureBuilder<ClientBuildInfo>(
+      future: widget.info,
+      builder: (context, snapshot) => ListenableBuilder(
+        listenable: widget.updates,
+        builder: (context, _) {
+          final info = snapshot.data;
+          final updates = widget.updates;
+          final checking = updates.status == UpdateStatus.checking;
+          final busy = _download != null || updates.busy;
+          final cli = info?.cli;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _versionRow(
+                id: 'client-version',
+                name: s.clientVersion,
+                version: info?.version,
+                leading: const BrandLogo(BrandLogo.client, size: 20),
+                actionId: 'check-updates',
+                checking: checking,
+                updateAvailable: updates.release != null,
+                onCheck: busy || info == null ? null : () => _check(info),
+              ),
+              if (cli != null)
+                _versionRow(
+                  id: 'cli-version',
+                  name: s.cliVersion,
+                  version: cli.version,
+                  leading: const BrandLogo(BrandLogo.cli, size: 20),
+                  actionId: 'check-cli-updates',
+                  checking: updates.cliStatus == UpdateStatus.checking,
+                  updateAvailable: updates.cliStatus == UpdateStatus.available,
+                  onCheck: busy ? null : () => _checkCli(cli),
+                ),
+              if (updates.release?.asset != null && _download == null)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FilledButton(
+                    key: const ValueKey('download-update'),
+                    onPressed: busy ? null : _downloadUpdate,
+                    child: Text(s.downloadUpdate),
+                  ),
+                ),
+              if (_download != null) ...[
+                const SizedBox(height: 12),
+                LinearProgressIndicator(
+                  value: _total == 0 ? null : _received / _total,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${(_received / 1048576).toStringAsFixed(1)} / ${(_total / 1048576).toStringAsFixed(1)} MiB',
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () => _download?.cancel(),
+                    child: Text(s.cancel),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

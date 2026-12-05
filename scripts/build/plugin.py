@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Build an Ekdys plugin archive from a manifest, its entry script, and optional resources."""
+
+import argparse
+from contextlib import ExitStack
+import hashlib
+import io
+from itertools import islice
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.ekdys_tools.plugin_archive import (
+    BUNDLE_BYTES, MANIFEST_BYTES, MAX_RESOURCES, RESOURCE_BYTES, SCRIPT_ENTRIES, SOURCE_BYTES,
+    package_sha256, read_file, write_archive,
+)
+
+
+RESOURCE_NAME = re.compile(r"[a-z][a-z0-9._-]{0,63}")
+
+
+def unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate manifest field: {key}")
+        fields[key] = value
+    return fields
+
+
+def valid_resource_name(name):
+    return (isinstance(name, str) and RESOURCE_NAME.fullmatch(name) is not None
+            and not name.endswith(".") and ".." not in name)
+
+
+def verified_resource_bundle(directory, resources):
+    if not isinstance(resources, list) or len(resources) > MAX_RESOURCES:
+        raise ValueError("invalid built resource table")
+    if not resources:
+        return b""
+    data = read_file(directory / "resources.bin", BUNDLE_BYTES)
+    names = set()
+    offset = 0
+    for resource in resources:
+        if not isinstance(resource, dict) or set(resource) != {"name", "bytes", "sha256"}:
+            raise ValueError("invalid built resource")
+        name, size = resource["name"], resource["bytes"]
+        if (not valid_resource_name(name) or name in names or type(size) is not int
+                or not 1 <= size <= RESOURCE_BYTES):
+            raise ValueError("invalid built resource")
+        end = offset + size
+        if end > len(data) or hashlib.sha256(memoryview(data)[offset:end]).hexdigest() != resource["sha256"]:
+            raise ValueError("built resource digest mismatch")
+        names.add(name)
+        offset = end
+    if offset != len(data):
+        raise ValueError("unexpected trailing resource data")
+    return data
+
+
+def package_files(directory):
+    original = read_file(directory / "plugin.json", MANIFEST_BYTES)
+    manifest = json.loads(original.decode("utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(manifest, dict):
+        raise ValueError("expected a plugin manifest")
+    entry = manifest.get("entry")
+    if entry not in SCRIPT_ENTRIES:
+        raise ValueError("unrecognized plugin script entry")
+    script = read_file(directory / entry, SOURCE_BYTES)
+    script.decode("utf-8")
+    files = {"plugin.json": original, entry: script}
+    resource_dir = directory / "resources"
+    if resource_dir.is_symlink():
+        raise ValueError("resources must be a directory")
+    if "resources" in manifest:
+        if resource_dir.exists():
+            raise ValueError("built resources and source directory cannot be combined")
+        bundle = verified_resource_bundle(directory, manifest["resources"])
+        if bundle:
+            files["resources.bin"] = bundle
+        return files
+    if not resource_dir.exists():
+        return files
+    with os.scandir(resource_dir) as entries:
+        names = sorted(Path(entry.path) for entry in islice(entries, MAX_RESOURCES + 1))
+    if len(names) > MAX_RESOURCES:
+        raise ValueError(f"at most {MAX_RESOURCES} resources are supported")
+    metadata, bundle = [], io.BytesIO()
+    for path in names:
+        name = path.name
+        if not valid_resource_name(name):
+            raise ValueError(f"invalid resource name: {name}")
+        data = read_file(path, min(RESOURCE_BYTES, BUNDLE_BYTES - bundle.tell()))
+        metadata.append({"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        bundle.write(data)
+    if metadata:
+        manifest["resources"] = metadata
+        text = json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8") + b"\n"
+        if len(text) > MANIFEST_BYTES:
+            raise ValueError("generated plugin.json exceeds 16 KiB")
+        files.update({"plugin.json": text, "resources.bin": bundle.getvalue()})
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="package directory with optional source or built resources")
+    parser.add_argument("output", type=Path, help="new directory for the built files and archive")
+    args = parser.parse_args()
+    try:
+        files = package_files(args.source)
+        entry = next(name for name in SCRIPT_ENTRIES if name in files)
+        package_digest = package_sha256(files["plugin.json"], files[entry])
+        args.output.mkdir(parents=True)
+        with ExitStack() as cleanup:
+            cleanup.callback(args.output.rmdir)
+            for name, data in files.items():
+                path = args.output / name
+                with path.open("xb") as output:
+                    cleanup.callback(path.unlink)
+                    output.write(data)
+            archive = args.output / "ekdys-plugin.tar.gz"
+            write_archive(archive, files)
+            cleanup.callback(archive.unlink)
+            with archive.open("rb") as stored:
+                archive_digest = hashlib.file_digest(stored, "sha256").hexdigest()
+            cleanup.pop_all()
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(json.dumps({"archiveSha256": archive_digest, "sha256": package_digest}))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+{
+  "extends": "../../sdk/ts/tsconfig.json",
+  "compilerOptions": {
+    "moduleDetection": "legacy",
+    "declaration": false,
+    "removeComments": true,
+    "rootDir": "src",
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"]
+}

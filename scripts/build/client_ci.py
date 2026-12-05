@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Build development Flutter artifacts; never publish or install a release."""
+import argparse
+import json
+import os
+import platform
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from scripts import ROOT
+from scripts.ekdys_tools.client_artifacts import (
+    check_host_assets,
+    CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, PREVIEW_ASSETS, artifact_receipt,
+)
+from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digests, write_client_metadata
+from scripts.ekdys_tools.processes import run_process_group
+
+APP = ROOT / 'apps/ekdys-client'
+
+
+def run(command, cwd=ROOT, timeout=900):
+    if os.name == 'nt':
+        subprocess.run(command, cwd=cwd, check=True, timeout=timeout)
+        return
+    _, code, outlived = run_process_group(command, lambda child: child.wait(timeout=timeout),
+                                         cwd=cwd, env=os.environ.copy())
+    if code or outlived:
+        raise RuntimeError('Client CI step failed or left descendants')
+
+
+def verify_linux_bundle(bundle):
+    for name in ('Ekdys', *RUNTIME_PROGRAMS):
+        path = bundle / name
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError(f'Linux bundle is missing the executable {name}')
+    metadata = bundle / 'data/flutter_assets/assets/build-info.json'
+    if json.loads(metadata.read_text())['cli']['sha256'] != runtime_digests(bundle):
+        raise RuntimeError('Linux bundle CLI or worker differs from its build metadata')
+    return metadata
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('platform', choices=['macos', 'android', 'linux', 'windows', 'ios'])
+    parser.add_argument('--ndk', type=Path)
+    args = parser.parse_args()
+    if (args.ndk is not None) != (args.platform == 'android'):
+        parser.error('--ndk is required for Android builds')
+    host = {'macos': 'darwin', 'ios': 'darwin', 'android': 'linux', 'linux': 'linux', 'windows': 'win32'}
+    if sys.platform != host[args.platform]:
+        parser.error(f'{args.platform} requires a {host[args.platform]} runner')
+    sdk = ROOT / '.cache/client-ci/flutter'
+    if sdk.exists():
+        raise RuntimeError('Use a fresh CI Flutter directory')
+    sdk.parent.mkdir(parents=True, exist_ok=True)
+    run(['git', 'clone', '--filter=blob:none', '--no-checkout',
+         'https://github.com/flutter/flutter.git', str(sdk)])
+    run(['git', '-C', str(sdk), 'checkout', '--detach', FLUTTER_REVISION])
+    actual = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip()
+    if actual != FLUTTER_REVISION:
+        raise RuntimeError('Flutter SDK identity mismatch')
+    flutter = str(sdk / ('bin/flutter.bat' if args.platform == 'windows' else 'bin/flutter'))
+    run([flutter, '--suppress-analytics', 'config', '--no-analytics'])
+    targets = {'android': 'aarch64-linux-android', 'windows': 'x86_64-pc-windows-msvc', 'ios': 'aarch64-apple-ios'}
+    write_client_metadata(APP, client_target=targets.get(args.platform))
+    run([flutter, '--suppress-analytics', 'pub', 'get', '--enforce-lockfile'], APP)
+    output = ROOT / 'client-artifact'
+    output.mkdir()
+    metadata = APP / 'assets/build-info.json'
+    if args.platform == 'macos':
+        run([sys.executable, '-m', 'scripts.build.ci_dependencies'])
+        run(['npm', '--prefix', 'sdk/ts', 'run', 'build:fixtures'])
+        run(['node', 'plugins/chat-ts/build.mjs'])
+        run([sys.executable, '-m', 'scripts.checks.client', 'check', '--flutter', flutter,
+             '--chat-package', ROOT / 'plugins/chat-ts/dist/client'], timeout=1200)
+        run([sys.executable, '-m', 'scripts.checks.client', 'build', '--flutter', flutter], timeout=1200)
+        bundle = APP / 'build/macos/Build/Products/Release/Ekdys.app'
+        architecture = 'arm64' if platform.machine() == 'arm64' else 'x64'
+        artifact = output / (PREVIEW_ASSETS['macos'] if architecture == 'arm64' else 'Ekdys-macos-x64.zip')
+        run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
+        shutil.copy2(ROOT / CLIENT_CHECKS_DIRECTORY / 'package.json', output / 'package.json')
+    elif args.platform == 'android':
+        run([flutter, '--suppress-analytics', 'analyze', '--no-pub'], APP)
+        run([sys.executable, '-m', 'scripts.checks.client', 'android', '--flutter', flutter,
+             '--ndk', str(args.ndk.resolve(strict=True))], timeout=1200)
+        artifact = output / PREVIEW_ASSETS['android']
+        shutil.copy2(APP / 'build/app/outputs/flutter-apk/app-release.apk', artifact)
+    else:
+        run([flutter, '--suppress-analytics', 'analyze', '--no-pub'], APP)
+        options = ['--no-codesign'] if args.platform == 'ios' else []
+        run([flutter, '--suppress-analytics', 'build', args.platform, '--release', '--no-pub',
+             '--tree-shake-icons', *options], APP, timeout=1200)
+        if args.platform == 'linux':
+            bundle = APP / 'build/linux/x64/release/bundle'
+            metadata = verify_linux_bundle(bundle)
+            stem = PREVIEW_ASSETS['linux'].removesuffix('.tar.gz')
+            artifact = Path(shutil.make_archive(str(output / stem), 'gztar', bundle.parent, bundle.name))
+        elif args.platform == 'windows':
+            bundle = APP / 'build/windows/x64/runner/Release'
+            if not (bundle / 'Ekdys.exe').is_file():
+                raise RuntimeError('Windows bundle is missing its executable')
+            artifact = Path(shutil.make_archive(str(output / 'Ekdys-windows-x64-preview'), 'zip', bundle))
+        else:
+            bundle = APP / 'build/ios/iphoneos/Ekdys.app'
+            if not (bundle / 'Ekdys').is_file():
+                raise RuntimeError('iOS bundle is missing its executable')
+            artifact = output / 'Ekdys-ios-arm64-unsigned.zip'
+            run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
+        check_host_assets(path.relative_to(bundle).as_posix() for path in bundle.rglob('*'))
+    shutil.copy2(metadata, output / 'build-info.json')
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    record = artifact_receipt(artifact, args.platform, revision)
+    (output / 'artifact.json').write_text(json.dumps(record, indent=2) + '\n')
+    (output / 'SHA256SUMS').write_text(record['sha256'] + '  ' + artifact.name + '\n')
+
+
+if __name__ == '__main__':
+    main()

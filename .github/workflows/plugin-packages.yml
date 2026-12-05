@@ -1,0 +1,113 @@
+name: Publish first-party plugin packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-party-plugin-packages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'verloren-droom/Ekdys' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Build client and server plugins
+        run: |
+          npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund
+          npm --prefix sdk/ts run build
+          node plugins/build.mjs
+      - name: Check packages with the CLI from this revision
+        run: |
+          python3 -m scripts.build.ci_dependencies --rust-only
+          channel=$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')
+          export RUSTC="$(rustup which --toolchain "$channel" rustc)"
+          rustup run "$channel" cargo build --locked --offline -p ekdys-cli
+          while IFS= read -r entry; do
+            package="plugins/$entry"
+            target/debug/ekdys-cli package fingerprint "$package" > "$package/package.sha256"
+          done < plugins/packages.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-party-plugin-packages
+          path: |
+            plugins/*/dist/*/plugin.json
+            plugins/*/dist/*/plugin.js
+            plugins/*/dist/*/resources.bin
+            plugins/*/dist/*/package.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the publishing job needs authenticated Git transport.
+          persist-credentials: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: first-party-plugin-packages
+          path: ${{ runner.temp }}/plugin-packages/plugins
+      - name: Verify and publish the selected plugin packages
+        env:
+          ARTIFACT_ROOT: ${{ runner.temp }}/plugin-packages
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          files=()
+          while IFS= read -r entry; do
+            role="${entry##*/}"
+            name="${entry%%/*}"
+            relative="plugins/$entry"
+            package="$ARTIFACT_ROOT/$relative"
+            jq -e --slurpfile source "plugins/$name/src/$role/plugin.json" --arg role "$role" --arg relative "$relative" --arg repo "https://github.com/$GITHUB_REPOSITORY" \
+              '(.id | type == "string") and .id == $source[0].id and .target == $role and .repository == ($repo + "#branch=plugin-packages&path=" + $relative)' \
+              "$package/plugin.json" > /dev/null
+            files+=("$relative/plugin.json" "$relative/plugin.js")
+            if jq -e '((.resources // []) | length) > 0' "$package/plugin.json" > /dev/null; then
+              files+=("$relative/resources.bin")
+            fi
+            receipt=$(python3 -m scripts.build.plugin "$package" "$RUNNER_TEMP/verified-$name-$role")
+            actual=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$receipt")
+            expected=$(cat "$package/package.sha256")
+            if [ "$actual" != "$expected" ]; then
+              echo "Package fingerprint mismatch: $relative" >&2
+              exit 1
+            fi
+          done < plugins/packages.txt
+          ref=refs/heads/plugin-packages
+          matched=0
+          git ls-remote --exit-code origin "$ref" >/dev/null || matched=$?
+          parent=()
+          if [ "$matched" = 0 ]; then
+            git fetch --no-tags --depth=1 origin "$ref"
+            parent=(-p "$(git rev-parse FETCH_HEAD)")
+          elif [ "$matched" != 2 ]; then
+            exit "$matched"
+          fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/plugin-packages.index"
+          git read-tree --empty
+          git --work-tree="$ARTIFACT_ROOT" add -f -- "${files[@]}"
+          tree=$(git write-tree)
+          if [ "${#parent[@]}" != 0 ] && [ "$tree" = "$(git rev-parse 'FETCH_HEAD^{tree}')" ]; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Publish plugins from $SOURCE_COMMIT")
+          git push origin "$commit:$ref"

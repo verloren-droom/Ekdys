@@ -1,0 +1,30 @@
+[package]
+name = "ekdys-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[features]
+default = []
+sqlcipher = []
+
+[dependencies]
+ekdys-core.workspace = true
+ekdys-private.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ring = "=0.17.14"
+
+[target.'cfg(unix)'.dependencies]
+ekdys-peer.workspace = true
+nix = { workspace = true, features = ["fs", "user"] }
+
+[lints]
+workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+zeroize = "=1.9.1"

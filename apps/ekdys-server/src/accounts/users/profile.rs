@@ -1,0 +1,447 @@
+//! The retained directory owns authenticated, private display fields per subject.
+use super::*;
+mod moderation;
+use ekdys_peer::{
+    Conversation,
+    account::{avatar, profile},
+};
+pub(super) use moderation::Profiles;
+use ring::digest::{Context, SHA256};
+use std::cell::Cell;
+
+const ENVELOPE_OVERHEAD: usize = 48;
+const NICKNAME_RECORD_BYTES: usize = profile::MAX_NICKNAME_BYTES + 1;
+pub(crate) const AVATAR_CIPHERTEXT_CHARS: usize =
+    (2 * avatar::MAX_BYTES + 28 + ENVELOPE_OVERHEAD) * 2;
+pub(crate) const NICKNAME_CIPHERTEXT_CHARS: usize =
+    (NICKNAME_RECORD_BYTES + 9 + ENVELOPE_OVERHEAD) * 2;
+
+#[derive(Clone, Copy)]
+enum Field {
+    Avatar,
+    Nickname,
+    Policy,
+    FileTransfer,
+}
+
+impl Field {
+    fn domain(self) -> &'static [u8] {
+        match self {
+            Self::FileTransfer => b"Ekdys server file transfer policy\0\x01",
+            Self::Avatar => b"Ekdys account avatar\0\x01",
+            Self::Policy => b"Ekdys account profile moderation\0\x01",
+            Self::Nickname => b"Ekdys account nickname\0\x01",
+        }
+    }
+
+    fn validate(self, data: &[u8]) -> Result<(), &'static str> {
+        match self {
+            Self::Avatar => moderation::Portrait::parse(data).map(|_| ()),
+            Self::FileTransfer => moderation::TransferSettings::decode(data).map(|_| ()),
+            Self::Policy => moderation::Policy::decode(data).map(|_| ()),
+            Self::Nickname if stored_nickname(data).is_some() => Ok(()),
+            Self::Nickname => Err("account_profile_invalid"),
+        }
+    }
+}
+
+struct Record {
+    target: Target,
+    binding: [u8; 32],
+    key: Arc<ConfidentialKey>,
+    field: Field,
+}
+
+impl Record {
+    fn open(active: &Active, subject: &str, field: Field) -> Result<Self, &'static str> {
+        Profiles::from(active).record(subject, field)
+    }
+
+    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
+        if !self.target.exists()? {
+            return Ok(None);
+        }
+        let (_, ciphertext) = self.target.read()?;
+        let invalid = "account_profile_invalid";
+        let encrypted_len = ciphertext.len() / 2;
+        if encrypted_len < ENVELOPE_OVERHEAD {
+            return Err(invalid);
+        }
+        let mut encrypted = vec![0; encrypted_len];
+        ekdys_core::encoding::decode_hex(&ciphertext, &mut encrypted).ok_or(invalid)?;
+        let mut plaintext = Zeroizing::new(vec![0; encrypted_len - 32]);
+        let length = self
+            .key
+            .open_payload(
+                self.field.domain(),
+                &self.binding,
+                &encrypted,
+                &mut plaintext,
+            )
+            .map_err(|_| invalid)?
+            .len();
+        plaintext.truncate(length);
+        self.field.validate(&plaintext)?;
+        Ok(Some(plaintext))
+    }
+
+    fn write(
+        &self,
+        incoming: &mut [u8],
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.field.validate(incoming)?;
+        // Authenticate the previous record before permitting replacement.
+        let existing = self.read()?.is_some();
+        let mut ciphertext = vec![0; incoming.len() + ENVELOPE_OVERHEAD];
+        self.key
+            .seal_payload(
+                self.field.domain(),
+                &self.binding,
+                incoming,
+                &mut ciphertext,
+            )
+            .map_err(|_| "account_profile_invalid")?;
+        let ciphertext = encode_hex(&ciphertext);
+        if existing {
+            self.target.replace_checked(ciphertext.as_bytes(), check)
+        } else {
+            self.target.create_checked(ciphertext.as_bytes(), check)
+        }
+    }
+}
+
+fn stored_nickname(data: &[u8]) -> Option<&[u8]> {
+    moderation::nickname_state(data).ok()?;
+    let (len, data) = data.get(..NICKNAME_RECORD_BYTES)?.split_first()?;
+    let (text, padding) = data.split_at_checked(usize::from(*len))?;
+    (data.len() == profile::MAX_NICKNAME_BYTES
+        && padding.iter().all(|byte| *byte == 0)
+        && std::str::from_utf8(text)
+            .is_ok_and(|name| profile::valid_nickname(name) || profile::reserved_nickname(name)))
+    .then_some(text)
+}
+
+fn nickname(active: &Active, id: &str) -> Result<Zeroizing<String>, &'static str> {
+    display_name(&Profiles::from(active), id)
+}
+
+fn display_name(profiles: &Profiles<'_>, id: &str) -> Result<Zeroizing<String>, &'static str> {
+    let stored = profiles.record(id, Field::Nickname)?.read()?;
+    resolved_name(id, stored.as_deref().map(Vec::as_slice))
+}
+fn resolved_name(id: &str, stored: Option<&[u8]>) -> Result<Zeroizing<String>, &'static str> {
+    if let Some(stored) = stored {
+        let name = stored_nickname(stored)
+            .and_then(|text| std::str::from_utf8(text).ok())
+            .ok_or("account_profile_invalid")?;
+        if !name.is_empty() && !profile::reserved_nickname(name) {
+            return Ok(Zeroizing::new(name.to_owned()));
+        }
+    }
+    let suffix = id
+        .strip_prefix("user:")
+        .and_then(|id| id.get(..8))
+        .ok_or("account_profile_invalid")?;
+    Ok(Zeroizing::new(format!("User-{suffix}")))
+}
+
+pub(crate) const ACCOUNT_NAME_REFS: &str = "accountNameRefs";
+
+#[derive(Default)]
+pub(super) struct AvatarPreviews {
+    entries: std::collections::VecDeque<(String, std::time::Instant, Option<Zeroizing<String>>)>,
+}
+
+fn avatar_preview(active: &Active, id: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
+    let mut cache = active.avatar_previews.borrow_mut();
+    let now = std::time::Instant::now();
+    while cache
+        .entries
+        .front()
+        .is_some_and(|(_, expires, _)| *expires <= now)
+    {
+        cache.entries.pop_front();
+    }
+    if let Some((_, _, encoded)) = cache.entries.iter().find(|(owner, _, _)| owner == id) {
+        return Ok(encoded.clone());
+    }
+    let portrait = moderation::published(active, id)?;
+    let encoded = portrait.pixels.map(|pixels| {
+        let mut output = Zeroizing::new([0; avatar::PREVIEW_BYTES]);
+        let step = avatar::SIDE / avatar::PREVIEW_SIDE;
+        for (index, value) in output.iter_mut().enumerate() {
+            let x = (index % avatar::PREVIEW_SIDE) * step;
+            let y = (index / avatar::PREVIEW_SIDE) * step;
+            let mut rgb = [0usize; 3];
+            for dy in 0..step {
+                for dx in 0..step {
+                    let offset = 2 + 4 * ((y + dy) * avatar::SIDE + x + dx);
+                    let alpha = usize::from(pixels[offset + 3]);
+                    for (channel, sum) in rgb.iter_mut().enumerate() {
+                        *sum += (usize::from(pixels[offset + channel]) * alpha
+                            + 128 * (255 - alpha))
+                            / 255;
+                    }
+                }
+            }
+            let [r, g, b] = rgb.map(|sum| (sum / (step * step)) as u8);
+            *value = (r & 0xe0) | ((g & 0xe0) >> 3) | (b >> 6);
+        }
+        Zeroizing::new(data_encoding::BASE64.encode(&*output))
+    });
+    // A separate administrator process can decide a pending avatar at any time.
+    if portrait.pending {
+        return Ok(encoded);
+    }
+    if cache.entries.len() == 24 {
+        cache.entries.pop_front();
+    }
+    cache.entries.push_back((
+        id.to_owned(),
+        now + std::time::Duration::from_secs(60),
+        encoded.clone(),
+    ));
+    Ok(encoded)
+}
+
+/// Resolve only an explicitly requested projection from the selected application's
+/// reply. The CLI removes avatar previews before dispatching to the widget.
+pub(super) fn project_names(
+    value: &mut Zeroizing<String>,
+    active: Option<&Active>,
+    administrator: Option<&str>,
+) -> Result<(), &'static str> {
+    const LIMIT: usize = ekdys_peer::account::plugins::MAX_REPLY_BYTES;
+    if !value.contains(ACCOUNT_NAME_REFS) && !value.contains(avatar::PREVIEWS_FIELD) {
+        return Ok(());
+    }
+    let invalid = "account_profile_projection_invalid";
+    let mut body: serde_json::Value = serde_json::from_str(value).map_err(|_| invalid)?;
+    let Some(body) = body.as_object_mut() else {
+        return Ok(());
+    };
+    body.remove(avatar::PREVIEWS_FIELD);
+    let ids = body
+        .remove(ACCOUNT_NAME_REFS)
+        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+    let ids = ids
+        .as_array()
+        .filter(|ids| ids.len() <= 20)
+        .ok_or(invalid)?;
+    body.remove("accountNames");
+    let base = serde_json::to_string(body).map_err(|_| invalid)?;
+    let mut remaining = LIMIT.saturating_sub(base.len() + 18);
+    let mut names = serde_json::Map::new();
+    let mut preview_ids = Vec::new();
+    for row in ids {
+        let id = row.as_str().ok_or(invalid)?;
+        let key = ekdys_peer::account::management::user_id(id).ok_or(invalid)?;
+        if names.contains_key(id) {
+            continue;
+        }
+        let is_administrator = administrator == Some(id)
+            || active
+                .and_then(|active| active.services.as_ref()?.routes.administrator.as_ref())
+                .is_some_and(|route| {
+                    let selector =
+                        ekdys_peer::account::services::administrator_selector(&route.authority, id);
+                    route.selectors.contains(&selector)
+                });
+        let name = if is_administrator {
+            Zeroizing::new("Administrator".into())
+        } else if let Some(active) = active
+            && active
+                .users
+                .iter()
+                .any(|user| user.id == key && user.enabled)
+        {
+            nickname(active, id)?
+        } else {
+            continue;
+        };
+        let cost = id.len()
+            + 4
+            + serde_json::to_string(name.as_str())
+                .map_err(|_| invalid)?
+                .len();
+        if let Some(next) = remaining.checked_sub(cost) {
+            remaining = next;
+            names.insert(id.to_owned(), serde_json::Value::String(name.to_string()));
+            if !is_administrator {
+                preview_ids.push(id);
+            }
+        }
+    }
+    if !names.is_empty() {
+        body.insert("accountNames".into(), serde_json::Value::Object(names));
+    }
+    if let Some(active) = active {
+        let mut previews = serde_json::Map::new();
+        let mut available = remaining.saturating_sub(20);
+        let preview_cost = 37 + 6 + data_encoding::BASE64.encode_len(avatar::PREVIEW_BYTES);
+        for id in preview_ids {
+            if available < preview_cost || previews.len() == avatar::MAX_PREVIEWS {
+                break;
+            }
+            if let Ok(Some(encoded)) = avatar_preview(active, id) {
+                previews.insert(
+                    id.to_owned(),
+                    serde_json::Value::String(encoded.to_string()),
+                );
+                available -= preview_cost;
+            }
+        }
+        if !previews.is_empty() {
+            body.insert(
+                avatar::PREVIEWS_FIELD.into(),
+                serde_json::Value::Object(previews),
+            );
+        }
+    }
+    let encoded = Zeroizing::new(serde_json::to_string(body).map_err(|_| invalid)?);
+    if encoded.len() > LIMIT {
+        return Err(invalid);
+    }
+    *value = encoded;
+    Ok(())
+}
+
+pub(super) fn deliver(
+    active: &Active,
+    subject: &UserIdentity,
+    command: [u8; 2],
+    conversation: &mut Conversation<'_, '_>,
+    current: &dyn Fn() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let names = Record::open(active, subject.id(), Field::Nickname)?.read()?;
+    let nickname = resolved_name(subject.id(), names.as_deref().map(Vec::as_slice))?;
+    let raw = Record::open(active, subject.id(), Field::Avatar)?
+        .read()?
+        .unwrap_or_default();
+    let portrait = moderation::Portrait::parse(&raw)?;
+    let pixels = (!portrait.published.is_empty()).then_some(portrait.published);
+    let mailbox = if command[1] == profile::READ {
+        let id = subject
+            .id()
+            .strip_prefix("user:")
+            .and_then(ekdys_core::encoding::parse_hex::<16>)
+            .ok_or("account_profile_invalid")?;
+        Some(
+            active
+                .users
+                .iter()
+                .find(|user| user.id == id)
+                .ok_or("account_profile_invalid")?
+                .email
+                .as_bytes(),
+        )
+    } else {
+        None
+    };
+    let mut reply = Zeroizing::new(Vec::with_capacity(
+        4 + mailbox.map_or(0, |value| 1 + value.len()) + profile::MAX_NICKNAME_BYTES,
+    ));
+    reply.extend_from_slice(&[command[0], command[1], 1, u8::from(pixels.is_some())]);
+    if let Some(mailbox) = mailbox {
+        reply.push(u8::try_from(mailbox.len()).map_err(|_| "account_profile_invalid")?);
+        reply.extend_from_slice(mailbox);
+    }
+    reply.extend_from_slice(nickname.as_bytes());
+    current()?;
+    conversation.send(&reply)?;
+    if command[1] == profile::READ {
+        let status = moderation::status(&portrait, names.as_deref().map_or(&[], Vec::as_slice))?;
+        let frame = serde_json::to_vec(&status).map_err(|_| "account_profile_invalid")?;
+        current()?;
+        conversation.send(&frame)?;
+    }
+    if let Some(pixels) = pixels {
+        avatar::send(conversation, pixels, current)?;
+    }
+    Ok(())
+}
+
+impl UserDirectory {
+    pub(super) fn write_profile(
+        &mut self,
+        session: &mut UserSession,
+        command: [u8; 2],
+        conversation: &mut Conversation<'_, '_>,
+        control: &MailControl<'_>,
+    ) -> Result<(), &'static str> {
+        let committed = Cell::new(false);
+        let field = if command[1] == avatar::WRITE {
+            Field::Avatar
+        } else {
+            Field::Nickname
+        };
+        let result =
+            self.with_active_session(session, control, &|_| Ok(()), |active, subject, current| {
+                let mut incoming = match field {
+                    Field::Avatar => avatar::receive(conversation)?,
+                    Field::Policy | Field::FileTransfer => unreachable!(),
+                    Field::Nickname => {
+                        let request = conversation.receive()?;
+                        let valid = request.split_first().is_some_and(|(len, bytes)| {
+                            usize::from(*len) == bytes.len()
+                                && std::str::from_utf8(bytes).is_ok_and(profile::valid_nickname)
+                        });
+                        if !valid {
+                            current()?;
+                            return conversation.send(&[command[0], command[1], 0]);
+                        }
+                        let mut record = Zeroizing::new(vec![0; NICKNAME_RECORD_BYTES]);
+                        record[..request.len()].copy_from_slice(&request);
+                        record
+                    }
+                };
+                let check = || {
+                    conversation.check_release()?;
+                    current()
+                };
+                let profiles = Profiles::from(active);
+                let (outcome, changed) = profiles.locked(|| {
+                    let policy = profiles.policy()?;
+                    match field {
+                        Field::Avatar => profiles
+                            .submit(
+                                subject.id(),
+                                &mut incoming,
+                                policy.avatar_review,
+                                moderation::now()?,
+                                &check,
+                            )
+                            .map(|result| (result, result != 0)),
+                        Field::Nickname => profiles.update_nickname(
+                            subject.id(),
+                            &incoming,
+                            &policy,
+                            moderation::now()?,
+                            &check,
+                        ),
+                        Field::Policy | Field::FileTransfer => unreachable!(),
+                    }
+                })?;
+                committed.set(changed);
+                if changed && matches!(field, Field::Avatar) {
+                    active
+                        .avatar_previews
+                        .borrow_mut()
+                        .entries
+                        .retain(|(owner, _, _)| owner != subject.id());
+                }
+                current()?;
+                conversation.send(&[command[0], command[1], outcome])
+            });
+        if committed.get() {
+            result.map_err(|_| match field {
+                Field::Avatar => "account_avatar_unknown",
+                Field::Nickname => "account_nickname_unknown",
+                Field::Policy | Field::FileTransfer => unreachable!(),
+            })
+        } else {
+            result
+        }
+    }
+}

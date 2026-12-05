@@ -1,0 +1,33 @@
+{
+  "name": "@ekdys/plugin-sdk",
+  "version": "0.1.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "TypeScript types and bounded helpers for Ekdys plugins and data interfaces",
+  "exports": {
+    ".": {
+      "types": "./dist/ekdys-sdk.d.ts",
+      "import": "./dist/ekdys-sdk.js"
+    }
+  },
+  "files": [
+    "dist/ekdys-sdk.js",
+    "dist/ekdys-sdk.d.ts"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "build:fixtures": "npm run build && node ../../tests/fixtures/plugins/build.mjs",
+    "typecheck": "npm run build && node ../../tests/fixtures/plugins/build.mjs --typecheck",
+    "test": "npm run build:fixtures && npm run test:built",
+    "test:built": "node --test test/*.test.mjs ../../tests/fixtures/plugins/test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "rolldown": "1.3.1",
+    "rolldown-plugin-dts": "0.30.1"
+  },
+  "engines": {
+    "node": "^24.22.2"
+  }
+}

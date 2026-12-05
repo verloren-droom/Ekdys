@@ -1,0 +1,150 @@
+[
+  {
+    "name": "float-rounding-below-one",
+    "kind": "payload",
+    "text": "0.99999999999999994",
+    "valid": true,
+    "expected": 0.9999999999999999
+  },
+  {
+    "name": "float-rounding-safe-integer-boundary",
+    "kind": "payload",
+    "text": "9007199254740991.1",
+    "valid": true,
+    "expected": 9007199254740991.0
+  },
+  {
+    "name": "float-rounding-scientific-notation",
+    "kind": "payload",
+    "text": "86109292215184747e-23",
+    "valid": true,
+    "expected": 8.610929221518474e-07
+  },
+  {
+    "name": "smallest-positive-subnormal",
+    "kind": "payload",
+    "text": "5e-324",
+    "valid": true,
+    "expected": 5e-324
+  },
+  {
+    "name": "safe-negative-integer",
+    "kind": "payload",
+    "text": "-9007199254740991",
+    "valid": true,
+    "expected": -9007199254740991
+  },
+  {
+    "name": "unsafe-integer",
+    "kind": "payload",
+    "text": "9007199254740992",
+    "valid": false
+  },
+  {
+    "name": "nonfinite-number",
+    "kind": "payload",
+    "text": "1e400",
+    "valid": false
+  },
+  {
+    "name": "duplicate-equal-key",
+    "kind": "payload",
+    "text": "{\"x\":null,\"x\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-escaped-key",
+    "kind": "payload",
+    "text": "{\"\\u0078\":1,\"x\":2}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-nested-container-key",
+    "kind": "payload",
+    "text": "{\"outer\":{\"x\":[],\"x\":{}}}",
+    "valid": false
+  },
+  {
+    "name": "overwritten-invalid-unicode",
+    "kind": "payload",
+    "text": "{\"x\":\"\\ud800\",\"x\":null}",
+    "valid": false
+  },
+  {
+    "name": "overwritten-overflow-number",
+    "kind": "payload",
+    "text": "{\"x\":1e400,\"x\":null}",
+    "valid": false
+  },
+  {
+    "name": "overwritten-deep-container",
+    "kind": "payload",
+    "text": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[null]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"x\":null}",
+    "valid": false
+  },
+  {
+    "name": "unpaired-surrogate-key",
+    "kind": "payload",
+    "text": "{\"\\ud800\":null}",
+    "valid": false
+  },
+  {
+    "name": "paired-surrogate-string",
+    "kind": "payload",
+    "text": "\"\\ud83d\\ude00\"",
+    "valid": true,
+    "expected": "😀"
+  },
+  {
+    "name": "separate-object-key-scopes-and-punctuation",
+    "kind": "payload",
+    "text": "{\"first\":{\"x\":1},\"second\":{\"x\":2},\"quoted\":\"\\\"},:[{\\\\\",\"literal\":\"x,x:{\\\"x\\\":3}\"}",
+    "valid": true,
+    "expected": {
+      "first": {
+        "x": 1
+      },
+      "second": {
+        "x": 2
+      },
+      "quoted": "\"},:[{\\",
+      "literal": "x,x:{\"x\":3}"
+    }
+  },
+  {
+    "name": "depth-32",
+    "kind": "payload",
+    "text": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[null]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "valid": true
+  },
+  {
+    "name": "depth-33",
+    "kind": "payload",
+    "text": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[null]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "valid": false
+  },
+  {
+    "name": "manifest-version-below-one",
+    "kind": "manifest",
+    "text": "{\"formatVersion\":0.99999999999999994,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "valid": false
+  },
+  {
+    "name": "manifest-api-version-below-one",
+    "kind": "manifest",
+    "text": "{\"formatVersion\":1,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":0.99999999999999994,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "valid": false
+  },
+  {
+    "name": "manifest-version-rounds-to-one",
+    "kind": "manifest",
+    "text": "{\"formatVersion\":1.0000000000000001,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "valid": true
+  },
+  {
+    "name": "manifest-capability-object-is-not-a-string",
+    "kind": "manifest",
+    "text": "{\"formatVersion\":1,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":{\"host.echo\":null},\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "valid": false
+  }
+]

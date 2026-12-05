@@ -1,0 +1,48 @@
+[package]
+name = "ekdys-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+default-run = "ekdys-server"
+
+[package.metadata.ekdys]
+package-id = "com.benfach.ekdys.serevr"
+
+[features]
+default = []
+media = ["sqlcipher", "dep:ekdys-media", "ekdys-media/sqlcipher", "ekdys-app/media"]
+sqlcipher = ["ekdys-app/sqlcipher", "dep:ekdys-storage", "ekdys-storage/sqlcipher", "ekdys-update/sqlcipher"]
+
+[dependencies]
+ekdys-app.workspace = true
+ekdys-media = { path = "../../crates/ekdys-media", optional = true }
+ekdys-peer.workspace = true
+ekdys-private.workspace = true
+ekdys-core.workspace = true
+ekdys-executor.workspace = true
+ekdys-package.workspace = true
+ekdys-update.workspace = true
+ekdys-storage = { workspace = true, optional = true }
+data-encoding = "=2.11.1"
+serde.workspace = true
+serde_json.workspace = true
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+httparse = "=1.10.1"
+subtle = "=2.6.1"
+ring = "=0.17.14"
+zeroize = "=1.9.1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["feature", "fs", "poll", "process", "user", "socket"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { workspace = true, features = ["signal", "process", "time"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nix = { workspace = true, features = ["event"] }
+
+[lints]
+workspace = true

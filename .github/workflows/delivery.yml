@@ -1,0 +1,160 @@
+name: Native candidate and signed delivery
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [candidate, promote]
+        required: true
+      sequence:
+        description: Positive release sequence for candidate; versions remain 0.1.1
+        type: string
+        default: '1'
+      source_run:
+        description: Candidate workflow run id for promote
+        type: string
+      source_artifact:
+        description: Exact native-candidate-OS-ARCH-FLAVOR artifact name for promote
+        type: string
+      expected_hash:
+        description: Independently reviewed release.json SHA256 for promote
+        type: string
+      signature:
+        description: Offline Ed25519 signature (128 lowercase hex); never a private key
+        type: string
+      runner:
+        type: choice
+        options: [ubuntu-24.04, macos-15]
+        default: ubuntu-24.04
+      flavor:
+        description: Independently selected candidate flavor for promote
+        type: choice
+        options: [reference, sqlcipher]
+        default: reference
+      publish:
+        description: Publish the verified target as a new build-N-TARGET GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: inputs.operation == 'candidate'
+    uses: ./.github/workflows/ci.yml
+  candidate:
+    if: inputs.operation == 'candidate'
+    needs: checks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            flavor: reference
+          - runner: macos-15
+            flavor: reference
+          - runner: macos-15
+            flavor: sqlcipher
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+      RELEASE_SEQUENCE: ${{ inputs.sequence }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare exact Rust
+        run: python3 -m scripts.build.ci_dependencies --rust-only
+      - name: Build pinned official SQLCipher for storage candidate
+        if: matrix.flavor == 'sqlcipher'
+        run: python3 -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher
+      - name: Prepare reference candidate
+        if: matrix.flavor == 'reference'
+        run: python3 -m scripts.build.native_release --target-dir target/release-build --output native-candidate --sequence "$RELEASE_SEQUENCE"
+      - name: Prepare static SQLCipher candidate
+        if: matrix.flavor == 'sqlcipher'
+        run: python3 -m scripts.build.native_release --target-dir target/release-build --output native-candidate --sequence "$RELEASE_SEQUENCE" --native-receipt .cache/ci-sqlcipher/receipt.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-candidate-${{ runner.os }}-${{ runner.arch }}-${{ matrix.flavor }}
+          path: native-candidate/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve native build receipt and diagnostics
+        if: always() && matrix.flavor == 'sqlcipher'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-build-${{ runner.os }}-${{ runner.arch }}-${{ matrix.flavor }}
+          path: |
+            .cache/ci-sqlcipher/build.log
+            .cache/ci-sqlcipher/receipt.json
+            .cache/ci-sqlcipher/install/share/licenses/sqlcipher/LICENSE.md
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+  promote:
+    if: inputs.operation == 'promote'
+    runs-on: ${{ inputs.runner }}
+    environment: native-release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+      EXPECTED_HASH: ${{ inputs.expected_hash }}
+      RELEASE_SIGNATURE: ${{ inputs.signature }}
+      RELEASE_PUBLIC_KEY: ${{ vars.NATIVE_RELEASE_PUBLIC_KEY }}
+      PUBLISH_RELEASE: ${{ inputs.publish }}
+      PROMOTE_FLAVOR: ${{ inputs.flavor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: ${{ inputs.source_artifact }}
+          path: signed-release
+      - name: Attach only the independently supplied public signature
+        run: python3 -m scripts.release.native attach-signature --source signed-release --expected "$EXPECTED_HASH" --signature "$RELEASE_SIGNATURE"
+      - name: Prepare trusted verifier from this checkout
+        run: python3 -m scripts.build.ci_dependencies --rust-only
+      - name: Authenticate metadata and every byte without executing candidate programs
+        run: |
+          case "$PROMOTE_FLAVOR" in
+            reference)
+              cargo run --locked --offline -p ekdys-cli -- update verify-local "$RELEASE_PUBLIC_KEY" signed-release "$EXPECTED_HASH"
+              ;;
+            sqlcipher)
+              cargo run --locked --offline -p ekdys-cli --features ekdys-update/sqlcipher -- update verify-local "$RELEASE_PUBLIC_KEY" signed-release "$EXPECTED_HASH"
+              ;;
+            *)
+              echo 'native_promotion_flavor_invalid: independently select reference or sqlcipher' >&2
+              exit 1
+              ;;
+          esac
+      - name: Export fixed platform assets and SHA256SUMS
+        run: python3 -m scripts.release.native assets --source signed-release --output release-assets
+      - name: Deliver authenticated release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-signed-${{ runner.os }}-${{ runner.arch }}-${{ inputs.expected_hash }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Create tag and Release from authenticated bytes
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: python3 -m scripts.release.publish_native --source signed-release

@@ -1,0 +1,25 @@
+[package]
+name = "ekdys-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+sqlcipher = ["dep:rusqlite", "dep:nix", "dep:zeroize", "dep:ring", "dep:ekdys-protection"]
+
+[dependencies]
+ekdys-core.workspace = true
+ekdys-protection = { path = "../ekdys-protection", optional = true }
+nix = { workspace = true, features = ["fs", "user"], optional = true }
+rusqlite = { version = "=0.41.1", default-features = false, features = ["sqlcipher", "limits", "hooks", "cache"], optional = true }
+zeroize = { version = "=1.9.1", optional = true }
+ring = { version = "=0.17.14", optional = true }
+
+[dev-dependencies]
+nix = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

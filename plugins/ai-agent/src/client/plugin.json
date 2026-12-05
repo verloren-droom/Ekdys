@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.ai-agent",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "description": "Ask a model and review suggested edits in your workspace.",
+  "repository": "https://github.com/verloren-droom/Ekdys#branch=plugin-packages&path=plugins/ai-agent/dist/client",
+  "apiVersion": 1,
+  "target": "client",
+  "entry": "plugin.js",
+  "permissions": [
+    {"capability":"client.https.request","scope":"self","purpose":"Check your access key, list models and send your question to the selected provider","required":false}
+  ]
+}

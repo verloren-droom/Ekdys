@@ -1,0 +1,24 @@
+{
+  "component": "ekdys-media",
+  "version": "0.1.1",
+  "profile": "basic",
+  "ffmpeg": {
+    "version": "9.0.2",
+    "url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+    "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+    "signing_key": "FCF986EA15E6E293A5644F10B4322F04D67658D8"
+  },
+  "zlib": {
+    "version": "1.4",
+    "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz",
+    "sha256": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+  },
+  "decoders": ["png", "mjpeg", "h264", "hevc", "mpeg4", "vp8", "vp9", "aac", "mp3", "mp3float", "flac", "vorbis", "opus", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_f64le"],
+  "decoder_dependencies": ["h263"],
+  "demuxers": ["image2pipe", "image_png_pipe", "image_jpeg_pipe", "mov", "matroska", "mp3", "wav", "flac", "ogg", "aac"],
+  "parsers": ["png", "mjpeg", "h264", "hevc", "mpeg4video", "vp8", "vp9", "aac", "mpegaudio", "flac", "opus", "vorbis"],
+  "encoders": ["rawvideo", "pcm_s16le"],
+  "muxers": ["rawvideo", "pcm_s16le"],
+  "filters": ["scale", "format", "aresample"],
+  "protocols": ["fd", "pipe"]
+}

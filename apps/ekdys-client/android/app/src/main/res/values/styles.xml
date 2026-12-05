@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AccountDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert" />
+    <style name="AccountDialogDark" parent="@android:style/Theme.Material.Dialog.Alert" />
+    <style name="LaunchTheme" parent="@style/NormalTheme">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

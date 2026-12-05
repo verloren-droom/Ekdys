@@ -1,0 +1,38 @@
+name: ekdys_client
+description: Lightweight native presentation for the Ekdys CLI and plugin views.
+publish_to: none
+version: 0.1.1+0
+
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+  flutter: '>=3.50.1'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: 1.11.1
+  file_selector: 1.1.0
+  shared_preferences: 2.5.6
+  path_provider: 2.1.6
+  archive: 4.7.1
+  image:
+    hosted: https://pub.dev
+    version: 4.13.1
+  crypto: 3.0.8
+  url_launcher: 6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/languages/
+    - assets/brand/logo.png
+    - assets/brand/cli/logo.png
+    - assets/brand/server/logo.png
+    - assets/build-info.json

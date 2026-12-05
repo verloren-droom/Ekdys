@@ -1,0 +1,183 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ekdys_client/bridge/bundled_cli_process.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart';
+import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('app.ekdys/plugin-runtime');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'macOS reuses the GUI handshake and next sequence after parking',
+    () async {
+      final hello = {
+        'version': 1,
+        'session': 'a' * 64,
+        'cliVersion': '0.1.1',
+        'capabilities': ['widget.echo', 'plugin.library'],
+      };
+      final frames = <Uint8List>[encodeFrame(hello)];
+      List<Object?>? parked;
+      var sequence = 0;
+      var reads = 0;
+      var watches = 0;
+      var stops = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'attach') {
+          expect(call.arguments, '/library');
+          return [42, ...?parked];
+        }
+        final args = call.arguments as List;
+        expect(args.first, 42);
+        switch (call.method) {
+          case 'read':
+            reads++;
+            return frames.removeAt(0);
+          case 'write':
+            final payload = args.last as Uint8List;
+            final reader = FrameReader(Stream.value(payload));
+            final request = await reader.read();
+            await reader.close();
+            expect(request['session'], hello['session']);
+            expect(request['sequence'], ++sequence);
+            frames.add(encodeFrame({'sequence': sequence, 'status': 'ready'}));
+            return null;
+          case 'watchExit':
+            watches++;
+            return null;
+          case 'park':
+            expect(args.last, [sequence, hello]);
+            parked = (args.last as List).cast<Object?>();
+            return true;
+          case 'finishInput':
+            stops++;
+            await messenger.handlePlatformMessage(
+              channel.name,
+              const StandardMethodCodec().encodeMethodCall(
+                const MethodCall('exited', [42, 0]),
+              ),
+              (_) {},
+            );
+            return null;
+          default:
+            throw StateError(call.method);
+        }
+      });
+
+      CliConnection connection() {
+        final runtime = CliConnection(
+          pluginDirectory: '/library',
+          systemCustody: true,
+        );
+        addTearDown(runtime.dispose);
+        return runtime;
+      }
+
+      final first = connection();
+      await first.connect(first.executable);
+      expect((await first.request('plugin_list', {}))['sequence'], 1);
+      expect(await first.parkForTray(), isTrue);
+      await first.close();
+      expect(stops, 0);
+      expect(watches, 1);
+      expect(reads, 2);
+
+      final next = connection();
+      await next.connect(next.executable);
+      expect(next.processId, 42);
+      expect(next.status, RuntimeStatus.ready);
+      expect(reads, 2);
+      expect((await next.request('plugin_list', {}))['sequence'], 2);
+      await next.close();
+      expect(stops, 1);
+      expect(watches, 2);
+      expect(reads, 3);
+    },
+    skip: !Platform.isMacOS,
+  );
+
+  test(
+    'bundled CLI writes a full archive in order with one native write pending',
+    () async {
+      final source = Uint8List(maxPluginArchiveBytes + 7);
+      for (var i = 0; i < source.length; i++) {
+        source[i] = i % 251;
+      }
+      final archive = Uint8List.sublistView(source, 7);
+      final firstWrite = Completer<void>();
+      final resume = Completer<void>();
+      var written = 0;
+      var calls = 0;
+      var closed = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'start') return 42;
+        final args = call.arguments as List;
+        expect(args.first, 42);
+        if (call.method == 'finishInput') {
+          closed = true;
+          return null;
+        }
+        expect(call.method, 'write');
+        final bytes = args.last as Uint8List;
+        expect(bytes.length, inInclusiveRange(1, 256 * 1024));
+        if (++calls == 1) {
+          firstWrite.complete();
+          await resume.future;
+        }
+        final end = written + bytes.length;
+        expect(
+          listEquals(bytes, Uint8List.sublistView(archive, written, end)),
+          isTrue,
+        );
+        written = end;
+        return null;
+      });
+      final child = await BundledCliProcess.start('library');
+      child.stdin.add(archive);
+      final flushed = child.stdin.flush();
+      await firstWrite.future;
+      expect(calls, 1);
+      expect(written, 0);
+      resume.complete();
+      await flushed;
+      await child.stdin.close();
+      expect(written, archive.length);
+      expect(closed, isTrue);
+    },
+  );
+
+  test(
+    'closing from the connecting notification prevents an unowned launch',
+    () async {
+      var starts = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        starts++;
+        throw StateError('unexpected native call');
+      });
+      final connection = CliConnection(
+        pluginDirectory: '/library',
+        systemCustody: true,
+      );
+      connection.addListener(() {
+        if (connection.status == RuntimeStatus.connecting) {
+          unawaited(connection.close());
+        }
+      });
+      addTearDown(connection.dispose);
+      await connection.connect(File(Platform.resolvedExecutable).absolute.path);
+      expect(starts, 0);
+      expect(connection.processId, isNull);
+      expect(connection.status, RuntimeStatus.disconnected);
+    },
+    skip: !CliConnection.supported,
+  );
+}

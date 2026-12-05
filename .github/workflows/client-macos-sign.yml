@@ -1,0 +1,90 @@
+name: Sign and notarize macOS client
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  signing:
+    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    runs-on:
+      group: ekdys-release-signers
+      labels: ekdys-macos-arm64
+    environment: client-production
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify release tag and Flutter revision
+        env:
+          MACOS_FLUTTER: ${{ vars.MACOS_FLUTTER }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import subprocess
+          import tempfile
+
+          from scripts import ROOT
+          from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
+          from scripts.ekdys_tools.client_metadata import write_client_metadata
+
+          if platform.machine() != 'arm64':
+              raise SystemExit('This release workflow targets macOS arm64.')
+          with tempfile.TemporaryDirectory() as directory:
+              metadata = Path(directory) / 'version.json'
+              write_client_metadata(ROOT / 'apps/ekdys-client', destination=metadata)
+              version = json.loads(metadata.read_text())['client']['version']
+          if os.environ['GITHUB_REF_NAME'] != f'client-v{version}':
+              raise SystemExit(f'Expected release tag client-v{version}.')
+          flutter = os.environ['MACOS_FLUTTER']
+          if not flutter or not Path(flutter).is_absolute():
+              raise SystemExit('Set MACOS_FLUTTER to the absolute path of the pinned Flutter executable.')
+          result = subprocess.check_output([flutter, '--suppress-analytics', '--version', '--machine'], timeout=30)
+          if json.loads(result)['frameworkRevision'] != FLUTTER_REVISION:
+              raise SystemExit('Flutter SDK revision does not match the client build revision.')
+          PY
+      - name: Build Release, sign, notarize, and verify the archive
+        env:
+          MACOS_FLUTTER: ${{ vars.MACOS_FLUTTER }}
+          MACOS_DEVELOPER_ID_SHA1: ${{ vars.MACOS_DEVELOPER_ID_SHA1 }}
+          MACOS_PROVISIONING_PROFILE: ${{ vars.MACOS_PROVISIONING_PROFILE }}
+          MACOS_NOTARY_PROFILE: ${{ vars.MACOS_NOTARY_PROFILE }}
+        run: |
+          output="$RUNNER_TEMP/ekdys-macos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'MACOS_RELEASE_OUTPUT=%s\n' "$output" >> "$GITHUB_ENV"
+          : "${MACOS_DEVELOPER_ID_SHA1:?Set the Developer ID certificate fingerprint}"
+          : "${MACOS_PROVISIONING_PROFILE:?Set the local Developer ID provisioning profile path}"
+          : "${MACOS_NOTARY_PROFILE:?Set the notarytool Keychain profile name}"
+          python3 -m scripts.build.macos_signed distribution \
+            --flutter "$MACOS_FLUTTER" \
+            --identity "$MACOS_DEVELOPER_ID_SHA1" \
+            --profile "$MACOS_PROVISIONING_PROFILE" \
+            --notary-profile "$MACOS_NOTARY_PROFILE" \
+            --output "$output"
+      - name: Upload verified macOS release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ekdys-macos-arm64-release
+          path: |
+            ${{ env.MACOS_RELEASE_OUTPUT }}/Ekdys-macos-arm64.zip
+            ${{ env.MACOS_RELEASE_OUTPUT }}/SHA256SUMS
+            ${{ env.MACOS_RELEASE_OUTPUT }}/package.json
+            ${{ env.MACOS_RELEASE_OUTPUT }}/notarization.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preserve notarization diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ekdys-macos-notarization-diagnostics
+          path: ${{ env.MACOS_RELEASE_OUTPUT }}/notarization*.json
+          if-no-files-found: ignore
+          retention-days: 14

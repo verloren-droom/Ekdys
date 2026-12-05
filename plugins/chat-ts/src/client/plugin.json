@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.chat-ts",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "repository": "https://github.com/verloren-droom/Ekdys#branch=plugin-packages&path=plugins/chat-ts/dist/client",
+  "description": "Chat workspace for friend requests, direct messages, and group conversations.",
+  "apiVersion": 1,
+  "target": "client",
+  "entry": "plugin.js",
+  "permissions": [
+    {
+      "capability": "client.account.invoke",
+      "scope": "self",
+      "purpose": "Access chat data through the signed-in account",
+      "required": true
+    },
+    {
+      "capability": "client.notification.show",
+      "scope": "self",
+      "purpose": "Remind you about new messages in conversations that are not muted",
+      "required": false
+    }
+  ],
+  "contributions": [
+    { "type": "ui.server-connection" }
+  ]
+}

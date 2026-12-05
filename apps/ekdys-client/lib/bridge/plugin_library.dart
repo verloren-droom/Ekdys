@@ -1,0 +1,391 @@
+import 'package:flutter/foundation.dart';
+
+import '../bounded_json.dart';
+import '../display_text.dart';
+import '../navigation/navigation_badge.dart';
+import '../sha256.dart';
+import 'cli_connection.dart';
+import 'plugin_logo.dart';
+import 'plugin_metadata.dart';
+import 'plugin_progress.dart';
+
+class InstalledPlugin {
+  const InstalledPlugin(
+    this.id,
+    this.version,
+    this.sha256,
+    this.canEnable, {
+    this.hasLogo = false,
+    this.navigationLabel,
+    this.navigationLabels = const {},
+    this.serverConnection = false,
+    this.badgeOrder = NavigationBadgeType.values,
+  });
+
+  factory InstalledPlugin.parse(Object? value) {
+    if (value
+        case {
+          'id': final String id,
+          'version': final String version,
+          'sha256': final String digest,
+          'canEnable': final bool canEnable,
+          'navigationLabel': final navigationLabel,
+          'navigationLabels': final navigationLabels,
+          'badgeOrder': final badgeOrder,
+          'serverConnection': final bool serverConnection,
+        }
+        when (value.length == 8 ||
+                value.length == 9 && value['hasLogo'] == true) &&
+            (navigationLabel == null ||
+                canEnable && navigationLabel is String) &&
+            (navigationLabels == null || navigationLabel is String) &&
+            isPluginId(id) &&
+            isPluginVersion(version) &&
+            isSha256Hex(digest)) {
+      return InstalledPlugin(
+        id,
+        version,
+        digest,
+        canEnable,
+        hasLogo: value['hasLogo'] == true,
+        serverConnection: serverConnection,
+        badgeOrder: _badgeOrder(badgeOrder),
+        navigationLabel: navigationLabel == null
+            ? null
+            : displayTitle(boundedText(navigationLabel, 128)),
+        navigationLabels: navigationLabels == null
+            ? const {}
+            : parsePresentationLanguages(
+                navigationLabels,
+                (value) => displayTitle(boundedText(value, 128)),
+              ),
+      );
+    }
+    throw const FormatException('plugin_library_response_invalid');
+  }
+
+  static List<NavigationBadgeType> _badgeOrder(Object? value) {
+    if (value == null) return NavigationBadgeType.values;
+    final types = {
+      for (final type in NavigationBadgeType.values) type.name: type,
+    };
+    if (value is! List ||
+        value.length != types.length ||
+        value.toSet().length != types.length ||
+        !value.every(types.containsKey)) {
+      throw const FormatException('plugin_badge_order_invalid');
+    }
+    return List.unmodifiable(value.map((name) => types[name]!));
+  }
+
+  final String id;
+  final String version;
+  final String sha256;
+  final bool canEnable;
+  final bool hasLogo;
+  final String? navigationLabel;
+  final Map<String, String> navigationLabels;
+  String? localizedLabel(String language) =>
+      navigationLabels[language] ?? navigationLabel;
+  final bool serverConnection;
+  final List<NavigationBadgeType> badgeOrder;
+}
+
+/// Presents the installed packages managed by the private CLI connection.
+class PluginLibrary extends ChangeNotifier {
+  PluginLibrary(this.runtime);
+
+  final CliConnection runtime;
+  final _progress = ValueNotifier<PluginProgress?>(null);
+  ValueListenable<PluginProgress?> get progress => _progress;
+
+  void _reportProgress(PluginProgress progress) {
+    if (!_disposed) _progress.value = progress;
+  }
+
+  bool get available => runtime.capabilities.contains('plugin.library');
+  List<InstalledPlugin> items = const [];
+  final _logos = <String, Uint8List?>{};
+  Uint8List? logo(InstalledPlugin plugin) => _logos[plugin.sha256];
+  final _availableUpdates = <String>{};
+  bool hasUpdate(InstalledPlugin plugin) =>
+      _availableUpdates.contains(plugin.sha256);
+  String? error;
+  bool busy = false;
+  bool _catalogReadFailed = false;
+  bool get catalogReadFailed => _catalogReadFailed;
+  bool _disposed = false;
+
+  Future<void> refresh() async {
+    if (available) await _run(_read);
+  }
+
+  Future<void> _read() async {
+    try {
+      final response = await runtime.request('plugin_list', const {});
+      _applyList(response);
+      _logos.removeWhere(
+        (key, _) => !items.any((item) => item.hasLogo && item.sha256 == key),
+      );
+      for (final item in items) {
+        if (!item.hasLogo || _logos.containsKey(item.sha256)) continue;
+        final result = await runtime.request('plugin_logo', {
+          'sha256': item.sha256,
+        });
+        if (!exactFields(result, {'sequence', 'status', 'sha256', 'png'}) ||
+            result['status'] != 'plugin_logo' ||
+            result['sha256'] != item.sha256) {
+          throw const FormatException('plugin_library_response_invalid');
+        }
+        _logos[item.sha256] = decodePluginLogo(result['png']);
+      }
+      _catalogReadFailed = false;
+    } catch (_) {
+      items = const [];
+      _logos.clear();
+      _availableUpdates.clear();
+      _catalogReadFailed = true;
+      rethrow;
+    }
+  }
+
+  void _applyList(Map<String, dynamic> response) {
+    if (!exactFields(response, {'sequence', 'status', 'plugins'}) ||
+        response['status'] != 'plugin_list' ||
+        response['plugins'] is! List) {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+    final raw = response['plugins'] as List;
+    if (raw.length > 64) {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+    items = List.unmodifiable(raw.map(InstalledPlugin.parse));
+    _availableUpdates.removeWhere(
+      (digest) => !items.any((plugin) => plugin.sha256 == digest),
+    );
+  }
+
+  Future<void> installLocal(String directory, String? sha256) => _change(
+    'plugin_install_local',
+    {'directory': directory, 'sha256': ?sha256},
+  );
+
+  Future<void> installSelected(
+    Uint8List manifest,
+    Uint8List source,
+    String? sha256, {
+    Uint8List? resources,
+  }) => _change(
+    'plugin_install_selected',
+    {
+      'manifestBytes': manifest.length,
+      'sourceBytes': source.length,
+      if (resources != null) 'resourceBytes': resources.length,
+      'sha256': ?sha256,
+    },
+    body: [manifest, source, ?resources],
+  );
+
+  Future<void> installGithub(String url, String? sha256) =>
+      _change('plugin_install_github', {'url': url, 'sha256': ?sha256});
+
+  Future<void> installArchive(
+    Uint8List bytes,
+    String? archiveSha256,
+    String? sha256,
+  ) => _change(
+    'plugin_install_archive',
+    {
+      'archiveBytes': bytes.length,
+      'archiveSha256': ?archiveSha256,
+      'sha256': ?sha256,
+    },
+    body: [bytes],
+  );
+
+  Future<void> uninstall(InstalledPlugin plugin) =>
+      _change('plugin_uninstall', {'sha256': plugin.sha256});
+
+  Future<void> revoke(InstalledPlugin plugin) =>
+      _change('plugin_revoke', {'sha256': plugin.sha256});
+
+  Future<PluginUpdateCheck?> checkUpdate(InstalledPlugin plugin) async {
+    PluginUpdateCheck? result;
+    await _run(() async {
+      final values = await runtime.request('plugin_check_update', {
+        'sha256': plugin.sha256,
+      }, onProgress: _reportProgress);
+      final checked = parseUpdateCheck(values, plugin.sha256);
+      if (checked == null) {
+        throw const FormatException('plugin_update_response_invalid');
+      }
+      result = checked;
+      if (checked.status == PluginUpdateStatus.available &&
+          items.any((item) => item.sha256 == plugin.sha256)) {
+        _availableUpdates.add(plugin.sha256);
+      } else {
+        _availableUpdates.remove(plugin.sha256);
+      }
+    });
+    return result;
+  }
+
+  Future<void> update(InstalledPlugin plugin, PluginUpdate candidate) =>
+      _change('plugin_update', {
+        'sha256': plugin.sha256,
+        'candidate': candidate.sha256,
+      });
+
+  Future<void> _change(
+    String operation,
+    Map<String, Object> fields, {
+    List<Uint8List> body = const [],
+  }) => _run(() async {
+    if (runtime.busy) await runtime.waitForIdle();
+    final Map<String, dynamic> response;
+    try {
+      response = await runtime.request(
+        operation,
+        fields,
+        body: body,
+        onProgress: _reportProgress,
+      );
+    } on CliOperationError catch (failure) {
+      if (const {
+        'plugin_library_selection_unknown',
+        'plugin_update_cleanup_failed',
+        'plugin_uninstall_cleanup_failed',
+      }.contains(failure.code)) {
+        // Only the CLI catalog can confirm which packages are still installed.
+        // Invalidate stale actions even when the subsequent read fails.
+        try {
+          await _read();
+        } on Object {
+          // Preserve the original commit or cleanup outcome for the operator.
+        }
+      }
+      rethrow;
+    }
+    if (!exactFields(response, {'sequence', 'status'}) ||
+        response['status'] != 'plugin_changed') {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+    try {
+      await _read();
+    } on Object {
+      throw const CliOperationError('plugin_change_refresh_failed');
+    }
+  }, waitForRuntime: true);
+
+  Future<PluginAbout> about(InstalledPlugin plugin) async {
+    final values = await runtime.request('plugin_about', {
+      'sha256': plugin.sha256,
+    });
+    final publisher = values['publisher'];
+    final description = values['description'];
+    final repository = values['repository'];
+    if (!exactFields(values, {
+          'sequence',
+          'status',
+          'id',
+          'version',
+          'publisher',
+          'description',
+          'repository',
+        }) ||
+        values['status'] != 'plugin_about' ||
+        values['id'] != plugin.id ||
+        values['version'] != plugin.version ||
+        publisher is! String ||
+        !isPluginId(publisher) ||
+        (repository != null &&
+            (repository is! String || repository.length > 1024))) {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+    return (
+      publisher: publisher,
+      description: description == null
+          ? null
+          : displayTitle(boundedText(description, 512), maxCharacters: 512),
+      repository: repository as String?,
+    );
+  }
+
+  Future<PluginStorageUsage> storageUsage(
+    InstalledPlugin plugin, {
+    PluginStorageKind? clear,
+  }) async {
+    final reply = await runtime.request(
+      clear == null ? 'plugin_storage' : 'plugin_clear_storage',
+      {'sha256': plugin.sha256, if (clear != null) 'kind': clear.name},
+    );
+    if (reply
+        case {
+          'status': 'plugin_storage',
+          'packageBytes': final int package,
+          'dataBytes': final int data,
+          'cacheBytes': final int cache,
+        }
+        when package > 0 &&
+            package <= maxPluginStorageBytes &&
+            data >= 0 &&
+            data <= maxPluginStorageBytes - package &&
+            cache >= 0 &&
+            cache <= maxPluginStorageBytes - package - data &&
+            exactFields(reply, {
+              'sequence',
+              'status',
+              'packageBytes',
+              'dataBytes',
+              'cacheBytes',
+            })) {
+      return PluginStorageUsage(
+        packageBytes: package,
+        dataBytes: data,
+        cacheBytes: cache,
+        canDeleteData: data > 0,
+        canClearCache: cache > 0,
+      );
+    }
+    throw const FormatException('plugin_library_response_invalid');
+  }
+
+  Future<void> _run(
+    Future<void> Function() action, {
+    bool waitForRuntime = false,
+  }) async {
+    if (_disposed) return;
+    if (!available || busy || (runtime.busy && !waitForRuntime)) {
+      error = available
+          ? 'plugin_library_busy'
+          : runtime.error ?? 'plugin_library_unavailable';
+      notifyListeners();
+      return;
+    }
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await action();
+    } on CliOperationError catch (failure) {
+      error = failure.code;
+    } on FormatException catch (failure) {
+      error = failure.message;
+    } catch (_) {
+      error = runtime.error ?? 'plugin_library_unavailable';
+    } finally {
+      busy = false;
+      if (!_disposed) {
+        _progress.value = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _progress.dispose();
+    super.dispose();
+  }
+}

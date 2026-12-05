@@ -1,0 +1,25 @@
+[package]
+name = "ekdys-peer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ekdys-core.workspace = true
+ekdys-protection.workspace = true
+ekdys-executor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+zeroize = "=1.9.1"
+httparse = "=1.10.1"
+unicode-segmentation = "=1.13.3"
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs", "net", "poll", "socket"] }
+
+[lints]
+workspace = true

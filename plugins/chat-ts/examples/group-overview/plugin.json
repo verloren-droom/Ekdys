@@ -1,0 +1,18 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.test.chat-group-overview",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys.test",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "permissions": [
+    {
+      "capability": "host.app.invoke",
+      "scope": "api:dev.ekdys.chat-ts/conversation/1/group-overview",
+      "purpose": "Read the name, my role and my unread count for the selected group",
+      "required": true
+    }
+  ],
+  "dependencies": [{ "id": "dev.ekdys.chat-ts", "version": "0.1.1", "required": true }]
+}

@@ -1,0 +1,5 @@
+{
+  "extends": "../../sdk/ts/tsconfig.json",
+  "compilerOptions": {"rootDir":"src","noEmit":true,"declaration":false,"resolveJsonModule":true},
+  "include": ["src/**/*.ts", "src/providers.json"]
+}

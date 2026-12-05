@@ -1,0 +1,2850 @@
+[
+  {"name":"required-account-access-with-server-connection","valid":true,"manifest":{"formatVersion":1,"id":"dev.example.workspace","version":"0.1.1","publisher":"dev.example","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}],"contributions":[{"type":"ui.server-connection"}]}},
+  {"name":"required-account-access-without-server-connection","valid":false,"manifest":{"formatVersion":1,"id":"dev.example.workspace","version":"0.1.1","publisher":"dev.example","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}]}},
+  {"name":"lua-source-entry","valid":true,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"plugin.lua"}},
+  {"name":"entry-traversal","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"../plugin.lua"}},
+  {"name":"entry-engine-name","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"quickjs"}},
+  {"name":"entry-object","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":{"plugin.lua":null}}},
+  {"name": "resources-at-byte-limits","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "single-resource-one-over","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194305,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "combined-resources-one-over","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-2.bin","bytes": 1,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "device-optional-client.camera.capture","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-optional-client.microphone.record","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-server-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-server-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-required-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": true}]}},
+  {"name": "device-required-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": true}]}},
+  {"name": "device-scope-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
+  {"name": "device-scope-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
+  {"name": "device-optional-client.bluetooth.scan","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.nfc.read","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.haptics.pulse","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.location.approximate","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {
+    "name": "repository-repository", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/verloren-droom/Ekdys"
+    }
+  },
+  {
+    "name": "repository-option-branch", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#branch=stable"
+    }
+  },
+  {
+    "name": "repository-option-directory", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#path=dist/client"
+    }
+  },
+  {
+    "name": "repository-option-both", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#branch=release/stable&path=build/plugin"
+    }
+  },
+  {
+    "name": "repository-option-empty", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#"
+    }
+  },
+  {
+    "name": "repository-option-empty-branch", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#branch="
+    }
+  },
+  {
+    "name": "repository-option-duplicate", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#path=a&path=b"
+    }
+  },
+  {
+    "name": "repository-option-order", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#path=a&branch=b"
+    }
+  },
+  {
+    "name": "repository-option-unknown", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#token=key"
+    }
+  },
+  {
+    "name": "repository-option-encoded", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#path=%2e"
+    }
+  },
+  {
+    "name": "repository-option-parent", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#path=../run"
+    }
+  },
+  {
+    "name": "repository-option-pinned", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#branch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  {
+    "name": "repository-option-fragment", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#branch=x#path=y"
+    }
+  },
+  {
+    "name": "repository-null", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": null
+    }
+  },
+  {
+    "name": "repository-named-fields", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": {"github": "owner/repo"}
+    }
+  },
+  {
+    "name": "repository-link", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "owner/repo"
+    }
+  },
+  {
+    "name": "repository-directory", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "owner/repo/dir"
+    }
+  },
+  {
+    "name": "repository-credentials", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "user@host/repo"
+    }
+  },
+  {
+    "name": "repository-query", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "owner/repo?x"
+    }
+  },
+  {
+    "name": "repository-encoded", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "owner/x%2fy"
+    }
+  },
+  {
+    "name": "repository-traversal", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "../repo"
+    }
+  },
+  {
+    "name": "repository-missing-owner", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "/repo"
+    }
+  },
+  {
+    "name": "repository-dot-git", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "owner/repo.git"
+    }
+  },
+  {
+    "name": "repository-gitlab", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://gitlab.com/org/group/repo"
+    }
+  },
+  {
+    "name": "repository-self-hosted", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://code.example.org/team/tool"
+    }
+  },
+  {
+    "name": "repository-credentials-in-url", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://user@github.com/a/b"
+    }
+  },
+  {
+    "name": "repository-branch-page", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/a/b/tree/main"
+    }
+  },
+  {
+    "name": "repository-encoded-query", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://git.example.org/a%2fb"
+    }
+  },
+  {
+    "name": "repository-fragment", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://git.example.org/repo#key"
+    }
+  },
+  {
+    "name": "repository-plaintext", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "http://git.example.org/a/b"
+    }
+  },
+  {
+    "name": "repository-dot-path", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://git.example.org/org/../repo"
+    }
+  },
+  {
+    "name": "repository-query-url", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://git.example.org/repo?token=key"
+    }
+  },
+  {
+    "name": "description-visible-unicode",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "description": "朋友和群聊 · Friends and groups"
+    }
+  },
+  {
+    "name": "description-null",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "description": null
+    }
+  },
+  {
+    "name": "description-no-visible-text",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "description": " \u200d "
+    }
+  },
+  {
+    "name": "description-hidden-override",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "description": "Description\u202e"
+    }
+  },
+  {
+    "name": "navigation-label",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "contributions": [{ "type": "ui.navigation", "label": "聊天" }]
+    }
+  },
+  {
+    "name": "navigation-duplicate-labels",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "contributions": [{ "type": "ui.navigation", "label": "Chat" }, { "type": "ui.navigation", "label": "Other" }]
+    }
+  },
+  {
+    "name": "navigation-hidden-override",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "contributions": [{ "type": "ui.navigation", "label": "\u202eChat" }]
+    }
+  },
+  {
+    "name": "navigation-cannot-supply-a-command",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "contributions": [{ "type": "ui.navigation", "label": "Chat", "action": "settings" }]
+    }
+  },
+  {
+    "name": "required-and-optional",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty-permissions",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": []
+    }
+  },
+  {
+    "name": "unicode-purpose",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "验证受限调用",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-apiVersion",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 2,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-formatVersion",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 2,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-version",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "1.0.0",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-target",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "web",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-entry",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "../plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-id",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "Invalid.id",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-publisher",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "nodomain",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown-confirmation",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "confirmed": true
+    }
+  },
+  {
+    "name": "unsupported-capability",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "network.any",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "scope-escalation",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "all",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "blank-purpose",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": " ﻿ ",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "purpose-control",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "probedata",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "purpose-utf8-size",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "permission-extra-field",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true,
+          "confirmed": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "required-type",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": "true"
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "duplicate-capability",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        },
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-read-only",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.read",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-write-only",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-required-read-optional-write",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.read",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        },
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "eight-distinct-permissions-at-the-limit",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.app.handle",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.record.read",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-read-rejects-cross-application-scope",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.read",
+          "scope": "app:dev.ekdys.other/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-write-rejects-wildcard-scope",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.write",
+          "scope": "*",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-write-rejects-duplicate-grant-request",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        },
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "record-read-rejects-object-capability-encoding",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.records",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": {
+            "host.record.read": null
+          },
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "storage-read-only",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.storage.read",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "storage-write-only",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.storage.write",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "memory-and-storage-permissions-are-separate",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.record.read",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.storage.read",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        },
+        {
+          "capability": "host.storage.write",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "storage-read-rejects-cross-application-scope",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.storage.read",
+          "scope": "app:dev.ekdys.other/main",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "storage-write-rejects-wildcard-scope",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.storage.write",
+          "scope": "*",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "storage-write-rejects-duplicate-grant-request",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.storage.write",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        },
+        {
+          "capability": "host.storage.write",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "nine-distinct-permissions-exceed-the-limit",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.storage",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.app.handle",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.ekdys.application/main",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.record.read",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.record.write",
+          "scope": "self",
+          "purpose": "Access this plugin's synthetic in-memory record",
+          "required": false
+        },
+        {
+          "capability": "host.storage.read",
+          "scope": "self",
+          "purpose": "Access only this plugin's synthetic encrypted persistent record",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "required-and-optional-plugin-dependencies",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.optional",
+          "version": "0.1.1",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty-plugin-dependencies",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": []
+    }
+  },
+  {
+    "name": "eight-plugin-dependencies",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.p0",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p1",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p2",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p3",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p4",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p5",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p6",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p7",
+          "version": "0.1.1",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-null",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": null
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-object",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": {}
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-nine",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.p0",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p1",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p2",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p3",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p4",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p5",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p6",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p7",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.p8",
+          "version": "0.1.1",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-duplicate",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1",
+          "required": true
+        },
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-self",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.ekdys.probe-js",
+          "version": "0.1.1",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-wildcard",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.*",
+          "version": "0.1.1",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-version",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "^0.1.1",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-unknown-field",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1",
+          "required": true,
+          "grant": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-required-type",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1",
+          "required": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-dependencies-missing-required",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        {
+          "id": "dev.example.provider",
+          "version": "0.1.1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "omitted-event-subscriptions",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty-event-subscriptions-without-permissions",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [],
+      "contributions": []
+    }
+  },
+  {
+    "name": "one-event-subscription",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "eight-event-subscriptions-with-boundary-identifiers",
+    "valid": true,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "handler-0",
+          "topic": "topic-0"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-1",
+          "topic": "topic-1"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-2",
+          "topic": "topic-2"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-3",
+          "topic": "topic-3"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-4",
+          "topic": "topic-4"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-5",
+          "topic": "topic-5"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-6",
+          "topic": "topic-6"
+        },
+        {
+          "type": "event.subscription",
+          "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "topic": "tttttttttttttttttttttttttttttttt"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-nine",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "handler-0",
+          "topic": "topic-0"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-1",
+          "topic": "topic-1"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-2",
+          "topic": "topic-2"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-3",
+          "topic": "topic-3"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-4",
+          "topic": "topic-4"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-5",
+          "topic": "topic-5"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-6",
+          "topic": "topic-6"
+        },
+        {
+          "type": "event.subscription",
+          "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "topic": "tttttttttttttttttttttttttttttttt"
+        },
+        {
+          "type": "event.subscription",
+          "id": "handler-over",
+          "topic": "topic-over"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-null",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": null
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-object",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": {}
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-null-entry",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        null
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-unknown-type",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.*",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-unknown-field",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message",
+          "scope": "app:dev.example.application/main"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-missing-topic",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-invalid-id",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "Invalid",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-oversized-id",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-invalid-topic",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "*"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-oversized-topic",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "ttttttttttttttttttttttttttttttttt"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-duplicate-id",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        },
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "notice"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-duplicate-topic",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        },
+        {
+          "type": "event.subscription",
+          "id": "on-notice",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-missing-subscribe",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-subscribe-scope-mismatch",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.other/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-missing-read",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-read-scope-mismatch",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.other/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-missing-invoke",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "reject-event-subscriptions-invoke-scope-mismatch",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.event.subscribe",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.event.read",
+          "scope": "app:dev.example.application/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        },
+        {
+          "capability": "host.app.invoke",
+          "scope": "app:dev.example.other/main",
+          "purpose": "Handle only explicitly declared synthetic event topics",
+          "required": true
+        }
+      ],
+      "contributions": [
+        {
+          "type": "event.subscription",
+          "id": "on-message",
+          "topic": "message"
+        }
+      ]
+    }
+  },
+  {
+    "name": "positional-manifest",
+    "valid": false,
+    "manifest": [
+      1,
+      "dev.ekdys.probe-js",
+      "0.1.1",
+      "dev.ekdys",
+      1,
+      "server",
+      "plugin.js",
+      [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    ]
+  },
+  {
+    "name": "positional-permission",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        [
+          "host.echo",
+          "self",
+          "Return the explicitly supplied M1 probe payload",
+          true
+        ],
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "positional-dependency",
+    "valid": false,
+    "manifest": {
+      "formatVersion": 1,
+      "id": "dev.ekdys.probe-js",
+      "version": "0.1.1",
+      "publisher": "dev.ekdys",
+      "apiVersion": 1,
+      "target": "server",
+      "entry": "plugin.js",
+      "permissions": [
+        {
+          "capability": "host.echo",
+          "scope": "self",
+          "purpose": "Return the explicitly supplied M1 probe payload",
+          "required": true
+        },
+        {
+          "capability": "host.status",
+          "scope": "self",
+          "purpose": "Inspect this plugin's M1 host status when separately authorized",
+          "required": false
+        }
+      ],
+      "dependencies": [
+        [
+          "dev.ekdys.provider",
+          "0.1.1",
+          true
+        ]
+      ]
+    }
+  }
+]

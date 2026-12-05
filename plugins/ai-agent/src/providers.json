@@ -1,0 +1,6 @@
+{
+  "openai":   { "label": "OpenAI · GPT",    "host": "api.openai.com" },
+  "anthropic":{ "label": "Anthropic · Claude", "host": "api.anthropic.com" },
+  "deepseek": { "label": "DeepSeek",        "host": "api.deepseek.com" },
+  "google":   { "label": "Google · Gemini", "host": "generativelanguage.googleapis.com" }
+}

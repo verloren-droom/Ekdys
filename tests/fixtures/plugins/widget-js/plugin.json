@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.widget",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "permissions": [
+    {
+      "capability": "host.echo",
+      "scope": "self",
+      "purpose": "Return the explicitly supplied synthetic widget state and view",
+      "required": true
+    }
+  ]
+}

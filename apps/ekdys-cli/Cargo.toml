@@ -1,0 +1,35 @@
+[package]
+name = "ekdys-cli"
+default-run = "ekdys-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ekdys-app.workspace = true
+ekdys-peer.workspace = true
+ekdys-private.workspace = true
+ekdys-core.workspace = true
+ekdys-executor.workspace = true
+ekdys-package.workspace = true
+ekdys-update.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+zeroize = "=1.9.1"
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+httparse = "=1.10.1"
+ring = "=0.17.14"
+data-encoding = "=2.11.1"
+webpki-roots = "=1.0.12"
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs", "net", "poll"] }
+
+[dev-dependencies]
+ekdys-runtime-quickjs.workspace = true
+ekdys-runtime.workspace = true
+
+[lints]
+workspace = true

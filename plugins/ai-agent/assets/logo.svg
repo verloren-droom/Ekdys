@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Ekdys AI Agent · AI 助手</title>
+  <g id="mark">
+    <g id="antenna" transform-origin="64px 34px">
+      <path id="antenna-stem" fill="#4B61A5" d="M60 22H68V38H60Z"/>
+      <circle id="antenna-light" cx="64" cy="19" r="8" fill="#279888"/>
+    </g>
+    <g id="head" fill="#4B61A5">
+      <rect id="left-ear" x="11" y="58" width="14" height="23" rx="6"/>
+      <rect id="right-ear" x="103" y="58" width="14" height="23" rx="6"/>
+      <path id="shell" fill-rule="evenodd" d="M40 33H88C100 33 108 41 108 53V84
+        C108 96 100 104 88 104H40C28 104 20 96 20 84V53C20 41 28 33 40 33Z
+        M41 46C35 46 32 50 32 56V80C32 86 35 90 41 90H87
+        C93 90 96 86 96 80V56C96 50 93 46 87 46Z"/>
+    </g>
+    <g id="ai-label" fill="#4B61A5" transform-origin="64px 68px">
+      <path id="letter-a" fill-rule="evenodd" d="M39 81L49 55H56L66 81H59L57 75H48L46 81Z
+        M50 69H55L52.5 62Z"/>
+      <path id="letter-i" d="M71 55H89V61H83V75H89V81H71V75H77V61H71Z"/>
+    </g>
+  </g>
+</svg>

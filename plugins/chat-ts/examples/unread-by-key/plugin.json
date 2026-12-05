@@ -1,0 +1,18 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.test.chat-unread-by-key",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys.test",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "permissions": [
+    {
+      "capability": "host.app.invoke",
+      "scope": "api:dev.ekdys.chat-ts/conversation/1/unread-by-key",
+      "purpose": "Read my unread count for the selected conversation",
+      "required": true
+    }
+  ],
+  "dependencies": [{ "id": "dev.ekdys.chat-ts", "version": "0.1.1", "required": true }]
+}

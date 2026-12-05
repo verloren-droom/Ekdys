@@ -1,0 +1,30 @@
+[package]
+name = "ekdys-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+sqlcipher = ["dep:ekdys-storage", "ekdys-storage/sqlcipher"]
+
+[dependencies]
+ekdys-core.workspace = true
+ekdys-storage = { workspace = true, optional = true }
+ring = "=0.17.14"
+zeroize = "=1.9.1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs", "poll", "process", "resource", "signal", "socket", "user"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true, features = ["dir"] }
+seccompiler = { version = "=0.5.0", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.probe-ts",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "permissions": [
+    {
+      "capability": "host.echo",
+      "scope": "self",
+      "purpose": "Return the explicitly supplied M1 probe payload",
+      "required": true
+    },
+    {
+      "capability": "host.status",
+      "scope": "self",
+      "purpose": "Inspect this plugin's M1 host status when separately authorized",
+      "required": false
+    }
+  ]
+}

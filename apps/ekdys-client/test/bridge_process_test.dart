@@ -1,0 +1,478 @@
+import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart';
+import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const cli = String.fromEnvironment('EKDYS_TEST_CLI');
+const package = String.fromEnvironment('EKDYS_TEST_PACKAGE');
+const echo = ['host.echo'];
+
+void main() {
+  final enabled = cli.isNotEmpty && package.isNotEmpty;
+  final skip = enabled
+      ? false
+      : 'Requires explicitly selected CLI and built test package.';
+
+  test('large archive installation reports progress and verifies package boundaries and digests', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ekdys-install-test-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final bridge = ClientBridge(
+      connection: CliConnection(pluginDirectory: '${directory.path}/library'),
+    );
+    addTearDown(() async {
+      await bridge.close();
+      bridge.dispose();
+    });
+    await bridge.start(cli);
+    final manifest =
+        jsonDecode(await File('$package/plugin.json').readAsString()) as Map;
+    final original = await File('$package/plugin.js').readAsString();
+    final source =
+        '''
+$original
+const originalHandle = globalThis.handle;
+globalThis.handle = (input) => {
+  const result = originalHandle(input);
+  const payload = __ekdysResources.readBytes("sample.bin");
+  if (payload.length !== 4 * 1024 * 1024 || payload[0] !== 0) throw Error("resource size");
+  const image = __ekdysResources.readBytes("logo.png");
+  if (!(image instanceof Uint8Array) || image[0] !== 137 ||
+      __ekdysResources.readBytes("../plugin.js") !== null) throw Error("resource");
+  image[0] = 0;
+  if (__ekdysResources.readBytes("logo.png")[0] !== 137) throw Error("resource copied");
+  result.payload.view.text = __ekdysResources.readText("labels.txt");
+  return result;
+};
+''';
+    const manifestLimit = 16 * 1024;
+    const sourceLimit = 1024 * 1024;
+    final labels = utf8.encode('包内资源已读取');
+    final image = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwyOn6DwAEfAI+naljPAAAAABJRU5ErkJggg==',
+    );
+    const resourceLimit = 4 * 1024 * 1024;
+    final files = {
+      'labels.txt': labels,
+      'logo.png': image,
+      'sample.bin': Uint8List(resourceLimit),
+      'tail.bin': Uint8List(resourceLimit - labels.length - image.length),
+    };
+    manifest['resources'] = [
+      for (final MapEntry(:key, :value) in files.entries)
+        {
+          'name': key,
+          'bytes': value.length,
+          'sha256': sha256.convert(value).toString(),
+        },
+    ];
+    final resourceBody = BytesBuilder(copy: false);
+    files.values.forEach(resourceBody.add);
+    final resources = resourceBody.takeBytes();
+    expect(resources.length, maxPluginResourcesBytes);
+    final manifestBytes = utf8.encode(
+      jsonEncode(manifest).padRight(manifestLimit),
+    );
+    final sourceBytes = utf8.encode(source.padRight(sourceLimit));
+    expect(manifestBytes, hasLength(manifestLimit));
+    expect(sourceBytes, hasLength(sourceLimit));
+
+    Uint8List buildArchive(List<int> script, List<int> bundle) {
+      final tar = Archive()
+        ..add(ArchiveFile('plugin.json', manifestBytes.length, manifestBytes))
+        ..add(ArchiveFile('plugin.js', script.length, script))
+        ..add(ArchiveFile('resources.bin', bundle.length, bundle));
+      final compressed = GZipCodec(level: 0).encode(TarEncoder().encode(tar));
+      return compressed is Uint8List
+          ? compressed
+          : Uint8List.fromList(compressed);
+    }
+
+    final bytes = buildArchive(sourceBytes, resources);
+    expect(
+      bytes.length,
+      inInclusiveRange(9 * 1024 * 1024, maxPluginArchiveBytes),
+    );
+    final fingerprint = BytesBuilder()
+      ..add(utf8.encode('Ekdys M1 plugin package\u0000\u0001'));
+    for (final bytes in [manifestBytes, sourceBytes]) {
+      fingerprint
+        ..add((ByteData(8)..setUint64(0, bytes.length)).buffer.asUint8List())
+        ..add(bytes);
+    }
+    final packageDigest = sha256.convert(fingerprint.takeBytes()).toString();
+    final archiveDigest = sha256.convert(bytes).toString();
+    await bridge.library.installArchive(bytes, '0' * 64, packageDigest);
+    expect(bridge.library.error, 'package_archive_reference_mismatch');
+    await bridge.library.installArchive(bytes, archiveDigest, '0' * 64);
+    expect(bridge.library.error, 'package_reference_mismatch');
+    await bridge.library.installArchive(
+      buildArchive(
+        Uint8List(sourceBytes.length + 1)..setAll(0, sourceBytes),
+        resources,
+      ),
+      null,
+      null,
+    );
+    expect(bridge.library.error, 'package_archive_too_large');
+    final changedResource = Uint8List.fromList(resources)..[0] ^= 1;
+    await bridge.library.installArchive(
+      buildArchive(sourceBytes, changedResource),
+      null,
+      null,
+    );
+    expect(bridge.library.error, 'package_resource_mismatch');
+    expect(bridge.library.items, isEmpty);
+    final stages = <PluginStage>[];
+    bridge.library.progress.addListener(() {
+      if (bridge.library.progress.value case final current?) {
+        stages.add(current.stage);
+      }
+    });
+    const installStages = [
+      PluginStage.reading,
+      PluginStage.verifying,
+      PluginStage.installing,
+    ];
+    final installTime = Stopwatch()..start();
+    await bridge.library.installArchive(bytes, null, null);
+    installTime.stop();
+    expect(stages, installStages);
+    expect(bridge.library.progress.value, isNull);
+    expect(bridge.library.error, isNull);
+    expect(bridge.library.items.single.sha256, packageDigest);
+    printOnFailure(
+      'Local install of ${bytes.length} B took ${installTime.elapsedMilliseconds} ms.',
+    );
+    expect(bridge.view, isNull);
+    final plugin = bridge.library.items.single;
+    final startupStages = <PluginStage>[];
+    bridge.addListener(() {
+      if (bridge.startupStageFor(plugin) case final stage?
+          when startupStages.lastOrNull != stage) {
+        startupStages.add(stage);
+      }
+    });
+    await bridge.enable(plugin);
+    expect(startupStages, [PluginStage.verifying]);
+    expect(
+      await bridge.consent(bridge.pendingConsent!, echo),
+      isTrue,
+      reason: bridge.error,
+    );
+    expect(startupStages, [PluginStage.verifying, PluginStage.starting]);
+    expect(bridge.view?.text, '包内资源已读取');
+    await bridge.stop();
+    await bridge.enable(plugin, review: true);
+    expect(bridge.consentReview?.granted, echo.toSet());
+    await bridge.consent(bridge.pendingConsent!, null);
+    await bridge.enable(plugin);
+    expect(bridge.status, BridgeStatus.active);
+    expect(startupStages.sublist(startupStages.length - 2), [
+      PluginStage.verifying,
+      PluginStage.starting,
+    ]);
+    expect(bridge.pendingConsent, isNull);
+    await bridge.stop();
+    await bridge.enable(plugin, review: true);
+    expect(bridge.consentReview?.granted, echo.toSet());
+    expect(await bridge.revokeInstalled(plugin), isNull);
+    final current = bridge.library.items.single;
+    await bridge.enable(current, review: true);
+    expect(bridge.consentReview?.granted, isEmpty);
+    await bridge.consent(bridge.pendingConsent!, null);
+    await bridge.enable(current);
+    expect(await bridge.consent(bridge.pendingConsent!, echo), isTrue);
+    await bridge.close();
+    await bridge.start(cli);
+    final installed = bridge.library.items.single;
+    final entry = File(
+      '${directory.path}/library/packages/$packageDigest/plugin.js',
+    );
+    final snapshot = await entry.readAsBytes();
+    await entry.writeAsBytes(Uint8List.fromList(snapshot)..[0] ^= 1);
+    await bridge.enable(installed);
+    expect(bridge.error, 'package_reference_mismatch');
+    expect(bridge.view, isNull);
+    await entry.writeAsBytes(snapshot);
+    final resource = File(
+      '${directory.path}/library/packages/$packageDigest/resources.bin',
+    );
+    final resourceSnapshot = await resource.readAsBytes();
+    final originalResource = await resource.rename(
+      '${directory.path}/verified-resources.bin',
+    );
+    await resource.writeAsBytes(Uint8List.fromList(resourceSnapshot)..[0] ^= 1);
+    await bridge.enable(installed);
+    expect(bridge.error, 'package_resource_mismatch');
+    expect(bridge.view, isNull);
+    await originalResource.rename(resource.path);
+    await bridge.enable(installed);
+    expect(bridge.status, BridgeStatus.consent);
+    await bridge.stop();
+    await bridge.library.uninstall(installed);
+    final selected = await Directory('${directory.path}/selected').create();
+    await File('${selected.path}/plugin.json').writeAsBytes(manifestBytes);
+    await File('${selected.path}/plugin.js').writeAsBytes(sourceBytes);
+    await File('${selected.path}/resources.bin').writeAsBytes(resources);
+    for (final directoryMode in [true, false]) {
+      stages.clear();
+      if (directoryMode) {
+        await bridge.library.installLocal(selected.path, packageDigest);
+      } else {
+        await bridge.library.installSelected(
+          manifestBytes,
+          sourceBytes,
+          packageDigest,
+          resources: resources,
+        );
+      }
+      expect(bridge.library.error, isNull);
+      expect(stages, installStages);
+      expect(bridge.library.logo(bridge.library.items.single), image);
+      await bridge.library.uninstall(bridge.library.items.single);
+    }
+  }, skip: skip);
+
+  test('cancelled launch and in-flight action cannot revive UI; reconnect is explicit', () async {
+    final bridge = ClientBridge();
+    addTearDown(() async {
+      await bridge.close();
+      bridge.dispose();
+    });
+    final opening = bridge.start(cli);
+    await Future<void>.delayed(Duration.zero);
+    await bridge.close();
+    await opening;
+    expect(bridge.runtime.status, RuntimeStatus.disconnected);
+    expect(bridge.view, isNull);
+    await bridge.start(cli);
+    await bridge.open(package);
+    await bridge.consent(bridge.pendingConsent!, echo);
+    final action = bridge.dispatch(bridge.view!.actions.first);
+    expect(bridge.busy, isTrue);
+    await bridge.revoke(bridge.view!);
+    await action;
+    expect(bridge.view, isNull);
+    expect(bridge.runtime.status, RuntimeStatus.disconnected);
+    await bridge.start(cli);
+    await bridge.open(package);
+    expect(bridge.status, BridgeStatus.consent);
+  }, skip: skip);
+
+  test('one CLI process: rejected package, consent, action, stop, reopen, deny and disconnect', () async {
+    final bridge = ClientBridge();
+    addTearDown(() async {
+      await bridge.close();
+      bridge.dispose();
+    });
+    await bridge.start(cli);
+    final runtime = bridge.runtime;
+    expect(runtime.status, RuntimeStatus.ready);
+    expect(runtime.version, '0.1.1');
+    expect(runtime.capabilities, {'widget.echo'});
+    final pid = runtime.processId;
+    await bridge.open(Directory.systemTemp.path);
+    expect(bridge.status, BridgeStatus.failed);
+    expect(runtime.status, RuntimeStatus.ready);
+    await bridge.open(package);
+    expect(bridge.status, BridgeStatus.consent);
+    expect(bridge.view, isNull);
+    final oldConsent = bridge.pendingConsent!;
+    await bridge.consent(oldConsent, echo);
+    expect(bridge.status, BridgeStatus.active);
+    expect(bridge.view!.text, 'Count: 0');
+    final observed = bridge.view!;
+    await bridge.dispatch(
+      observed.actions.firstWhere((a) => a.id == 'increment'),
+    );
+    expect(bridge.view!.text, 'Count: 1');
+    expect(bridge.view!.revision, 2);
+    await bridge.stop();
+    expect(bridge.status, BridgeStatus.disconnected);
+    expect(runtime.processId, pid);
+    final manifest = await File('$package/plugin.json').readAsBytes();
+    final source = await File('$package/plugin.js').readAsBytes();
+    final changed = source.sublist(0)..[0] = 32;
+    if (changed[0] == source[0]) changed[0] = 10;
+    await bridge.openSelected(manifest, changed);
+    expect(bridge.status, BridgeStatus.consent);
+    expect(bridge.view, isNull);
+    expect(await bridge.consent(oldConsent, echo), isFalse);
+    await bridge.openSelected(manifest, source);
+    expect(await bridge.consent(oldConsent, echo), isFalse);
+    expect(bridge.status, BridgeStatus.consent);
+    await bridge.consent(bridge.pendingConsent!, echo);
+    final current = bridge.view;
+    await bridge.dispatch(observed.actions.first, observedView: observed);
+    expect(identical(bridge.view, current), isTrue);
+    await bridge.revoke(bridge.view!);
+    expect(bridge.status, BridgeStatus.revoked);
+    await bridge.open(package);
+    await bridge.consent(bridge.pendingConsent!, null);
+    expect(bridge.status, BridgeStatus.disconnected);
+    expect(bridge.view, isNull);
+    expect(runtime.processId, pid);
+    await bridge.close();
+    expect(runtime.processId, isNull);
+    expect(runtime.status, RuntimeStatus.disconnected);
+  }, skip: skip);
+
+  test('CLI authority rejects stale instances, revisions, repeated consent and cross-session frames', () async {
+    final child = await Process.start(cli, ['gui']);
+    final reader = FrameReader(child.stdout);
+    final errors = child.stderr.drain<void>();
+    addTearDown(() async {
+      child.kill();
+      await child.exitCode;
+      await reader.close();
+      await errors;
+    });
+    final hello = await reader.read();
+    expect(hello['version'], 1);
+    var sequence = 0;
+    Future<Map<String, dynamic>> send(
+      String operation,
+      Map<String, dynamic> fields,
+    ) async {
+      child.stdin.add(
+        encodeFrame({
+          'session': hello['session'],
+          'sequence': ++sequence,
+          'operation': operation,
+          ...fields,
+        }),
+      );
+      await child.stdin.flush();
+      return reader.read();
+    }
+
+    final first = await send('open', {'directory': package});
+    final widget = first['widgetId'];
+    expect(first['confirmationSeconds'], 60);
+    expect(first['lifetimeSeconds'], 1800);
+    expect((first['permissions'] as List).single['required'], isTrue);
+    expect(
+      (await send('consent', {
+        'widgetId': widget,
+        'selected': echo,
+      }))['revision'],
+      1,
+    );
+    expect(
+      (await send('consent', {'widgetId': widget, 'selected': echo}))['code'],
+      'gui_consent_already_resolved',
+    );
+    expect(
+      (await send('action', {
+        'widgetId': widget,
+        'revision': 1,
+        'action': 'increment',
+      }))['revision'],
+      2,
+    );
+    final staleAction = await send('action', {
+      'widgetId': widget,
+      'revision': 1,
+      'action': 'reset',
+    });
+    expect(staleAction['status'], 'error');
+    expect(staleAction['code'], 'stale_widget_action');
+    await send('close', {'widgetId': widget});
+    final second = await send('open', {'directory': package});
+    expect(second['widgetId'], isNot(widget));
+    expect(
+      (await send('consent', {'widgetId': widget, 'selected': echo}))['code'],
+      'gui_widget_stale',
+    );
+    await send('consent', {'widgetId': second['widgetId'], 'selected': null});
+    expect(
+      (await send('consent', {
+        'widgetId': second['widgetId'],
+        'selected': echo,
+      }))['code'],
+      'gui_widget_unavailable',
+    );
+    child.stdin.add(
+      encodeFrame({
+        'session': 'wrong',
+        'sequence': ++sequence,
+        'operation': 'shutdown',
+      }),
+    );
+    await child.stdin.close();
+    expect(await child.exitCode.timeout(const Duration(seconds: 3)), isNot(0));
+  }, skip: skip);
+
+  test('invalid old command, failed executable and a killed runtime leave no actionable view', () async {
+    final old = await Process.run(cli, ['gui', package]);
+    expect(old.exitCode, isNot(0));
+    final bridge = ClientBridge();
+    addTearDown(() async {
+      await bridge.close();
+      bridge.dispose();
+    });
+    await bridge.start('/nonexistent-ekdys-cli');
+    expect(bridge.runtime.status, RuntimeStatus.failed);
+    await bridge.start(cli);
+    await bridge.open(package);
+    await bridge.consent(bridge.pendingConsent!, echo);
+    final stopped = bridge.runtime.processId!;
+    expect(Process.killPid(stopped), isTrue);
+    final end = DateTime.now().add(const Duration(seconds: 3));
+    while (bridge.runtime.processId != null && DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(bridge.runtime.status, RuntimeStatus.failed);
+    expect(bridge.view, isNull);
+    await bridge.start(cli);
+    await bridge.open(package);
+    expect(bridge.status, BridgeStatus.consent);
+  }, skip: skip);
+  test(
+    'shutdown joins the CLI and a partial header has a bounded deadline',
+    () async {
+      for (final partial in [false, true]) {
+        final child = await Process.start(cli, ['gui']);
+        final reader = FrameReader(child.stdout);
+        final errors = child.stderr.drain<void>();
+        try {
+          final hello = await reader.read();
+          if (partial) {
+            child.stdin.add([0]);
+            await child.stdin.flush();
+            expect(
+              await child.exitCode.timeout(const Duration(seconds: 5)),
+              isNot(0),
+            );
+          } else {
+            child.stdin.add(
+              encodeFrame({
+                'session': hello['session'],
+                'sequence': 1,
+                'operation': 'shutdown',
+              }),
+            );
+            await child.stdin.flush();
+            expect((await reader.read())['status'], 'closed');
+            expect(await child.exitCode.timeout(const Duration(seconds: 3)), 0);
+          }
+        } finally {
+          child.kill();
+          await child.exitCode;
+          await reader.close();
+          await errors;
+        }
+      }
+    },
+    skip: skip,
+  );
+}

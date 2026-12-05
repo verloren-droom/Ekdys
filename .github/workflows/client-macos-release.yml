@@ -1,0 +1,12 @@
+name: Build signed macOS client release
+
+on:
+  push:
+    tags: ['client-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  signed-macos:
+    uses: verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@main

@@ -1,0 +1,43 @@
+{
+  "formatVersion": 1,
+  "id": "dev.ekdys.autoreply",
+  "version": "0.1.1",
+  "publisher": "dev.ekdys",
+  "apiVersion": 1,
+  "target": "server",
+  "entry": "plugin.js",
+  "dependencies": [
+    {
+      "id": "dev.ekdys.chat",
+      "version": "0.1.1",
+      "required": true
+    }
+  ],
+  "permissions": [
+    {
+      "capability": "host.event.subscribe",
+      "scope": "app:dev.ekdys.chat/main",
+      "purpose": "Subscribe to synthetic message events of this application only",
+      "required": true
+    },
+    {
+      "capability": "host.event.read",
+      "scope": "app:dev.ekdys.chat/main",
+      "purpose": "Read synthetic event payloads for a fixed automatic acknowledgement",
+      "required": true
+    },
+    {
+      "capability": "host.app.invoke",
+      "scope": "app:dev.ekdys.chat/main",
+      "purpose": "Request a reply through the application's public send action",
+      "required": true
+    }
+  ],
+  "contributions": [
+    {
+      "type": "event.subscription",
+      "id": "acknowledge-message",
+      "topic": "message"
+    }
+  ]
+}

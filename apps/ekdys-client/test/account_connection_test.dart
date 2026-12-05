@@ -1,0 +1,1113 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/bridge/plugin_library.dart';
+import 'package:ekdys_client/display_text.dart';
+import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/widgets/account/account_panel.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/server_connection.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadClientLanguages);
+  const platform = MethodChannel('app.ekdys/account');
+  const id = 'user:1234567890abcdef1234567890abcdef';
+  const sample = {'uploaded': 220, 'downloaded': 460, 'elapsedMicros': 1000000};
+  const identity = {'id': id, 'traffic': sample};
+
+  test('confirmed replacement changes server only after validating and saving the public profile', () async {
+    if (!AccountConnection.supported) return;
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final storage = TestServerPreferences();
+    final connection = AccountConnection(runtime: runtime, storage: storage);
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      calls.add(call.method);
+      return call.method == 'signIn' ? identity : null;
+    });
+    addTearDown(() {
+      connection.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    final first = utf8.encode(jsonEncode({'origin': runtime.origin}));
+    await connection.saveServer(null, first);
+    expect(await connection.signIn({}), isTrue);
+    final owner = connection.session;
+    expect(
+      await connection.saveServer(
+        null,
+        first,
+        confirm: (p) async => !p.disconnectsAccount,
+      ),
+      isTrue,
+    );
+    expect(connection.session, owner);
+    final old = storage.profile;
+    runtime.origin = 'https://localhost:59721';
+    runtime.digest = 'b' * 64;
+    final next = utf8.encode(jsonEncode({'origin': runtime.origin}));
+    expect(
+      await connection.saveServer(
+        null,
+        next,
+        confirm: (p) async {
+          expect(p.disconnectsAccount, isTrue);
+          return false;
+        },
+      ),
+      isFalse,
+    );
+    storage.writeErrors.add(Exception('storage'));
+    await expectLater(
+      connection.saveServer(null, next, confirm: (_) async => true),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(storage.profile, old);
+    expect(connection.session, owner);
+    expect(calls, isNot(contains('cancel')));
+    expect(
+      await connection.saveServer(null, next, confirm: (_) async => true),
+      isTrue,
+    );
+    expect(connection.session, isNull);
+    expect(connection.origin, runtime.origin);
+    expect(calls.where((c) => c == 'cancel'), hasLength(1));
+    expect(await connection.signIn({}), isTrue);
+    final waiting = Completer<void>();
+    final decision = Completer<bool>();
+    final importing = connection.saveServer(
+      null,
+      next,
+      confirm: (_) {
+        waiting.complete();
+        return decision.future;
+      },
+    );
+    await waiting.future;
+    final closing = connection.close();
+    decision.complete(false);
+    expect(await importing, isFalse);
+    await closing;
+    expect(connection.session, isNull);
+    expect(calls.where((c) => c == 'cancel'), hasLength(2));
+  });
+
+  test(
+    'one import discovers services and stores only the account endpoint',
+    () async {
+      final runtime = TestServerBundleRuntime()
+        ..services = {
+          'registration': {
+            'authority': '1' * 64,
+            'port': 59721,
+            'mailConfigured': false,
+          },
+          'administrator': {
+            'authority': '3' * 64,
+            'port': 59723,
+            'selectors': ['f' * 64],
+          },
+        };
+      final storage = TestServerPreferences();
+      final connection = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(connection.dispose);
+      final bundle = {
+        'formatVersion': 1,
+        'account': {
+          'origin': 'https://localhost:59720',
+          'certificate': 'a' * 64,
+          'account_authority': '1' * 64,
+          'account_deployment': 'd' * 64,
+        },
+      };
+      expect(
+        await connection.saveServer(
+          null,
+          utf8.encode(jsonEncode(bundle)),
+          confirm: (preview) async {
+            expect(preview.certificate, 'a' * 64);
+            expect(preview.origin, 'https://localhost:59720');
+            return true;
+          },
+        ),
+        isTrue,
+      );
+      expect(connection.selectedEntry, ServerEntry.account);
+      expect(await connection.recheckConnection(), isTrue);
+      expect(connection.canRegister, AccountConnection.supported);
+      expect(connection.publicServerFields['certificate'], 'a' * 64);
+      expect(connection.publicServerFields['account_deployment'], 'd' * 64);
+      expect(connection.publicServerFields['account_authority'], '1' * 64);
+      expect(connection.serverOrigin, 'https://localhost:59720');
+
+      final reopened = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(reopened.dispose);
+      expect(await reopened.restoreServer(), isTrue);
+      expect(await reopened.recheckConnection(), isTrue);
+      expect(reopened.selectedEntry, ServerEntry.account);
+      expect(reopened.administrator, isFalse);
+      final saved = storage.profile;
+      expect(jsonDecode(saved!), bundle);
+      final unauthorized = [
+        {...bundle, 'selectedEntry': 'administrator'},
+        {
+          ...bundle,
+          'application': {'authority': '2' * 64, 'port': 59721},
+        },
+        {
+          ...bundle,
+          'administrator': {
+            'authority': '3' * 64,
+            'port': 59723,
+            'certificate': 'b' * 64,
+          },
+        },
+      ];
+      for (final value in unauthorized) {
+        await expectLater(
+          reopened.saveServer(null, utf8.encode(jsonEncode(value))),
+          throwsFormatException,
+        );
+        expect(storage.profile, saved);
+        expect(reopened.selectedEntry, ServerEntry.account);
+      }
+      runtime.services = {
+        'administrator': {
+          'authority': '3' * 64,
+          'port': 59720,
+          'selectors': ['f' * 64],
+        },
+      };
+      await expectLater(reopened.recheckConnection(), throwsFormatException);
+      expect(storage.profile, saved);
+    },
+  );
+
+  testWidgets(
+    'an unanswered administrator request releases the account controls',
+    (tester) async {
+      if (!AccountConnection.supported) return;
+      final runtime = TestServerRuntime()
+        ..passwordOnly = true
+        ..administrator = true;
+      final connection = AccountConnection(
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      addTearDown(connection.dispose);
+      const status = {
+        'state': 'ready',
+        'generation': 1,
+        'plugins': <String, Object?>{},
+        'packageSelection': null,
+        'resources': null,
+        'history': <Object?>[],
+      };
+      final missing = Completer<Map<String, Object?>>();
+      var reads = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'signInAdministrator') {
+          if ((call.arguments as Map).containsKey('switchFrom')) return null;
+          return {'id': id, 'role': 'administrator', 'status': status};
+        }
+        expect(call.method, 'manageAdministrator');
+        return ++reads == 1 ? missing.future : status;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await connection.signIn({}), isTrue);
+      final owner = connection.session;
+      final target = (await connection.prepareSwitch())!;
+      expect(await connection.signIn({}, switchTarget: target), isFalse);
+      expect(connection.session, owner);
+      expect(connection.busy, isFalse);
+      final pending = expectLater(
+        connection.manageAdministrator(),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'account_management_timeout',
+          ),
+        ),
+      );
+      expect(connection.busy, isTrue);
+      await tester.pump(const Duration(seconds: 18));
+      await pending;
+      expect(connection.busy, isFalse);
+      expect(connection.administrator, isTrue);
+      expect(await connection.manageAdministrator(), status);
+      missing.complete({...status, 'generation': 9});
+      await tester.pump();
+      expect(connection.serverManagement!['generation'], 1);
+    },
+  );
+
+  test('account switching commits only an authenticated target', () async {
+    if (!AccountConnection.supported) return;
+    const other = 'user:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final runtime = TestServerBundleRuntime(
+      pluginDirectory: '/synthetic/plugin-library',
+    );
+    final storage = TestServerPreferences();
+    final connection = AccountConnection(runtime: runtime, storage: storage);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() {
+      connection.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    var outcome = 'cancel';
+    var invoked = 0;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'workspace') {
+        expect(call.arguments['attempt'], connection.session);
+        return jsonEncode({'status': 'closed'});
+      }
+      if (call.method != 'signIn') {
+        throw StateError('Unexpected native operation');
+      }
+      invoked++;
+      final fields = call.arguments as Map;
+      if (invoked == 1) {
+        expect(fields.containsKey('switchFrom'), isFalse);
+        return identity;
+      }
+      expect(fields['switchFrom'], connection.session);
+      expect(connection.id, invoked < 5 ? id : other);
+      if (invoked < 5) {
+        expect(fields['origin'], 'https://localhost:59722');
+      }
+      return switch (outcome) {
+        'cancel' => null,
+        'invalid' => throw PlatformException(code: 'account_connection_failed'),
+        'other' => {'id': other, 'traffic': sample},
+        'back' when fields['restoreUser'] == id => identity,
+        _ => throw StateError('Unexpected switch arguments'),
+      };
+    });
+    final bundle = {
+      'formatVersion': 1,
+      'account': {
+        'origin': 'https://localhost:59720',
+        'certificate': 'a' * 64,
+        'account_authority': '1' * 64,
+        'account_deployment': 'd' * 64,
+      },
+    };
+    expect(
+      await connection.saveServer(null, utf8.encode(jsonEncode(bundle))),
+      isTrue,
+    );
+    expect(await connection.recheckConnection(), isTrue);
+    final labels = ClientStrings.resolve(const Locale('en')).signInLabels;
+    expect(await connection.signIn(labels), isTrue);
+    final active = connection.session;
+    final original = storage.profile;
+    final target = (await connection.prepareSwitch(
+      profile: utf8.encode(
+        jsonEncode({
+          ...bundle,
+          'account': {
+            ...bundle['account'] as Map<String, String>,
+            'origin': 'https://localhost:59722',
+            'account_authority': '2' * 64,
+          },
+        }),
+      ),
+    ))!;
+    expect(await connection.checkSwitchTarget(target), isTrue);
+    expect(await connection.signIn(labels, switchTarget: target), isFalse);
+    expect(connection.session, active);
+    expect(connection.id, id);
+    expect(storage.profile, original);
+    expect(await connection.workspace(active!, {'operation': 'close'}), {
+      'status': 'closed',
+    });
+    expect(connection.busy, isFalse);
+
+    outcome = 'invalid';
+    await expectLater(
+      connection.signIn(labels, switchTarget: target),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(connection.session, active);
+    expect(connection.id, id);
+    expect(storage.profile, original);
+
+    outcome = 'other';
+    expect(await connection.signIn(labels, switchTarget: target), isTrue);
+    expect(connection.id, other);
+    expect(connection.session, isNot(active));
+    expect(connection.serverOrigin, 'https://localhost:59722');
+    final saved = (await connection.recentLogins()).firstWhere(
+      (login) => login.account == id,
+    );
+    final previous = (await connection.prepareSwitch(login: saved))!;
+    outcome = 'back';
+    expect(await connection.signIn(labels, switchTarget: previous), isTrue);
+    expect(connection.id, id);
+    expect(connection.selectedEntry, ServerEntry.account);
+    expect(invoked, 5);
+  });
+
+  test(
+    'workspace views and traffic follow the authenticated account',
+    () async {
+      if (!AccountConnection.supported) return;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime =
+          TestServerRuntime(pluginDirectory: '/synthetic/plugin-library')
+            ..passwordOnly = true
+            ..capabilities = {'widget.echo', 'plugin.library'};
+      final bridge = ClientBridge(connection: runtime);
+      final account = AccountConnection(
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      bridge.account = account;
+      account.addListener(bridge.accountChanged);
+      addTearDown(() {
+        account.removeListener(bridge.accountChanged);
+        account.dispose();
+        bridge.dispose();
+        messenger.setMockMethodCallHandler(platform, null);
+      });
+      final plugin = InstalledPlugin(
+        'dev.test.chat',
+        '0.1.1',
+        'a' * 64,
+        true,
+        serverConnection: true,
+      );
+      await account.saveServer(runtime.origin, utf8.encode('{}'));
+      var sequence = 0;
+      final actionStarted = Completer<void>();
+      final actionReply = Completer<String>();
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        switch (call.method) {
+          case 'signIn':
+            expect(call.arguments['pluginLibrary'], runtime.pluginDirectory);
+            return identity;
+          case 'cancel':
+            return null;
+          case 'workspace':
+            expect(call.arguments['attempt'], account.session);
+            final request = call.arguments['request'] as Map;
+            sequence += 1;
+            switch (request['operation']) {
+              case 'open':
+                expect(request, {'operation': 'open', 'sha256': plugin.sha256});
+                return jsonEncode({
+                  'sequence': sequence,
+                  'widgetId': sequence,
+                  'status': 'consent',
+                  'plugin': plugin.id,
+                  'confirmationSeconds': 60,
+                  'lifetimeSeconds': 1800,
+                  'permissions': [
+                    {
+                      'capability': 'host.echo',
+                      'scope': 'self',
+                      'purpose': 'Show view',
+                      'required': true,
+                    },
+                    {
+                      'capability': 'client.account.invoke',
+                      'scope': 'self',
+                      'purpose': 'Use account',
+                      'required': false,
+                    },
+                  ],
+                });
+              case 'consent':
+                return jsonEncode({
+                  'sequence': sequence,
+                  'widgetId': 1,
+                  'status': 'view',
+                  'revision': 1,
+                  'pluginConnection': {'traffic': sample},
+                  'view': {
+                    'text': 'Hello',
+                    'actions': [
+                      {'id': 'refresh', 'label': 'Refresh'},
+                    ],
+                  },
+                });
+              case 'action':
+                actionStarted.complete();
+                return actionReply.future;
+              default:
+                fail('unexpected operation');
+            }
+          default:
+            fail('unexpected account method ${call.method}');
+        }
+      });
+      expect(await account.signIn({}), isTrue);
+      await bridge.enable(plugin);
+      expect(
+        await bridge.consent(1, ['host.echo', 'client.account.invoke']),
+        isTrue,
+      );
+      expect(bridge.isActive(plugin), isTrue);
+      expect(bridge.pluginConnected, isTrue);
+      expect(bridge.pluginTraffic?.downloaded, 460);
+      final action = bridge.dispatch(bridge.view!.actions.single);
+      await actionStarted.future;
+      await account.close();
+      actionReply.complete(
+        jsonEncode({
+          'sequence': sequence,
+          'widgetId': 1,
+          'status': 'view',
+          'revision': 2,
+          'view': {'text': 'Late reply', 'actions': []},
+        }),
+      );
+      await action;
+      expect(bridge.view, isNull);
+      expect(bridge.pluginConnected, isFalse);
+      expect(bridge.pluginTraffic, isNull);
+    },
+  );
+
+  test('nicknames enforce the UTF-8 limit and reject invisible characters', () {
+    expect(validNickname(''), isTrue);
+    expect(validNickname('小 明'), isTrue);
+    expect(validNickname('😀' * 32), isTrue);
+    for (final value in [
+      '😀' * 33,
+      '管理员',
+      '管 理 员',
+      '管理員',
+      'AdminIStrator',
+      'Ａｄｍｉｎ',
+      '管\u200B理员',
+      '\u0301',
+      '管\u0301理员',
+      'Adm\u0301in',
+      'A\u034Fdmin',
+      'valid\u200Btext',
+      'a\u200Db',
+      '\u2800',
+      'a\ufff0b',
+      ' leading',
+    ]) {
+      expect(validNickname(value), isFalse);
+    }
+  });
+
+  testWidgets(
+    'pending portrait can be withdrawn during cooldown; a declined nickname stays visible',
+    (tester) async {
+      if (!AccountConnection.supported) return;
+      final runtime = TestServerRuntime()..passwordOnly = true;
+      final connection = AccountConnection(
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      addTearDown(connection.dispose);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var pending = true;
+      final submission = 'cd' * 16;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        switch (call.method) {
+          case 'signIn':
+            return identity;
+          case 'profile':
+            return {
+              'nickname': 'River',
+              'mailbox': 'river@example.test',
+              'pixels': null,
+              'traffic': sample,
+              'moderation': {
+                'avatar': pending ? 'pending' : 'withdrawn',
+                'avatarWait': 55,
+                'submission': pending ? submission : null,
+                'nickname': 'rejected',
+                'nicknameWait': 42,
+              },
+            };
+          case 'withdrawAvatar':
+            expect(call.arguments, submission);
+            expect(pending, isTrue);
+            pending = false;
+            return {'accepted': true, 'traffic': sample};
+          case 'cancel':
+            return null;
+          default:
+            fail('unexpected operation ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await connection.signIn({}), isTrue);
+      expect(await connection.refreshProfile(), isTrue);
+      final s = ClientStrings.resolve(const Locale('en'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountPanel(
+              connection: connection,
+              owner: id,
+              strings: s,
+              onSignOut: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.byTooltip(s.avatarPending), findsOneWidget);
+      expect(find.byTooltip(s.nicknameRejected), findsOneWidget);
+      expect(find.text('River'), findsOneWidget);
+      final roleRow = find.ancestor(
+        of: find.byKey(const ValueKey('account-role')),
+        matching: find.byType(OverflowBar),
+      );
+      expect(
+        find.descendant(
+          of: roleRow,
+          matching: find.byKey(const ValueKey('account-check-session')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('account-server-management')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('account-change-avatar')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.byKey(const ValueKey('account-change-nickname')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('nickname-review-status')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('avatar-review-status')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(s.withdrawProfileRequest));
+      await tester.pumpAndSettle();
+      expect(pending, isFalse);
+      expect(find.byTooltip(s.avatarWithdrawn), findsOneWidget);
+      expect(find.text(s.withdrawProfileRequest), findsNothing);
+      expect(await connection.withdrawAvatar(submission), isFalse);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('account-change-avatar')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('the account page edits only the current profile', (
+    tester,
+  ) async {
+    if (!AccountConnection.supported) return;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final connection = AccountConnection(
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    addTearDown(connection.dispose);
+    await connection.saveServer(runtime.origin, utf8.encode('{}'));
+    var saved = '小明';
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      switch (call.method) {
+        case 'signIn':
+          return identity;
+        case 'profile':
+          return {
+            'nickname': saved,
+            'mailbox': 'member@example.test',
+            'moderation': {
+              'avatar': 'none',
+              'nickname': 'none',
+              'avatarWait': 0,
+              'nicknameWait': 0,
+              'submission': null,
+            },
+            'pixels': null,
+            'traffic': sample,
+          };
+        case 'setNickname':
+          final draft = call.arguments as String;
+          if (draft == 'Rejected') {
+            return {'accepted': false, 'traffic': sample};
+          }
+          saved = draft.isEmpty ? 'User-bbbbbbbb' : draft;
+          return {'accepted': true, 'traffic': sample};
+        case 'signOut':
+          return sample;
+        default:
+          fail('unexpected account method ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    await connection.signIn({});
+    expect(await connection.refreshProfile(), isTrue);
+    final strings = ClientStrings.resolve(const Locale('en'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AccountPanel(
+            connection: connection,
+            owner: id,
+            strings: strings,
+            onSignOut: connection.signOut,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('小明'), findsOneWidget);
+    expect(find.text('member@example.test'), findsOneWidget);
+    expect(find.text(id), findsOneWidget);
+    Future<void> edit(String value) async {
+      await tester.tap(find.byKey(const ValueKey('account-change-nickname')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('account-nickname-input')),
+        value,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await edit('a\u200Bb');
+    final save = find.widgetWithText(FilledButton, strings.save);
+    final closeError = find.widgetWithText(TextButton, strings.close);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text(strings.accountNicknameInvalid), findsOneWidget);
+    await tester.tap(closeError);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('account-nickname-input')),
+      'New name',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(connection.nickname, 'New name');
+
+    await edit('Rejected');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text(strings.accountNicknameFailed), findsOneWidget);
+    expect(connection.nickname, 'New name');
+    await tester.tap(closeError);
+    await tester.pumpAndSettle();
+
+    await edit('');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(connection.nickname, 'User-bbbbbbbb');
+    expect(find.text(strings.accountNicknameFailed), findsNothing);
+
+    expect(await connection.setNickname('End session'), isTrue);
+    await connection.signOut();
+    await tester.pumpAndSettle();
+    expect(connection.nickname, isNull);
+    expect(connection.id, isNull);
+  });
+
+  test(
+    'the native account window receives only labels and the verified selection',
+    () async {
+      if (!AccountConnection.supported) return;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime = TestServerRuntime()
+        ..passwordOnly = true
+        ..registration = true;
+      final connection = AccountConnection(
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      addTearDown(connection.dispose);
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      final s = ClientStrings.resolve(const Locale('en'));
+      final dismissal = Completer<void>();
+      var requests = 0;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'cancel') return null;
+        expect(call.method, 'signIn');
+        requests++;
+        final args = call.arguments as Map;
+        expect(args, containsPair('publicProfile', '{}'));
+        expect(args, containsPair('connectionSha256', runtime.digest));
+        expect(args['emailLabels'], s.accountEmailLabels);
+        expect(
+          args.keys.toSet().intersection({
+            'mailbox',
+            'code',
+            'proof',
+            'newPassword',
+            'query',
+          }),
+          isEmpty,
+        );
+        await dismissal.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      final completed = connection.signIn(
+        s.signInLabels,
+        emailLabels: s.accountEmailLabels,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(connection.busy, isTrue);
+      expect(
+        await connection.signIn(
+          s.signInLabels,
+          emailLabels: s.accountEmailLabels,
+        ),
+        isFalse,
+      );
+      expect(requests, 1);
+      dismissal.complete();
+      expect(await completed, isFalse);
+      expect(connection.busy, isFalse);
+      expect(connection.id, isNull);
+    },
+  );
+
+  test(
+    'a deployment profile opens password sign-in without device setup',
+    () async {
+      if (!AccountConnection.supported) return;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime = TestServerRuntime()..passwordOnly = true;
+      final storage = TestServerPreferences();
+      final initial = AccountConnection(runtime: runtime, storage: storage);
+      const profile =
+          '{"account_authority":"selection","account_deployment":"deployment"}';
+      expect(
+        await initial.saveServer(runtime.origin, utf8.encode(profile)),
+        isTrue,
+      );
+      initial.dispose();
+      final restored = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(restored.dispose);
+      await restored.restoreServer();
+      expect(restored.hasAccountProfile, isTrue);
+      expect(await restored.changePassword({}), isFalse);
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'cancel') return null;
+        expect(call.method, 'signIn');
+        expect(call.arguments['publicProfile'], profile);
+        expect(call.arguments['connectionSha256'], runtime.digest);
+        expect(call.arguments.containsKey('record'), isFalse);
+        return identity;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await restored.signIn({});
+      expect(restored.id, id);
+      expect(runtime.checks, everyElement(isNull));
+      await restored.close();
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        expect(call.method, 'resume');
+        expect(call.arguments['connectionSha256'], runtime.digest);
+        expect(call.arguments.keys, isNot(contains('password')));
+        expect(call.arguments.keys, isNot(contains('resume')));
+        return identity;
+      });
+      expect(await restored.restoreAccount({}), isTrue);
+      expect(restored.id, id);
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'cancel') return null;
+        expect(call.method, 'changePassword');
+        expect(call.arguments, {'attempt': restored.session});
+        return true;
+      });
+      expect(await restored.changePassword({}), isTrue);
+    },
+  );
+
+  test(
+    'only a submitted ID is remembered for the same server configuration',
+    () async {
+      if (!AccountConnection.supported) return;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime = TestServerRuntime()..passwordOnly = true;
+      final storage = TestServerPreferences();
+      final before = AccountConnection(runtime: runtime, storage: storage);
+      await before.saveServer(runtime.origin, utf8.encode('{}'));
+      var prefill = '';
+      var submit = true;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        expect(call.method, 'signIn');
+        final fields = call.arguments as Map;
+        expect(fields['initialAccount'], prefill);
+        expect(fields.containsKey('password'), isFalse);
+        if (!submit) return null;
+        final complete = Completer<void>();
+        await messenger.handlePlatformMessage(
+          platform.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('accountSubmitted', {
+              'attempt': fields['attempt'],
+              'id': id,
+            }),
+          ),
+          (_) => complete.complete(),
+        );
+        await complete.future;
+        throw PlatformException(code: 'account_connection_failed');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await expectLater(before.signIn({}), throwsA(isA<PlatformException>()));
+      expect(before.id, isNull);
+      expect(
+        await storage.getString('account.recent-id'),
+        '${runtime.digest}:$id',
+      );
+      before.dispose();
+
+      final reopened = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(reopened.dispose);
+      await reopened.restoreServer();
+      submit = false;
+      prefill = id;
+      await reopened.signIn({});
+      runtime.digest = 'b' * 64;
+      await reopened.saveServer(runtime.origin, utf8.encode('{}'));
+      prefill = '';
+      await reopened.signIn({});
+    },
+  );
+
+  test(
+    'delayed result cannot restore a cancelled or ended account session',
+    () async {
+      if (!AccountConnection.supported) return;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime = TestServerRuntime();
+      final connection = AccountConnection(
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      addTearDown(connection.dispose);
+      final requests = <MethodCall>[];
+      var response = Completer<Map<String, Object>>();
+      var opened = Completer<int>();
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        requests.add(call);
+        if (call.method == 'signIn') {
+          expect(call.arguments['connectionSha256'], runtime.digest);
+          expect(call.arguments['publicProfile'], '{}');
+          if (!opened.isCompleted) {
+            opened.complete(call.arguments['attempt'] as int);
+          }
+          return response.future;
+        }
+        if (call.method == 'checkSession' || call.method == 'signOut') {
+          return sample;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await connection.signIn({});
+      expect(requests, isEmpty);
+      expect(
+        await connection.saveServer(runtime.origin, utf8.encode('{}')),
+        isTrue,
+      );
+      expect(connection.origin, runtime.origin);
+      expect(connection.hasAccountProfile, isFalse);
+      expect(connection.profileStatus, ServerStatus.saved);
+      expect(runtime.checks, [null]);
+      runtime.errorCode = 'server_probe_failed';
+      await expectLater(
+        connection.recheckConnection(),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(connection.profileStatus, ServerStatus.checkFailed);
+      await connection.signIn({});
+      expect(requests, isEmpty);
+      runtime.errorCode = null;
+      runtime.passwordOnly = true;
+      expect(
+        await connection.saveServer(runtime.origin, utf8.encode('{}')),
+        isTrue,
+      );
+      expect(connection.origin, runtime.origin);
+      final cancelled = connection.signIn({'id': 'Account ID'});
+      final old = await opened.future;
+      expect(connection.id, isNull);
+      await connection.close();
+      response.complete(identity);
+      await cancelled;
+      expect(connection.id, isNull);
+
+      response = Completer();
+      opened = Completer();
+      final current = connection.signIn({'id': 'Account ID'});
+      final active = await opened.future;
+      response.complete(identity);
+      await current;
+      expect(connection.id, id);
+      expect(await connection.checkSession(), isTrue);
+      expect(requests.last.method, 'checkSession');
+      Future<void> end(int token) async {
+        final complete = Completer<void>();
+        await messenger.handlePlatformMessage(
+          platform.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('ended', token),
+          ),
+          (_) => complete.complete(),
+        );
+        await complete.future;
+      }
+
+      await end(old);
+      expect(connection.id, id);
+      await end(active);
+      expect(connection.id, isNull);
+
+      response = Completer();
+      final reopened = connection.signIn({'id': 'Account ID'});
+      response.complete(identity);
+      await reopened;
+      expect(connection.id, id);
+      await connection.signOut();
+      expect(connection.id, isNull);
+      expect(requests.last.method, 'signOut');
+      expect(connection.hasAccountProfile, isTrue);
+      runtime.errorCode = null;
+      expect(
+        await connection.saveServer(runtime.origin, utf8.encode('{}')),
+        isTrue,
+      );
+      expect(connection.origin, runtime.origin);
+      expect(connection.hasAccountProfile, isTrue);
+      runtime.digest = 'b' * 64;
+      expect(
+        await connection.saveServer(runtime.origin, utf8.encode('{}')),
+        isTrue,
+      );
+      expect(requests.last.method, 'signOut');
+      expect(connection.hasAccountProfile, isTrue);
+      await connection.forget();
+      expect(connection.origin, isNull);
+      expect(connection.hasAccountProfile, isFalse);
+    },
+  );
+
+  test(
+    'a rejected address or failed write preserves the last verified selection',
+    () async {
+      final runtime = TestServerRuntime();
+      final storage = TestServerPreferences();
+      final first = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(first.dispose);
+      final origin = runtime.origin;
+      const credential = '{"profile":"verified"}';
+      expect(await first.saveServer(origin, utf8.encode(credential)), isTrue);
+      expect(first.profileStatus, ServerStatus.saved);
+      await expectLater(
+        first.saveServer('https://other.example', utf8.encode('{}')),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'server_origin_mismatch',
+          ),
+        ),
+      );
+      storage.writeErrors.add(StateError('write failed'));
+      await expectLater(
+        first.saveServer(origin, utf8.encode('{}')),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(storage.profile, credential);
+      expect(first.origin, origin);
+
+      final restored = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(restored.dispose);
+      await restored.restoreServer();
+      expect(runtime.checks.last, isNull);
+      expect(restored.origin, origin);
+      expect(restored.profileStatus, ServerStatus.saved);
+      expect(restored.id, isNull);
+      expect(restored.hasAccountProfile, isFalse);
+      expect(await restored.recheckConnection(), isTrue);
+      expect(runtime.checks.last, origin);
+      expect(restored.profileStatus, ServerStatus.checked);
+      runtime.digest = 'b' * 64;
+      await expectLater(restored.recheckConnection(), throwsFormatException);
+      expect(restored.profileStatus, ServerStatus.checkFailed);
+      expect(restored.origin, origin);
+      expect(storage.profile, credential);
+      await restored.forget();
+      expect(restored.origin, isNull);
+      expect(storage.profile, isNull);
+    },
+  );
+
+  test(
+    'closing waits for a saved profile and keeps its validated bytes',
+    () async {
+      final runtime = TestServerRuntime();
+      final readyToWrite = Completer<void>();
+      final write = Completer<void>();
+      final storage = TestServerPreferences(
+        beforeWrite: () {
+          readyToWrite.complete();
+          return write.future;
+        },
+      );
+      final connection = AccountConnection(runtime: runtime, storage: storage);
+      addTearDown(connection.dispose);
+      final input = utf8.encode('{"selection":"verified"}');
+      final saving = connection.saveServer(runtime.origin, input);
+      input.fillRange(0, input.length, 32);
+      await readyToWrite.future;
+
+      var closed = false;
+      final closing = connection.close().then((_) => closed = true);
+      expect(
+        await connection.saveServer(runtime.origin, utf8.encode('{}')),
+        isFalse,
+      );
+      expect(await connection.restoreServer(), isFalse);
+      await connection.forget();
+      expect(closed, isFalse);
+      expect(connection.origin, isNull);
+      write.complete();
+      expect(await saving, isTrue);
+      await closing;
+      expect(connection.origin, runtime.origin);
+      expect(connection.profileStatus, ServerStatus.saved);
+      expect(storage.profile, '{"selection":"verified"}');
+    },
+  );
+}

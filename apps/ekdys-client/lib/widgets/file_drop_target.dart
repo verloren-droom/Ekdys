@@ -1,0 +1,170 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+enum FileDropKind { plugin, theme, serverProfile, attachment }
+
+/// Registers the visible portion of a Flutter target with the native window.
+class FileDropTarget extends StatefulWidget {
+  const FileDropTarget({
+    super.key,
+    required this.kind,
+    required this.enabled,
+    required this.onDropped,
+    required this.child,
+    this.highlight,
+  });
+
+  final FileDropKind kind;
+  final bool enabled;
+  final FutureOr<void> Function(Object?, String?) onDropped;
+  final Widget child;
+  final Widget? highlight;
+
+  @override
+  State<FileDropTarget> createState() => _FileDropTargetState();
+}
+
+class _FileDropTargetState extends State<FileDropTarget> {
+  static const _platform = MethodChannel('app.ekdys/file-drop');
+  static final _targets = <int, _FileDropTargetState>{};
+  static int _nextId = 0;
+
+  late final int _id;
+  ModalRoute<dynamic>? _route;
+  ScrollableState? _scrollable;
+  Rect? _region;
+  bool _highlighted = false;
+
+  bool get _accepting => widget.enabled && (_route?.isCurrent ?? true);
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Platform.isMacOS) return;
+    if (_nextId == 0) {
+      _platform.setMethodCallHandler(_handle);
+      WidgetsBinding.instance.addPersistentFrameCallback((_) {
+        for (final target in _targets.values) {
+          target._updateRegion();
+        }
+      });
+    }
+    _id = ++_nextId;
+    _targets[_id] = this;
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isMacOS) {
+      _targets.remove(_id);
+      _register(null);
+    }
+    super.dispose();
+  }
+
+  static Future<void> _handle(MethodCall call) async {
+    final arguments = call.arguments;
+    if (call.method == 'highlights' && arguments is List) {
+      final ids = arguments.whereType<int>().toSet();
+      for (final target in _targets.values) {
+        final highlighted =
+            target._accepting &&
+            target._region != null &&
+            ids.contains(target._id);
+        if (target._highlighted != highlighted) {
+          target.setState(() => target._highlighted = highlighted);
+        }
+      }
+      return;
+    }
+    if (arguments is! Map) return;
+    final target = _targets[arguments['id']];
+    if (target == null) return;
+
+    switch (call.method) {
+      case 'drop':
+        if (target._accepting && target._region != null) {
+          final name = arguments['name'];
+          await target.widget.onDropped(
+            arguments['files'],
+            name is String ? name : null,
+          );
+        }
+      default:
+        throw MissingPluginException();
+    }
+  }
+
+  void _updateRegion() {
+    Rect? visible;
+    if (context.findRenderObject() case final RenderBox box
+        when _accepting && box.hasSize) {
+      final viewport = _scrollable?.context.findRenderObject();
+      final region = box.localToGlobal(Offset.zero) & box.size;
+      visible = viewport is RenderBox && viewport.hasSize
+          ? region.intersect(
+              viewport.localToGlobal(Offset.zero) & viewport.size,
+            )
+          : region;
+      final view = View.of(context);
+      visible = visible.intersect(
+        Offset.zero & (view.physicalSize / view.devicePixelRatio),
+      );
+      if (visible.isEmpty) visible = null;
+    }
+    _register(visible);
+  }
+
+  void _register(Rect? rect) {
+    if (_region == rect) return;
+    _region = rect;
+    unawaited(
+      _platform
+          .invokeMethod<void>('region', [
+            _id,
+            if (rect != null) ...[
+              widget.kind.name,
+              View.of(context).viewId,
+              rect.left,
+              rect.top,
+              rect.width,
+              rect.height,
+            ],
+          ])
+          .onError<MissingPluginException>((_, _) {}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Platform.isMacOS) return widget.child;
+    _route = ModalRoute.of(context);
+    _scrollable = Scrollable.maybeOf(context);
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (_highlighted && _accepting)
+          Positioned.fill(
+            key: ValueKey('file-drop-highlight-${widget.kind.name}'),
+            child: IgnorePointer(
+              child:
+                  widget.highlight ??
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+      ],
+    );
+  }
+}

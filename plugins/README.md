@@ -1,0 +1,40 @@
+<div align="center">
+
+# 插件目录
+
+本目录收录 Ekdys 第一方插件。每个插件维护自己的源码、资源、使用说明、业务接口、接入示例和专项测试。
+
+[聊天](#聊天) · [AI Agent](#ai-agent) · [安装插件](#安装插件) · [开发插件](#开发插件) · [Ekdys 首页](../README.md)
+
+![](../docs/assets/readme-divider.svg)
+
+</div>
+
+## 聊天
+
+聊天插件提供好友管理、私聊、群聊和消息搜索。管理员可管理聊天用户和群组，设置屏蔽词及消息撤回时限。 [安装聊天](chat-ts/README.md#安装与使用) · [从源码构建](chat-ts/README.md#从源码构建) · [聊天开放接口](chat-ts/docs/extensions.md)
+
+## AI Agent
+
+本机选择 GPT、Claude、DeepSeek、Gemini 或自定义 HTTPS 网关，审阅任务并查看单轮模型回复。 [模型配置、构建与使用](ai-agent/README.md)
+
+## 规划中的插件
+
+- 音视频播放的首轮范围、媒体源与客户端解码方案见设计草案。 [音视频播放](media-playback/docs/design.md)
+- 远程控制的会话、平台角色及验收用例见设计草案。 [远程控制](remote-control/docs/design.md)
+
+## 安装插件
+
+打开「插件 → 添加插件」。macOS 和 Linux 可选择构建目录或归档，Android 可选择归档。已发布到 GitHub 的包也可通过仓库地址安装。
+
+可填写预期插件包摘要 `sha256`。安装归档时，还可同时核对归档摘要 `archiveSha256`。已安装的插件可从其导航入口打开工作区。启用时须同意全部必选权限，可选项按需授予。 [来源与完整性校验](../docs/contracts/host/package-sources.md#图形客户端安装) · [启用与授权](../docs/contracts/host/client-ui.md#交互与失效)
+
+开发预览应配套使用同一源码快照构建的应用、CLI、worker 和插件包。应用使用自己的内置 CLI 校验清单。更新预览前，可用原应用卸载已装的旧开发插件，再使用新应用导入当次构建的包。GitHub 安装使用发布分支已有的构建产物，本地构建完成后可直接选择输出目录或归档。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [第一方插件发布流程](../.github/workflows/plugin-packages.yml)
+
+## 开发插件
+
+插件调用 SDK 及宿主公开能力。业务规则、翻译与权限用途随插件维护；通用权限、账号、存储、执行与平台适配由各自宿主模块维护。测试包只要面向特定业务接口，就随该插件维护。用于验证宿主公共行为的合成插件位于共享夹具目录。 [工程规范](../docs/development/engineering.md#清晰且统一的命名) · [宿主测试夹具](../tests/fixtures/plugins/README.md)
+
+在 `plugin.json` 声明执行目标、权限和入口。将 TS／JS 和依赖打成单个 `plugin.js`，入口为 `globalThis.handle`，脚本总计最多 1 MiB。随包资源须在清单中声明。服务端包由管理员按签名部署策略选用。 [SDK 入门](../sdk/ts/README.md) · [清单字段](../docs/contracts/host/plugin-host.md#manifest-版本-1) · [包格式](../docs/contracts/host/package-admission.md#格式上限与失败) · [服务端部署](../docs/development/local-servers.md#远程管理与受信部署计划)
+
+从仓库根目录执行 `npm --prefix sdk/ts run build` 和 `node plugins/build.mjs`，可批量构建并检查第一方包。发布目标由同一份清单选择。 [包清单](packages.txt) · [发布工作流](../.github/workflows/plugin-packages.yml)

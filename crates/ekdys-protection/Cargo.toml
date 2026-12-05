@@ -1,0 +1,16 @@
+[package]
+name = "ekdys-protection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ekdys-core.workspace = true
+lz4_flex = { version = "=0.14.0", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+ring = "=0.17.14"
+zeroize = "=1.9.1"
+
+[lints]
+workspace = true

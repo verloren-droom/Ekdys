@@ -1,0 +1,827 @@
+[
+  {
+    "name": "device action client.camera.capture",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.camera.capture\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.microphone.record",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.microphone.record\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.clipboard.read",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.clipboard.read\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.clipboard.write",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.clipboard.write\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.bluetooth.scan",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"client.bluetooth.scan\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.nfc.read",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"client.nfc.read\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.haptics.pulse",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"client.haptics.pulse\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action client.location.approximate",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"client.location.approximate\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "device action None",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":null}]}}",
+    "valid": false
+  },
+  {
+    "name": "device action host.echo",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"host.echo\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "device action client.location.precise",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"sense\",\"label\":\"Use device\",\"device\":\"client.location.precise\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation quotes identify a visible or paged message",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":\"Original\",\"canQuote\":true},{\"id\":\"next\",\"side\":\"outgoing\",\"text\":\"A reply\",\"quote\":{\"id\":\"first\",\"author\":\"Alice\",\"text\":\"Original\"}},{\"id\":\"last\",\"side\":\"outgoing\",\"text\":\"A reply to a withdrawn message\",\"quote\":{\"id\":\"older\",\"author\":\"Bob\"}}]}}",
+    "valid": true
+  },
+  {
+    "name": "conversation entry actions bind current targets and support recency order",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\",\"group\":true}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"group\"]},{\"id\":\"remove\",\"label\":\"Remove friend\",\"items\":[\"friend\"],\"destructive\":true}],\"recentFirst\":true,\"pinned\":[\"group\"]}}}",
+    "valid": true
+  },
+  {
+    "name": "conversation entry actions reject unknown targets",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"missing\"]}]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation entry actions reject duplicate target IDs",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"friend\"]}]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation entry actions reject duplicate actions",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"group\"]},{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"group\"]}]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation entry actions reject ordinary layout",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"group\"]}]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation entry actions reject ambiguous destructive flag",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"remove\",\"label\":\"Remove friend\",\"items\":[\"friend\"],\"destructive\":false}]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation entry actions reject a settings action collision",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"entryActions\":[{\"id\":\"pin\",\"label\":\"Pin\",\"items\":[\"friend\",\"group\"]}]},\"settings\":[{\"id\":\"pin\",\"label\":\"Pin\",\"enabled\":true}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation recency order rejects pinned entries without opt-in",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"pinned\":[\"friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation recency order rejects unknown pinned entries",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"recentFirst\":true,\"pinned\":[\"missing\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation recency order rejects null opt-in",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"friend\",\"label\":\"Friend\"},{\"id\":\"group\",\"label\":\"Group\"}],\"recentFirst\":null}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation withdrawn message keeps its position without a quoted excerpt",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":null,\"sender\":\"Alice\",\"time\":\"09:41\"},{\"id\":\"next\",\"side\":\"outgoing\",\"text\":\"A reply\",\"quote\":{\"id\":\"first\",\"author\":\"Alice\"}}]}}",
+    "valid": true
+  },
+  {
+    "name": "conversation withdrawn message must explicitly include its null text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"sender\":\"Alice\",\"time\":\"09:41\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation withdrawn message cannot advertise quote input",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":null,\"sender\":\"Alice\",\"time\":\"09:41\",\"canQuote\":true}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation withdrawn message cannot carry its own quote",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":null,\"sender\":\"Alice\",\"time\":\"09:41\",\"quote\":{\"id\":\"older\",\"author\":\"Bob\"}}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation reply cannot keep the excerpt of a withdrawn message in the same view",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":384},\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"next\",\"side\":\"outgoing\",\"text\":\"A reply\",\"quote\":{\"id\":\"first\",\"author\":\"Alice\",\"text\":\"Original\"}},{\"id\":\"first\",\"side\":\"incoming\",\"text\":null,\"sender\":\"Alice\",\"time\":\"09:41\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "items plain list requires non-null text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"items\":[{\"id\":\"entry\",\"text\":null}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation quote refuses self-reference",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":\"Reply\",\"quote\":{\"id\":\"first\",\"author\":\"Alice\",\"text\":\"Reply\"}}]}}",
+    "valid": false
+  },
+  {
+    "name": "message cannot declare quote input without a composer",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Messages\",\"emptyText\":\"Empty\",\"selected\":\"room\",\"items\":[{\"id\":\"room\",\"label\":\"Room\"}]},\"items\":[{\"id\":\"first\",\"side\":\"incoming\",\"text\":\"Original\",\"canQuote\":true}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation toolbar rejects duplicate actions",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\",\"add-friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation toolbar links an existing action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": true
+  },
+  {
+    "name": "toolbar action accepts a built-in icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\",\"icon\":\"personAdd\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": true
+  },
+  {
+    "name": "toolbar action rejects an unknown icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\",\"icon\":\"unknown\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "toolbar action rejects an explicit null icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\",\"icon\":null}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation toolbar rejects an undeclared action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"missing\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation toolbar requires a conversation layout",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation toolbar rejects null",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"toolbarActions\":null}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation layout uses the selected navigation and message sides",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":\"team\",\"items\":[{\"id\":\"team\",\"label\":\"Team\"}]},\"items\":[{\"id\":\"m1\",\"text\":\"Hello\",\"side\":\"incoming\",\"sender\":\"Alice\",\"time\":\"09:41\"},{\"id\":\"m2\",\"text\":\"Hi\",\"side\":\"outgoing\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "conversation layout requires navigation",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation metadata is scoped to conversation layout",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"items\":[{\"id\":\"m1\",\"text\":\"Hello\",\"side\":\"incoming\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation metadata rejects null sender",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":\"team\",\"items\":[{\"id\":\"team\",\"label\":\"Team\"}]},\"items\":[{\"id\":\"m1\",\"text\":\"Hello\",\"side\":\"incoming\",\"sender\":null}]}}",
+    "valid": false
+  },
+  {
+    "name": "conversation messages require a selected item",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[]},\"items\":[{\"id\":\"m1\",\"text\":\"Hello\",\"side\":\"incoming\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "navigation selection and optional preview",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"会话\",\"emptyText\":\"没有项目\",\"selected\":\"alice\",\"items\":[{\"id\":\"alice\",\"label\":\"Alice\",\"detail\":\"Last message\"}]}}}",
+    "valid": true
+  },
+  {
+    "name": "navigation conversation metadata",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"lastMessageAt\":1795594340000,\"unreadCount\":3}]}}}",
+    "valid": true
+  },
+  {
+    "name": "navigation regular layout rejects unread metadata",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"unreadCount\":0}]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation conversation rejects null timestamp",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"lastMessageAt\":null}]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation conversation rejects oversized timestamp",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"lastMessageAt\":8640000000000001}]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation conversation rejects fractional unread count",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"unreadCount\":0.5}]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation conversation rejects null unread count",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"layout\":\"conversation\",\"navigation\":{\"id\":\"choose\",\"label\":\"Conversations\",\"emptyText\":\"Empty\",\"selected\":null,\"items\":[{\"id\":\"team\",\"label\":\"Team\",\"unreadCount\":null}]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation selected id must exist",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"会话\",\"emptyText\":\"没有项目\",\"selected\":\"alice\",\"items\":[]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation needs explicit selection even when empty",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"navigation\":{\"id\":\"choose\",\"label\":\"会话\",\"emptyText\":\"没有项目\",\"items\":[]}}}",
+    "valid": false
+  },
+  {
+    "name": "navigation action cannot overlap input",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"input\":{\"id\":\"choose\",\"label\":\"Select\",\"maxBytes\":10},\"navigation\":{\"id\":\"choose\",\"label\":\"会话\",\"emptyText\":\"没有项目\",\"selected\":null,\"items\":[]}}}",
+    "valid": false
+  },
+  {
+    "name": "input and items for a plain text workspace",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"input\":{\"id\":\"send\",\"label\":\"消息\",\"maxBytes\":512.0},\"items\":[{\"id\":\"m1\",\"text\":\"你好 😀\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "input cannot be null",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"input\":null}}",
+    "valid": false
+  },
+  {
+    "name": "input cannot exceed its byte limit ceiling",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":2049}}}",
+    "valid": false
+  },
+  {
+    "name": "input cannot reuse a button id",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"send\",\"label\":\"Send\"}],\"input\":{\"id\":\"send\",\"label\":\"Message\",\"maxBytes\":1}}}",
+    "valid": false
+  },
+  {
+    "name": "items must have unique ids",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"items\":[{\"id\":\"m1\",\"text\":\"one\"},{\"id\":\"m1\",\"text\":\"two\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "items reject positional arrays",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"items\":[[\"m1\",\"Message\"]]}}",
+    "valid": false
+  },
+  {
+    "name": "items reject line separator",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"items\":[{\"id\":\"m1\",\"text\":\"one\\u2028two\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "minimal snapshot",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": true
+  },
+  {
+    "name": "text and two actions",
+    "text": "{\"widgetVersion\":1,\"state\":{\"count\":0},\"view\":{\"text\":\"Count: 0\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"},{\"id\":\"reset\",\"label\":\"Reset\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "Unicode and arbitrary bounded state",
+    "text": "{\"widgetVersion\":1,\"state\":{\"text\":\"\\u4e2d\\u6587\\ud83d\\ude00\",\"values\":[null,true,1.25,9007199254740991]},\"view\":{\"text\":\"\\u4e2d\\u6587\\ud83d\\ude00\",\"actions\":[{\"id\":\"a-0\",\"label\":\"\\u7ee7\\u7eed\\ud83d\\ude00\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "view text remains plain text data",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"<script>example</script>\",\"actions\":[]}}",
+    "valid": true
+  },
+  {
+    "name": "floating version one",
+    "text": "{\"widgetVersion\":1.0,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": true
+  },
+  {
+    "name": "exponent version one",
+    "text": "{\"widgetVersion\":1e0,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": true
+  },
+  {
+    "name": "rounded version one",
+    "text": "{\"widgetVersion\":1.0000000000000001,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": true
+  },
+  {
+    "name": "nearby version below one",
+    "text": "{\"widgetVersion\":0.99999999999999994,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "nearby version above one",
+    "text": "{\"widgetVersion\":1.0000000000000002,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "array snapshot",
+    "text": "[]",
+    "valid": false
+  },
+  {
+    "name": "null snapshot",
+    "text": "null",
+    "valid": false
+  },
+  {
+    "name": "string snapshot",
+    "text": "\"x\"",
+    "valid": false
+  },
+  {
+    "name": "missing state",
+    "text": "{\"widgetVersion\":1,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "missing view",
+    "text": "{\"widgetVersion\":1,\"state\":null}",
+    "valid": false
+  },
+  {
+    "name": "unknown field",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]},\"approved\":true}",
+    "valid": false
+  },
+  {
+    "name": "wrong version",
+    "text": "{\"widgetVersion\":2,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "string version",
+    "text": "{\"widgetVersion\":\"1\",\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "invalid view",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":null}",
+    "valid": false
+  },
+  {
+    "name": "unknown view field",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"html\":true}}",
+    "valid": false
+  },
+  {
+    "name": "missing actions",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "numeric text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":0,\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "nonarray actions",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":{}}}",
+    "valid": false
+  },
+  {
+    "name": "nonobject action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[null]}}",
+    "valid": false
+  },
+  {
+    "name": "missing label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "unknown action field",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\",\"approved\":true}]}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate actions",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"a\",\"label\":\"One\"},{\"id\":\"a\",\"label\":\"Two\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "uppercase action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"Increment\",\"label\":\"Increment\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "empty action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"\",\"label\":\"Increment\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "oversized action id",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"Increment\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "blank label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"a\",\"label\":\" \\t\\n\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "ECMAScript blank label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"a\",\"label\":\" \\ufeff\\u00a0\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "text C0 control",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"private\\u0000value\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "text DEL control",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"private\\u007fvalue\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "text C1 control",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"private\\u0085value\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "label C1 control",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"a\",\"label\":\"private\\u009fvalue\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate snapshot key",
+    "text": "{\"widgetVersion\":2,\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate view key",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"private\",\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate nested state",
+    "text": "{\"widgetVersion\":1,\"state\":{\"a\":1,\"a\":2},\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "escaped duplicate action key",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"b\",\"\\u0069d\":\"a\",\"label\":\"A\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "invalid Unicode text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\\ud800\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "invalid Unicode state key",
+    "text": "{\"widgetVersion\":1,\"state\":{\"\\ud800\":null},\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "unsafe state integer",
+    "text": "{\"widgetVersion\":1,\"state\":9007199254740992,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "overflowing state number",
+    "text": "{\"widgetVersion\":1,\"state\":1e400,\"view\":{\"text\":\"\",\"actions\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "malformed JSON",
+    "text": "{",
+    "valid": false
+  },
+  {
+    "name": "trailing JSON",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[]}} null",
+    "valid": false
+  },
+  {
+    "name": "tray visible title",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\"Counter\"}}",
+    "valid": true
+  },
+  {
+    "name": "tray unicode title",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\"\\u8ba1\\u6570\\u5668 \\ud83d\\udc69\\u200d\\ud83d\\udcbb\"}}",
+    "valid": true
+  },
+  {
+    "name": "tray missing label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":null}}",
+    "valid": false
+  },
+  {
+    "name": "tray blank label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\" \"}}",
+    "valid": false
+  },
+  {
+    "name": "tray hidden label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\"\\u200d\"}}",
+    "valid": false
+  },
+  {
+    "name": "tray bidi label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\"Name\\u202e\"}}",
+    "valid": false
+  },
+  {
+    "name": "tray oversized label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+    "valid": false
+  },
+  {
+    "name": "tray wrong label type",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"trayLabel\":12}}",
+    "valid": false
+  },
+  {
+    "name": "status visible label",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"count\",\"label\":\"Count: 0\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "status current action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"increment\",\"label\":\"Increment\",\"action\":\"increment\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "status built-in icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":\"inbox\"}]}}",
+    "valid": true
+  },
+  {
+    "name": "status reserved icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":\"shield\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status null icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":null}]}}",
+    "valid": false
+  },
+  {
+    "name": "status icon object",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":{\"inbox\":null}}]}}",
+    "valid": false
+  },
+  {
+    "name": "status icon with count",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":\"inbox\",\"count\":3}]}}",
+    "valid": true
+  },
+  {
+    "name": "status count requires icon",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"count\":3}]}}",
+    "valid": false
+  },
+  {
+    "name": "status count must be integer",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":\"inbox\",\"count\":3.5}]}}",
+    "valid": false
+  },
+  {
+    "name": "status count above limit",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"statusItems\":[{\"id\":\"inbox\",\"label\":\"Inbox\",\"icon\":\"inbox\",\"count\":1000000}]}}",
+    "valid": false
+  },
+  {
+    "name": "status missing action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"increment\",\"label\":\"Increment\",\"action\":\"missing\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status duplicate ids",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"count\",\"label\":\"One\"},{\"id\":\"count\",\"label\":\"Two\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status too many",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"item-0\",\"label\":\"Count\"},{\"id\":\"item-1\",\"label\":\"Count\"},{\"id\":\"item-2\",\"label\":\"Count\"},{\"id\":\"item-3\",\"label\":\"Count\"},{\"id\":\"item-4\",\"label\":\"Count\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status hidden title",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"count\",\"label\":\"\\u200d\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status null action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"count\",\"label\":\"Count\",\"action\":null}]}}",
+    "valid": false
+  },
+  {
+    "name": "status native command",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":[{\"id\":\"count\",\"label\":\"Count\",\"command\":\"sh\"}]}}",
+    "valid": false
+  },
+  {
+    "name": "status null collection",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"increment\",\"label\":\"Increment\"}],\"statusItems\":null}}",
+    "valid": false
+  },
+  {
+    "name": "badge dot",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{}}}",
+    "valid": true
+  },
+  {
+    "name": "badge zero",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":0}}}",
+    "valid": true
+  },
+  {
+    "name": "badge count",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":1000}}}",
+    "valid": true
+  },
+  {
+    "name": "badge max",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":999999}}}",
+    "valid": true
+  },
+  {
+    "name": "badge null",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":null}}",
+    "valid": false
+  },
+  {
+    "name": "badge negative",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":-1}}}",
+    "valid": false
+  },
+  {
+    "name": "badge fraction",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":1.5}}}",
+    "valid": false
+  },
+  {
+    "name": "badge overflow",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":1000000}}}",
+    "valid": false
+  },
+  {
+    "name": "badge text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":\"1\"}}}",
+    "valid": false
+  },
+  {
+    "name": "badge null count",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":null}}}",
+    "valid": false
+  },
+  {
+    "name": "badge unknown",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":{\"count\":1,\"command\":\"sh\"}}}",
+    "valid": false
+  },
+  {
+    "name": "badge array",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[],\"badge\":[]}}",
+    "valid": false
+  },
+  {
+    "name": "dialog with filtered categories",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Service unavailable\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"input\":{\"id\":\"query\",\"label\":\"Contact ID\",\"maxBytes\":80},\"navigation\":{\"id\":\"kind\",\"label\":\"Search by\",\"emptyText\":\"No results\",\"selected\":\"users\",\"items\":[{\"id\":\"users\",\"label\":\"Users\"}]},\"dialog\":{\"title\":\"Find contacts\",\"closeAction\":\"close\",\"submitLabel\":\"Search\",\"blocked\":true},\"localizations\":{\"zh\":{\"text\":\"服务不可用\",\"trayLabel\":\"聊天\",\"navigationLabel\":\"搜索类型\",\"navigationEmptyText\":\"没有结果\",\"labels\":{\"entry.users\":\"用户\"}}}}}",
+    "valid": true
+  },
+  {
+    "name": "dialog with a picker",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Service unavailable\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"input\":{\"id\":\"query\",\"label\":\"Contact ID\",\"maxBytes\":80},\"navigation\":{\"id\":\"kind\",\"label\":\"Search by\",\"emptyText\":\"No results\",\"selected\":null,\"items\":[]},\"dialog\":{\"title\":\"Find contacts\",\"closeAction\":\"close\",\"submitLabel\":\"Search\",\"blocked\":true,\"picker\":{\"filterLabel\":\"Find members\",\"selectionLabel\":\"Selected members\"}},\"localizations\":{\"zh\":{\"text\":\"服务不可用\",\"trayLabel\":\"聊天\",\"navigationLabel\":\"搜索类型\",\"navigationEmptyText\":\"没有结果\",\"labels\":{\"entry.users\":\"用户\"}}}}}",
+    "valid": true
+  },
+  {
+    "name": "dialog unknown close action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Service unavailable\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"input\":{\"id\":\"query\",\"label\":\"Contact ID\",\"maxBytes\":80},\"navigation\":{\"id\":\"kind\",\"label\":\"Search by\",\"emptyText\":\"No results\",\"selected\":\"users\",\"items\":[{\"id\":\"users\",\"label\":\"Users\"}]},\"dialog\":{\"title\":\"Find contacts\",\"closeAction\":\"unknown\",\"submitLabel\":\"Search\",\"blocked\":true},\"localizations\":{\"zh\":{\"text\":\"服务不可用\",\"trayLabel\":\"聊天\",\"navigationLabel\":\"搜索类型\",\"navigationEmptyText\":\"没有结果\",\"labels\":{\"entry.users\":\"用户\"}}}}}",
+    "valid": false
+  },
+  {
+    "name": "dialog null picker",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Service unavailable\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"input\":{\"id\":\"query\",\"label\":\"Contact ID\",\"maxBytes\":80},\"navigation\":{\"id\":\"kind\",\"label\":\"Search by\",\"emptyText\":\"No results\",\"selected\":\"users\",\"items\":[{\"id\":\"users\",\"label\":\"Users\"}]},\"dialog\":{\"title\":\"Find contacts\",\"closeAction\":\"close\",\"submitLabel\":\"Search\",\"blocked\":true,\"picker\":null},\"localizations\":{\"zh\":{\"text\":\"服务不可用\",\"trayLabel\":\"聊天\",\"navigationLabel\":\"搜索类型\",\"navigationEmptyText\":\"没有结果\",\"labels\":{\"entry.users\":\"用户\"}}}}}",
+    "valid": false
+  },
+  {
+    "name": "dialog invalid translation key",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Service unavailable\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"input\":{\"id\":\"query\",\"label\":\"Contact ID\",\"maxBytes\":80},\"navigation\":{\"id\":\"kind\",\"label\":\"Search by\",\"emptyText\":\"No results\",\"selected\":\"users\",\"items\":[{\"id\":\"users\",\"label\":\"Users\"}]},\"dialog\":{\"title\":\"Find contacts\",\"closeAction\":\"close\",\"submitLabel\":\"Search\",\"blocked\":true},\"localizations\":{\"zh\":{\"text\":\"服务不可用\",\"trayLabel\":\"聊天\",\"navigationLabel\":\"搜索类型\",\"navigationEmptyText\":\"没有结果\",\"labels\":{\"entry.users\\n\":\"用户\"}}}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation header links a declared action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"headerActions\":[\"add-friend\"]}}}",
+    "valid": true
+  },
+  {
+    "name": "conversation header rejects an undeclared action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"headerActions\":[\"unknown\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation header rejects an explicit null",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"headerActions\":null}}}",
+    "valid": false
+  },
+  {
+    "name": "conversation header cannot repeat a toolbar action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"layout\":\"conversation\",\"text\":\"\",\"actions\":[{\"id\":\"add-friend\",\"label\":\"Add friends\"}],\"navigation\":{\"id\":\"select\",\"label\":\"Conversations\",\"emptyText\":\"No conversations\",\"selected\":null,\"items\":[],\"headerActions\":[\"add-friend\"],\"toolbarActions\":[\"add-friend\"]}}}",
+    "valid": false
+  },
+  {
+    "name": "dialog accepts declared tabs without input",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"close\"},{\"id\":\"incoming\",\"label\":\"incoming\"},{\"id\":\"outgoing\",\"label\":\"outgoing\"}],\"dialog\":{\"title\":\"Requests\",\"closeAction\":\"close\",\"tabs\":{\"actions\":[\"incoming\",\"outgoing\"],\"selected\":\"incoming\"}}}}",
+    "valid": true
+  },
+  {
+    "name": "dialog rejects close as a tab",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"close\"},{\"id\":\"incoming\",\"label\":\"incoming\"},{\"id\":\"outgoing\",\"label\":\"outgoing\"}],\"dialog\":{\"title\":\"Requests\",\"closeAction\":\"close\",\"tabs\":{\"actions\":[\"close\",\"incoming\"],\"selected\":\"incoming\"}}}}",
+    "valid": false
+  },
+  {
+    "name": "dialog rejects unmatched selected tab",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"close\"},{\"id\":\"incoming\",\"label\":\"incoming\"},{\"id\":\"outgoing\",\"label\":\"outgoing\"}],\"dialog\":{\"title\":\"Requests\",\"closeAction\":\"close\",\"tabs\":{\"actions\":[\"incoming\",\"outgoing\"],\"selected\":\"other\"}}}}",
+    "valid": false
+  },
+  {
+    "name": "compose page accepts a bounded status beside its composer action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"options\",\"label\":\"Options\"}],\"input\":{\"id\":\"submit\",\"label\":\"Write\",\"maxBytes\":128},\"page\":{\"type\":\"compose\",\"title\":\"Workspace\",\"composerAction\":\"options\",\"composerStatus\":{\"label\":\"Quarter used\",\"progress\":2500}}}}",
+    "valid": true
+  },
+  {
+    "name": "composer status rejects progress above the inclusive maximum",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"options\",\"label\":\"Options\"}],\"input\":{\"id\":\"submit\",\"label\":\"Write\",\"maxBytes\":128},\"page\":{\"type\":\"compose\",\"title\":\"Workspace\",\"composerAction\":\"options\",\"composerStatus\":{\"label\":\"Used\",\"progress\":10001}}}}",
+    "valid": false
+  },
+  {
+    "name": "menu accepts a declared and distinct selected action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"},{\"id\":\"option\",\"label\":\"Option\"}],\"page\":{\"type\":\"menu\",\"title\":\"Options\",\"backAction\":\"close\",\"selectedAction\":\"option\"}}}",
+    "valid": true
+  },
+  {
+    "name": "menu selection cannot reference its back action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"Close\"}],\"page\":{\"type\":\"menu\",\"title\":\"Options\",\"backAction\":\"close\",\"selectedAction\":\"close\"}}}",
+    "valid": false
+  },
+  {
+    "name": "compose page accepts a declared input action in the composer",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"options\",\"label\":\"Options\"}],\"input\":{\"id\":\"submit\",\"label\":\"Write\",\"maxBytes\":128},\"page\":{\"type\":\"compose\",\"title\":\"Workspace\",\"composerAction\":\"options\"}}}",
+    "valid": true
+  },
+  {
+    "name": "composer action must have a compose editor",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"options\",\"label\":\"Options\"}],\"page\":{\"type\":\"compose\",\"title\":\"Workspace\",\"composerAction\":\"options\"}}}",
+    "valid": false
+  },
+  {
+    "name": "composer action must differ from the header action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"options\",\"label\":\"Options\"}],\"input\":{\"id\":\"submit\",\"label\":\"Write\",\"maxBytes\":128},\"page\":{\"type\":\"compose\",\"title\":\"Workspace\",\"composerAction\":\"options\",\"headerAction\":\"options\"}}}",
+    "valid": false
+  },
+  {
+    "name": "page accepts localized labels without replacing its multiline body",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Original first line\\nOriginal second line\",\"actions\":[],\"page\":{\"type\":\"compose\",\"title\":\"Workspace\"},\"localizations\":{\"zh\":{\"labels\":{\"page.title\":\"工作区\"}}}}}",
+    "valid": true
+  },
+  {
+    "name": "page localization rejects explicitly null text",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"Original body\",\"actions\":[],\"page\":{\"type\":\"compose\",\"title\":\"Workspace\"},\"localizations\":{\"zh\":{\"text\":null}}}}",
+    "valid": false
+  },
+  {
+    "name": "dialog rejects an explicit null tab configuration",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"close\",\"label\":\"close\"},{\"id\":\"incoming\",\"label\":\"incoming\"},{\"id\":\"outgoing\",\"label\":\"outgoing\"}],\"dialog\":{\"title\":\"Requests\",\"closeAction\":\"close\",\"tabs\":null}}}",
+    "valid": false
+  },
+  {
+    "name": "form accepts an add icon on its header action",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"new\",\"label\":\"New\",\"icon\":\"add\"},{\"id\":\"back\",\"label\":\"Back\"},{\"id\":\"row\",\"label\":\"Entry\"}],\"page\":{\"type\":\"form\",\"title\":\"Entries\",\"headerAction\":\"new\",\"backAction\":\"back\"}}}",
+    "valid": true
+  }
+]

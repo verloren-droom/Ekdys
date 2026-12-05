@@ -1,0 +1,86 @@
+name: Sign Android client APK
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  signing:
+    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    runs-on:
+      group: ekdys-release-signers
+      labels: ekdys-android-signing
+    environment: android-production
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      GRADLE_OPTS: '-Dorg.gradle.daemon=false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify release tag and Flutter revision
+        env:
+          ANDROID_FLUTTER: ${{ vars.ANDROID_FLUTTER }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          from scripts import ROOT
+          from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
+          from scripts.ekdys_tools.client_metadata import write_client_metadata
+
+          with tempfile.TemporaryDirectory() as directory:
+              metadata = Path(directory) / 'version.json'
+              write_client_metadata(ROOT / 'apps/ekdys-client', destination=metadata)
+              version = json.loads(metadata.read_text())['client']['version']
+          if os.environ['GITHUB_REF_NAME'] != f'client-v{version}':
+              raise SystemExit(f'Expected release tag client-v{version}.')
+          flutter = os.environ['ANDROID_FLUTTER']
+          if not Path(flutter).is_absolute():
+              raise SystemExit('Set ANDROID_FLUTTER to the absolute path of the pinned Flutter executable.')
+          output = subprocess.check_output([flutter, '--suppress-analytics', '--version', '--machine'], timeout=30)
+          if json.loads(output)['frameworkRevision'] != FLUTTER_REVISION:
+              raise SystemExit('Flutter SDK revision does not match the client build revision.')
+          PY
+      - name: Build, sign and verify Release APK
+        shell: bash
+        env:
+          ANDROID_FLUTTER: ${{ vars.ANDROID_FLUTTER }}
+          ANDROID_RELEASE_KEYSTORE: ${{ vars.ANDROID_RELEASE_KEYSTORE }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ vars.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+          ANDROID_RELEASE_KEYCHAIN_SERVICE: ${{ vars.ANDROID_RELEASE_KEYCHAIN_SERVICE }}
+        run: |
+          : "${ANDROID_HOME:?Configure the Android SDK on the signing runner}"
+          : "${ANDROID_RELEASE_KEYSTORE:?Set the local PKCS#12 release keystore path}"
+          : "${ANDROID_RELEASE_KEY_ALIAS:?Set the release key alias}"
+          : "${ANDROID_RELEASE_CERT_SHA256:?Set the expected SHA-256 certificate fingerprint}"
+          : "${ANDROID_RELEASE_KEYCHAIN_SERVICE:?Set the macOS Keychain password item name}"
+          output="$RUNNER_TEMP/ekdys-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'ANDROID_RELEASE_OUTPUT=%s\n' "$output" >> "$GITHUB_ENV"
+          security find-generic-password -s "$ANDROID_RELEASE_KEYCHAIN_SERVICE" -w | \
+            python3 -m scripts.build.android_signed \
+              --flutter "$ANDROID_FLUTTER" \
+              --ndk "$ANDROID_HOME/ndk/28.2.13676358" \
+              --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+              --keystore "$ANDROID_RELEASE_KEYSTORE" \
+              --alias "$ANDROID_RELEASE_KEY_ALIAS" \
+              --certificate-sha256 "$ANDROID_RELEASE_CERT_SHA256" \
+              --password-stdin --output "$output"
+      - name: Upload the verified release APK and receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ekdys-android-arm64-release
+          path: |
+            ${{ env.ANDROID_RELEASE_OUTPUT }}/Ekdys-android-arm64.apk
+            ${{ env.ANDROID_RELEASE_OUTPUT }}/SHA256SUMS
+            ${{ env.ANDROID_RELEASE_OUTPUT }}/package.json
+          if-no-files-found: error
+          retention-days: 30

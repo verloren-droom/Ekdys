@@ -1,0 +1,125 @@
+import AVFoundation
+import Flutter
+import UIKit
+import XCTest
+@testable import Ekdys
+
+final class RunnerTests: XCTestCase {
+  @MainActor
+  func testLocalClipboard() throws {
+    let board = UIPasteboard.withUniqueName()
+    defer { UIPasteboard.remove(withName: board.name) }
+    let text = String(repeating: "好", count: 170) + "ab"
+    func read() -> (String, [String: Any]) {
+      DevicePlatform.clipboard("client.clipboard.read", text: nil, board: board)
+    }
+    func write(_ value: String) -> String {
+      DevicePlatform.clipboard("client.clipboard.write", text: value, board: board).0
+    }
+    XCTAssertEqual(write(text), "ok")
+    XCTAssertEqual(read().1["text"] as? String, text)
+    XCTAssertEqual(write(text + "c"), "failed")
+    XCTAssertEqual(read().1["text"] as? String, text)
+    board.items = [["public.url": URL(string: "https://example.invalid")!]]
+    XCTAssertEqual(read().0, "unavailable")
+    board.items = []
+    XCTAssertTrue(read().1["text"] is NSNull)
+  }
+
+  func testTagAcceptsOnlyBoundedUTF8Text() {
+    let header = Data([2, 101, 110])
+    XCTAssertEqual(TagText.decode(header + Data("你好".utf8)), "你好")
+    XCTAssertNotNil(TagText.decode(header + Data(repeating: 65, count: 256)))
+    for invalid in [header, Data([0x82, 101, 110, 65]), header + Data([0xff]),
+                    header + Data([0x0a]), header + Data(repeating: 65, count: 257)] {
+      XCTAssertNil(TagText.decode(invalid))
+    }
+  }
+
+  func testAudioConversion() throws {
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+    buffer.frameLength = 960
+    for ch in 0..<2 {
+      for index in 0..<960 { buffer.floatChannelData![ch][index] = 0 }
+    }
+    let pcm = DevicePCM()
+    var data = Data()
+    for _ in 0..<60 where data.count < 8000 {
+      data.append(try XCTUnwrap(pcm.convert(buffer, remaining: 8000 - data.count)))
+    }
+    XCTAssertEqual(data, Data(repeating: 128, count: 8000))
+  }
+
+  #if targetEnvironment(simulator)
+  @MainActor
+  func testSimulatorCapabilitiesAndForegroundGuards() async throws {
+    let access = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.devices)
+    func call(_ method: String, _ args: Any) async -> Any? {
+      await withCheckedContinuation { continuation in
+        access.handle(FlutterMethodCall(methodName: method, arguments: args)) { continuation.resume(returning: $0) }
+      }
+    }
+    for op in ["bluetooth.scan", "camera.capture", "microphone.record", "nfc.read", "haptics.pulse"] {
+      let available = await call("available", "client." + op)
+      XCTAssertEqual(available as? Bool, false)
+    }
+    let args: [String: Any] = ["request": String(repeating: "a", count: 32),
+                               "capability": "client.clipboard.read", "timeoutMs": 1000]
+    XCTAssertTrue(DevicePlatform.foreground)
+    let permission = await call("authorize", args) as? [String: String]
+    XCTAssertEqual(permission, ["status": "authorized"])
+    var expired = args
+    expired["timeoutMs"] = 0
+    let rejected = await call("perform", expired) as? [String: String]
+    XCTAssertEqual(rejected, ["status": "unavailable"])
+  }
+
+  // Requires simctl to supply the synthetic coordinates and an isolated simulator.
+  @MainActor
+  func testSimulatedLocation() async throws {
+    guard ProcessInfo.processInfo.environment["EKDYS_TEST_LOCATION"] == "1" else {
+      throw XCTSkip("Requires the dedicated simulator location fixture")
+    }
+    let access = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.devices)
+    let args: [String: Any] = ["request": String(repeating: "b", count: 32),
+                               "capability": "client.location.approximate", "timeoutMs": 12000]
+    func status(_ method: String) async -> [String: Any]? {
+      await withCheckedContinuation { continuation in
+        access.handle(FlutterMethodCall(methodName: method, arguments: args)) {
+          continuation.resume(returning: $0 as? [String: Any])
+        }
+      }
+    }
+    let permission = await status("authorize")
+    XCTAssertEqual(permission?["status"] as? String, "authorized")
+    // Cancel before CoreLocation delivers its first asynchronous callback.
+    let cancelled = expectation(description: "Only the cancelled reply is delivered")
+    access.handle(FlutterMethodCall(methodName: "perform", arguments: args)) { value in
+      XCTAssertEqual(value as? [String: String], ["status": "cancelled"])
+      cancelled.fulfill()
+    }
+    access.handle(FlutterMethodCall(methodName: "cancel", arguments: args["request"])) { _ in }
+    await fulfillment(of: [cancelled], timeout: 2)
+    let result = await status("perform")
+    XCTAssertEqual(result?["status"] as? String, "ok")
+    XCTAssertEqual(result?["latitudeTenths"] as? Int, 123)
+    XCTAssertEqual(result?["longitudeTenths"] as? Int, 456)
+  }
+  @MainActor
+  func testLocationWithoutOSPermission() async throws {
+    guard ProcessInfo.processInfo.environment["EKDYS_TEST_DENIED_LOCATION"] == "1" else {
+      throw XCTSkip("Requires a simulator with location permission revoked")
+    }
+    let access = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.devices)
+    let args: [String: Any] = ["request": String(repeating: "c", count: 32),
+                               "capability": "client.location.approximate", "timeoutMs": 1000]
+    let result: Any? = await withCheckedContinuation { continuation in
+      access.handle(FlutterMethodCall(methodName: "perform", arguments: args)) {
+        continuation.resume(returning: $0)
+      }
+    }
+    XCTAssertEqual(result as? [String: String], ["status": "denied"])
+  }
+  #endif
+}

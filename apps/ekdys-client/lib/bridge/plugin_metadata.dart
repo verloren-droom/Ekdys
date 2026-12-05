@@ -1,0 +1,169 @@
+import '../bounded_json.dart';
+import '../sha256.dart';
+
+const maxPluginStorageBytes = 9007199254740991;
+
+final _pluginId = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
+final _pluginVersion = RegExp(r'^\d{1,6}\.\d{1,6}\.\d{1,6}$');
+
+bool isPluginId(Object? value) =>
+    value is String && value.length <= 96 && _pluginId.hasMatch(value);
+
+bool isPluginVersion(String value) => _pluginVersion.hasMatch(value);
+
+Map<String, T> parsePresentationLanguages<T>(
+  Object? value,
+  T Function(Object?) parse,
+) {
+  if (value is! Map<String, dynamic> || value.length > 4) {
+    throw const FormatException('gui_language_invalid');
+  }
+  final language = RegExp(r'^[a-z]{2,3}$');
+  final parsed = <String, T>{};
+  for (final entry in value.entries) {
+    if (!language.hasMatch(entry.key)) {
+      throw const FormatException('gui_language_invalid');
+    }
+    parsed[entry.key] = parse(entry.value);
+  }
+  return Map.unmodifiable(parsed);
+}
+
+typedef PluginPermission = ({
+  String capability,
+  String scope,
+  String purpose,
+  bool required,
+});
+
+List<PluginPermission> parsePluginPermissions(Object? values) {
+  if (values is! List || values.length > 8) {
+    throw const FormatException('plugin_permissions_invalid');
+  }
+  final permissions = <PluginPermission>[];
+  final capabilities = <String>{};
+  for (final raw in values) {
+    if (raw
+        case {
+          'capability': final String capability,
+          'scope': final String scope,
+          'purpose': final String purpose,
+          'required': final bool required,
+        }
+        when raw.length == 4 && capabilities.add(capability)) {
+      permissions.add((
+        capability: boundedText(capability, 64),
+        scope: boundedText(scope, 128),
+        purpose: boundedText(purpose, 512),
+        required: required,
+      ));
+    } else {
+      throw const FormatException('plugin_permissions_invalid');
+    }
+  }
+  return List.unmodifiable(permissions);
+}
+
+class PluginStorageUsage {
+  const PluginStorageUsage({
+    required this.packageBytes,
+    required this.dataBytes,
+    required this.cacheBytes,
+    required this.canDeleteData,
+    required this.canClearCache,
+    this.dataRevision,
+  });
+
+  final int packageBytes;
+  final int? dataBytes;
+  final int? cacheBytes;
+  final bool canDeleteData;
+  final bool canClearCache;
+  final String? dataRevision;
+
+  int? get totalBytes {
+    final data = dataBytes;
+    final cache = cacheBytes;
+    return data == null || cache == null ? null : packageBytes + data + cache;
+  }
+}
+
+enum PluginStorageKind { data, cache }
+
+typedef PluginAbout = ({
+  String publisher,
+  String? description,
+  String? repository,
+});
+
+typedef PluginUpdate = ({
+  String sha256,
+  String commit,
+  String version,
+  String repository,
+});
+
+enum PluginUpdateStatus {
+  current,
+  unavailable,
+  unsupportedRepository,
+  available,
+}
+
+typedef PluginUpdateCheck = ({
+  PluginUpdateStatus status,
+  PluginUpdate? candidate,
+});
+
+PluginUpdateCheck? parseUpdateCheck(
+  Map<String, dynamic> values,
+  String installedDigest,
+) {
+  PluginUpdateCheck? result;
+  final status = values['status'];
+  final digest = values['sha256'];
+  final checkStatus = switch (status) {
+    'plugin_update_current' => PluginUpdateStatus.current,
+    'plugin_update_unavailable' => PluginUpdateStatus.unavailable,
+    'plugin_update_unsupported_repository' =>
+      PluginUpdateStatus.unsupportedRepository,
+    _ => null,
+  };
+  if (checkStatus != null && exactFields(values, {'sequence', 'status'})) {
+    result = (status: checkStatus, candidate: null);
+  } else if (status == 'plugin_update_available' &&
+      exactFields(values, {
+        'sequence',
+        'status',
+        'sha256',
+        'commit',
+        'version',
+        'repository',
+      }) &&
+      digest is String) {
+    final commit = values['commit'];
+    final version = values['version'];
+    final repository = values['repository'];
+    if (digest != installedDigest &&
+        isSha256Hex(digest) &&
+        commit is String &&
+        RegExp(r'^[a-f0-9]{40}$').hasMatch(commit) &&
+        version is String &&
+        isPluginVersion(version) &&
+        repository is String &&
+        repository.length <= 1024 &&
+        repository.startsWith('https://') &&
+        !RegExp(r'[^A-Za-z0-9:/_.#=&-]').hasMatch(repository)) {
+      result = (
+        status: PluginUpdateStatus.available,
+        candidate: (
+          sha256: digest,
+          commit: commit,
+          version: version,
+          repository: repository,
+        ),
+      );
+    }
+  }
+  return result;
+}

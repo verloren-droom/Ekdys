@@ -1,0 +1,96 @@
+{
+  "name": "Forest",
+  "tokens": {
+    "brand.green": "#087f5b",
+    "corner.control": 12,
+    "motion.short": 180
+  },
+  "styles": {"rounded": {"radius": "{corner.control}"}},
+  "seedColor": "{brand.green}",
+  "light": {
+    "highlight": "{brand.green}",
+    "surface": "#ffffff",
+    "background": "#f3f8f5",
+    "navigation": "#f5faf7",
+    "text": "#182d24",
+    "mutedText": "#52685c",
+    "border": "#c9dacf"
+  },
+  "dark": {
+    "highlight": "#6ee7b7",
+    "surface": "#15231c",
+    "background": "#101b15",
+    "navigation": "#122018",
+    "text": "#e0f2e7",
+    "mutedText": "#aec9b8",
+    "border": "#354d3e",
+    "controls": {
+      "accountProfile": {
+        "signOutColor": "#FFB4AB"
+      }
+    }
+  },
+  "fontScale": 1,
+  "pageMotion": {"durationMs": "{motion.short}", "opacity": 0.65, "offsetY": 12, "scale": 0.99, "curve": [0.2, 0, 0.2, 1]},
+  "controls": {
+    "buttons": {
+      "use": "rounded"
+    },
+    "cards": {
+      "radius": 18
+    },
+    "accountProfile": {
+      "signOutColor": "#B3261E"
+    },
+    "pluginList": {
+      "radius": 14,
+      "spacing": 12,
+      "paddingHorizontal": 16,
+      "paddingVertical": 12
+    },
+    "inputs": {
+      "use": "rounded"
+    },
+    "menus": {
+      "use": "rounded"
+    },
+    "dialogs": {
+      "radius": 20
+    },
+    "chips": {
+      "use": "rounded"
+    },
+    "tooltips": {
+      "radius": 8
+    },
+    "scrollbars": {
+      "thickness": 6
+    }
+  },
+  "navigation": {
+    "radius": "{corner.control}",
+    "iconSize": 22,
+    "itemWidth": 72,
+    "sidebarWidth": 224,
+    "compactSidebarWidth": 80,
+    "labelSize": 14,
+    "bottomLabelSize": 11,
+    "animationMs": 160,
+    "edgeHighlightWidth": 3
+  },
+  "builtInIcons": {
+    "plugins": "grid",
+    "settings": "palette",
+    "account": "person"
+  },
+  "badges": {
+    "showCount": true,
+    "countFormat": "exact",
+    "maxCount": 99,
+    "size": 16,
+    "maxWidth": 40,
+    "dotSize": 7,
+    "icon": "refresh",
+    "iconSize": 10
+  }
+}

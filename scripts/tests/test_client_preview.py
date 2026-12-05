@@ -1,0 +1,107 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.build.client_ci import verify_linux_bundle
+from scripts.ekdys_tools.checksums import file_sha256
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, check_host_assets
+from scripts.release.stage_client_preview import stage
+
+
+class ClientPreviewTests(unittest.TestCase):
+    revision = 'a' * 40
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.downloads = root / 'downloads'
+        self.output = root / 'assets'
+        self.artifacts = {}
+        for platform, name in PREVIEW_ASSETS.items():
+            directory = self.downloads / name.split('.', 1)[0]
+            directory.mkdir(parents=True)
+            artifact = directory / name
+            contents = platform.encode()
+            artifact.write_bytes(contents)
+            receipt = dict(development_only=True, published=False, flutter_revision=FLUTTER_REVISION,
+                           source_revision=self.revision, platform=platform, artifact=name,
+                           bytes=len(contents), sha256=hashlib.sha256(contents).hexdigest())
+            (directory / 'artifact.json').write_text(json.dumps(receipt))
+            self.artifacts[platform] = artifact
+
+    def test_host_packages_exclude_plugin_payloads_and_stale_flutter_assets(self):
+        for prefix in ('assets', 'Contents/Frameworks/App.framework/Resources', 'data'):
+            check_host_assets([f'{prefix}/flutter_assets/assets/brand/logo.png'])
+            with self.assertRaises(RuntimeError):
+                check_host_assets([f'{prefix}/flutter_assets/assets/plugins/dev.example/logo.png'])
+        for name in ('plugin.js', 'plugin.lua', 'plugin.json', 'resources.bin', 'ekdys-plugin.tar.gz'):
+            with self.assertRaises(RuntimeError):
+                check_host_assets([f'Resources/example/{name}'])
+
+    def test_linux_bundle_verifies_both_runtime_executables_against_metadata(self):
+        bundle = self.output.with_name('linux-bundle')
+        metadata = bundle / 'data/flutter_assets/assets/build-info.json'
+        metadata.parent.mkdir(parents=True)
+        digests = {}
+        for name in ('Ekdys', 'ekdys-cli', 'ekdys-worker'):
+            binary = bundle / name
+            binary.write_bytes(name.encode())
+            binary.chmod(0o700)
+            if name != 'Ekdys':
+                digests[name] = hashlib.sha256(name.encode()).hexdigest()
+        metadata.write_text(json.dumps({'cli': {'sha256': digests}}))
+        self.assertEqual(verify_linux_bundle(bundle), metadata)
+        for name in digests:
+            binary = bundle / name
+            binary.write_bytes(b'different build')
+            with self.assertRaisesRegex(RuntimeError, 'differs from its build metadata'):
+                verify_linux_bundle(bundle)
+            binary.write_bytes(name.encode())
+
+    def test_stages_only_verified_installable_assets(self):
+        (self.downloads / 'Ekdys-ios-arm64-unsigned').mkdir()
+        with patch('scripts.release.stage_client_preview.file_sha256', wraps=file_sha256) as digest:
+            stage(self.downloads, self.output, self.revision)
+        self.assertCountEqual([call.args[0] for call in digest.call_args_list],
+                              [self.output / name for name in PREVIEW_ASSETS.values()])
+        self.assertEqual({path.name for path in self.output.iterdir()},
+                         {*PREVIEW_ASSETS.values(), 'SHA256SUMS', 'build-provenance.json'})
+        for original in self.artifacts.values():
+            self.assertEqual((self.output / original.name).read_bytes(), original.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            stage(self.downloads, self.output, self.revision)
+
+    def test_refuses_different_checkout_or_changed_bytes(self):
+        with self.assertRaisesRegex(ValueError, 'receipt mismatch'):
+            stage(self.downloads, self.output, 'b' * 40)
+        self.assertFalse(self.output.exists())
+        self.artifacts['linux'].write_bytes(b'LINUX')
+        with self.assertRaisesRegex(ValueError, 'asset changed while staging'):
+            stage(self.downloads, self.output, self.revision)
+        self.assertFalse(self.output.exists())
+
+    def test_receipt_rejects_duplicate_fields(self):
+        receipt = self.artifacts['macos'].with_name('artifact.json')
+        receipt.write_text('{"published":true,' + receipt.read_text()[1:])
+        with self.assertRaisesRegex(ValueError, 'duplicate JSON field'):
+            stage(self.downloads, self.output, self.revision)
+        self.assertFalse(self.output.exists())
+
+    def test_failed_copy_removes_only_the_staged_files_and_allows_retry(self):
+        unrelated = self.output.with_name('keep.txt')
+        unrelated.write_text('untouched')
+
+        def copy_wrong_bytes(_source, destination):
+            destination.write(b'incomplete')
+
+        with patch('scripts.release.stage_client_preview.shutil.copyfileobj', copy_wrong_bytes):
+            with self.assertRaisesRegex(ValueError, 'asset changed while staging'):
+                stage(self.downloads, self.output, self.revision)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(unrelated.read_text(), 'untouched')
+        stage(self.downloads, self.output, self.revision)
+        self.assertTrue((self.output / 'build-provenance.json').is_file())

@@ -1,0 +1,246 @@
+//! Logical plugin sessions belong to one authenticated account conversation.
+use zeroize::Zeroizing;
+
+pub const MAX_SESSIONS: usize = 8;
+pub const OPEN: u8 = 5;
+pub const CHECK: u8 = 6;
+pub const CLOSE: u8 = 7;
+pub const FOREGROUND: u8 = 8;
+pub const CALL: u8 = 10;
+pub const PROFILE: u8 = 12;
+pub const MAX_CALL_BYTES: usize = ekdys_core::MAX_PLUGIN_INPUT_BYTES;
+pub const MAX_ATTACHMENT_FRAME_BYTES: usize = 14 * 1024;
+pub const MAX_REPLY_BYTES: usize = 3072;
+
+const PACKAGE_DIGEST_BYTES: usize = 32;
+const SESSION_ID_BYTES: usize = 32;
+pub const OPEN_BYTES: usize = PACKAGE_DIGEST_BYTES + 1;
+const SESSION_BYTES: usize = PACKAGE_DIGEST_BYTES + SESSION_ID_BYTES;
+
+pub type PackageDigest = [u8; PACKAGE_DIGEST_BYTES];
+pub type SessionId = [u8; SESSION_ID_BYTES];
+
+pub enum OpenReply<T> {
+    Denied,
+    Opened(T),
+    PackageNotSelected,
+    ServiceUnavailable,
+}
+
+impl<T> OpenReply<T> {
+    pub fn lease(self) -> Option<T> {
+        match self {
+            Self::Opened(id) => Some(id),
+            Self::Denied | Self::PackageNotSelected | Self::ServiceUnavailable => None,
+        }
+    }
+}
+
+pub const OPEN_DENIED: u8 = 0;
+pub const OPENED: u8 = 1;
+pub const OPEN_PACKAGE_NOT_SELECTED: u8 = 2;
+pub const OPEN_SERVICE_UNAVAILABLE: u8 = 3;
+
+pub fn flag(byte: u8) -> Result<bool, &'static str> {
+    match byte {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err("account_plugin_protocol"),
+    }
+}
+
+pub fn open_payload(package: &PackageDigest, background: bool) -> [u8; OPEN_BYTES] {
+    let mut request = [0; OPEN_BYTES];
+    let (digest, rest) = request.split_at_mut(PACKAGE_DIGEST_BYTES);
+    digest.copy_from_slice(package);
+    rest[0] = u8::from(background);
+    request
+}
+
+pub fn parse_open(body: &[u8]) -> Result<(&PackageDigest, bool), &'static str> {
+    let Some((package, [background])) = body.split_first_chunk::<PACKAGE_DIGEST_BYTES>() else {
+        return Err("account_plugin_protocol");
+    };
+    Ok((package, flag(*background)?))
+}
+
+pub(crate) fn session_payload(package: &PackageDigest, id: &SessionId) -> [u8; SESSION_BYTES] {
+    let mut request = [0; SESSION_BYTES];
+    let (digest, session) = request.split_at_mut(PACKAGE_DIGEST_BYTES);
+    digest.copy_from_slice(package);
+    session.copy_from_slice(id);
+    request
+}
+
+pub fn parse_session(body: &[u8]) -> Result<(&PackageDigest, &SessionId), &'static str> {
+    let (package, rest) = body
+        .split_first_chunk::<PACKAGE_DIGEST_BYTES>()
+        .ok_or("account_plugin_protocol")?;
+    let id = rest.try_into().map_err(|_| "account_plugin_protocol")?;
+    Ok((package, id))
+}
+
+pub(crate) fn call_payload(
+    prefix: &[u8],
+    package: &PackageDigest,
+    id: &SessionId,
+    value: &str,
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    if prefix.is_empty() {
+        validate_call(value)?;
+    } else {
+        validate_attachment_call(value)?;
+    }
+    let mut body = Zeroizing::new(Vec::with_capacity(
+        prefix.len() + SESSION_BYTES + value.len(),
+    ));
+    body.extend_from_slice(prefix);
+    body.extend_from_slice(package);
+    body.extend_from_slice(id);
+    body.extend_from_slice(value.as_bytes());
+    Ok(body)
+}
+
+pub fn parse_call(body: &[u8]) -> Result<(&PackageDigest, &SessionId, &str), &'static str> {
+    parse_account_call(body, false)
+}
+
+pub fn parse_account_call(
+    body: &[u8],
+    attachment: bool,
+) -> Result<(&PackageDigest, &SessionId, &str), &'static str> {
+    let invalid = "account_plugin_call_invalid";
+    let (session, payload) = body.split_at_checked(SESSION_BYTES).ok_or(invalid)?;
+    let (package, id) = parse_session(session).map_err(|_| invalid)?;
+    let value = std::str::from_utf8(payload).map_err(|_| invalid)?;
+    if attachment {
+        validate_attachment_call(value)?;
+    } else {
+        validate_call(value)?;
+    }
+    Ok((package, id, value))
+}
+
+pub fn validate_call(value: &str) -> Result<(), &'static str> {
+    validate_call_size(value, MAX_CALL_BYTES)
+}
+
+pub fn validate_attachment_call(value: &str) -> Result<(), &'static str> {
+    validate_call_size(value, ekdys_core::MAX_ATTACHMENT_INPUT_BYTES)
+}
+
+fn validate_call_size(value: &str, limit: usize) -> Result<(), &'static str> {
+    if value.len() > limit
+        || value.trim().is_empty()
+        || value
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    {
+        return Err("account_plugin_call_invalid");
+    }
+    Ok(())
+}
+
+/// Results belong to the soliciting connection. A lost response can follow a commit.
+pub enum CallReply {
+    Denied,
+    Read(Zeroizing<String>),
+    Committed(Zeroizing<String>),
+    Rejected,
+    Unknown,
+}
+
+impl CallReply {
+    pub fn encode(&self, prefix: impl AsRef<[u8]>) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        let (status, payload) = match self {
+            Self::Denied => (0, ""),
+            Self::Read(value) => (1, value.as_str()),
+            Self::Committed(value) => (2, value.as_str()),
+            Self::Rejected => (3, ""),
+            Self::Unknown => (4, ""),
+        };
+        if payload.len() > MAX_REPLY_BYTES {
+            return Err("account_plugin_reply_invalid");
+        }
+        let prefix = prefix.as_ref();
+        let mut frame = Zeroizing::new(Vec::with_capacity(prefix.len() + 1 + payload.len()));
+        frame.extend_from_slice(prefix);
+        frame.push(status);
+        frame.extend_from_slice(payload.as_bytes());
+        Ok(frame)
+    }
+
+    pub(crate) fn parse(frame: &[u8], prefix: impl AsRef<[u8]>) -> Result<Self, &'static str> {
+        let invalid = "account_plugin_reply_invalid";
+        let Some((&status, payload)) = frame
+            .strip_prefix(prefix.as_ref())
+            .and_then(|body| body.split_first())
+        else {
+            return Err(invalid);
+        };
+        if payload.len() > MAX_REPLY_BYTES {
+            return Err(invalid);
+        }
+        match (status, payload) {
+            (0, []) => Ok(Self::Denied),
+            (3, []) => Ok(Self::Rejected),
+            (4, []) => Ok(Self::Unknown),
+            (1 | 2, bytes) => {
+                let value =
+                    Zeroizing::new(std::str::from_utf8(bytes).map_err(|_| invalid)?.to_owned());
+                Ok(if status == 1 {
+                    Self::Read(value)
+                } else {
+                    Self::Committed(value)
+                })
+            }
+            _ => Err(invalid),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_frames_preserve_byte_limits_and_results() {
+        let value = "é".repeat(MAX_CALL_BYTES / 2);
+        let package = [1; PACKAGE_DIGEST_BYTES];
+        let id = [2; SESSION_ID_BYTES];
+        assert_eq!(
+            parse_open(&open_payload(&package, true)),
+            Ok((&package, true))
+        );
+        assert_eq!(
+            parse_session(&session_payload(&package, &id)),
+            Ok((&package, &id))
+        );
+        let call = call_payload(&[], &package, &id, &value).unwrap();
+        assert_eq!(parse_call(&call), Ok((&package, &id, value.as_str())));
+        assert!(parse_session(&call).is_err());
+        assert!(parse_call(&call[..SESSION_BYTES - 1]).is_err());
+        assert!(validate_call(&format!("{value}a")).is_err());
+        for value in ["", "  ", "a\nb", "a\u{2028}b"] {
+            assert!(validate_call(value).is_err());
+        }
+        let prefix = [1, CALL];
+        let text = "é".repeat(MAX_REPLY_BYTES / 2);
+        let frame = CallReply::Committed(Zeroizing::new(text.clone()))
+            .encode(prefix)
+            .unwrap();
+        assert!(matches!(
+            CallReply::parse(&frame, prefix),
+            Ok(CallReply::Committed(value)) if *value == text
+        ));
+        assert!(CallReply::parse(&frame, [2, CALL]).is_err());
+        for malformed in [&[1, CALL, 0, b'a'][..], &[1, CALL, 1, 0xff], &[1, CALL, 5]] {
+            assert!(CallReply::parse(malformed, prefix).is_err());
+        }
+        assert!(
+            CallReply::Read(Zeroizing::new(format!("{text}a")))
+                .encode(prefix)
+                .is_err()
+        );
+    }
+}
