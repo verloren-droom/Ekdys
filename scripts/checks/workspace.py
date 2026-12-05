@@ -11,7 +11,11 @@ from scripts.ekdys_tools.processes import exit_on_signal, run_process_group
 from scripts.ekdys_tools.rust_toolchain import rust_environment
 
 
-def run_command(command, env, timeout=180):
+CHECK_TIMEOUT_SECONDS = 180
+RUST_TEST_BUILD_TIMEOUT_SECONDS = 600
+
+
+def run_command(command, env, timeout=CHECK_TIMEOUT_SECONDS):
     if os.name != "posix":
         raise RuntimeError("Workspace checks require POSIX process-group cleanup")
     print("+ " + " ".join(command), flush=True)
@@ -38,6 +42,8 @@ def main():
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         return 1
+    rust_tests = [env["CARGO"], "test", "--workspace", "--locked", "--offline"]
+    prepare_rust_tests = [*rust_tests, "--no-run"]
     commands = [
         [env["CARGO"], "fmt", "--all", "--check"],
         # Rust integration tests embed the generated TypeScript fixtures.
@@ -50,7 +56,9 @@ def main():
         # Process integration tests launch the installed-layout worker binary.
         # Build it from these same sources before testing, never from old cache.
         [env["CARGO"], "build", "--workspace", "--locked", "--offline"],
-        [env["CARGO"], "test", "--workspace", "--locked", "--offline"],
+        # Compile test executables before measuring the existing test deadline.
+        prepare_rust_tests,
+        rust_tests,
         [sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "discover", "-s", "scripts/tests", "-t", "."],
         [env["CARGO"], "run", "--locked", "--offline", "-p", "ekdys-cli", "--"],
         [env["CARGO"], "run", "--locked", "--offline", "-p", "ekdys-cli", "--", "fixture",
@@ -65,7 +73,8 @@ def main():
     ]
     try:
         for command in commands:
-            run_command(command, env)
+            timeout = RUST_TEST_BUILD_TIMEOUT_SECONDS if command is prepare_rust_tests else CHECK_TIMEOUT_SECONDS
+            run_command(command, env, timeout=timeout)
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1

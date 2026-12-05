@@ -99,7 +99,7 @@ class CheckCliTests(unittest.TestCase):
         recovered = run()
         self.assertEqual(initial[0], 0)
         self.assertIn("Workspace checks passed", initial[2])
-        self.assertEqual(len(initial[1]), 15)
+        self.assertEqual(len(initial[1]), 16)
         self.assertEqual(initial[1][0].args[0], [selected_environment["CARGO"], "fmt", "--all", "--check"])
         self.assertEqual(initial[1][-1].args[0], [sys.executable, "-m", "scripts.checks.docs"])
         commands = [call.args[0] for call in initial[1]]
@@ -114,6 +114,10 @@ class CheckCliTests(unittest.TestCase):
             commands.index([selected_environment["CARGO"], "build", "--workspace", "--locked", "--offline"]),
             commands.index([selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"]),
         )
+        run_tests = commands.index([selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"])
+        self.assertEqual(commands[run_tests - 1], [*commands[run_tests], "--no-run"])
+        self.assertEqual(initial[1][run_tests - 1].kwargs["timeout"], 600)
+        self.assertEqual(initial[1][run_tests].kwargs["timeout"], 180)
         self.assertEqual(failed[0], 1)
         self.assertEqual(failed[1], initial[1][:3])
         self.assertNotIn("Workspace checks passed", failed[2])

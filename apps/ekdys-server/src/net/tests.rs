@@ -271,12 +271,11 @@ struct FragmentFlood {
     owner: Option<JoinHandle<usize>>,
 }
 impl FragmentFlood {
-    fn new(fixture: &Fixture, cookie: &str, byte_limit: usize) -> Self {
+    fn new(fixture: &Fixture, cookie: &str, byte_limit: usize, write_interval: Duration) -> Self {
         let mut ws = fixture.websocket(cookie);
-        ws.get_mut()
-            .sock
-            .set_write_timeout(Some(WRITE_TIME))
-            .unwrap();
+        let socket = &ws.get_mut().sock;
+        socket.set_nodelay(true).unwrap();
+        socket.set_write_timeout(Some(WRITE_TIME)).unwrap();
         // Empty masked non-FIN text, then empty masked continuations. The
         // message remains zero bytes regardless of the number of fragments.
         ws.get_mut().write_all(&[0x01, 0x80, 0, 0, 0, 0]).unwrap();
@@ -288,21 +287,23 @@ impl FragmentFlood {
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut attempted = 6;
             while !writing.load(Ordering::Acquire) && Instant::now() < deadline {
-                if attempted + fragments.len() <= byte_limit {
-                    attempted += fragments.len();
-                    if ws
-                        .get_mut()
-                        .write_all(&fragments)
-                        .and_then(|_| ws.get_mut().flush())
-                        .is_err()
-                    {
-                        break;
-                    }
+                if attempted + fragments.len() > byte_limit {
+                    // Keep the connection open without sending more bytes.
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
                 }
-                // Each journey bounds its own total bytes. Retain the socket
-                // after the cap until explicit stop or the outer budget;
-                // client EOF must not fake server protection or revocation.
-                thread::sleep(Duration::from_millis(5));
+                attempted += fragments.len();
+                if ws
+                    .get_mut()
+                    .write_all(&fragments)
+                    .and_then(|_| ws.get_mut().flush())
+                    .is_err()
+                {
+                    break;
+                }
+                if !write_interval.is_zero() {
+                    thread::sleep(write_interval);
+                }
             }
             attempted
         });
@@ -1098,7 +1099,7 @@ fn session_replacement_reclaims_owner_during_continuous_fragments() {
     let cookie = fixture.login();
     // Total bytes stay below the new independent quota even if the test owner
     // is descheduled; this journey must exercise session revocation itself.
-    let flood = FragmentFlood::new(&fixture, &cookie, 65_536);
+    let flood = FragmentFlood::new(&fixture, &cookie, 65_536, Duration::from_millis(5));
     let (connection, close, outbound) = match fixture
         .commands
         .recv_timeout(Duration::from_secs(1))

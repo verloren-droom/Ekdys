@@ -236,13 +236,15 @@ fn program() -> Result<BpfProgram, &'static str> {
     rules.insert(
         libc::SYS_ioctl,
         vec![
+            // Linux ioctl request numbers are 32 bits. libc exposes them as
+            // unsigned long on GNU and as int on musl.
             rule(vec![
                 condition(0, SeccompCmpOp::Le, 2)?,
-                condition(1, SeccompCmpOp::Eq, libc::TIOCGWINSZ as u64)?,
+                condition(1, SeccompCmpOp::Eq, u64::from(libc::TIOCGWINSZ as u32))?,
             ])?,
             rule(vec![
                 condition(0, SeccompCmpOp::Le, 2)?,
-                condition(1, SeccompCmpOp::Eq, libc::TCGETS as u64)?,
+                condition(1, SeccompCmpOp::Eq, u64::from(libc::TCGETS as u32))?,
             ])?,
         ],
     );

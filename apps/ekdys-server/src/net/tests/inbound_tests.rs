@@ -172,7 +172,9 @@ fn empty_fragment_bytes_close_only_the_abusive_owner_and_same_cookie_recovers() 
     assert_eq!(before.input_enqueued, 2);
     assert_eq!(before.connection_failed, 0);
 
-    let flood = FragmentFlood::new(&fixture, &cookie, 1_048_576);
+    // Keep the same volume and deadline while removing artificial gaps from
+    // this fixture's rate window. Runner scheduling can stretch each sleep.
+    let flood = FragmentFlood::new(&fixture, &cookie, 1_048_576, Duration::ZERO);
     let (connection, outbound, closed) = match fixture
         .commands
         .recv_timeout(Duration::from_secs(1))
@@ -193,11 +195,13 @@ fn empty_fragment_bytes_close_only_the_abusive_owner_and_same_cookie_recovers() 
     let terminal = fixture.commands.recv_timeout(Duration::from_secs(1));
     let closed_without_external_stop = closed.load(Ordering::Acquire);
     let attempted_bytes = flood.finish();
-    assert!(attempted_bytes > 262_144 && attempted_bytes <= 1_048_576);
-    assert!(matches!(
-        terminal,
-        Ok(Command::Disconnected { subject: 1, connection: actual }) if actual == connection
-    ));
+    assert!(
+        matches!(
+            terminal,
+            Ok(Command::Disconnected { subject: 1, connection: actual }) if actual == connection
+        ),
+        "server did not close the selected connection after {attempted_bytes} attempted bytes"
+    );
     assert!(closed_without_external_stop);
     assert!(!fixture.shutdown.load(Ordering::Acquire));
     assert!(!peer.close.load(Ordering::Acquire));
@@ -210,7 +214,14 @@ fn empty_fragment_bytes_close_only_the_abusive_owner_and_same_cookie_recovers() 
     }
     let rejected = fixture.shared.metrics.snapshot();
     assert_eq!(rejected.connection_failed, 1);
-    assert_eq!(rejected.inbound_byte_rate_rejected, 1);
+    assert_eq!(
+        rejected.inbound_byte_rate_rejected, 1,
+        "after {attempted_bytes} attempted bytes"
+    );
+    assert!(
+        attempted_bytes > 262_144 && attempted_bytes <= 1_048_576,
+        "fragment sender attempted {attempted_bytes} bytes"
+    );
     assert_eq!(rejected.message_rate_rejected, 0);
     assert_eq!(rejected.input_received, before.input_received);
     assert_eq!(rejected.input_enqueued, before.input_enqueued);
