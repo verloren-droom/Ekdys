@@ -133,6 +133,22 @@ final class AccountLogin {
       if canReattach { closeWindow() }
       switchableSignIn(call.arguments, result, management: true)
     case "resumeAdministrator": resume(call, result, management: true)
+    case "canSetUpKeychainLogin":
+      guard call.arguments == nil, !hasAccount, SavedAccount.hasSignedApplicationIdentity
+      else { result(false); return }
+      io.async {
+        let empty = SavedAccount.needsSetup()
+        DispatchQueue.main.async { result(empty && !self.hasAccount) }
+      }
+    case "verifySavedSession":
+      guard let owner = call.arguments as? Int, owner == attempt, hasAccount, let expected = recovery
+      else { result(false); return }
+      io.async {
+        let saved = (try? SavedAccount.read(expected.digest)) == expected
+        DispatchQueue.main.async {
+          result(saved && self.attempt == owner && self.hasAccount && self.recovery == expected)
+        }
+      }
     case "manageAdministrator": manage(call.arguments, result, signingIn: false)
     case "checkSession": accountCommand(.check, result)
     case "signOut":
@@ -1177,7 +1193,7 @@ final class AccountLogin {
 }
 
 /// The single saved account is scoped to this install and exact server profile.
-private struct SavedAccount: Codable {
+private struct SavedAccount: Codable, Equatable {
   let user: String
   let digest: String
   let token: String
@@ -1200,6 +1216,18 @@ private struct SavedAccount: Codable {
     SymmetricKey(size: .bits256).withUnsafeBytes {
       $0.map { String(format: "%02x", $0) }.joined()
     }
+  }
+
+  static var hasSignedApplicationIdentity: Bool {
+    guard let task = SecTaskCreateFromSelf(nil), let bundleID = Bundle.main.bundleIdentifier,
+          let application = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil) as? String,
+          let team = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) as? String
+    else { return false }
+    return !team.isEmpty && application.hasSuffix(".\(bundleID)")
+  }
+
+  static func needsSetup() -> Bool {
+    SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound
   }
 
   static func read(_ digest: String) throws -> SavedAccount? {

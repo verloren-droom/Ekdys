@@ -880,6 +880,153 @@ void main() {
     },
   );
 
+  for (final stored in [false, true]) {
+    testWidgets(
+      'macOS upgrade reuses the prior profile when Keychain read-back ${stored ? 'succeeds' : 'fails'}',
+      (tester) async {
+        if (!Platform.isMacOS) return;
+        mockKeyboardPresence(false);
+        final locale = Locale(screenshotDirectory.isEmpty ? 'en' : 'zh');
+        tester.binding.platformDispatcher.localeTestValue = locale;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1160, 760);
+        addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final strings = ClientStrings.resolve(locale);
+        final runtime = TestServerRuntime()..passwordOnly = true;
+        final profile = jsonEncode({'origin': runtime.origin});
+        final storage = TestServerPreferences();
+        await storage.setString('server.public-profile', profile);
+        await storage.setString(
+          'account.recent-id',
+          '${runtime.digest}:test@example.net',
+        );
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const account = MethodChannel('app.ekdys/account');
+        const traffic = {'uploaded': 0, 'downloaded': 0, 'elapsedMicros': 1};
+        final calls = <String>[];
+        var owner = 0;
+        messenger.setMockMethodCallHandler(account, (call) async {
+          calls.add(call.method);
+          switch (call.method) {
+            case 'canSetUpKeychainLogin':
+              return true;
+            case 'signIn':
+              final arguments = call.arguments as Map;
+              expect(arguments['initialAccount'], 'test@example.net');
+              expect(arguments['connectionSha256'], runtime.digest);
+              expect(arguments['publicProfile'], profile);
+              owner = arguments['attempt'] as int;
+              return {'id': 'user:${'1' * 32}', 'traffic': traffic};
+            case 'profile':
+              return {
+                'nickname': 'Sample',
+                'mailbox': 'test@example.net',
+                'pixels': null,
+                'moderation': {
+                  'avatar': 'none',
+                  'nickname': 'none',
+                  'avatarWait': 0,
+                  'nicknameWait': 0,
+                  'submission': null,
+                },
+                'traffic': traffic,
+              };
+            case 'verifySavedSession':
+              expect(call.arguments, owner);
+              return stored;
+            default:
+              return null;
+          }
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(account, null));
+        final frame = GlobalKey();
+        await loadScreenshotFonts(tester);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: frame,
+            child: EkdysClient(
+              bridge: ClientBridge(connection: runtime),
+              accountStorage: storage,
+              themes: _chatScreenshotTheme(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(strings.accountUpgradeTitle), findsOneWidget);
+        expect(find.text(runtime.origin), findsOneWidget);
+        expect(calls, isNot(contains('signIn')));
+        if (stored) {
+          await captureWidgetScreenshot(tester, frame, 'macos-account-upgrade');
+        }
+        await tester.tap(find.text(strings.accountUpgradeLater));
+        await tester.pumpAndSettle();
+        expect(
+          await storage.getString('account.macos-upgrade-deferred'),
+          runtime.digest,
+        );
+        expect(storage.profile, profile);
+        expect(calls, isNot(contains('signIn')));
+
+        await tester.tap(find.byKey(const ValueKey('navigation-settings')));
+        await tester.pumpAndSettle();
+        final upgradeAction = find.byKey(
+          const ValueKey('settings-account-upgrade'),
+        );
+        await tester.scrollUntilVisible(
+          upgradeAction,
+          150,
+          scrollable: find.descendant(
+            of: find.byKey(const ValueKey('settings-scroll')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (stored) {
+          await captureWidgetScreenshot(
+            tester,
+            frame,
+            'macos-account-upgrade-settings',
+          );
+        }
+        await tester.tap(upgradeAction);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.accountUpgradeContinue),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          calls.where(
+            (method) => method == 'signIn' || method == 'verifySavedSession',
+          ),
+          ['signIn', 'verifySavedSession'],
+        );
+        expect(
+          await storage.getString('account.macos-upgrade-complete'),
+          stored ? runtime.digest : null,
+        );
+        expect(storage.profile, profile);
+        if (stored) {
+          expect(find.text(strings.accountUpgradeComplete), findsOneWidget);
+          await captureWidgetScreenshot(
+            tester,
+            frame,
+            'macos-account-upgrade-complete',
+          );
+        } else {
+          expect(find.text(strings.accountUpgradeComplete), findsNothing);
+          expect(
+            find.text(strings.accountSessionStorageUnavailable),
+            findsOneWidget,
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   for (final administrator in [false, true]) {
     testWidgets(
       '${administrator ? 'Administrator' : 'Ordinary'} sign-in checks the selected account server',

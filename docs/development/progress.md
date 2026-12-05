@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+### macOS 预览版升级引导（2026-12-06）
+
+正式签名版在发现匹配的旧服务器配置和登录记录时，可引导使用原账号重新认证。确认 Data Protection Keychain 回读成功后才显示保存成功。用户可稍后从「设置 → 连接」继续，也可用公开 `server-login.json` 跨容器恢复连接。Flutter 测试验证引导、钥匙串回读失败和公开配置导出，macOS Runner 通过 ARM64 Swift 类型检查。真实 Developer ID 包的跨容器升级与重启恢复仍待签名环境验证。 [客户端契约](../contracts/host/client-ui.md#macos-预览版升级)
+
 ### 三项产品 CI 回归（2026-12-06）
 
 本轮下载的三个 GitHub 制品显示，Linux 无引擎 Worker 通过，随后媒体沙盒的两个 ioctl 比较被 x64 GNU/Linux Clippy 拒绝。ioctl 编号现在按 Linux 的 32 位请求值转换后再参与过滤。macOS 工作区在编译 Rust 测试目标时触及原 180 秒期限。工作区先单独编译测试产物，再按 180 秒期限运行同一组测试。 [产品检查](../../.github/workflows/ci.yml) · [工作区流程](updates.md#工作流)

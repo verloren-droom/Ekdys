@@ -29,6 +29,7 @@ import 'workspace_window.dart';
 import 'strings.dart';
 import 'widgets/account/account_panel.dart';
 import 'widgets/account/account_switcher.dart';
+import 'widgets/account/account_upgrade_dialog.dart';
 import 'widgets/account/account_announcements_panel.dart';
 import 'widgets/plugins/add_plugin_dialog.dart';
 import 'widgets/plugins/disabled_plugin_workspace.dart';
@@ -93,6 +94,7 @@ class _EkdysClientState extends State<EkdysClient> {
   late final ClientUpdates _updates;
   late final KeyboardPresence _keyboard;
   bool _accountOpen = false;
+  MacOSAccountUpgrade? _macOSUpgrade;
   bool _announcementPending = false;
   DialogRoute<bool>? _signInCheck;
   bool _accountPickerOpen = false;
@@ -288,7 +290,10 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   Future<void> _restoreAccount() async {
-    if (await _accountConnection.restoreAccount(_strings.signInLabels)) {
+    final restored = await _accountConnection.restoreAccount(
+      _strings.signInLabels,
+    );
+    if (restored) {
       await _refreshAccountProfile();
       if (_page == ClientPage.workspace) {
         await _openSignedInWorkspace(_activeServerPlugin);
@@ -297,6 +302,68 @@ class _EkdysClientState extends State<EkdysClient> {
     final context = _navigator.currentState?.overlay?.context;
     if (mounted && context != null && context.mounted) {
       _reportAccountStorageIssue(context, _strings);
+    }
+    if (!restored && mounted) unawaited(_findMacOSAccountUpgrade());
+  }
+
+  Future<void> _findMacOSAccountUpgrade() async {
+    final upgrade = await _accountConnection.macOSAccountUpgrade();
+    if (!mounted || upgrade == null) return;
+    setState(() => _macOSUpgrade = upgrade);
+    if (!upgrade.deferred && _navigator.currentState?.canPop() == false) {
+      await _continueMacOSAccountUpgrade(upgrade);
+    }
+  }
+
+  Future<void> _continueMacOSAccountUpgrade(MacOSAccountUpgrade upgrade) async {
+    final context = _navigator.currentState?.overlay?.context;
+    final account = _accountConnection;
+    if (context == null ||
+        !context.mounted ||
+        _accountOpen ||
+        _endingSession ||
+        _windowHidden ||
+        _suspending ||
+        bridge.busy ||
+        !account.canContinueMacOSUpgrade(upgrade)) {
+      return;
+    }
+    _accountOpen = true;
+    final strings = _strings;
+    try {
+      final choice = await showMacOSAccountUpgrade(
+        context,
+        strings,
+        upgrade.origin,
+      );
+      if (!context.mounted ||
+          _endingSession ||
+          _windowHidden ||
+          !account.canContinueMacOSUpgrade(upgrade)) {
+        return;
+      }
+      if (choice == false) await account.deferMacOSUpgrade(upgrade);
+      if (choice != true || !context.mounted) return;
+      await _signIn(context, strings);
+      final owner = account.session;
+      if (owner == null || !context.mounted) return;
+      final saved = await account.completeMacOSUpgrade(upgrade, owner);
+      if (!mounted || !context.mounted || account.session != owner) return;
+      if (saved) {
+        setState(() => _macOSUpgrade = null);
+        showClientSuccess(context, strings.accountUpgradeComplete);
+      } else if (account.sessionStorageIssue == null) {
+        showClientError(
+          context,
+          strings,
+          strings.accountSessionStorageUnavailable,
+          title: strings.signIn,
+          presentation: ErrorPresentation.dismissibleToast,
+        );
+      }
+    } finally {
+      _accountOpen = false;
+      if (mounted) _scheduleRegistrationPoll();
     }
   }
 
@@ -2237,6 +2304,18 @@ class _EkdysClientState extends State<EkdysClient> {
                                             keyboard: _keyboard,
                                             account: _accountConnection,
                                             serverKey: _serverSettingsKey,
+                                            onAccountUpgrade: switch (_macOSUpgrade) {
+                                              final upgrade?
+                                                  when _accountConnection
+                                                      .canContinueMacOSUpgrade(
+                                                        upgrade,
+                                                      ) =>
+                                                () =>
+                                                    _continueMacOSAccountUpgrade(
+                                                      upgrade,
+                                                    ),
+                                              _ => null,
+                                            },
                                             onRegistrationApplications:
                                                 _accountConnection.administrator
                                                 ? () => _selectPage(

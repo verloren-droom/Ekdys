@@ -62,7 +62,11 @@ Future<bool?> showAccountProfileImport(
   context: context,
   builder: (context) => AlertDialog(
     title: Text(strings.signIn),
-    content: Text(strings.accountProfileRequired),
+    content: Text(
+      Platform.isMacOS
+          ? strings.accountUpgradeImportHint
+          : strings.accountProfileRequired,
+    ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
@@ -351,7 +355,10 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
   AccountConnection get connection => widget.connection;
   ClientStrings get s => widget.strings;
 
-  Future<void> _run(Future<void> Function() submit) async {
+  Future<void> _run(
+    Future<void> Function() submit, {
+    String? failureMessage,
+  }) async {
     if (_submitting || connection.busy) return;
     setState(() => _submitting = true);
     try {
@@ -361,7 +368,7 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
         await showClientError(
           context,
           s,
-          _serverError(s, error, s.serverCheckFailed),
+          _serverError(s, error, failureMessage ?? s.serverCheckFailed),
           title: s.serverConfiguration,
         );
       }
@@ -401,6 +408,20 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
     _details = false;
     _cleared = true;
   });
+
+  Future<void> _exportLoginProfile() => _run(() async {
+    final bytes = connection.exportServerLoginProfile();
+    if (bytes == null) throw const FormatException('server_profile_invalid');
+    final destination = await getSaveLocation(
+      suggestedName: 'server-login.json',
+    );
+    if (destination == null || !mounted) return;
+    await XFile.fromData(
+      bytes,
+      mimeType: 'application/json',
+    ).saveTo(destination.path);
+    if (mounted) showClientSuccess(context, s.serverLoginProfileExported);
+  }, failureMessage: s.serverLoginProfileExportFailed);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -502,6 +523,17 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
               children: [
+                if (Platform.isMacOS && connection.hasAccountProfile)
+                  Flexible(
+                    child: TextButton(
+                      key: const ValueKey('server-export-login'),
+                      onPressed: busy ? null : _exportLoginProfile,
+                      child: Text(
+                        s.serverLoginProfileExport,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
                 if (connection.canForget && !signedIn)
                   Flexible(
                     child: TextButton(

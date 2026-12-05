@@ -39,6 +39,7 @@ class SettingsPanel extends StatelessWidget {
     this.account,
     this.serverKey,
     this.onRegistrationApplications,
+    this.onAccountUpgrade,
   });
   final ClientStrings strings;
   final PresentationPreferences preferences;
@@ -53,6 +54,7 @@ class SettingsPanel extends StatelessWidget {
   final AccountConnection? account;
   final Key? serverKey;
   final VoidCallback? onRegistrationApplications;
+  final VoidCallback? onAccountUpgrade;
 
   Future<void> _openSourceRepository(BuildContext context) async {
     try {
@@ -215,6 +217,17 @@ class SettingsPanel extends StatelessWidget {
               strings: s,
               onRegistrationApplications: onRegistrationApplications,
             ),
+            if (onAccountUpgrade != null)
+              SettingsRow(
+                icon: Icons.lock_outline,
+                label: Text(s.accountUpgradeTitle),
+                control: SettingsActionButton(
+                  key: const ValueKey('settings-account-upgrade'),
+                  label: s.accountUpgradeContinue,
+                  icon: const Icon(Icons.arrow_forward, size: 18),
+                  onPressed: onAccountUpgrade,
+                ),
+              ),
           ],
         ),
       _SettingsSection(

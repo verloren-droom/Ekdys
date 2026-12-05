@@ -156,6 +156,16 @@ void main() {
       expect(reopened.administrator, isFalse);
       final saved = storage.profile;
       expect(jsonDecode(saved!), bundle);
+      await storage.setString(
+        'server.public-profile',
+        jsonEncode({...bundle, 'selectedEntry': 'account'}),
+      );
+      expect(await reopened.restoreServer(), isTrue);
+      expect(
+        jsonDecode(utf8.decode(reopened.exportServerLoginProfile()!)),
+        bundle,
+      );
+      await storage.setString('server.public-profile', saved);
       final unauthorized = [
         {...bundle, 'selectedEntry': 'administrator'},
         {

@@ -35,6 +35,7 @@ typedef ServerImportPreview = ({
   String? certificate,
   bool disconnectsAccount,
 });
+typedef MacOSAccountUpgrade = ({String origin, String digest, bool deferred});
 
 List<int> packagePublicationBytes(String digest) => [
   for (var i = 0; i < digest.length; i += 2)
@@ -155,6 +156,8 @@ final class AccountConnection extends ChangeNotifier {
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
   static const _recentLoginsKey = 'account.recent-logins';
+  static const _macOSUpgradeDeferredKey = 'account.macos-upgrade-deferred';
+  static const _macOSUpgradeCompleteKey = 'account.macos-upgrade-complete';
   static const _recentLoginLimit = 8;
   static const maxProfileBytes = 131072;
   static const maxOriginLength = 267;
@@ -341,6 +344,81 @@ final class AccountConnection extends ChangeNotifier {
       // A preference read failure leaves the field empty.
     }
     return '';
+  }
+
+  Future<MacOSAccountUpgrade?> macOSAccountUpgrade() async {
+    final selection = _selection;
+    if (!Platform.isMacOS ||
+        !canConnect ||
+        !hasAccountProfile ||
+        selection == null) {
+      return null;
+    }
+    final reference = selection.reference;
+    try {
+      if (await _preferences.getString(_macOSUpgradeCompleteKey) ==
+          reference.digest) {
+        return null;
+      }
+      if ((await _recentAccount(selection)).isEmpty &&
+          !(await recentLogins()).any(
+            (login) =>
+                login.origin == reference.origin &&
+                login.digest == reference.digest,
+          )) {
+        return null;
+      }
+      final deferred =
+          await _preferences.getString(_macOSUpgradeDeferredKey) ==
+          reference.digest;
+      final available = await _platform.invokeMethod<bool>(
+        'canSetUpKeychainLogin',
+      );
+      if (available == true && canConnect && _selection == selection) {
+        return (
+          origin: reference.origin,
+          digest: reference.digest,
+          deferred: deferred,
+        );
+      }
+    } on Exception {
+      // The usual login flow remains available if the migration check fails.
+    }
+    return null;
+  }
+
+  bool canContinueMacOSUpgrade(MacOSAccountUpgrade upgrade) =>
+      canConnect && _selection?.reference.digest == upgrade.digest;
+
+  Future<void> deferMacOSUpgrade(MacOSAccountUpgrade upgrade) async {
+    if (!canContinueMacOSUpgrade(upgrade)) return;
+    try {
+      await _preferences.setString(_macOSUpgradeDeferredKey, upgrade.digest);
+    } on Exception {
+      // Dismissing the current prompt does not require a preference write.
+    }
+  }
+
+  Future<bool> completeMacOSUpgrade(
+    MacOSAccountUpgrade upgrade,
+    int owner,
+  ) async {
+    if (!Platform.isMacOS || _disposed || session != owner) return false;
+    try {
+      final verified = await _platform.invokeMethod<bool>(
+        'verifySavedSession',
+        owner,
+      );
+      if (verified != true || _disposed || session != owner) return false;
+    } on Exception {
+      return false;
+    }
+    try {
+      await _preferences.setString(_macOSUpgradeCompleteKey, upgrade.digest);
+    } on Exception {
+      // Read-back already confirmed the stored session independently.
+    }
+    return !_disposed && session == owner;
   }
 
   Future<List<RecentLogin>> recentLogins({bool strict = false}) async {
@@ -589,6 +667,17 @@ final class AccountConnection extends ChangeNotifier {
       () => _preferences.setString(_publicProfileKey, configuration.stored),
     );
     _applyConfiguration(configuration);
+  }
+
+  Uint8List? exportServerLoginProfile() {
+    final configuration = _configuration;
+    if (configuration == null || !hasAccountProfile) return null;
+    final fields = jsonDecode(configuration.stored) as Map<String, dynamic>;
+    // selectedEntry belongs to this installation's preferences. The exported
+    // file uses the existing administrator-supplied public format.
+    fields.remove('selectedEntry');
+    final bytes = utf8.encode('${jsonEncode(fields)}\n');
+    return _validProfileSize(bytes) ? bytes : null;
   }
 
   Future<bool> saveServer(

@@ -945,4 +945,14 @@ final class ClientStrings {
       _text('accountSessionSigningRequired');
   String get accountSessionStorageUnavailable =>
       _text('accountSessionStorageUnavailable');
+  String get accountUpgradeTitle => _text('accountUpgradeTitle');
+  String get accountUpgradeMessage => _text('accountUpgradeMessage');
+  String get accountUpgradeLater => _text('accountUpgradeLater');
+  String get accountUpgradeContinue => _text('accountUpgradeContinue');
+  String get accountUpgradeComplete => _text('accountUpgradeComplete');
+  String get accountUpgradeImportHint => _text('accountUpgradeImportHint');
+  String get serverLoginProfileExport => _text('serverLoginProfileExport');
+  String get serverLoginProfileExported => _text('serverLoginProfileExported');
+  String get serverLoginProfileExportFailed =>
+      _text('serverLoginProfileExportFailed');
 }
