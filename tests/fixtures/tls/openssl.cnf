@@ -1,0 +1,6 @@
+# Certificate extensions are supplied by the fixture that invokes openssl req.
+[req]
+distinguished_name = subject
+default_md = sha256
+
+[subject]

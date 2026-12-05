@@ -33,6 +33,15 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
+      - name: Select OpenSSL for macOS certificate fixtures
+        shell: bash
+        run: |
+          openssl_bin="$(brew --prefix openssl@3)/bin"
+          if [[ ! -x "$openssl_bin/openssl" ]]; then
+            brew install openssl@3
+          fi
+          "$openssl_bin/openssl" version
+          echo "$openssl_bin" >> "$GITHUB_PATH"
       - name: Check and build local signed development bundle
         shell: bash
         run: python3 -u -m scripts.build.client_ci macos 2>&1 | tee client-build.log

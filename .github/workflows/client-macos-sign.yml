@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   signing:
-    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/client-v')
     runs-on:
       group: ekdys-release-signers
       labels: ekdys-macos-arm64

@@ -28,7 +28,7 @@ def run(command, cwd=ROOT, timeout=900):
     _, code, outlived = run_process_group(command, lambda child: child.wait(timeout=timeout),
                                          cwd=cwd, env=os.environ.copy())
     if code or outlived:
-        raise RuntimeError('Client CI step failed or left descendants')
+        raise RuntimeError(f'{Path(command[0]).name} exited with code {code}; descendants outlived owner: {outlived}')
 
 
 def verify_linux_bundle(bundle):
@@ -66,10 +66,15 @@ def main():
     if actual != FLUTTER_REVISION:
         raise RuntimeError('Flutter SDK identity mismatch')
     flutter = str(sdk / ('bin/flutter.bat' if args.platform == 'windows' else 'bin/flutter'))
+    dart = sdk / ('bin/cache/dart-sdk/bin/dart.exe' if args.platform == 'windows' else 'bin/cache/dart-sdk/bin/dart')
     run([flutter, '--suppress-analytics', 'config', '--no-analytics'])
     targets = {'android': 'aarch64-linux-android', 'windows': 'x86_64-pc-windows-msvc', 'ios': 'aarch64-apple-ios'}
     write_client_metadata(APP, client_target=targets.get(args.platform))
     run([flutter, '--suppress-analytics', 'pub', 'get', '--enforce-lockfile'], APP)
+    if args.platform != 'macos':
+        # Flutter's analyze command kills its language server without waiting
+        # for exit. The Dart CLI joins the analyzer before completing.
+        run([dart, '--suppress-analytics', 'analyze', '--fatal-infos'], APP)
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'
@@ -86,7 +91,6 @@ def main():
         run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
         shutil.copy2(ROOT / CLIENT_CHECKS_DIRECTORY / 'package.json', output / 'package.json')
     elif args.platform == 'android':
-        run([flutter, '--suppress-analytics', 'analyze', '--no-pub'], APP)
         run([sys.executable, '-m', 'scripts.checks.client', 'android', '--flutter', flutter,
              '--ndk', str(args.ndk.resolve(strict=True)),
              *(['--android-unsigned'] if args.android_unsigned else [])], timeout=1200)
@@ -105,7 +109,6 @@ def main():
         artifact = output / PREVIEW_ASSETS['android']
         shutil.copy2(APP / 'build/app/outputs/flutter-apk/app-release.apk', artifact)
     else:
-        run([flutter, '--suppress-analytics', 'analyze', '--no-pub'], APP)
         options = ['--no-codesign'] if args.platform == 'ios' else []
         run([flutter, '--suppress-analytics', 'build', args.platform, '--release', '--no-pub',
              '--tree-shake-icons', *options], APP, timeout=1200)

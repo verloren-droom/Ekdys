@@ -419,11 +419,18 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
     let generated = Command::new("openssl")
         .args([
             "req",
+            "-config",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/tls/openssl.cnf"
+            ),
             "-x509",
             "-newkey",
             "ec",
             "-pkeyopt",
-            "ec_paramgen_curve:P-256",
+            "ec_paramgen_curve:prime256v1",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
             "-nodes",
             "-subj",
             "/CN=localhost",

@@ -188,11 +188,18 @@ fn loopback_tls() -> (Arc<rustls::ClientConfig>, Arc<ServerConfig>) {
     let generated = Command::new("openssl")
         .args([
             "req",
+            "-config",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/tls/openssl.cnf"
+            ),
             "-x509",
             "-newkey",
             "ec",
             "-pkeyopt",
-            "ec_paramgen_curve:P-256",
+            "ec_paramgen_curve:prime256v1",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
             "-nodes",
             "-subj",
             "/CN=localhost",

@@ -53,49 +53,62 @@ impl Pki {
                 output.stderr
             );
         };
+        let request_options = [
+            "-config",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/tls/openssl.cnf"
+            ),
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
+            "-nodes",
+        ];
+        let request = |mode, fields: &[&str]| {
+            let mut arguments = vec!["req", mode];
+            arguments.extend(request_options);
+            arguments.extend_from_slice(fields);
+            run(&arguments);
+        };
         for root in ["root", "other"] {
-            run(&[
-                "req",
+            request(
                 "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-keyout",
-                &format!("{root}.key"),
-                "-out",
-                &format!("{root}.pem"),
-                "-subj",
-                &format!("/CN=synthetic-{root}"),
-                "-days",
-                "2",
-                "-addext",
-                "basicConstraints=critical,CA:TRUE",
-                "-addext",
-                "keyUsage=critical,keyCertSign,cRLSign",
-            ]);
+                &[
+                    "-keyout",
+                    &format!("{root}.key"),
+                    "-out",
+                    &format!("{root}.pem"),
+                    "-subj",
+                    &format!("/CN=synthetic-{root}"),
+                    "-days",
+                    "2",
+                    "-addext",
+                    "basicConstraints=critical,CA:TRUE",
+                    "-addext",
+                    "keyUsage=critical,keyCertSign,cRLSign",
+                ],
+            );
         }
         if intermediate {
-            run(&[
-                "req",
+            request(
                 "-new",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-keyout",
-                "intermediate.key",
-                "-out",
-                "intermediate.csr",
-                "-subj",
-                "/CN=synthetic-intermediate",
-            ]);
+                &[
+                    "-keyout",
+                    "intermediate.key",
+                    "-out",
+                    "intermediate.csr",
+                    "-subj",
+                    "/CN=synthetic-intermediate",
+                ],
+            );
             fs::write(path.join("ca.ext"), "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n").unwrap();
             run(&[
                 "x509",
                 "-req",
+                "-sha256",
                 "-in",
                 "intermediate.csr",
                 "-CA",
@@ -115,24 +128,21 @@ impl Pki {
         let mut chain = Vec::new();
         let mut keys = Vec::new();
         for n in 0..3 {
-            run(&[
-                "req",
+            request(
                 "-new",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-keyout",
-                &format!("{n}.key"),
-                "-out",
-                &format!("{n}.csr"),
-                "-subj",
-                &format!("/CN=synthetic-peer-{n}"),
-            ]);
+                &[
+                    "-keyout",
+                    &format!("{n}.key"),
+                    "-out",
+                    &format!("{n}.csr"),
+                    "-subj",
+                    &format!("/CN=synthetic-peer-{n}"),
+                ],
+            );
             run(&[
                 "x509",
                 "-req",
+                "-sha256",
                 "-in",
                 &format!("{n}.csr"),
                 "-CA",

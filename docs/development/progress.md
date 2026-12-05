@@ -1,10 +1,18 @@
 # 实施进度与证据台账
 
-更新于 2026-12-05。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-06。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
+
+### 平台构建与测试证书（2026-12-06）
+
+提交 `7a1fdc6` 的 GitHub 制品确认 Android ARM64 开发包和 iOS 未签名包构建成功。macOS 客户端、工作区与原生存储日志中的 TLS 失败可用 LibreSSL 和带默认扩展的测试配置复现。合成证书改用仓库内请求配置、P-256 命名曲线编码和 SHA-256。CI 的 macOS 测试显式选用 OpenSSL 3，生成需要指定生效时间的合成 CRL。本机 CLI 库、服务端回环 TLS 和 SMTP 定向测试通过。Linux 客户端使用固定 Flutter SDK 附带的 Dart CLI 完成静态分析并保留进程清理检查。Windows 托盘代码移除触发 MSVC `C4456` 的变量遮蔽。
+
+Linux Worker 在 GitHub 的跟踪复跑以启动保护错误退出。本机 x64 GNU/Linux 虚拟机继承一个额外合成描述符时可复现同样的失败，关闭额外描述符后同一用例通过。CI 在进入 Cargo 测试进程时移除继承的运行器描述符，并记录失败前的系统调用，Worker 本身继续拒绝非预期描述符。用 OpenSSL 3 复验时 58 项 CLI 库测试和 47 项对等连接测试通过。默认完整工作区检查在已有 1 秒 Worker 启动超时处失败，单独使用原期限复验对应服务端用例通过。GitHub 实际触发条件及三平台修复效果待新运行核实。[产品检查](../../.github/workflows/ci.yml) · [客户端构建](../../.github/workflows/client.yml)
+
+macOS 测试交付使用 ARM64 Release 预览 ZIP。2026-12-06 本机重新构建的 ZIP 为 14,284,858 字节，核对 SHA-256、解压后的应用签名及应用、CLI、worker 的架构，并完成应用启动检查。同为 ad hoc 签名且使用相同沙箱权限的合成探针向 Data Protection Keychain 写入时收到 `errSecMissingEntitlement`，预览包依赖用户手动登录，全新插件库允许会话内授权。已有受保护的插件库在钥匙串不可用时继续锁定。证据位于 `.cache/macos-preview-20261206/`，其他设备的启动待验。macOS 正式公证工作流改为选定正式标签后手动运行。[macOS 构建](updates.md#macos-正式构建自动化)
 
 ### 跨平台持续集成与 Android 正式构建（2026-12-05）
 

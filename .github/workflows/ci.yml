@@ -25,6 +25,7 @@ jobs:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '1'
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 ${{ github.workspace }}/scripts/checks/linux_test_runner.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +34,16 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
+      - name: Select OpenSSL for macOS certificate fixtures
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          openssl_bin="$(brew --prefix openssl@3)/bin"
+          if [[ ! -x "$openssl_bin/openssl" ]]; then
+            brew install openssl@3
+          fi
+          "$openssl_bin/openssl" version
+          echo "$openssl_bin" >> "$GITHUB_PATH"
       - name: Prepare exact Rust and locked dependencies
         shell: bash
         run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee validation.log
@@ -46,8 +57,8 @@ jobs:
         shell: bash
         run: |
           if command -v strace >/dev/null; then
-            strace -f -e trace=process -o worker-process.log \
-              cargo test --locked --offline -p ekdys-worker --no-default-features --test protocol -- --nocapture 2>&1 | tee -a validation.log
+            strace -f -e trace=%process,close,close_range,openat,getdents64,fstat,newfstatat,fstatfs,getsockopt,getsockname,getpeername,prctl,prlimit64,seccomp \
+              -o worker-process.log cargo test --locked --offline -p ekdys-worker --no-default-features --test protocol -- --nocapture 2>&1 | tee -a validation.log
           fi
       - name: Run workspace checks
         shell: bash
@@ -98,6 +109,15 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
+      - name: Select OpenSSL for macOS certificate fixtures
+        shell: bash
+        run: |
+          openssl_bin="$(brew --prefix openssl@3)/bin"
+          if [[ ! -x "$openssl_bin/openssl" ]]; then
+            brew install openssl@3
+          fi
+          "$openssl_bin/openssl" version
+          echo "$openssl_bin" >> "$GITHUB_PATH"
       - name: Prepare exact Rust and locked dependencies
         shell: bash
         run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee native-validation.log

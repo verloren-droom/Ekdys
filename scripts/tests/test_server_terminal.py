@@ -15,6 +15,7 @@ import unittest
 
 from scripts import ROOT
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir
+from scripts.ekdys_tools.server_fixture import OPENSSL_EC_REQUEST
 from tests.support.terminal import Terminal
 
 
@@ -101,15 +102,14 @@ class ServerTerminalTests(unittest.TestCase):
         def run(*args):
             return subprocess.run(["openssl", *args], cwd=self.base, capture_output=True,
                                   timeout=10, check=True).stdout
-        run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-            "-nodes", "-subj", "/CN=synthetic-host-root", "-days", "2",
+        run("req", "-x509", *OPENSSL_EC_REQUEST, "-subj", "/CN=synthetic-host-root", "-days", "2",
             "-keyout", "root.key", "-out", "roots.pem",
             "-addext", "basicConstraints=critical,CA:TRUE",
             "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-        run("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-            "-nodes", "-subj", "/CN=synthetic-host-leaf", "-keyout", "leaf.key", "-out", "leaf.csr")
+        run("req", "-new", *OPENSSL_EC_REQUEST, "-subj", "/CN=synthetic-host-leaf",
+            "-keyout", "leaf.key", "-out", "leaf.csr")
         (self.base / "leaf.ext").write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n")
-        run("x509", "-req", "-in", "leaf.csr", "-CA", "roots.pem", "-CAkey", "root.key",
+        run("x509", "-req", "-sha256", "-in", "leaf.csr", "-CA", "roots.pem", "-CAkey", "root.key",
             "-CAcreateserial", "-out", "leaf.pem", "-days", "2", "-extfile", "leaf.ext")
         (self.base / "index").write_text("")
         (self.base / "serial").write_text("1000\n")

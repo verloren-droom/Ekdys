@@ -39,7 +39,7 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ### macOS 正式构建自动化
 
-[正式构建工作流](../../.github/workflows/client-macos-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)。它核对标签与 Flutter 版本配置，并把完成公证的 Release ZIP、SHA-256、打包回执和公证回执保存为 Actions Artifact。发布附件可沿既有客户端 Release 渠道交付。
+当前 macOS 测试通过客户端 CI 的 ARM64 Release 预览 ZIP 交付。包使用 ad hoc 签名并包含 CLI 和 worker，适用于测试 Mac 上的功能验证。登录恢复及插件授权的持久保护需要 Data Protection Keychain 权限。预览包缺少该权限，账号需手动登录，全新插件库可以使用会话内授权。正式公证包可在具备发行凭据后，对选定的 `client-v*` 标签手动运行[正式构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
 
 在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `client-v*` 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
 

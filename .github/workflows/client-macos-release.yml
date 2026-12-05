@@ -1,12 +1,12 @@
 name: Build signed macOS client release
 
 on:
-  push:
-    tags: ['client-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   signed-macos:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'client-v')
     uses: verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@main

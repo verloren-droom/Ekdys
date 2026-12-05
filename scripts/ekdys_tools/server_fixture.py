@@ -24,6 +24,10 @@ from scripts.ekdys_tools.processes import run_process_group
 
 REFERENCE_APPLICATION_PACKAGE = ROOT / "tests/fixtures/plugins/chat-ts"
 REFERENCE_EXTENSION_PACKAGE = ROOT / "tests/fixtures/plugins/autoreply-ts"
+OPENSSL_EC_REQUEST = (
+    "-config", ROOT / "tests/fixtures/tls/openssl.cnf", "-newkey", "ec",
+    "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt", "ec_param_enc:named_curve", "-nodes",
+)
 MAX_BOOTSTRAP_PAYLOAD_BYTES = 4096
 
 
@@ -69,13 +73,13 @@ def certificates(directory, bind_address=None):
         "new_certs_dir=.\nprivate_key=ca.key\ncertificate=ca.pem\ndefault_md=sha256\n"
         "policy=subject\n[subject]\ncommonName=supplied\n")
     commands = [
-        ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+        ["req", "-x509", *OPENSSL_EC_REQUEST,
          "-keyout", "ca.key", "-out", "ca.pem", "-days", "1", "-subj", "/CN=Ekdys temporary test CA",
          "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
          "-addext", "subjectKeyIdentifier=hash"],
-        ["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+        ["req", "-new", *OPENSSL_EC_REQUEST,
          "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=localhost"],
-        ["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+        ["x509", "-req", "-sha256", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
          "-CAcreateserial", "-out", "server.pem", "-days", "1", "-extfile", "server.ext"],
         ["ca", "-batch", "-notext", "-config", "ca.conf", "-in", "server.csr", "-out", "expired.pem",
          "-startdate", "20200101000000Z", "-enddate", "20200102000000Z", "-extfile", "server.ext"],

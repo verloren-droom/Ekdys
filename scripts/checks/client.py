@@ -167,7 +167,8 @@ def main():
             run('rust-build', [cargo, 'build', '--locked', '-p', 'ekdys-cli', '-p', 'ekdys-worker'], selected=rust)
         run('dart-format', [flutter.with_name('dart'), 'format', '--output=none', '--set-exit-if-changed',
             'lib', 'test', CHAT_TESTS/'native_journey.dart', CHAT_TESTS/'installed_client_test.dart'], APP)
-        run('flutter-analyze', [*flutter_command, 'analyze', '--no-pub'], APP)
+        run('flutter-analyze', [flutter.parent / 'cache/dart-sdk/bin/dart', '--suppress-analytics',
+                               'analyze', '--fatal-infos'], APP)
         run('flutter-tests', [*flutter_command, 'test', '--no-pub', '--concurrency=1',
             '--dart-define=EKDYS_TEST_CLI=' + str(target_root/'debug/ekdys-cli'),
             '--dart-define=EKDYS_TEST_PACKAGE=' + str(ROOT/'tests/fixtures/plugins/widget-js'),

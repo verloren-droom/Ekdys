@@ -10,6 +10,7 @@ import termios
 import unittest
 
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir
+from scripts.ekdys_tools.server_fixture import OPENSSL_EC_REQUEST
 from tests.support.terminal import Terminal
 
 
@@ -26,8 +27,7 @@ class MailTerminalTests(unittest.TestCase):
         self.base = Path(self.directory.name)
         # Public synthetic certificate only; never persist a private test key.
         generated = subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-            "-nodes", "-subj", "/CN=synthetic-mail.test", "-days", "1",
+            "openssl", "req", "-x509", *OPENSSL_EC_REQUEST, "-subj", "/CN=synthetic-mail.test", "-days", "1",
             "-keyout", "/dev/stdout", "-out", "/dev/stdout",
         ], capture_output=True, timeout=10, check=True).stdout
         self.roots = self.base / "roots.pem"

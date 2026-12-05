@@ -117,8 +117,8 @@ DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
         return;
       }
       std::map<std::string, std::wstring> hints;
-      for (const auto& [field, value] : *shortcuts) {
-        const auto* action = std::get_if<std::string>(&field);
+      for (const auto& [action_key, value] : *shortcuts) {
+        const auto* action = std::get_if<std::string>(&action_key);
         const auto* fields = std::get_if<flutter::EncodableList>(&value);
         if (!action || !fields || fields->size() != 3 ||
             (*action != "plugins" && *action != "settings" &&
