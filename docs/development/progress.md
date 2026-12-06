@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+### Android Kotlin 插件解析（2026-12-06）
+
+`v0.1.1` 的 Android 候选运行 `47626930889` 在解析 Flutter 使用的 `org.jetbrains.kotlin.jvm:2.2.20` 插件标记时失败。Maven Central 和 Gradle Plugin Portal 均可获取该标记和对应 Kotlin Gradle 插件的 POM。公用 Android 准备保留 Maven Central 优先和两个官方源，识别 Kotlin 插件标记解析失败并沿原构建入口有界重试。 [失败运行](https://github.com/verloren-droom/Ekdys/actions/runs/47626930889)
+
 ### Android 签发与两项网络回归（2026-12-06）
 
 Android 签名环境的两个 Secret 和证书指纹已存在。旧可复用工作流在签名任务收到空 Secret；独立的默认分支签名工作流复用精确标签的成功候选，真实运行 `47623794832` 的选择、签名及发行上传全部通过。`v0.1.1` 草稿已收到新版 Apple 归档、正式 Android APK 及三个短名 JSON。标签重新指向 `443d0d6`，旧草稿附件已移除。原生候选重跑的资格检查通过，候选构建及独立原生／Linux 签发仍待完成。 [签名工作流](../../.github/workflows/client-android-sign.yml) · [实际签名运行](https://github.com/verloren-droom/Ekdys/actions/runs/47623794832)

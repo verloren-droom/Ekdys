@@ -30,8 +30,10 @@ MACH_O_MAGICS = {b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', 
 
 def gradle_download_failed(log):
     text = log.read_text(errors='replace')
-    return ('Received status code 429 from server' in text or
-            "could not resolve plugin artifact 'org.gradle.kotlin.kotlin-dsl:" in text)
+    return ('Received status code 429 from server' in text or re.search(
+        r"could not resolve plugin artifact '(?:org\.gradle\.kotlin\.kotlin-dsl|org\.jetbrains\.kotlin\.[a-z][a-z.-]*):",
+        text,
+    ) is not None)
 
 
 def account_signing_entitlements(profile, bundle_identifier):

@@ -1,15 +1,13 @@
 // Apply to the Flutter SDK's included build as well as the app.
 gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
-        // The plugin marker itself lives on the portal. Its Kotlin dependencies
-        // are published on Maven Central and can be resolved there directly.
+        // Prefer Maven Central for Kotlin while preserving the official portal
+        // for markers and artifacts it can serve when Central misses them.
         def kotlinGroups = 'org\\.jetbrains\\.kotlin(?:\\..+)?'
         mavenCentral {
             name = 'KotlinMavenCentral'
             content { includeGroupByRegex(kotlinGroups) }
         }
-        gradlePluginPortal {
-            content { excludeGroupByRegex(kotlinGroups) }
-        }
+        gradlePluginPortal()
     }
 }
