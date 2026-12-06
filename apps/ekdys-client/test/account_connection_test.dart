@@ -293,10 +293,12 @@ void main() {
       }
       final action = (call.arguments as Map)['action'];
       requests.add(action);
-      if (action == 'check-native-update')
+      if (action == 'check-native-update') {
         return {'state': 'native-update-checked'};
-      if (action == 'stop')
+      }
+      if (action == 'stop') {
         return {...status, 'state': 'stopped', 'plugins': null};
+      }
       expect(action, {
         'apply-native-update': {'current': current, 'candidate': candidate},
       });

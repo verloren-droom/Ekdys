@@ -15,6 +15,8 @@ fn connection() -> (Socket, TcpStream) {
             #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
             applied_write_timeout: None,
             timeout_updates: (0, 0),
+            #[cfg(test)]
+            write_blocked: None,
             deadline,
             write_deadline: deadline,
             poll: HANDSHAKE_TIME,
@@ -63,22 +65,24 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     let flags = fcntl(&socket.tcp, FcntlArg::F_GETFL).unwrap();
     let timeout = socket.tcp.write_timeout().unwrap();
     socket.poll = POLL;
-    let (started, operation) = mpsc::sync_channel(0);
+    let (blocked, first_retry) = mpsc::sync_channel(1);
+    socket.write_blocked = Some(blocked);
     let (finished, result) = mpsc::sync_channel(1);
+    let mut marker = vec![0; 1_048_576];
     let writer = thread::spawn(move || {
         let bytes = vec![b'f'; 1_048_576];
         let now = Instant::now();
         socket.deadline = now + HANDSHAKE_TIME;
         socket.write_deadline = now + WRITE_TIME;
-        started.send(now).unwrap();
         let written = socket.write_all(&bytes).map_err(|error| error.kind());
         let _ = finished.send(written);
         socket
     });
-    let start = operation.recv_timeout(WRITE_TIME).unwrap();
-    let pending = result.recv_timeout((start + POLL * 4).saturating_duration_since(Instant::now()));
+    // Release the peer after the actual socket retry instead of consuming part
+    // of the write budget waiting on a second timer on the reader's thread.
+    let retry = first_retry.recv_timeout(WRITE_TIME);
+    let pending = result.try_recv();
     let drained = io::copy(&mut (&mut peer).take(filled as u64), &mut io::sink());
-    let mut marker = vec![0; 1_048_576];
     let received = peer.read_exact(&mut marker);
     let completed = result.recv_timeout(WRITE_TIME);
     if completed.is_err() {
@@ -86,8 +90,9 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     }
     let joined = writer.join();
 
+    retry.expect("saturated TCP should make the writer retry");
     assert!(
-        matches!(pending, Err(RecvTimeoutError::Timeout)),
+        matches!(pending, Err(mpsc::TryRecvError::Empty)),
         "short poll abandoned the write: {pending:?}"
     );
     assert_eq!(drained.unwrap(), filled as u64);

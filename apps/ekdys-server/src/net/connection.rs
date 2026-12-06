@@ -82,6 +82,8 @@ pub(super) fn connection(tcp: TcpStream, shared: Arc<Shared>) -> Result<(), &'st
         applied_write_timeout: None,
         #[cfg(test)]
         timeout_updates: (0, 0),
+        #[cfg(test)]
+        write_blocked: None,
         deadline,
         write_deadline: deadline,
         poll: HANDSHAKE_TIME,

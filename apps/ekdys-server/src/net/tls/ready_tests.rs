@@ -29,6 +29,8 @@ fn stale_tcp_readiness_never_blocks_output_or_changes_the_shared_socket_mode() {
         #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
         applied_write_timeout: None,
         timeout_updates: (0, 0),
+        #[cfg(test)]
+        write_blocked: None,
         deadline,
         write_deadline: deadline,
         // A long bound exposes a second blocking read. The regression does not

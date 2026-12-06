@@ -27,6 +27,8 @@ fn connection() -> (
             #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
             applied_write_timeout: None,
             timeout_updates: (0, 0),
+            #[cfg(test)]
+            write_blocked: None,
             deadline,
             write_deadline: deadline,
             // Deliberately distinguish a ready queue from the old timeout path

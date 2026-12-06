@@ -58,6 +58,8 @@ pub(super) struct Socket {
     pub(super) applied_write_timeout: Option<Duration>,
     #[cfg(test)]
     pub(super) timeout_updates: (usize, usize),
+    #[cfg(test)]
+    pub(super) write_blocked: Option<std::sync::mpsc::SyncSender<()>>,
     pub(super) deadline: Instant,
     pub(super) write_deadline: Instant,
     pub(super) poll: Duration,

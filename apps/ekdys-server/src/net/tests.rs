@@ -346,6 +346,8 @@ fn socket_deadline_is_absolute_and_shutdown_interrupts() {
         #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
         applied_write_timeout: None,
         timeout_updates: (0, 0),
+        #[cfg(test)]
+        write_blocked: None,
         deadline: Instant::now() + Duration::from_millis(30),
         write_deadline: Instant::now() + Duration::from_secs(1),
         poll: Duration::from_secs(1),

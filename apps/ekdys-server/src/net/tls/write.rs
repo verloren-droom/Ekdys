@@ -83,6 +83,10 @@ impl Write for Socket {
                     // partial writes unchanged: rustls/write_all owns the suffix,
                     // so neither TLS records nor WS frames are replayed here.
                     self.io_timeout(true)?;
+                    #[cfg(test)]
+                    if let Some(observer) = self.write_blocked.take() {
+                        let _ = observer.try_send(());
+                    }
                     #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "aix"))))]
                     self.wait_writable()?;
                 }
