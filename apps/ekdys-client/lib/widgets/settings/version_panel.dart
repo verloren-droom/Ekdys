@@ -117,30 +117,80 @@ class _VersionPanelState extends State<VersionPanel> {
     final s = widget.strings;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (notes != null) ...[Text(notes), const SizedBox(height: 16)],
-            Text(
-              '${asset.name}\n${(asset.bytes / 1048576).toStringAsFixed(1)} MiB',
+      builder: (context) {
+        final theme = Theme.of(context);
+        final colors = theme.colorScheme;
+        return AlertDialog(
+          constraints: const BoxConstraints(maxWidth: 448),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          titleTextStyle: theme.textTheme.titleLarge?.copyWith(
+            color: colors.onSurface,
+          ),
+          scrollable: true,
+          title: Text(title),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (notes != null) ...[Text(notes), const SizedBox(height: 16)],
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: colors.outlineVariant),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.insert_drive_file_outlined,
+                          size: 20,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                asset.name,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${(asset.bytes / 1048576).toStringAsFixed(1)} MiB',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(s.downloadUpdate),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(s.downloadUpdate),
-          ),
-        ],
-      ),
+        );
+      },
     );
     if (mounted && confirmed == true) await _downloadUpdate(asset);
   }
@@ -163,7 +213,8 @@ class _VersionPanelState extends State<VersionPanel> {
       final progressClock = Stopwatch()..start();
       await download.download(asset, candidate, (bytes) {
         if (mounted &&
-            (bytes == asset.bytes ||
+            (_received == 0 ||
+                bytes == asset.bytes ||
                 progressClock.elapsedMilliseconds >= 100)) {
           progressClock.reset();
           setState(() => _received = bytes);
@@ -274,6 +325,7 @@ class _VersionPanelState extends State<VersionPanel> {
           final busy = _download != null || updates.busy;
           final cli = info?.cli;
           final downloadAsset = updates.downloadAsset;
+          final percentage = _total == 0 ? 0 : _received * 100 ~/ _total;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -317,12 +369,24 @@ class _VersionPanelState extends State<VersionPanel> {
                 ),
               if (_download != null) ...[
                 const SizedBox(height: 12),
-                LinearProgressIndicator(
-                  value: _total == 0 ? null : _received / _total,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    Text(s.downloadingUpdate),
+                    Text(
+                      '$percentage% · '
+                      '${(_received / 1048576).toStringAsFixed(1)} / '
+                      '${(_total / 1048576).toStringAsFixed(1)} MiB',
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '${(_received / 1048576).toStringAsFixed(1)} / ${(_total / 1048576).toStringAsFixed(1)} MiB',
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: _received / _total,
+                  semanticsLabel: s.downloadingUpdate,
+                  semanticsValue: '$percentage%',
                 ),
                 Align(
                   alignment: AlignmentDirectional.centerStart,

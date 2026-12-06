@@ -622,6 +622,10 @@ void main() {
   testWidgets(
     'checking opens a download confirmation for an update and offers a same-version download',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       const notes =
           'macOS uses ad-hoc signing.\n\nSee the release for details.';
       Map<String, Object> withBundle(String version) => {
@@ -698,6 +702,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(updates.downloadAsset, isNull);
       expect(find.byKey(const ValueKey('download-update')), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -810,15 +815,15 @@ void main() {
         sha256: sha256.convert(bytes).toString(),
       );
       final candidate = File('${directory.path}/candidate');
-      var received = 0;
+      final received = <int>[];
       await writeVerifiedDownload(
         Stream.fromIterable([bytes.sublist(0, 4), bytes.sublist(4)]),
         candidate,
         asset,
-        (count) => received = count,
+        received.add,
       );
       expect(await candidate.readAsBytes(), bytes);
-      expect(received, bytes.length);
+      expect(received, [4, bytes.length]);
       await expectLater(
         writeVerifiedDownload(
           Stream.value([0]),

@@ -286,6 +286,7 @@
     "statusUploadRate": "Upload rate",
     "statusDownloadRate": "Download rate",
     "downloadUpdate": "Download update",
+    "downloadingUpdate": "Downloading update",
     "downloadCurrentVersion": "Download current version",
     "checkingUpdates": "Checking…",
     "noClientRelease": "No compatible client release is published yet.",
