@@ -1,4 +1,5 @@
 name: Native candidate and signed delivery
+run-name: ${{ inputs.operation || 'candidate' }} ${{ github.ref_name }}
 
 on:
   push:

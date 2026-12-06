@@ -1,7 +1,7 @@
 {
   "include": [
-    {"runner": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "flavor": "reference"},
+    {"runner": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "flavor": "reference", "archive": "linux-x64"},
     {"runner": "macos-15", "target": "aarch64-apple-darwin", "flavor": "reference"},
-    {"runner": "macos-15", "target": "aarch64-apple-darwin", "flavor": "sqlcipher"}
+    {"runner": "macos-15", "target": "aarch64-apple-darwin", "flavor": "sqlcipher", "archive": "macos-arm64"}
   ]
 }

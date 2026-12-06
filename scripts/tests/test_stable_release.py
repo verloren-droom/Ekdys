@@ -2,16 +2,54 @@
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, apple, auto_version, stable, version
+from scripts.release import android, apple, auto_version, server_archive, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
+    def test_server_archives_preserve_verified_programs_and_refuse_changed_bytes(self):
+        commit, tag = 'a' * 40, 'v0.2.0'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'native-builds'
+            destination = root / 'archives'
+            destination.mkdir()
+            targets = json.loads(Path(server_archive.__file__).with_name('native_targets.json').read_text())
+            for entry in targets['include']:
+                candidate = source / f"native-candidate-{entry['target']}-{entry['flavor']}"
+                candidate.mkdir(parents=True)
+                files = []
+                for name in server_archive.NAMES:
+                    binary = candidate / name
+                    binary.write_text(name)
+                    files.append(dict(name=name, bytes=binary.stat().st_size, sha256=file_sha256(binary)))
+                record = dict(format=1, version=tag[1:], sourceRevision=commit, files=files,
+                              target=entry['target'], flavor=entry['flavor'])
+                (candidate / 'release.json').write_text(json.dumps(record))
+            paths = server_archive.pack(source, destination, tag, commit)
+            self.assertEqual({path.name for path in paths.values()}, {
+                f"Ekdys-Server-{tag[1:]}-{entry['archive']}.tar.gz"
+                for entry in targets['include'] if 'archive' in entry
+            })
+            for path in paths.values():
+                with tarfile.open(path, 'r:gz') as archive:
+                    self.assertEqual(archive.getnames(), [*server_archive.NAMES, 'release.json'])
+                    self.assertEqual(archive.getmember('ekdys-server').mode, 0o755)
+                    self.assertEqual(archive.extractfile('ekdys-server').read(), b'ekdys-server')
+            publisher = next(entry for entry in targets['include'] if 'archive' in entry)
+            package = source / f"native-candidate-{publisher['target']}-{publisher['flavor']}"
+            (package / 'ekdys-server').write_bytes(b'x' * len('ekdys-server'))
+            rejected = root / 'rejected'
+            rejected.mkdir()
+            with self.assertRaisesRegex(ValueError, 'differs from its receipt'):
+                server_archive.pack(source, rejected, tag, commit)
+
     def test_android_candidate_selection_recovers_successful_build_after_signing_failure(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
         run = dict(path='.github/workflows/client-android-release.yml', head_branch=tag,
