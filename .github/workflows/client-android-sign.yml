@@ -80,8 +80,13 @@ jobs:
           password = os.environ.pop('ANDROID_RELEASE_KEYSTORE_PASSWORD', '')
           alias = os.environ.get('ANDROID_RELEASE_KEY_ALIAS', 'ekdys-release') or 'ekdys-release'
           fingerprint = os.environ.get('ANDROID_RELEASE_CERT_SHA256', '')
-          if not encoded or not password or not fingerprint:
-              raise SystemExit('Configure both Android signing secrets and the expected certificate fingerprint.')
+          missing = [name for name, value in (
+              ('ANDROID_RELEASE_KEYSTORE_BASE64', encoded),
+              ('ANDROID_RELEASE_KEYSTORE_PASSWORD', password),
+              ('ANDROID_RELEASE_CERT_SHA256', fingerprint),
+          ) if not value]
+          if missing:
+              raise SystemExit('Missing Android signing configuration in this run: ' + ', '.join(missing))
           try:
               keystore_bytes = base64.b64decode(encoded, validate=True)
           except binascii.Error:

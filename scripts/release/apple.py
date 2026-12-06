@@ -49,9 +49,11 @@ def find_tag_run():
         if not release['draft'] or names <= uploaded:
             return None
     runs = json.loads(gh('api', f'repos/{repository}/actions/workflows/client.yml/runs?branch={tag}&status=success'))
-    for run in runs['workflow_runs']:
-        if run['head_branch'] == tag and run['event'] in {'push', 'workflow_dispatch'}:
-            return str(run['id'])
+    candidates = [run for run in runs['workflow_runs']
+                  if run['head_branch'] == tag and run['event'] in {'push', 'workflow_dispatch'}]
+    if candidates:
+        commit = tagged_commit(tag)
+        return next((str(run['id']) for run in candidates if run['head_sha'] == commit), None)
     return None
 
 

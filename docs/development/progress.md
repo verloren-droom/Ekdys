@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+### 桌面窗口与发行回执（2026-12-06）
+
+桌面主窗口使用 800×520 逻辑像素的内容最小尺寸，随显示器工作区限制调整。Flutter 仍按实际视口宽度选择导航布局。759、760、800 像素边界的 Flutter 回归通过，macOS Runner 通过 Swift 类型检查，Windows C++ 通过交叉语法检查。完整本机验证先出现磁盘不足，原生更新事务定向复验通过，随后整套复验在原 180 秒窗口内未完成。发布回执使用平台名，常规产品和文档检查仅订阅分支推送及既有显式入口。 [布局契约](../contracts/host/client-ui.md) · [发行工作流](updates.md#工作流)
+
+GitHub Android 预览最近失败于 Gradle 插件依赖下载。共享 Android 准备按 Kotlin 依赖使用 Maven Central，保留 Gradle 插件仓库，并对已识别的下载失败做有界重试。签名环境中已有两个 Secret 及格式有效的证书指纹。此前由机器人调度的签名任务读到了指纹和别名，两个 Secret 在该运行中为空，待新标签触发的签名任务复验。 [Android 正式签名配置](updates.md#android-正式构建自动化)
+
 ### Apple 归档与第一方插件发行（2026-12-06）
 
 当前产品 Release 的 Apple 附件由同一正式标签的客户端 CI 提供。macOS 使用 ad-hoc 签名的 ARM64 ZIP，iOS 使用需另行签名的 ARM64 `.app` ZIP。GitHub 已为 `v0.1.1` 生成两份归档，可从原构建运行 `47612259216` 补发。Android 候选已构建，签名步骤失败。公共产品 Release 仍待 Android、Linux 与原生签发资产齐备。 [Apple 归档流程](updates.md#macos-与-ios-当前发行) · [GitHub 客户端运行](https://github.com/verloren-droom/Ekdys/actions/runs/47612259216)

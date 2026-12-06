@@ -28,6 +28,12 @@ MACH_O_MAGICS = {b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', 
                  b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe'}
 
 
+def gradle_download_failed(log):
+    text = log.read_text(errors='replace')
+    return ('Received status code 429 from server' in text or
+            "could not resolve plugin artifact 'org.gradle.kotlin.kotlin-dsl:" in text)
+
+
 def account_signing_entitlements(profile, bundle_identifier):
     grants = profile.get("Entitlements", {})
     team = grants.get("com.apple.developer.team-identifier")
@@ -92,7 +98,7 @@ def main():
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     env['XDG_CONFIG_HOME'] = str(EVIDENCE / 'flutter-config')
 
-    def run(label, command, cwd=ROOT, timeout=300, selected=env):
+    def run(label, command, cwd=ROOT, timeout=300, selected=env, *, retry_after=None):
         stamp = f'{label}-{time.time_ns()}'
         log = EVIDENCE / (stamp + '.log')
         record = {'command': [str(arg) for arg in command], 'cwd': str(cwd), 'log': log.name}
@@ -109,6 +115,10 @@ def main():
             record['seconds'] = time.monotonic() - start
             (EVIDENCE / (stamp + '.json')).write_text(json.dumps(record, indent=2) + '\n')
         print(json.dumps(record), flush=True)
+        if code and not outlived and retry_after is not None and gradle_download_failed(log):
+            print(f'Retrying Gradle dependency resolution in {retry_after} seconds; see {log}', flush=True)
+            time.sleep(retry_after)
+            return run(label, command, cwd, timeout, selected)
         if code or outlived:
             raise RuntimeError(f'{label} failed; see {log}')
         return log
@@ -130,7 +140,8 @@ def main():
             apk = APP/'build/app/outputs/apk/release/app-release-unsigned.apk'
             apk.unlink(missing_ok=True)
         run('android-release', [*flutter_command, 'build', 'apk', '--release', '--no-pub',
-            '--target-platform', 'android-arm64', '--tree-shake-icons'], APP, timeout=1200, selected=android_env)
+            '--target-platform', 'android-arm64', '--tree-shake-icons'], APP, timeout=1200,
+            selected=android_env, retry_after=30 if os.environ.get('GITHUB_ACTIONS') == 'true' else None)
         verify_android_runtime(apk, runtime)
         record = {'apk': str(apk.relative_to(ROOT)), 'bytes': apk.stat().st_size,
                   'sha256': file_sha256(apk), 'runtime': runtime}
