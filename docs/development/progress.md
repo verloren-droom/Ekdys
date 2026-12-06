@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+### GitHub Actions 三项回归（2026-12-06）
+
+提交 `42e9b0c` 的 Ubuntu 工作区测试已通过 Worker 大帧拒绝用例，后续当前状态服务误拒绝 Linux 匿名管道。Linux 改为核验 FIFO 所在的内核 `pipefs`。在 x86_64/glibc 虚拟机定向验证了原超时、溢出及 EOF 用例，并验证已删除目录项的命名 FIFO 仍会被拒绝。macOS 客户端的图片导出测试改为等待界面报告写入完成，再比较完整文件字节。 [当前状态契约](../contracts/host/current-state.md#部署命令与密钥输入)
+
+该提交的 macOS 原生存储验收前七阶段通过，第六阶段用时 191.292 秒，第八阶段耗尽整套 270 秒时限。CI 的准备及验收共用 `opt-level=1` 构建，按原八阶段、串行用例及总时限继续验证。 [产品工作流](../../.github/workflows/ci.yml)
+
 ### Linux Worker 匿名内存分配（2026-12-06）
 
 提交 `6c09ca7` 的客户端五目标构建、macOS 产品检查与原生存储已通过。Ubuntu 的 `show-default` 回归已通过，后续 `worker_process` 的无效请求拒绝测试失败。Linux x86_64/glibc 虚拟机用同一测试程序对照验证，修复前的 Worker 读取截断的大帧时因匿名 `mmap` 被 seccomp 拒绝而收到 `SIGSYS`。`mmap` 规则限定私有、匿名且不可执行的映射，并接受描述符占位值 `-1` 的两种 ABI 表示。修复后的 `worker_process` 11 项测试串行通过，覆盖截断帧和超限帧的退出码及空响应，以及合法大帧执行。对照日志位于 `.cache/ci-diagnosis-20261205/worker-probe/linux-x64-worker-ci-verification.log`。GitHub Ubuntu 完整流程待复验。 [Worker 契约](../contracts/host/worker.md#linux计算进程的系统调用隔离)

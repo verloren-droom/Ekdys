@@ -264,9 +264,24 @@ fn secret_input(
         unistd::read,
     };
     let metadata = fstat(input).map_err(|_| "current_secret_input_unavailable")?;
-    if SFlag::from_bits_truncate(metadata.st_mode) & SFlag::S_IFMT != SFlag::S_IFIFO
-        || metadata.st_nlink != 0
-    {
+    if SFlag::from_bits_truncate(metadata.st_mode) & SFlag::S_IFMT != SFlag::S_IFIFO {
+        return Err("current_secret_input_requires_pipe");
+    }
+    #[cfg(target_os = "linux")]
+    let anonymous = {
+        use nix::sys::statfs::{FsType, fstatfs};
+
+        // Linux reports a link for pipe(2) descriptors. Named FIFOs belong to
+        // their backing filesystem, even after unlink.
+        const PIPEFS_MAGIC: FsType = FsType(0x5049_5045);
+        fstatfs(input)
+            .map_err(|_| "current_secret_input_unavailable")?
+            .filesystem_type()
+            == PIPEFS_MAGIC
+    };
+    #[cfg(not(target_os = "linux"))]
+    let anonymous = metadata.st_nlink == 0;
+    if !anonymous {
         return Err("current_secret_input_requires_pipe");
     }
     let mut size = 0;
@@ -301,6 +316,37 @@ fn secret_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn secret_input_rejects_named_fifo_after_unlink() {
+        use nix::{
+            fcntl::{OFlag, open},
+            sys::stat::Mode,
+            unistd::{mkdtemp, mkfifo},
+        };
+
+        let directory = mkdtemp(&std::env::temp_dir().join("ekdys-current-pipe-XXXXXX")).unwrap();
+        let path = directory.join("input");
+        mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+        let input = open(
+            &path,
+            OFlag::O_RDONLY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        assert_eq!(
+            secret_input(
+                input.as_fd(),
+                &mut [0; 33],
+                Instant::now() + Duration::from_secs(1),
+            ),
+            Err("current_secret_input_requires_pipe")
+        );
+    }
+
     #[test]
     fn secret_pipe_timeout_overflow_and_exact_eof_are_bounded() {
         use nix::unistd::{pipe, write};

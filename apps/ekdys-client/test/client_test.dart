@@ -4209,13 +4209,17 @@ void main() {
       expect(bridge.reads, 2);
       if (Platform.isMacOS) {
         await tester.runAsync(() => tester.tap(save));
-        for (var attempt = 0; attempt < 30 && !saved.existsSync(); attempt++) {
-          await tester.pump(const Duration(milliseconds: 25));
+        await tester.pump();
+        final saving = Stopwatch()..start();
+        while (tester.widget<IconButton>(save).onPressed == null &&
+            saving.elapsed < const Duration(seconds: 5)) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
+          await tester.pump(const Duration(milliseconds: 25));
         }
         await tester.pumpAndSettle();
+        expect(tester.widget<IconButton>(save).onPressed, isNotNull);
         expect(saved.readAsBytesSync(), orderedEquals(other));
         expect(bridge.reads, 3);
       }

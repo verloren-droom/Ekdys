@@ -101,6 +101,8 @@ jobs:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '1'
+      # Use the same lightly optimized artifacts for preparation and acceptance.
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

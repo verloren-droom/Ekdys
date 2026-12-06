@@ -48,7 +48,7 @@ ekdys-server current supervise FILE DEPLOYMENT STATE_HASH ADDRESS ROOTS CHAIN CR
 ekdys-server current deployment FILE DEPLOYMENT STATE_HASH ADDRESS ROOTS CHAIN CRLS CRL_HASH CLIENT_PIN REQUESTS SECONDS
 ```
 
-前四个命令stdin只接收32字节记录钥并要求EOF；`serve`／`supervise`／`deployment`追加不超过共享TLS预算的PEM私钥。秘密读取最长15秒，限制到原入口剩余期限；缺少EOF、超限、普通文件或终端输入明确拒绝。部署者使用已有秘密保管进程建立匿名管道，禁止将钥复制进命令示例或日志。证书链、CA及CRL文件只含公开材料，均有长度与文件类型检查。
+前四个命令stdin只接收32字节记录钥并要求EOF；`serve`／`supervise`／`deployment`追加不超过共享TLS预算的PEM私钥。Linux 在读取前核验输入是内核 `pipefs` 中的 FIFO。秘密读取最长15秒，并受原入口剩余期限约束。缺少EOF、超限、普通文件或终端输入明确拒绝。部署者使用已有秘密保管进程建立匿名管道，禁止将钥复制进命令示例或日志。证书链、CA及CRL文件只含公开材料，均有长度与文件类型检查。
 
 `serve`绑定显式IPv4地址，`REQUESTS`为1至64；认证服务寿命不超过原15秒及父期限，不在循环中刷新。共享准入owner最多接受64次连接并同时保留4个待认证连接，每个连接最长3秒。只有业务回调之前的无效连接可被拒绝后继续接入；已经派发的操作失败立即返回，禁止自动重放。服务输出监听地址及公开状态收据，不是自动重启守护进程。离线管理必须先释放该记录lease；管理操作与服务不能同时持有同一记录。服务退出、网络错误或未知状态不得自动重新激活，也不能从磁盘自行学习当前期待摘要。
 
