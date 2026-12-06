@@ -8,16 +8,14 @@ import shutil
 import tempfile
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, versioned_client_asset
-from scripts.release.stable import draft, find_release, gh, tagged_commit, upload_assets
+from scripts.ekdys_tools.client_artifacts import versioned_client_asset
+from scripts.release.stable import draft, gh, tagged_commit, upload_assets
 from scripts.release.stage_client_preview import read_candidate
 from scripts.release.version import VERSION, product_version
 
 
 APPLE_SIGNING = {'macos': 'ad-hoc', 'ios': 'unsigned'}
 APPLE_BUILD_JOBS = {'macos', 'ios client'}
-APPLE_NOTES = ('macOS arm64 uses ad-hoc signing and has no Apple notarization. '
-               'The unsigned iOS arm64 archive requires Apple signing and provisioning before device installation.')
 
 
 def source_run(run_id):
@@ -38,25 +36,6 @@ def source_run(run_id):
         if not APPLE_BUILD_JOBS <= succeeded:
             raise ValueError('The selected run must build both Apple archives successfully.')
     return tag, commit
-
-
-def find_tag_run():
-    tag = 'v' + product_version()
-    repository = os.environ['GITHUB_REPOSITORY']
-    release = find_release(tag)
-    if release is not None:
-        archives = {versioned_client_asset(PREVIEW_ASSETS[platform], tag) for platform in APPLE_SIGNING}
-        names = archives | {f'{platform}.json' for platform in APPLE_SIGNING}
-        uploaded = {asset['name'] for asset in release['assets'] if asset['state'] == 'uploaded'}
-        if not release['draft'] or names <= uploaded:
-            return None
-    runs = json.loads(gh('api', f'repos/{repository}/actions/workflows/client.yml/runs?branch={tag}&status=success'))
-    candidates = [run for run in runs['workflow_runs']
-                  if run['head_branch'] == tag and run['event'] in {'push', 'workflow_dispatch'}]
-    if candidates:
-        commit = tagged_commit(tag)
-        return next((str(run['id']) for run in candidates if run['head_sha'] == commit), None)
-    return None
 
 
 def stage(run_id, source, downloads):
@@ -82,9 +61,6 @@ def stage(run_id, source, downloads):
                            'build_run': int(run_id)}, output, indent=2)
                 output.write('\n')
             paths.extend((published, public_receipt))
-        notes = release.get('body') or ''
-        if APPLE_NOTES not in notes:
-            gh('release', 'edit', tag, '--notes', (notes.strip() + '\n\n' + APPLE_NOTES).strip())
         upload_assets(tag, paths, schedule=True)
 
 
@@ -98,16 +74,13 @@ def main():
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         parser.error('Apple staging belongs to the protected release workflow.')
+    run_id = os.environ['CLIENT_RUN']
     if args.command == 'select':
-        run_id = find_tag_run() if os.environ.get('DISCOVER_RUN') == 'true' else os.environ['CLIENT_RUN']
-        if run_id is None:
-            print('No completed build for this stable version tag.')
-            return
         _, commit = source_run(run_id)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write(f'commit={commit}\nrun={run_id}\n')
+            output.write(f'commit={commit}\n')
     else:
-        stage(os.environ['CLIENT_RUN'], args.source, args.downloads)
+        stage(run_id, args.source, args.downloads)
 
 
 if __name__ == '__main__':

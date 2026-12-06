@@ -14,7 +14,7 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.native import NAMES, read
-from scripts.release.stable import draft, gh, tagged_commit, upload_assets
+from scripts.release.stable import gh, tagged_commit, upload_assets
 from scripts.release.version import VERSION
 
 
@@ -111,17 +111,6 @@ def main():
                               artifact=path.name, bytes=path.stat().st_size, sha256=file_sha256(path))
                          for (application, target, flavor), path in sorted(archives.items())],
         }, indent=2) + '\n')
-        release = draft(tag, create=True, allow_published=True)
-        body = release.get('body') or ''
-        for application in PROGRAMS:
-            heading = f'{application} archives from verified CI (manual deployment):'
-            if heading not in body:
-                entries = [f'- `{path.name}`: `{flavor}` ({target})'
-                           for (name, target, flavor), path in sorted(archives.items()) if name == application]
-                if entries:
-                    body = '\n\n'.join(filter(None, (body.strip(), '\n'.join([heading, *entries]))))
-        if body != (release.get('body') or ''):
-            gh('release', 'edit', tag, '--notes', body)
         upload_assets(tag, [*archives.values(), metadata], allow_published=True)
 
 

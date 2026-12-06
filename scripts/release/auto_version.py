@@ -6,7 +6,7 @@ import re
 import subprocess
 
 from scripts import ROOT
-from scripts.release.stable import gh
+from scripts.release.stable import draft, gh
 from scripts.release.version import VERSION, product_version
 
 
@@ -61,15 +61,9 @@ def publish_version():
     # A create-only ref cannot rewrite a previously published version.
     if not exists:
         gh('api', '--method', 'POST', f'repos/{repository}/git/refs', '-f', f'ref=refs/tags/{tag}', '-f', f'sha={commit}')
-    releases = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repository}/releases?per_page=100'))
-    matches = [release for page in releases for release in page if release['tag_name'] == tag]
-    if len(matches) > 1 or (matches and matches[0]['prerelease']):
-        raise ValueError('Unexpected release state for the selected stable tag.')
-    if matches and not matches[0]['draft']:
+    release = draft(tag, create=True, allow_published=True)
+    if not release['draft']:
         return
-    if not matches:
-        gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'Ekdys {tag}',
-           '--notes', 'Ekdys stable release. The macOS ZIP uses ad-hoc signing and the iOS ZIP is unsigned.')
     # A tag created with GITHUB_TOKEN does not generate push workflow events.
     # Reconcile previous dispatches before resuming a partially completed publication.
     for workflow, inputs in WORKFLOWS.items():

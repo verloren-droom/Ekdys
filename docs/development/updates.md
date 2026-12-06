@@ -41,7 +41,7 @@ Client、CLI 和 Server 使用 `v<版本>` 的 [GitHub Releases](https://github.
 
 正式版本采用客户端 CI 的 macOS 和 iOS 归档。发布时从标签生成 `Ekdys-<版本>-macos-arm64.zip`、`Ekdys-<版本>-ios-arm64-unsigned.zip` 等附件名，预览附件包含 `preview.N`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。Release 说明及随附的 `macos.json`、`ios.json` 标明签名状态。Android 和 Linux 回执分别使用 `android.json`、`linux.json`，Linux 分离签名使用 `linux.sig`。Linux 回执保留签发前的 CI 文件名，使用回执 SHA-256 匹配发行附件。
 
-[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 从同一正式标签中两项成功的 Apple 构建获取归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。已有版本可在 `main` 手动运行，填写对应标签的客户端 `source_run`。默认分支文档检查通过后，工作流也会查找当前产品版本已成功的标签运行，用于补发已有归档。
+[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 在客户端标签构建结束后获取两个成功的 Apple 归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。已有版本可在 `main` 手动运行，填写对应标签的客户端 `source_run`。
 
 ### macOS 正式构建自动化
 
@@ -130,7 +130,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 外部 Actions 按完整提交固定。普通检查使用 `contents: read`，检出时禁用凭据保留。发布权限由发布任务单独持有。各平台和目标环境的实际资格见[进度](progress.md)。
 
-[Native delivery](../../.github/workflows/delivery.yml)的candidate操作先复用完整CI，再构建Linux reference、macOS reference及macOS sqlcipher四程序未签候选；sqlcipher先准备固定官方前缀，再沿上述收据入口构建。候选artifact按`native-candidate-OS-ARCH-FLAVOR`区分类型，原生构建收据／诊断／许可证单独上传。reference不含SQLCipher功能，不能更新sqlcipher安装；所选目标资格及实际运行结果见[进度](progress.md)，配置存在不表示GitHub已执行或正式支持全部matrix。不可变产物记录默认365天有效，短期最新／撤销选择的正式治理仍开放，不能把此期限当作全局新鲜度保证。签名前须独立复核源码提交、产物、依赖、安全及摘要，不在普通CI保管发布私钥。
+[Native delivery](../../.github/workflows/delivery.yml) 的候选流程检查同一提交在默认分支的 Product checks 结果。已有通过结果时直接构建；其他候选执行完整 Product checks。随后构建 Linux reference、macOS reference 及 macOS SQLCipher 的四程序组。SQLCipher 先准备固定官方前缀，再沿收据入口构建。候选 Artifact 按 `native-candidate-OS-ARCH-FLAVOR` 区分类型，原生构建收据、诊断和许可证单独上传。reference 不含 SQLCipher 功能。签名前须独立复核源码、产物、依赖、安全及摘要，发布私钥由专用签名环境保管。 [平台资格](progress.md)
 
 `v<版本>` 标签推送触发原生候选构建，构建序号默认采用该工作流的运行编号；手动候选可显式选更高序号。promote 独立选定 runner／flavor、精确候选 run／artifact、记录摘要及公开签名，进入 native-release 环境，使用变量 NATIVE_RELEASE_PUBLIC_KEY 作为独立公钥；缺失或错误即失败。工作流从同一版本标签编译可信验证器，验证签名、完整候选字节与目标／类型。显式 publish=true 将已核验资产上传至该标签的草稿 Release。Android 签名任务和 Apple 归档发布工作流在 release-publication 环境将各自验证过的整包和回执上传至草稿。Linux GTK 客户端使用同版本标签产生的候选，通过 [Linux 签发入口](../../.github/workflows/client-linux-release.yml) 提供候选运行编号、独立确认的 SHA-256 及对原 artifact.json 的离线 Ed25519 签名（128 字符小写 hex）；release-publication 环境配置独立 LINUX_RELEASE_PUBLIC_KEY（32 字节公钥的 hex）。三种原生目标各自使用带目标和类型的附件名，共享版本标签。已存在资产拒绝覆盖。
 

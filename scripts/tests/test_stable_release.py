@@ -96,8 +96,8 @@ class StableReleaseTests(unittest.TestCase):
                     self.assertEqual(receipt['sha256'], file_sha256(files[name]))
 
             with (patch.object(apple, 'source_run', return_value=(tag, commit)),
-                  patch.object(apple, 'draft', return_value={'draft': True, 'body': ''}),
-                  patch.object(apple, 'gh'), patch.object(apple, 'upload_assets', side_effect=verify) as upload):
+                  patch.object(apple, 'draft', return_value={'draft': True}),
+                  patch.object(apple, 'upload_assets', side_effect=verify) as upload):
                 apple.stage(run, version.ROOT, root)
                 upload.assert_called_once()
                 (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
@@ -172,13 +172,12 @@ class StableReleaseTests(unittest.TestCase):
             endpoint = args[-1]
             if args[0] == 'workflow':
                 return b''
-            if '/releases?' in endpoint:
-                return json.dumps([[{'tag_name': tag, 'draft': True, 'prerelease': False}]]).encode()
             runs = [{'head_sha': commit, 'head_branch': tag}] if '/client.yml/' in endpoint else []
             return json.dumps([{'workflow_runs': runs}]).encode()
 
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
               patch.object(auto_version, 'plan', return_value=(tag, commit, True)),
+              patch.object(auto_version, 'draft', return_value={'draft': True}),
               patch.object(auto_version, 'gh', side_effect=reply) as gh):
             auto_version.publish_version()
             dispatched = [call.args for call in gh.call_args_list if call.args[0] == 'workflow']
