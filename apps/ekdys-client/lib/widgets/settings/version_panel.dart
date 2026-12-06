@@ -35,8 +35,8 @@ class VersionPanel extends StatefulWidget {
 
 class _VersionPanelState extends State<VersionPanel> {
   ReleaseDownload? _download;
+  ReleaseAsset? _activeAsset;
   int _received = 0;
-  int _total = 0;
 
   @override
   void dispose() {
@@ -201,7 +201,7 @@ class _VersionPanelState extends State<VersionPanel> {
     setState(() {
       _download = download;
       _received = 0;
-      _total = asset.bytes;
+      _activeAsset = asset;
     });
     Directory? temporary;
     String? message;
@@ -238,7 +238,10 @@ class _VersionPanelState extends State<VersionPanel> {
         message = widget.strings.downloadCleanupFailed;
       }
       if (mounted) {
-        setState(() => _download = null);
+        setState(() {
+          _download = null;
+          _activeAsset = null;
+        });
         final s = widget.strings;
         if (message == s.downloadFailed || message == s.downloadCleanupFailed) {
           await showClientError(
@@ -325,7 +328,6 @@ class _VersionPanelState extends State<VersionPanel> {
           final busy = _download != null || updates.busy;
           final cli = info?.cli;
           final downloadAsset = updates.downloadAsset;
-          final percentage = _total == 0 ? 0 : _received * 100 ~/ _total;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -367,38 +369,89 @@ class _VersionPanelState extends State<VersionPanel> {
                     ),
                   ),
                 ),
-              if (_download != null) ...[
+              if (_activeAsset case final asset?) ...[
                 const SizedBox(height: 12),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 12,
-                  runSpacing: 4,
-                  children: [
-                    Text(s.downloadingUpdate),
-                    Text(
-                      '$percentage% · '
-                      '${(_received / 1048576).toStringAsFixed(1)} / '
-                      '${(_total / 1048576).toStringAsFixed(1)} MiB',
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: _received / _total,
-                  semanticsLabel: s.downloadingUpdate,
-                  semanticsValue: '$percentage%',
-                ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton(
-                    onPressed: () => _download?.cancel(),
-                    child: Text(s.cancel),
-                  ),
-                ),
+                _downloadProgress(context, s, asset),
               ],
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _downloadProgress(
+    BuildContext context,
+    ClientStrings s,
+    ReleaseAsset asset,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final fraction = _received / asset.bytes;
+    final percent = '${_received * 100 ~/ asset.bytes}%';
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    s.downloadingUpdate,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  percent,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.primary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              asset.name,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: fraction,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(3),
+              semanticsLabel: s.downloadingUpdate,
+              semanticsValue: percent,
+            ),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(
+                  '${(_received / 1048576).toStringAsFixed(1)} / '
+                  '${(asset.bytes / 1048576).toStringAsFixed(1)} MiB',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _download?.cancel(),
+                  child: Text(s.cancel),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
