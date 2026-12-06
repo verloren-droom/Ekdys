@@ -57,6 +57,11 @@ class _VersionPanelState extends State<VersionPanel> {
     final s = widget.strings;
     final status = s.updateStatus(updates.status, release?.displayVersion);
     if (status.isEmpty) return;
+    final asset = release?.asset;
+    if (updates.status == UpdateStatus.available && asset != null) {
+      await _offerDownload(status, asset, release?.notes);
+      return;
+    }
     if (updates.status == UpdateStatus.failed) {
       await showClientError(
         context,
@@ -82,6 +87,11 @@ class _VersionPanelState extends State<VersionPanel> {
       updates.cliRelease,
     );
     if (message.isEmpty) return;
+    final asset = updates.cliRelease?.asset;
+    if (updates.cliStatus == UpdateStatus.available && asset != null) {
+      await _offerDownload(message, asset, updates.cliRelease?.notes);
+      return;
+    }
     if (updates.cliStatus == UpdateStatus.failed) {
       await showClientError(
         context,
@@ -99,9 +109,44 @@ class _VersionPanelState extends State<VersionPanel> {
     }
   }
 
-  Future<void> _downloadUpdate() async {
-    final asset = widget.updates.downloadAsset;
-    if (asset == null || _download != null) return;
+  Future<void> _offerDownload(
+    String title,
+    ReleaseAsset asset,
+    String? notes,
+  ) async {
+    final s = widget.strings;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (notes != null) ...[Text(notes), const SizedBox(height: 16)],
+            Text(
+              '${asset.name}\n${(asset.bytes / 1048576).toStringAsFixed(1)} MiB',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(s.downloadUpdate),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) await _downloadUpdate(asset);
+  }
+
+  Future<void> _downloadUpdate(ReleaseAsset asset) async {
+    if (_download != null) return;
     final download = ReleaseDownload();
     setState(() {
       _download = download;
@@ -228,6 +273,7 @@ class _VersionPanelState extends State<VersionPanel> {
           final checking = updates.status == UpdateStatus.checking;
           final busy = _download != null || updates.busy;
           final cli = info?.cli;
+          final downloadAsset = updates.downloadAsset;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -254,13 +300,19 @@ class _VersionPanelState extends State<VersionPanel> {
                   updateAvailable: updates.cliUpdateAvailable,
                   onCheck: busy ? null : () => _checkCli(cli, info?.preview),
                 ),
-              if (updates.downloadAsset != null && _download == null)
+              if (downloadAsset != null && _download == null)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: FilledButton(
                     key: const ValueKey('download-update'),
-                    onPressed: busy ? null : _downloadUpdate,
-                    child: Text(s.downloadUpdate),
+                    onPressed: busy
+                        ? null
+                        : () => _downloadUpdate(downloadAsset),
+                    child: Text(
+                      updates.updateAsset == null
+                          ? s.downloadCurrentVersion
+                          : s.downloadUpdate,
+                    ),
                   ),
                 ),
               if (_download != null) ...[

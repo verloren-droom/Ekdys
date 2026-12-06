@@ -286,6 +286,7 @@
     "statusUploadRate": "上传速率",
     "statusDownloadRate": "下载速率",
     "downloadUpdate": "下载更新",
+    "downloadCurrentVersion": "下载当前版本",
     "checkingUpdates": "正在检查…",
     "noClientRelease": "尚未发布兼容的客户端版本。",
     "clientUpToDate": "未发现更新的客户端稳定版本。",

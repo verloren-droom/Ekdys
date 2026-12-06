@@ -353,6 +353,7 @@ final class ClientStrings {
   String get statusUploadRate => _text('statusUploadRate');
   String get statusDownloadRate => _text('statusDownloadRate');
   String get downloadUpdate => _text('downloadUpdate');
+  String get downloadCurrentVersion => _text('downloadCurrentVersion');
   String get noPlatformAsset => _text('noPlatformAsset');
   String get downloadSaved => _text('downloadSaved');
   String get downloadCancelled => _text('downloadCancelled');

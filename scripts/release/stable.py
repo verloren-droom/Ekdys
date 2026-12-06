@@ -24,6 +24,7 @@ STABLE_NOTES = ('macOS uses ad-hoc signing. The unsigned iOS archive requires si
 def publication_ready(tag, names):
     return all(f'{platform}.json' in names and (
         CLIENT_ASSETS[platform] in names or versioned_client_asset(CLIENT_ASSETS[platform], tag) in names
+        or versioned_client_asset(CLIENT_ASSETS[platform], tag).replace('ekdys-', 'Ekdys-', 1) in names
     ) for platform in ('android', 'ios', 'macos'))
 
 

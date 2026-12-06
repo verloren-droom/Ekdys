@@ -17,7 +17,7 @@ PREVIEW_ASSETS = {
 
 def versioned_client_asset(name, tag):
     platform = name.removeprefix('Ekdys-').replace('-preview.zip', '.zip')
-    return f'Ekdys-{tag[1:]}-{platform}'
+    return f'ekdys-{tag[1:]}-{platform}'
 
 
 def check_host_assets(names):

@@ -620,6 +620,88 @@ void main() {
   );
 
   testWidgets(
+    'checking opens a download confirmation for an update and offers a same-version download',
+    (tester) async {
+      const notes =
+          'macOS uses ad-hoc signing.\n\nSee the release for details.';
+      Map<String, Object> withBundle(String version) => {
+        ...release('v$version'),
+        'body': notes,
+        'assets': [
+          for (final (index, name) in [
+            'Ekdys-macos-arm64.zip',
+            'Ekdys-$version-macos-arm64.zip',
+            'ekdys-$version-macos-arm64.zip',
+          ].indexed)
+            {
+              'name': name,
+              'id': index + 1,
+              'size': 25 * 1024 * 1024,
+              'state': 'uploaded',
+              'digest': 'sha256:${'4' * 64}',
+            },
+        ],
+      };
+      var source = jsonEncode([withBundle('0.2.0')]);
+      final updates = ClientUpdates(fetch: () async => source);
+      addTearDown(updates.dispose);
+      final strings = ClientStrings.resolve(const Locale('zh'));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: clientTheme(Brightness.light),
+          home: Scaffold(
+            body: VersionPanel(
+              strings: strings,
+              info: Future.value(info),
+              updates: updates,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final check = find.byKey(const ValueKey('check-updates'));
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.descendant(of: dialog, matching: find.text(notes)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.text(strings.downloadUpdate),
+        ),
+        findsOneWidget,
+      );
+      expect(updates.downloadAsset?.id, 3);
+      expect(updates.hasUpdate, isTrue);
+      await tester.tap(
+        find.descendant(of: dialog, matching: find.text(strings.cancel)),
+      );
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(find.text(strings.downloadUpdate), findsOneWidget);
+
+      source = jsonEncode([withBundle('0.1.1')]);
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(updates.status, UpdateStatus.current);
+      expect(updates.hasUpdate, isFalse);
+      expect(updates.downloadAsset?.name, 'ekdys-0.1.1-macos-arm64.zip');
+      expect(find.text(strings.downloadCurrentVersion), findsOneWidget);
+
+      source = jsonEncode([withBundle('0.1.0')]);
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(updates.downloadAsset, isNull);
+      expect(find.byKey(const ValueKey('download-update')), findsNothing);
+    },
+  );
+
+  testWidgets(
     'versions stay separate and update is offered only with matching asset metadata',
     (tester) async {
       final updates = ClientUpdates(

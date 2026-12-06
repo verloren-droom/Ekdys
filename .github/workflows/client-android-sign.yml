@@ -10,6 +10,9 @@ on:
         description: Run containing a verified unsigned APK for the stable tag
         type: string
         required: true
+      version:
+        description: Stable version for a signed rebuild artifact from the default branch
+        type: string
 
 permissions:
   contents: read
@@ -37,6 +40,7 @@ jobs:
       - id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          REBUILD_VERSION: ${{ inputs.version }}
         run: python3 -m scripts.release.android
   signing:
     needs: select
@@ -128,6 +132,7 @@ jobs:
           retention-days: 30
   publish:
     needs: [select, signing]
+    if: github.event_name != 'workflow_dispatch' || inputs.version == ''
     runs-on: ubuntu-24.04
     environment: release-publication
     concurrency:

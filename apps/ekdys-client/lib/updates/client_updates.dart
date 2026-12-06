@@ -12,10 +12,11 @@ const clientRepository = 'verloren-droom/Ekdys';
 enum UpdateStatus { idle, checking, unavailable, current, available, failed }
 
 class ClientRelease {
-  const ClientRelease(this.version, this.asset, {this.preview});
+  const ClientRelease(this.version, this.asset, {this.preview, this.notes});
   final String version;
   final ReleaseAsset? asset;
   final int? preview;
+  final String? notes;
   String get displayVersion =>
       preview == null ? version : '$version-preview.$preview';
 }
@@ -46,6 +47,23 @@ String? clientAssetName(String? target) => switch (target) {
 String _versionedAssetName(String name, String version) => name
     .replaceFirst('Ekdys-', 'Ekdys-$version-')
     .replaceFirst('-preview.zip', '.zip');
+
+List<String> _clientAssetNames(String? name, String version) {
+  if (name == null) return const [];
+  final versioned = _versionedAssetName(name, version);
+  return [versioned.toLowerCase(), versioned, name];
+}
+
+ReleaseAsset? _selectClientAsset(
+  Map<String, ReleaseAsset> assets,
+  List<String> names,
+) {
+  for (final name in names) {
+    final asset = assets[name];
+    if (asset != null) return asset;
+  }
+  return null;
+}
 
 Map<String, ReleaseAsset> _assets(Object? value, Map<String, int> limits) {
   if (value is! List || value.length > 64) {
@@ -99,6 +117,11 @@ String? _stableVersion(String tag) =>
     tag.startsWith('v') && _productVersion.hasMatch(tag.substring(1))
     ? tag.substring(1)
     : null;
+
+String? _releaseNotes(Map<String, dynamic> release) {
+  final body = release['body'];
+  return body is String && body.trim().isNotEmpty ? body : null;
+}
 
 bool _newer(String candidate, String current) {
   final a = _version(candidate);
@@ -163,17 +186,15 @@ ClientRelease? parseClientReleases(
       final name = preview != null && target == 'x86_64-pc-windows-msvc'
           ? 'Ekdys-windows-x64-preview.zip'
           : clientAssetName(target);
-      final versioned = name == null
-          ? null
-          : _versionedAssetName(name, candidate.displayVersion);
+      final names = _clientAssetNames(name, candidate.displayVersion);
       final assets = _assets(value['assets'], {
-        ?versioned: maxClientDownloadBytes,
-        ?name: maxClientDownloadBytes,
+        for (final name in names) name: maxClientDownloadBytes,
       });
       latest = ClientRelease(
         version,
-        assets[versioned] ?? assets[name],
+        _selectClientAsset(assets, names),
         preview: preview,
+        notes: _releaseNotes(value),
       );
     }
   }
@@ -203,20 +224,17 @@ ClientRelease? parseCliReleases(String source, CliBuildInfo build) {
         (latest != null && !_newer(version, latest.version))) {
       continue;
     }
-    final versioned = bundle == null
-        ? null
-        : _versionedAssetName(bundle, version);
+    final names = _clientAssetNames(bundle, version);
     final assets = _assets(value['assets'], {
       ...nativeFiles,
-      ?versioned: maxClientDownloadBytes,
-      ?bundle: maxClientDownloadBytes,
+      for (final name in names) name: maxClientDownloadBytes,
     });
     final native =
         assets['release-$suffix.sig']?.bytes == 128 &&
         nativeFiles.keys.every(assets.containsKey);
-    final archive = assets[versioned] ?? assets[bundle];
+    final archive = _selectClientAsset(assets, names);
     if (native || archive != null) {
-      latest = ClientRelease(version, archive);
+      latest = ClientRelease(version, archive, notes: _releaseNotes(value));
     }
   }
   return latest;
@@ -227,13 +245,14 @@ class ClientUpdates extends ChangeNotifier {
   final Future<String> Function()? fetch;
   UpdateStatus status = UpdateStatus.idle;
   ClientRelease? release;
+  ClientRelease? _currentRelease;
   UpdateStatus cliStatus = UpdateStatus.idle;
   ClientRelease? cliRelease;
   bool cliUpdateAvailable = false;
   bool get busy =>
       status == UpdateStatus.checking || cliStatus == UpdateStatus.checking;
   bool get hasUpdate => release != null || cliUpdateAvailable;
-  ReleaseAsset? get downloadAsset {
+  ReleaseAsset? get updateAsset {
     final client = release;
     final runtime = cliUpdateAvailable ? cliRelease : null;
     if (runtime?.asset != null &&
@@ -243,6 +262,8 @@ class ClientUpdates extends ChangeNotifier {
     }
     return client?.asset;
   }
+
+  ReleaseAsset? get downloadAsset => updateAsset ?? _currentRelease?.asset;
 
   HttpClient? _client;
   bool _disposed = false;
@@ -303,6 +324,10 @@ class ClientUpdates extends ChangeNotifier {
     final available =
         value != null && _available(value, info.version, info.preview);
     release = available ? value : null;
+    _currentRelease =
+        value?.version == info.version && value?.preview == info.preview
+        ? value
+        : null;
     return value == null
         ? UpdateStatus.unavailable
         : available

@@ -64,7 +64,7 @@ def pack(downloads, output, tag, commit):
         if not re.fullmatch(r'[a-z0-9]+-[a-z0-9]+', platform):
             raise ValueError('Invalid native archive platform and architecture.')
         for application in configuration['archives']:
-            path = output / f'Ekdys-{application}-{tag[1:]}-{platform}.tar.gz'
+            path = output / f'ekdys-{application.lower()}-{tag[1:]}-{platform}.tar.gz'
             write_archive(path, candidate, files, PROGRAMS[application], raw if application == 'Server' else None)
             archives[(application, *target)] = path
         seen.add(target)

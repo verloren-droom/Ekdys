@@ -34,7 +34,7 @@ class StableReleaseTests(unittest.TestCase):
                 (candidate / 'release.json').write_text(json.dumps(record))
             paths = native_archives.pack(source, destination, tag, commit)
             self.assertEqual({path.name for path in paths.values()}, {
-                f"Ekdys-{application}-{tag[1:]}-{entry['platform']}.tar.gz"
+                f"ekdys-{application.lower()}-{tag[1:]}-{entry['platform']}.tar.gz"
                 for entry in targets['include'] for application in entry.get('archives', [])
             })
             for (application, _, _), path in paths.items():
@@ -72,6 +72,27 @@ class StableReleaseTests(unittest.TestCase):
             jobs[0]['conclusion'] = 'failure'
             with self.assertRaisesRegex(ValueError, 'candidate job did not succeed'):
                 android.select('123')
+
+    def test_android_rebuild_requires_manual_same_main_revision_and_published_release(self):
+        repository, tag, commit = 'owner/repo', f'v{version.product_version()}', 'a' * 40
+        run = dict(path='.github/workflows/client-android-release.yml', head_branch='main',
+                   head_sha=commit, status='completed', conclusion='success', event='workflow_dispatch',
+                   head_repository={'full_name': repository})
+        env = dict(GITHUB_REPOSITORY=repository, GITHUB_REF='refs/heads/main',
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=commit)
+        with (patch.dict('os.environ', env), patch.object(android, 'gh', side_effect=lambda *args: json.dumps(
+                {'jobs': [dict(name='candidate', conclusion='success')]} if '/jobs?' in args[-1] else run).encode()),
+              patch.object(android, 'draft', return_value={'draft': False}) as release):
+            self.assertEqual(android.select('123', tag), (tag, commit))
+            with self.assertRaisesRegex(ValueError, 'current stable tag revision'):
+                android.select('123')
+            release.return_value = {'draft': True}
+            with self.assertRaisesRegex(ValueError, 'published stable version'):
+                android.select('123', tag)
+            release.return_value = {'draft': False}
+            run['head_sha'] = 'b' * 40
+            with self.assertRaisesRegex(ValueError, 'same main revision'):
+                android.select('123', tag)
 
     def test_apple_release_stages_the_two_verified_archives_from_the_same_run(self):
         commit, tag, run = 'a' * 40, 'v' + version.product_version(), '123'
