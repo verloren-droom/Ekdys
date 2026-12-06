@@ -44,13 +44,30 @@ class StableReleaseTests(unittest.TestCase):
     def test_apple_run_must_match_the_stable_tag_commit(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
         run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='workflow_dispatch',
-                   conclusion='success', head_repository={'full_name': repository})
+                   status='completed', conclusion='success', head_repository={'full_name': repository})
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
               patch.object(apple, 'gh', return_value=json.dumps(run).encode()),
               patch.object(apple, 'tagged_commit', return_value=commit) as selected):
             self.assertEqual(apple.source_run('123'), (tag, commit))
             selected.return_value = 'b' * 40
             with self.assertRaisesRegex(ValueError, 'unchanged stable tag'):
+                apple.source_run('123')
+
+    def test_completed_apple_builds_can_stage_when_another_platform_failed(self):
+        repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
+        run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='push',
+                   status='completed', conclusion='failure', head_repository={'full_name': repository})
+        jobs = [dict(name='macos', conclusion='success'), dict(name='ios client', conclusion='success'),
+                dict(name='android', conclusion='failure')]
+
+        def result(*args):
+            return json.dumps({'jobs': jobs} if '/jobs?' in args[-1] else run).encode()
+
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
+              patch.object(apple, 'gh', side_effect=result), patch.object(apple, 'tagged_commit', return_value=commit)):
+            self.assertEqual(apple.source_run('123'), (tag, commit))
+            jobs[1]['conclusion'] = 'failure'
+            with self.assertRaisesRegex(ValueError, 'both Apple archives'):
                 apple.source_run('123')
 
     def test_automatic_tags_only_advance_the_product_version(self):

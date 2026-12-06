@@ -41,7 +41,7 @@ Client、CLI 和 Server 使用 `v<版本>` 的 [GitHub Releases](https://github.
 
 正式版本当前采用客户端 CI 的 `Ekdys-macos-arm64.zip` 和 `Ekdys-ios-arm64-unsigned.zip`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。Release 说明及随附回执标明签名状态。
 
-[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 从同一正式标签的成功客户端运行获取两个归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。已有版本可在 `main` 手动运行，填写对应标签的成功客户端 `source_run`。默认分支客户端检查通过时也会查找当前产品版本的已完成标签运行，用于补发已有归档。
+[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 从同一正式标签中两项成功的 Apple 构建获取归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。已有版本可在 `main` 手动运行，填写对应标签的客户端 `source_run`。默认分支文档检查通过后，工作流也会查找当前产品版本已成功的标签运行，用于补发已有归档。
 
 ### macOS 正式构建自动化
 

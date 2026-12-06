@@ -2,12 +2,12 @@ name: Stage macOS and iOS release archives
 
 on:
   workflow_run:
-    workflows: [Flutter client builds and previews]
+    workflows: [Documentation, Flutter client builds and previews]
     types: [completed]
   workflow_dispatch:
     inputs:
       source_run:
-        description: Successful client build run for the stable version tag
+        description: Client run for the stable version tag with successful macOS and iOS builds
         required: true
         type: string
 
@@ -18,9 +18,11 @@ jobs:
   publish:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch) ||
-      (startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-'))))
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == 'Documentation' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch) ||
+      (github.event.workflow_run.name == 'Flutter client builds and previews' &&
+      startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release-publication

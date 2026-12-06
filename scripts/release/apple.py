@@ -13,6 +13,7 @@ from scripts.release.version import VERSION, product_version
 
 
 APPLE_SIGNING = {'macos': 'ad-hoc', 'ios': 'unsigned'}
+APPLE_BUILD_JOBS = {'macos', 'ios client'}
 APPLE_NOTES = ('macOS arm64 uses ad-hoc signing and has no Apple notarization. '
                'The unsigned iOS arm64 archive requires Apple signing and provisioning before device installation.')
 
@@ -25,10 +26,15 @@ def source_run(run_id):
     tag, commit = run['head_branch'], run['head_sha']
     if (run['path'].split('@', 1)[0] != '.github/workflows/client.yml'
             or run['head_repository']['full_name'] != repository
-            or run['event'] not in {'push', 'workflow_dispatch'} or run['conclusion'] != 'success'
+            or run['event'] not in {'push', 'workflow_dispatch'} or run['status'] != 'completed'
             or not re.fullmatch('v' + VERSION, tag or '') or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or tagged_commit(tag) != commit):
-        raise ValueError('Select a successful client build for this repository and an unchanged stable tag.')
+        raise ValueError('Select a completed client build for this repository and an unchanged stable tag.')
+    if run['conclusion'] != 'success':
+        jobs = json.loads(gh('api', f'repos/{repository}/actions/runs/{run_id}/jobs?per_page=100'))['jobs']
+        succeeded = {job['name'] for job in jobs if job['conclusion'] == 'success'}
+        if not APPLE_BUILD_JOBS <= succeeded:
+            raise ValueError('The selected run must build both Apple archives successfully.')
     return tag, commit
 
 
