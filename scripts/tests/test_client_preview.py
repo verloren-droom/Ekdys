@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.build.client_ci import verify_linux_bundle
+from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, check_host_assets
 from scripts.release.stage_client_preview import stage
@@ -54,13 +54,37 @@ class ClientPreviewTests(unittest.TestCase):
             if name != 'Ekdys':
                 digests[name] = hashlib.sha256(name.encode()).hexdigest()
         metadata.write_text(json.dumps({'cli': {'sha256': digests}}))
-        self.assertEqual(verify_linux_bundle(bundle), metadata)
+        self.assertEqual(client_ci.verify_linux_bundle(bundle), metadata)
         for name in digests:
             binary = bundle / name
             binary.write_bytes(b'different build')
             with self.assertRaisesRegex(RuntimeError, 'differs from its build metadata'):
-                verify_linux_bundle(bundle)
+                client_ci.verify_linux_bundle(bundle)
             binary.write_bytes(name.encode())
+
+    def test_macos_sdk_verifies_archive_before_extraction_and_checks_revision(self):
+        sdk = self.output.with_name('flutter')
+        name, digest = client_ci.MACOS_FLUTTER_ARCHIVES['arm64']
+        with (patch.object(client_ci.platform, 'machine', return_value='arm64'),
+              patch.object(client_ci, 'run') as run,
+              patch.object(client_ci, 'file_sha256', return_value='bad') as checksum,
+              patch.object(client_ci.subprocess, 'check_output', return_value=FLUTTER_REVISION) as git):
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256 mismatch'):
+                client_ci.prepare_flutter(sdk, 'darwin')
+            run.assert_called_once()
+            git.assert_not_called()
+            checksum.return_value = digest
+            run.reset_mock()
+            client_ci.prepare_flutter(sdk, 'darwin')
+            download, extract = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(download[0], 'curl')
+            self.assertEqual(download[-1], 'https://storage.googleapis.com/'
+                             f'flutter_infra_release/releases/stable/macos/{name}')
+            self.assertEqual(extract, ['ditto', '-x', '-k', download[-2], sdk.parent])
+            git.assert_called_once_with(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True)
+            git.return_value = 'b' * 40
+            with self.assertRaisesRegex(RuntimeError, 'SDK identity mismatch'):
+                client_ci.prepare_flutter(sdk, 'darwin')
 
     def test_stages_only_verified_installable_assets(self):
         (self.downloads / 'Ekdys-ios-arm64-unsigned').mkdir()

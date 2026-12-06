@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from scripts import ROOT
 from scripts.ekdys_tools.client_artifacts import (
@@ -19,6 +20,12 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.processes import run_process_group
 
 APP = ROOT / 'apps/ekdys-client'
+MACOS_FLUTTER_ARCHIVES = {
+    'arm64': ('flutter_macos_arm64_3.50.1-stable.zip',
+              '872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715'),
+    'x86_64': ('flutter_macos_3.50.1-stable.zip',
+               '5c3d3bbabc8edd58eb98605047c59c31a82895cfe7d119318d0f62cdbd5d47ed'),
+}
 
 
 def run(command, cwd=ROOT, timeout=900):
@@ -29,6 +36,29 @@ def run(command, cwd=ROOT, timeout=900):
                                          cwd=cwd, env=os.environ.copy())
     if code or outlived:
         raise RuntimeError(f'{Path(command[0]).name} exited with code {code}; descendants outlived owner: {outlived}')
+
+
+def prepare_flutter(sdk, host):
+    if host == 'darwin':
+        name, digest = MACOS_FLUTTER_ARCHIVES[platform.machine()]
+        url = f'https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/{name}'
+        with tempfile.TemporaryDirectory(dir=sdk.parent) as directory:
+            archive = Path(directory) / name
+            print(f'Downloading pinned Flutter SDK {name}', flush=True)
+            run(['curl', '--fail', '--silent', '--show-error', '--location',
+                 '--proto', '=https', '--connect-timeout', '20', '--max-time', '600',
+                 '--retry', '3', '--retry-max-time', '900', '--output', archive, url],
+                timeout=930)
+            if file_sha256(archive) != digest:
+                raise RuntimeError('Flutter SDK archive SHA-256 mismatch')
+            run(['ditto', '-x', '-k', archive, sdk.parent])
+    else:
+        run(['git', 'clone', '--filter=blob:none', '--no-checkout',
+             'https://github.com/flutter/flutter.git', str(sdk)])
+        run(['git', '-C', str(sdk), 'checkout', '--detach', FLUTTER_REVISION])
+    actual = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip()
+    if actual != FLUTTER_REVISION:
+        raise RuntimeError('Flutter SDK identity mismatch')
 
 
 def verify_linux_bundle(bundle):
@@ -59,12 +89,7 @@ def main():
     if sdk.exists():
         raise RuntimeError('Use a fresh CI Flutter directory')
     sdk.parent.mkdir(parents=True, exist_ok=True)
-    run(['git', 'clone', '--filter=blob:none', '--no-checkout',
-         'https://github.com/flutter/flutter.git', str(sdk)])
-    run(['git', '-C', str(sdk), 'checkout', '--detach', FLUTTER_REVISION])
-    actual = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip()
-    if actual != FLUTTER_REVISION:
-        raise RuntimeError('Flutter SDK identity mismatch')
+    prepare_flutter(sdk, sys.platform)
     flutter = str(sdk / ('bin/flutter.bat' if args.platform == 'windows' else 'bin/flutter'))
     dart = sdk / ('bin/cache/dart-sdk/bin/dart.exe' if args.platform == 'windows' else 'bin/cache/dart-sdk/bin/dart')
     run([flutter, '--suppress-analytics', 'config', '--no-analytics'])

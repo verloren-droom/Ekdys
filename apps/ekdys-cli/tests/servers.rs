@@ -21,7 +21,7 @@ use rustls::{
 };
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::TcpListener,
     os::{
         fd::{AsFd, OwnedFd},
@@ -131,20 +131,24 @@ fn cli_request(
     // Command retains its Stdio specification for a possible later spawn.
     // Release that parent copy so a child refusal produces real channel EOF.
     drop(command);
-    channel.write_all(&[9; 32]).unwrap();
     let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+    let mut input = Zeroizing::new(vec![9; 32]);
     if let Some(request) = request {
         let body = cipher.seal(0, Zeroizing::new(request.to_vec())).unwrap();
-        channel
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .unwrap();
-        channel.write_all(&body).unwrap();
+        input.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        input.extend_from_slice(&body);
     }
+    channel.write_all(&input).unwrap();
+    drop(input);
     let result = loop {
         let mut header = [0; 5];
-        match channel.read_exact(&mut header) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break None,
+        match channel.read(&mut header[..1]) {
+            Ok(0) => break None,
+            Ok(_) => channel.read_exact(&mut header[1..]).unwrap(),
+            // Linux can reset the socket when a refusing child closes it with
+            // unread input. Only the exit status and diagnostic confirm refusal.
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => break None,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) => panic!("private channel op={op}: {error}"),
         }
         let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
@@ -473,14 +477,15 @@ fn setup_reads_only_the_default_from_the_verified_record() {
         cli_request(&path, "show-default", Some(initial_hash), None).unwrap_err(),
         "server_registry_hash_mismatch",
     );
-    assert!(
+    assert_eq!(
         cli_request(
             &path,
             "show-default",
             selected["sha256"].as_str(),
             Some(b"{}")
         )
-        .is_err()
+        .unwrap_err(),
+        "server_cancelled",
     );
 }
 

@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+### GitHub Actions 后续修复（2026-12-06）
+
+提交 `f7d75e8` 的 GitHub 原生存储八阶段通过，Android、Linux 和 Windows 客户端构建通过。macOS 和 iOS 客户端在获取 Flutter 前失败，日志显示公开 Git 仓库克隆要求输入凭据。Apple 客户端改用 Flutter 官方 macOS SDK 归档，核对 SHA-256 和原固定提交。Ubuntu 产品检查通过 Clippy 和 Rust 测试编译，随后 CLI 回归在读取拒绝结果时收到 Linux socket 重置。测试现在按完整帧和子进程退出结果判定，核对意外输入的拒绝诊断。 [客户端构建](updates.md#flutter-客户端构建与发布) · [产品工作流](../../.github/workflows/ci.yml)
+
 ### macOS 预览版升级引导（2026-12-06）
 
 正式签名版在发现匹配的旧服务器配置和登录记录时，可引导使用原账号重新认证。确认 Data Protection Keychain 回读成功后才显示保存成功。用户可稍后从「设置 → 连接」继续，也可用公开 `server-login.json` 跨容器恢复连接。Flutter 测试验证引导、钥匙串回读失败和公开配置导出，macOS Runner 通过 ARM64 Swift 类型检查。真实 Developer ID 包的跨容器升级与重启恢复仍待签名环境验证。 [客户端契约](../contracts/host/client-ui.md#macos-预览版升级)

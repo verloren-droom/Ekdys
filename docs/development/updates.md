@@ -8,7 +8,7 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ## Flutter 客户端构建与发布
 
-[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
+[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 和 iOS 从 Flutter 官方发行源下载 macOS SDK，校验归档 SHA-256 后解压并核对实际 Flutter 提交。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
 
 | 目标 | 构建产物 | 发布位置 |
 | --- | --- | --- |
