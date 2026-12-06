@@ -111,44 +111,67 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
 fn blocked_write_observes_shutdown_revocation_and_original_deadline_then_recovers() {
     for terminal in 0..3 {
         let (mut socket, peer, _) = blocked_connection();
-        socket.deadline = Instant::now() + HANDSHAKE_TIME;
-        socket.write_deadline = if terminal == 2 {
-            Instant::now() + WRITE_TIME
-        } else {
-            socket.deadline
-        };
         let shutdown = socket.shutdown.clone();
         let close = Arc::new(AtomicBool::new(false));
         socket.close = Some(close.clone());
+        socket.poll = POLL;
+        let (started, operation) = mpsc::sync_channel(0);
         let (finished, result) = mpsc::sync_channel(1);
         let writer = thread::spawn(move || {
-            let _ = finished.send(
-                socket
-                    .write_all(&vec![b'f'; 1_048_576])
-                    .map_err(|error| error.kind()),
-            );
+            let bytes = vec![b'f'; 1_048_576];
+            let now = Instant::now();
+            socket.deadline = now + HANDSHAKE_TIME;
+            socket.write_deadline = if terminal == 2 {
+                now + WRITE_TIME
+            } else {
+                socket.deadline
+            };
+            started.send(socket.write_deadline).unwrap();
+            let result = socket.write_all(&bytes).map_err(|error| error.kind());
+            let _ = finished.send((result, Instant::now()));
         });
-        let pending = result.recv_timeout(POLL * 4);
+        let deadline = operation.recv_timeout(WRITE_TIME).unwrap();
+        let pending = if terminal == 2 {
+            result.recv_timeout(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(POLL * 4),
+            )
+        } else {
+            result.recv_timeout(POLL * 4)
+        };
         if terminal == 0 {
             shutdown.store(true, Ordering::Release);
         } else if terminal == 1 {
             close.store(true, Ordering::Release);
         }
-        let completed = result.recv_timeout(WRITE_TIME);
+        let completed = if matches!(pending, Err(RecvTimeoutError::Timeout)) {
+            result.recv_timeout(WRITE_TIME)
+        } else {
+            pending
+        };
         if completed.is_err() {
             let _ = peer.shutdown(Shutdown::Both);
         }
         let joined = writer.join();
         drop(peer);
-        assert!(
-            matches!(pending, Err(RecvTimeoutError::Timeout)),
-            "write returned before owner change: {pending:?}"
-        );
+        let (outcome, finished_at) = completed.unwrap_or_else(|error| {
+            panic!("terminal {terminal}: blocked write ignored owner state or deadline: {error:?}")
+        });
+        if terminal != 2 {
+            assert!(
+                matches!(pending, Err(RecvTimeoutError::Timeout)),
+                "write returned before owner change: {pending:?}"
+            );
+        } else {
+            assert!(
+                finished_at >= deadline,
+                "write returned before original deadline"
+            );
+        }
         assert!(joined.is_ok());
         assert_eq!(
-            completed.unwrap_or_else(|error| panic!(
-                "terminal {terminal}: blocked write ignored owner state or deadline: {error:?}"
-            )),
+            outcome,
             Err(if terminal == 2 {
                 io::ErrorKind::TimedOut
             } else {
