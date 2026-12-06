@@ -70,13 +70,14 @@ def verify_apk(apk, sdk, readelf, expected_signer, runtime, work):
     return {'application_id': package[1], 'version_code': int(package[2]), 'version': package[3]}
 
 
-def load_candidate(directory, destination):
+def load_candidate(directory, destination, revision=None):
     source = directory / 'unsigned.apk'
     receipt = directory / 'candidate.json'
     if any(path.is_symlink() or not path.is_file() for path in (source, receipt)):
         raise ValueError('The unsigned APK or its build receipt is missing.')
     build = json.loads(receipt.read_text())
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if revision is None:
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if (not isinstance(build, dict) or set(build) != {'artifact', 'source_revision', 'flutter_revision', 'bytes', 'sha256', 'runtime'}
             or build['artifact'] != source.name or build['source_revision'] != revision
             or build['flutter_revision'] != FLUTTER_REVISION
@@ -100,6 +101,7 @@ def main():
     parser.add_argument('--flutter', type=Path)
     parser.add_argument('--ndk', type=Path)
     parser.add_argument('--candidate-dir', type=Path, help='Sign a verified unsigned CI candidate from this revision')
+    parser.add_argument('--source-revision', help='Expected Git commit for a verified CI candidate')
     parser.add_argument('--readelf', type=Path, help='ELF inspection tool for a prebuilt candidate')
     parser.add_argument('--build-tools', type=Path, required=True, help='Android SDK Build Tools 35.0.0 or newer')
     parser.add_argument('--keystore', type=Path, required=True, help='Release PKCS#12 keystore')
@@ -114,7 +116,9 @@ def main():
     if args.candidate_dir:
         if not args.readelf or args.flutter or args.ndk or args.pub_cache or args.pub_hosted_url or args.offline:
             parser.error('--candidate-dir requires --readelf and no build options')
-    elif not args.flutter or not args.ndk or args.readelf:
+        if args.source_revision is not None and not re.fullmatch(r'[0-9a-f]{40}', args.source_revision):
+            parser.error('--source-revision must be a complete Git commit SHA')
+    elif not args.flutter or not args.ndk or args.readelf or args.source_revision:
         parser.error('A local build requires --flutter and --ndk')
     if sys.platform not in ('darwin', 'linux'):
         parser.error('The Android ARM64 runtime build requires macOS or Linux.')
@@ -138,7 +142,7 @@ def main():
         work = Path(directory)
         candidate = work / 'unsigned.apk'
         if args.candidate_dir:
-            build = load_candidate(args.candidate_dir.resolve(strict=True), candidate)
+            build = load_candidate(args.candidate_dir.resolve(strict=True), candidate, args.source_revision)
         else:
             builder = [sys.executable, '-m', 'scripts.checks.client']
             options = ['--flutter', flutter]

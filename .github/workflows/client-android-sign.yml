@@ -1,50 +1,48 @@
-name: Sign Android client APK
+name: Sign Android release candidate
 
 on:
-  workflow_call:
+  workflow_run:
+    workflows: [Build Android release candidate]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Run containing a verified unsigned APK for the stable tag
+        type: string
+        required: true
 
 permissions:
   contents: read
 
+env:
+  ANDROID_CANDIDATE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
+
 jobs:
-  candidate:
-    if: github.repository == 'verloren-droom/Ekdys' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+  select:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CI: 'true'
-      CARGO_INCREMENTAL: '0'
-      GRADLE_OPTS: '-Dorg.gradle.daemon=false'
-      PUB_HOSTED_URL: https://pub.dev
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.candidate.outputs.tag }}
+      commit: ${{ steps.candidate.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the release tag
-        run: python3 -m scripts.release.version "$GITHUB_REF_NAME"
-      - uses: ./.github/actions/setup-android
-      - name: Build the unsigned ARM64 release candidate
-        shell: bash
-        run: python3 -u -m scripts.build.client_ci android --android-unsigned --ndk "$ANDROID_HOME/ndk/28.2.13676358" 2>&1 | tee -a client-build.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-unsigned-candidate
-          path: android-candidate/
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: android-release-build-results
-          path: |
-            client-build.log
-            .cache/client-checks/*.log
-            .cache/client-checks/*.json
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 14
+      - id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.android
   signing:
-    needs: candidate
+    needs: select
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     environment: android-production
     timeout-minutes: 15
@@ -57,10 +55,13 @@ jobs:
           build-runtime: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.ANDROID_CANDIDATE_RUN }}
           name: android-unsigned-candidate
           path: android-candidate
-      - name: Sign and verify the same-run candidate
+      - name: Sign and verify the selected unsigned candidate
         env:
+          SOURCE_COMMIT: ${{ needs.select.outputs.commit }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ vars.ANDROID_RELEASE_KEY_ALIAS }}
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -108,6 +109,7 @@ jobs:
               subprocess.run([
                   sys.executable, '-m', 'scripts.build.android_signed',
                   '--candidate-dir', 'android-candidate', '--readelf', readelf,
+                  '--source-revision', os.environ['SOURCE_COMMIT'],
                   '--build-tools', str(Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'),
                   '--keystore', str(key), '--alias', alias, '--certificate-sha256', fingerprint,
                   '--password-stdin', '--output', str(output),
@@ -125,11 +127,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   publish:
-    needs: signing
+    needs: [select, signing]
     runs-on: ubuntu-24.04
     environment: release-publication
     concurrency:
-      group: stable-release-android-${{ github.ref }}
+      group: stable-release-android-${{ needs.select.outputs.tag }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -145,4 +147,4 @@ jobs:
       - name: Stage signed Android assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.release.stable stage-client android signed-client
+        run: python3 -m scripts.release.android signed-client

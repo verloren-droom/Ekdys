@@ -60,9 +60,9 @@ Client、CLI 和 Server 使用 `v<版本>` 的 [GitHub Releases](https://github.
 
 ### Android 正式构建自动化
 
-[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `v*`（正式版本标签） 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。两个 Ubuntu 托管 Runner 分别构建未签候选和执行签名，自动准备固定 Flutter、Rust、JDK 21、Android SDK 和 NDK。签名任务只在 `android-production` 环境内读取签名秘密，核对同次运行的候选提交、Flutter 版本、APK 摘要及原生运行程序，最后上传验签通过的 ARM64 APK、SHA-256 和收据。普通分支、PR 和预览构建不读取发行密钥。
+[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送正式标签时构建未签名候选。成功后启动 `main` 上的独立[签名工作流](../../.github/workflows/client-android-sign.yml)。签名任务只在 `android-production` 环境读取签名秘密，核对候选记录所属仓库、GitHub 运行、远端标签提交、Flutter 版本、APK 摘要及原生程序，再上传验签通过的 ARM64 APK 和回执。也可在 `main` 上用已有候选的运行编号重新签发同一版本。普通分支构建、PR 和预览任务无需发行密钥。
 
-在 GitHub 仓库 Settings → Environments 创建 `android-production`。将部署来源限定为 `v*`（正式版本标签） 标签，并保护相应发行标签和 `main`。按下表添加环境 Variables 与 Environment secrets。
+在 GitHub 仓库 Settings → Environments 创建 `android-production`。将部署来源限定为默认分支 `main`，并保护 `main` 和正式标签。按下表添加环境 Variables 与 Environment secrets。
 
 | Environment variables | 值 |
 | --- | --- |

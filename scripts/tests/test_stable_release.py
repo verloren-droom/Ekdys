@@ -8,10 +8,28 @@ from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt
-from scripts.release import apple, auto_version, stable, version
+from scripts.release import android, apple, auto_version, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
+    def test_android_candidate_selection_recovers_successful_build_after_signing_failure(self):
+        repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
+        run = dict(path='.github/workflows/client-android-release.yml', head_branch=tag,
+                   head_sha=commit, status='completed', conclusion='failure', event='push',
+                   head_repository={'full_name': repository})
+        jobs = [dict(name='signed-android / candidate', conclusion='success'),
+                dict(name='signed-android / signing', conclusion='failure')]
+
+        def result(*args):
+            return json.dumps({'jobs': jobs} if '/jobs?' in args[-1] else run).encode()
+
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
+              patch.object(android, 'gh', side_effect=result), patch.object(android, 'tagged_commit', return_value=commit)):
+            self.assertEqual(android.select('123'), (tag, commit))
+            jobs[0]['conclusion'] = 'failure'
+            with self.assertRaisesRegex(ValueError, 'candidate job did not succeed'):
+                android.select('123')
+
     def test_apple_release_stages_the_two_verified_archives_from_the_same_run(self):
         commit, tag, run = 'a' * 40, 'v' + version.product_version(), '123'
         with tempfile.TemporaryDirectory() as temporary:

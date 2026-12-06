@@ -100,8 +100,8 @@ def upload_assets(tag, paths, *, schedule=False):
             gh('workflow', 'run', 'stable-release.yml', '--ref', tag)
 
 
-def stage_android(directory):
-    tag, commit = context()
+def stage_android(directory, selection=None):
+    tag, commit = context() if selection is None else selection
     asset = directory / CLIENT_ASSETS['android']
     receipt_path = directory / 'package.json'
     if (not receipt_path.is_file() or receipt_path.is_symlink() or receipt_path.stat().st_size > 8192
@@ -119,7 +119,7 @@ def stage_android(directory):
     with tempfile.TemporaryDirectory() as temporary:
         public_receipt = Path(temporary) / 'android.json'
         shutil.copyfile(receipt_path, public_receipt)
-        stage_assets((asset, public_receipt), schedule=True)
+        upload_assets(tag, (asset, public_receipt), schedule=True)
 
 
 def stage_linux(directory):
