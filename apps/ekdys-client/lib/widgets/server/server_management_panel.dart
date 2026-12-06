@@ -27,6 +27,7 @@ import 'announcement_editor.dart';
 import 'announcement_surface.dart';
 import 'server_maintenance.dart';
 import 'server_file_transfer.dart';
+import 'server_native_update.dart';
 import 'server_plugin_administration.dart';
 import 'server_registration_panel.dart';
 import 'server_user_list.dart';
@@ -325,6 +326,8 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               ...switch (widget.page) {
                 ClientPage.serverManagement => [
                   _status(context, management, busy),
+                  if (management['nativeUpdate'] == true)
+                    ServerNativeUpdatePanel(account: connection, strings: s),
                   Card(
                     child: Column(
                       children: [

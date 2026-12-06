@@ -60,4 +60,4 @@ target/debug/ekdys-cli widget-fixture tests/fixtures/plugins/widget-js
 
 ---
 
-[工程与测试](scripts/README.md) · [安全模型](docs/security/overview.md) · [路线图](docs/development/roadmap.md)
+[更新日志](CHANGELOG.md) · [工程与测试](scripts/README.md) · [安全模型](docs/security/overview.md) · [路线图](docs/development/roadmap.md)

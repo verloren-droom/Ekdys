@@ -248,6 +248,8 @@ ekdys-server --serve-admin ADMIN_FILE DEPLOYMENT ADMIN_HASH REQUESTS SECONDS
 
 macOS 本机验收使用 `--serve-admin … --password-only`，绑定回环或指定私网 IPv4，并核对部署方选定的客户端来源地址。寿命参数上限为 3600 秒。部署方可提供一份公开 JSON，包含 `id`、`origin`、`address`、`certificate`、`crl_sha256`、`roots`、`crls`，以及管理监听的 `account_authority`、`account_deployment`、`account_role: "administrator"`。导入后用管理员账号和密码登录，进入「用户 → 服务器管理」。若当前服务应用声明 `ui.administration`，管理员可加载操作清单并按管理确认流程执行。远程管理继续使用上面的双向 TLS CLI 命令。部署方为管理监听登记独立服务器条目，并配置准入的管理员客户端证书与私钥。
 
+签名安装可以启用管理员远程检查及更新，安装配置和停服顺序见[托管服务端更新](updates.md#管理员远程更新托管服务端)。
+
 服务端受信监督方建立同UID匿名双向socketpair，输入管理员根32B；收到owner=administrator的activation-required后，在独立状态服务显式激活该管理员实例，再交付[当前客户端材料](../contracts/host/current-state.md#远端账号启动的绑定协议)。随后输入u32大端长度和严格计划JSON：
 
 ```json

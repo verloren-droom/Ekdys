@@ -21,6 +21,8 @@ pub const MAX_BYTES: usize = 4096;
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
     Status,
+    CheckNativeUpdate,
+    ApplyNativeUpdate(NativeUpdateSelection),
     Start,
     SelectPlan([u8; 32]),
     PublishPackages([u8; 32]),
@@ -60,6 +62,13 @@ pub enum Action {
     ReviewPlugin(PluginTarget),
     ConfigurePlugin(PluginConfiguration),
     PluginStorage(PluginStorage),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeUpdateSelection {
+    pub current: String,
+    pub candidate: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +320,7 @@ impl Action {
         !matches!(
             self,
             Self::Status
+                | Self::CheckNativeUpdate
                 | Self::PluginLogo(_)
                 | Self::ReviewPlugin(_)
                 | Self::PluginStorage(PluginStorage {
@@ -381,6 +391,8 @@ impl Action {
             Self::LockAuthorization => Some("lock authorization"),
             Self::UnlockAuthorization => Some("unlock authorization"),
             Self::Status
+            | Self::CheckNativeUpdate
+            | Self::ApplyNativeUpdate(_)
             | Self::Start
             | Self::Stop
             | Self::Restart
@@ -444,6 +456,13 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
         return Err("management_plugin_selection_invalid");
     }
     match action {
+        Action::ApplyNativeUpdate(selection)
+            if parse_hex::<32>(&selection.current).is_none()
+                || parse_hex::<32>(&selection.candidate).is_none()
+                || selection.current == selection.candidate =>
+        {
+            Err("management_native_selection_invalid")
+        }
         Action::Plugin(command) => command.control_line(None).map(|_| ()),
         Action::Participant(request) => {
             let package = match request {

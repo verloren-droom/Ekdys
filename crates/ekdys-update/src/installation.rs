@@ -325,6 +325,25 @@ fn write(directory: &File, name: &str, bytes: &[u8], executable: bool) -> Result
         result
     }
 }
+/// Verify the selected server and hold its installation lease during launch.
+pub fn with_installed_server<T>(
+    root: &Path,
+    key: &str,
+    check: &dyn Fn() -> Result<(), &'static str>,
+    launch: impl FnOnce(&Path) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    check()?;
+    let installation = Installation::open(root, false)?;
+    let result = (|| {
+        if installation.recovery_required()? {
+            return Err("update_recovery_required");
+        }
+        let release = installation.current(key, check)?.ok_or(INVALID)?;
+        launch(&root.join(release.hash()).join("ekdys-server"))
+    })();
+    installation.finish(result, false)
+}
+
 /// Shared installation lease held across the complete managed program lifetime.
 pub struct Running(Option<Installation>);
 impl Running {

@@ -9,10 +9,20 @@ from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, apple, auto_version, native_archives, stable, version
+from scripts.release import android, apple, auto_version, native_archives, notes, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
+    def test_release_notes_use_only_the_exact_tag_section(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            changelog = Path(temporary) / 'CHANGELOG.md'
+            changelog.write_text('# Changes\n\n## v0.2.0\n\n- Stable\n\n## v0.2.0-preview.1\n\n- Preview\n')
+            self.assertEqual(notes.release_notes('v0.2.0', changelog), '- Stable\n')
+            self.assertEqual(notes.release_notes('v0.2.0-preview.1', changelog), '- Preview\n')
+            for tag in ('v0.2.1', 'v0.2.0-preview.2', '../v0.2.0'):
+                with self.assertRaises(ValueError):
+                    notes.release_notes(tag, changelog)
+
     def test_native_archives_preserve_verified_programs_and_refuse_changed_bytes(self):
         commit, tag = 'a' * 40, 'v0.2.0'
         with tempfile.TemporaryDirectory() as temporary:
@@ -198,6 +208,7 @@ class StableReleaseTests(unittest.TestCase):
 
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
               patch.object(auto_version, 'plan', return_value=(tag, commit, True)),
+              patch.object(auto_version, 'release_notes', return_value='Release notes\n'),
               patch.object(auto_version, 'draft', return_value={'draft': True}),
               patch.object(auto_version, 'gh', side_effect=reply) as gh):
             auto_version.publish_version()

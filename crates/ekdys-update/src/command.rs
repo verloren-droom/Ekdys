@@ -29,9 +29,13 @@ const HELP: &str = concat!(
     "PREFIX must already exist, be owned by this user and have mode 0700.\n",
     "Stop managed server/CLI processes before apply/recover. No automatic restart or downgrade.\n",
 );
-struct Deadline(Instant);
-impl Deadline {
+struct Deadline<'a>(Instant, &'a dyn Fn() -> Result<(), &'static str>);
+impl Deadline<'_> {
     fn check(&self) -> Result<(), &'static str> {
+        self.check_time()?;
+        (self.1)()
+    }
+    fn check_time(&self) -> Result<(), &'static str> {
         if Instant::now() >= self.0 {
             Err("update_deadline_exceeded")
         } else {
@@ -39,12 +43,12 @@ impl Deadline {
         }
     }
 }
-impl https::Control for Deadline {
+impl https::Control for Deadline<'_> {
     fn deadline(&self) -> Instant {
         self.0
     }
     fn check(&self) -> Result<(), &'static str> {
-        self.check()
+        self.check_time()
     }
 }
 enum Source {
@@ -60,7 +64,7 @@ enum Source {
     },
 }
 impl Source {
-    fn reader<'a>(&'a self, deadline: &'a Deadline) -> Result<SourceReader<'a>, &'static str> {
+    fn reader<'a>(&'a self, deadline: &'a Deadline<'_>) -> Result<SourceReader<'a>, &'static str> {
         match self {
             Self::Github(source) => source.reader(deadline),
             Self::Local(directory) => Ok((
@@ -180,7 +184,21 @@ fn remote(args: &[OsString]) -> Result<Source, &'static str> {
     })
 }
 /// Parse the whole operation before opening files, listeners or installation leases.
-pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str> {
+pub fn run(args: &[OsString], output: impl Write) -> Result<(), &'static str> {
+    run_controlled(
+        args,
+        output,
+        Instant::now() + Duration::from_secs(120),
+        &|| Ok(()),
+    )
+}
+
+pub fn run_controlled(
+    args: &[OsString],
+    mut output: impl Write,
+    until: Instant,
+    check: &dyn Fn() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
     if matches!(args,[h] if h=="build-info") {
         return writeln!(
             output,
@@ -199,7 +217,7 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
     if let [command, key, source, expected] = args
         && command == "verify-local"
     {
-        let deadline = Deadline(Instant::now() + Duration::from_secs(120));
+        let deadline = Deadline(until, check);
         let source = Source::Local(source.into());
         let (mut reader, version) = source.reader(&deadline)?;
         let release = load(&mut reader, text(key)?, version)?;
@@ -261,7 +279,8 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
         }
         _ => return Err("update_arguments_invalid"),
     };
-    let deadline = Deadline(Instant::now() + Duration::from_secs(120));
+    let deadline = Deadline(until, check);
+    deadline.check()?;
     let installation = Installation::open(
         Path::new(prefix),
         matches!(

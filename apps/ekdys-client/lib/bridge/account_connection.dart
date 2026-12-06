@@ -1412,6 +1412,7 @@ final class AccountConnection extends ChangeNotifier {
       'announcements',
       'registrationApprovals',
       'userDirectory',
+      'nativeUpdate',
     };
     final advertised = value.keys.where(capabilities.contains);
     final running = value['state'] == 'ready';
@@ -1506,6 +1507,61 @@ final class AccountConnection extends ChangeNotifier {
             ? 'account_management_unknown'
             : 'account_management_timeout',
       );
+    }
+  }
+
+  Future<Map?> serverNativeUpdate({
+    ({String current, String candidate})? selection,
+  }) async {
+    final owner = session;
+    final connection = _selection;
+    if (!administrator ||
+        busy ||
+        owner == null ||
+        connection == null ||
+        _serverManagement?['nativeUpdate'] != true) {
+      return null;
+    }
+    if (selection != null &&
+        (_serverManagement?['state'] != 'stopped' ||
+            !isSha256Hex(selection.current) ||
+            !isSha256Hex(selection.candidate) ||
+            selection.current == selection.candidate)) {
+      return null;
+    }
+    final attempt = _attempt;
+    _nativeBusy = true;
+    _changed();
+    try {
+      final result = await _administratorRequest({
+        'connectionSha256': connection.reference.digest,
+        'publicProfile': connection.profile,
+        'action': selection == null
+            ? 'check-native-update'
+            : {
+                'apply-native-update': {
+                  'current': selection.current,
+                  'candidate': selection.candidate,
+                },
+              },
+      }, mayCommit: selection != null);
+      if (session != owner || !administrator) return null;
+      if (result case {'state': 'rejected', 'code': final String code}
+          when result.length == 2) {
+        throw PlatformException(code: cliErrorCode(code));
+      }
+      if (selection != null &&
+          (result?['state'] != 'native-update-applied' ||
+              result?['current'] != selection.candidate ||
+              result?['restartRequired'] != true)) {
+        throw PlatformException(code: 'account_management_unknown');
+      }
+      return result;
+    } finally {
+      if (_attempt == attempt) {
+        _nativeBusy = false;
+        _changed();
+      }
     }
   }
 

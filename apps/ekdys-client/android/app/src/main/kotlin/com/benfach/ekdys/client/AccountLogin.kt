@@ -1384,10 +1384,10 @@ internal class AccountLogin(
         } else {
             require(fields.keys == setOf("connectionSha256", "publicProfile", "action"))
             when (val value = fields["action"]) {
-                is String -> value.also { require(it in setOf("status", "restart", "start", "stop")) }
+                is String -> value.also { require(it in setOf("status", "restart", "start", "stop", "check-native-update")) }
                 is Map<*, *> -> {
                     require(value.size == 1 && value.keys.single() in setOf("users","file-transfer-policy","profile-moderation","registration","announcement",
-                        "plugin","publish-packages","review-plugin","plugin-logo","configure-plugin","plugin-storage","maintenance"))
+                        "plugin","publish-packages","review-plugin","plugin-logo","configure-plugin","plugin-storage","maintenance","apply-native-update"))
                     JSONObject(value).also { require(it.toString().toByteArray().size <= 4096) }
                 }
                 else -> error("management_action_invalid")

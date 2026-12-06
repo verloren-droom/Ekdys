@@ -122,6 +122,8 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 ## 工作流
 
+在根目录 `CHANGELOG.md` 用 `## v<版本>` 记录每个正式版本。预览使用完整标签 `## v<版本>-preview.N`。发布工作流读取与标签完全匹配的小节作为 GitHub Release 描述。
+
 [Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。原生更新旅程用 release profile 构建四个程序，通过发行打包器的大小和摘要检查后执行合成签名、安装及恢复。后续验证私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`。Rust 测试先离线编译测试产物，期限为 600 秒，再执行工作区测试，期限为 180 秒。工作区其余步骤各有 180 秒期限。准备和验证日志同时输出到 Actions 步骤和制品。
 
 Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流将同批安装文件及归档快进写入 `plugin-packages` 分支。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
@@ -193,6 +195,12 @@ ekdys-server update status PREFIX PUBLIC_KEY
 ```
 
 未安装时CURRENT_SHA256为none；其余摘要取自独立核对的发行记录。check只读，不自动安装；先停止并观察所有托管实例退出，在无运行lease时显式apply，再启动PREFIX/current下的程序。服务运行期间apply明确busy，不在服务线程内自替换、继承旧会话或自动重启。实际顺序是先停止→执行update→观察结果→新程序启动。更新server不能授予管理员、Host或插件权限。
+
+### 管理员远程更新托管服务端
+
+先用原生更新命令建立签名安装，再从安装目录外启动独立管理监督进程。在 `--serve-admin` 的公告和注册参数之后、账号目录参数之前添加 `--native-update PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM`。`PREFIX`、`ROOTS_PEM` 和 `CRLS_PEM` 使用绝对路径。托管计划的 worker 路径使用 `PREFIX/current/ekdys-worker`，随部署选择的配套原生程序也使用 `PREFIX/current` 下对应路径。监督进程按签名记录校验并启动该安装的服务端。
+
+管理员进入「用户 → 服务器管理 → 服务端更新」检查签名发行。发现可安装版本后，通过该页停止应用服务，确认安装，再启动应用服务。服务端校验当前和候选摘要，并沿原认证会话复核权限；重新连接后可再检查版本。发布流程需要提供该目标和构建类型的签名记录、分离签名和四个程序文件，手动部署归档单独发布。 [原生更新契约](../contracts/host/self-update.md#管理员更新托管服务端)
 
 可用check-local／apply-local消费离线签名目录；普通HTTPS自建源使用check／apply，保持无跳转与固定长度响应。GitHub路径只允许所列固定API／资产主机，系统DNS前后检查同一120秒期限，也可独立选定两个IPv4；其余协议与提供方拒绝。失败不自动换源、切P2P、降级或重放。公网GitHub实际下载不是本机回环功能测试的替代。
 

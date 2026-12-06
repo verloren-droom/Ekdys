@@ -68,6 +68,15 @@ fn atomic_selection_preserves_old_version_and_blocks_running_or_stale_instances(
     );
     i.activate(&second, first.hash(), &|| Ok(())).unwrap();
     i.finish(Ok(()), true).unwrap();
+    with_installed_server(&f.0, &key, &|| Ok(()), |path| {
+        assert_eq!(path, f.0.join(second.hash()).join("ekdys-server"));
+        assert_eq!(
+            Installation::open(&f.0, true).err(),
+            Some("update_installation_busy")
+        );
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(
         Running::at(&f.0.join(first.hash()).join("ekdys-cli")).err(),
         Some("update_running_version_stale")
@@ -98,6 +107,12 @@ fn incomplete_tampered_linked_and_missing_current_fail_closed_then_explicit_cand
     fs::remove_file(f.0.join("current")).unwrap();
     assert!(i.recovery_required().unwrap());
     i.finish(Ok(()), true).unwrap();
+    assert_eq!(
+        with_installed_server(&f.0, &key, &|| Ok(()), |_| panic!(
+            "recovery must block launch"
+        )),
+        Err::<(), _>("update_recovery_required")
+    );
 }
 
 #[test]

@@ -25,9 +25,11 @@ use std::{
 };
 use zeroize::Zeroizing;
 mod maintenance;
+mod native_update;
 mod plan;
 mod plugins;
 mod process;
+use native_update::NativeUpdate;
 use plan::{PackageSelection, Plan};
 use process::Process;
 
@@ -68,6 +70,12 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     let (registration_path, options) = match options {
         [flag, path, rest @ ..] if flag == "--registration-approvals" => {
             (Some(Path::new(path)), rest)
+        }
+        _ => (None, options),
+    };
+    let (native_update, options) = match options {
+        [flag, prefix, key, roots, crls, rest @ ..] if flag == "--native-update" => {
+            (Some(NativeUpdate::parse(prefix, key, roots, crls)?), rest)
         }
         _ => (None, options),
     };
@@ -214,6 +222,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         history: std::collections::VecDeque::with_capacity(8),
         announcements,
         registration,
+        native_update,
         managed_directory,
         user_inspection,
         password_management: password_only.then_some((
@@ -354,6 +363,7 @@ struct Supervisor {
     history: std::collections::VecDeque<Value>,
     announcements: Option<Announcements>,
     registration: Option<RegistrationApprovals>,
+    native_update: Option<NativeUpdate>,
     managed_directory: bool,
     user_inspection: Option<UserInspection>,
     password_management: Option<(std::net::SocketAddrV4, AdministratorService)>,
@@ -488,6 +498,21 @@ impl Supervisor {
                 )
             }
             Action::Status => self.status(deadline, check),
+            Action::CheckNativeUpdate | Action::ApplyNativeUpdate(_) => {
+                let Some(update) = self.native_update.as_ref() else {
+                    return Ok(
+                        json!({"state":"rejected","code":"management_native_update_unavailable"}),
+                    );
+                };
+                let selection = match action {
+                    Action::ApplyNativeUpdate(selection) => Some(selection),
+                    _ => None,
+                };
+                if selection.is_some() && (self.process.is_some() || self.pending.is_some()) {
+                    return Ok(json!({"state":"rejected","code":"management_stop_required"}));
+                }
+                update.execute(selection, deadline, check)
+            }
             Action::Stop | Action::Restart | Action::Start => {
                 if action != Action::Stop && self.plan.serve.is_none() {
                     return Ok(json!({"state":"rejected","code":"management_application_missing"}));
@@ -863,6 +888,9 @@ impl Supervisor {
         if self.registration.is_some() {
             receipt["registrationApprovals"] = true.into();
         }
+        if self.native_update.is_some() {
+            receipt["nativeUpdate"] = true.into();
+        }
         if self.directory().is_some() {
             receipt["userDirectory"] = true.into();
         }
@@ -924,7 +952,13 @@ impl Supervisor {
             .iter()
             .map(OsString::from)
             .collect();
-        let child = Process::spawn(&args, channel.deadline, check)?;
+        let child = if let Some(update) = &self.native_update {
+            ekdys_update::with_installed_server(&update.prefix, &update.key, check, |executable| {
+                Process::spawn_at(executable, &args, channel.deadline, check)
+            })?
+        } else {
+            Process::spawn(&args, channel.deadline, check)?
+        };
         self.process = Some(child);
         let child = self.process.as_mut().ok_or("management_service_stopped")?;
         let account = users::plugin_application::split(&args)?;

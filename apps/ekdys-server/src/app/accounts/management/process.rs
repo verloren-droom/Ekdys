@@ -11,6 +11,7 @@ use std::{
     io::{Read, Write},
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream,
+    path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -41,6 +42,16 @@ impl Process {
         deadline: Instant,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Self, &'static str> {
+        let executable = std::env::current_exe().map_err(|_| "management_spawn_failed")?;
+        Self::spawn_at(&executable, args, deadline, check)
+    }
+
+    pub fn spawn_at(
+        executable: &Path,
+        args: &[OsString],
+        deadline: Instant,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Self, &'static str> {
         check()?;
         let live = || {
             if Instant::now() < deadline {
@@ -60,8 +71,7 @@ impl Process {
             diagnostic
                 .set_nonblocking(true)
                 .map_err(|_| "management_spawn_failed")?;
-            let mut command =
-                Command::new(std::env::current_exe().map_err(|_| "management_spawn_failed")?);
+            let mut command = Command::new(executable);
             let input = if args.first().is_some_and(|arg| {
                 arg == ekdys_server::current::input::FLAG || arg == "--plugin-account"
             }) {

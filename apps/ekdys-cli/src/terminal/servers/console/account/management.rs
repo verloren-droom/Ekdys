@@ -1,7 +1,7 @@
 //! Private human frontend for the same structured management client.
 use super::*;
 use ekdys_cli::servers::{AdministratorLogin, ServerAccess};
-use ekdys_peer::account::management::Action;
+use ekdys_peer::account::management::{Action, NativeUpdateSelection};
 pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'static str> {
     let server = terminal.line("Local server ID: ", 64)?;
     let instance = terminal.line(
@@ -11,8 +11,19 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
     let deployment = terminal.line("Independently selected deployment (64 hex): ", 64)?;
     let user = terminal.line("Administrator ID (user: plus 32 hex): ", 37)?;
     let selected = UserSelection::new(&instance, &deployment, &user)?;
-    let action=terminal.line("Management action (status/start/stop/restart, select-plan, publish-packages/configuration, start/stop-application/extension, approve/revoke-application/storage-read/storage-write/extension-subscribe/extension-read/extension-invoke, lock/unlock-authorization, open-storage, plugin, announcement, users, file-transfer-policy, profile-moderation, registration): ",32)?;
+    let action=terminal.line("Management action (status/start/stop/restart, check-native-update/apply-native-update, select-plan, publish-packages/configuration, start/stop-application/extension, approve/revoke-application/storage-read/storage-write/extension-subscribe/extension-read/extension-invoke, lock/unlock-authorization, open-storage, plugin, announcement, users, file-transfer-policy, profile-moderation, registration): ",32)?;
     let action = match action.as_str() {
+        "check-native-update" => Action::CheckNativeUpdate,
+        "apply-native-update" => Action::ApplyNativeUpdate(NativeUpdateSelection {
+            current: terminal
+                .line("Current release record SHA-256: ", 64)?
+                .as_str()
+                .to_owned(),
+            candidate: terminal
+                .line("Candidate release record SHA-256: ", 64)?
+                .as_str()
+                .to_owned(),
+        }),
         "select-plan" | "publish-packages" | "publish-configuration" => {
             let hash = terminal.line(
                 "Independently selected management or publication plan hash (64 hex): ",

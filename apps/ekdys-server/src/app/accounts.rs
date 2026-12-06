@@ -23,7 +23,7 @@ pub(super) use users::plugin_application;
 pub(in crate::app) use users::plugin_media;
 
 const USAGE: &str = concat!(
-    "usage: ekdys-server --serve-admin FILE DEPLOYMENT ADMIN_HASH REQUESTS SECONDS [--password-only] [--announcements FILE] [--registration-approvals FILE] [--user-directory FILE INSTANCE | --managed-user-directory]\n",
+    "usage: ekdys-server --serve-admin FILE DEPLOYMENT ADMIN_HASH REQUESTS SECONDS [--password-only] [--announcements FILE] [--registration-approvals FILE] [--native-update PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM] [--user-directory FILE INSTANCE | --managed-user-directory]\n",
     "       ekdys-server --initialize-announcements FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-registration-approvals FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-admin FILE DEPLOYMENT RECOVERY_PUBLIC_KEY\n",

@@ -8,9 +8,9 @@ mod command;
 #[cfg(unix)]
 mod installation;
 #[cfg(unix)]
-pub use command::run;
+pub use command::{run, run_controlled};
 #[cfg(unix)]
-pub use installation::Running;
+pub use installation::{Running, with_installed_server};
 
 #[cfg(not(unix))]
 pub fn run(_: &[std::ffi::OsString], _: impl std::io::Write) -> Result<(), &'static str> {

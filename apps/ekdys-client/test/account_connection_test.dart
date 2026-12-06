@@ -263,6 +263,70 @@ void main() {
     },
   );
 
+  test('administrator native apply requires a stopped service and submits the selected digests', () async {
+    if (!AccountConnection.supported) return;
+    final runtime = TestServerRuntime()
+      ..passwordOnly = true
+      ..administrator = true;
+    final connection = AccountConnection(
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    final current = 'a' * 64;
+    final candidate = 'b' * 64;
+    final selection = (current: current, candidate: candidate);
+    final status = <String, Object?>{
+      'state': 'ready',
+      'generation': 1,
+      'plugins': <String, Object?>{},
+      'packageSelection': null,
+      'resources': null,
+      'history': <Object?>[],
+      'nativeUpdate': true,
+    };
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final requests = <Object?>[];
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'signInAdministrator') {
+        return {'id': id, 'role': 'administrator', 'status': status};
+      }
+      final action = (call.arguments as Map)['action'];
+      requests.add(action);
+      if (action == 'check-native-update')
+        return {'state': 'native-update-checked'};
+      if (action == 'stop')
+        return {...status, 'state': 'stopped', 'plugins': null};
+      expect(action, {
+        'apply-native-update': {'current': current, 'candidate': candidate},
+      });
+      return {
+        'state': 'native-update-applied',
+        'current': candidate,
+        'restartRequired': true,
+      };
+    });
+    addTearDown(() {
+      connection.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    await connection.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await connection.serverNativeUpdate(), isNull);
+    expect(await connection.signIn({}), isTrue);
+    expect(await connection.serverNativeUpdate(selection: selection), isNull);
+    expect(requests, isEmpty);
+    expect(
+      (await connection.serverNativeUpdate())?['state'],
+      'native-update-checked',
+    );
+    await connection.manageAdministrator(action: ServerManagementAction.stop);
+    expect(
+      (await connection.serverNativeUpdate(selection: selection))?['current'],
+      candidate,
+    );
+    expect(requests, hasLength(3));
+  });
+
   test('account switching commits only an authenticated target', () async {
     if (!AccountConnection.supported) return;
     const other = 'user:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';

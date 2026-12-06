@@ -13,12 +13,11 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
+from scripts.release.notes import release_notes
 from scripts.release.version import VERSION, validate_tag
 
 
 CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
-STABLE_NOTES = ('macOS uses ad-hoc signing. The unsigned iOS archive requires signing and provisioning '
-                'before device installation.')
 
 
 def publication_ready(tag, names):
@@ -76,7 +75,7 @@ def draft(tag, *, create=False, allow_published=False):
     release = find_release(tag)
     if release is None and create:
         gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'Ekdys {tag}',
-           '--notes', STABLE_NOTES)
+           '--notes', release_notes(tag))
         release = find_release(tag)
     if release is None or release['prerelease'] or (not release['draft'] and not allow_published):
         raise ValueError('The selected release must still be a stable draft.')

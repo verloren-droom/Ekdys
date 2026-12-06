@@ -56,7 +56,7 @@ impl Github {
     }
     pub(super) fn reader<'a>(
         &'a self,
-        deadline: &'a Deadline,
+        deadline: &'a Deadline<'_>,
     ) -> Result<SourceReader<'a>, &'static str> {
         let roots = ekdys_private::files::read(&self.roots, 65536, false)
             .map_err(|_| "update_roots_invalid")?;

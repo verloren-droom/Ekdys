@@ -7,6 +7,7 @@ import subprocess
 
 from scripts import ROOT
 from scripts.release.stable import draft, gh
+from scripts.release.notes import release_notes
 from scripts.release.version import VERSION, product_version
 
 
@@ -57,6 +58,7 @@ def publish_version():
     if selected is None:
         return
     tag, commit, exists = selected
+    release_notes(tag)
     repository = os.environ['GITHUB_REPOSITORY']
     # A create-only ref cannot rewrite a previously published version.
     if not exists:

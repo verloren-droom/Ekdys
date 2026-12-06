@@ -665,6 +665,21 @@ final class ClientStrings {
   String get accountOrdinaryRole => _text('accountOrdinaryRole');
   String get accountAdministratorRole => _text('accountAdministratorRole');
   String get serverManagement => _text('serverManagement');
+  String get serverNativeUpdate => _text('serverNativeUpdate');
+  String serverUpdateAvailable(String version) =>
+      _text('serverUpdateAvailable').replaceAll('{version}', version);
+  String serverUpdateCurrent(String version) =>
+      _text('serverUpdateCurrent').replaceAll('{version}', version);
+  String get updateStatusFailed => _text('updateCheckFailed');
+  String get serverUpdateRecovery => _text('serverUpdateRecovery');
+  String get serverUpdateUnsigned => _text('serverUpdateUnsigned');
+  String get serverUpdateInstall => _text('serverUpdateInstall');
+  String get serverUpdateConfirm => _text('serverUpdateConfirm');
+  String get serverUpdateStopFirst => _text('serverUpdateStopFirst');
+  String get serverUpdateInstalling => _text('serverUpdateInstalling');
+  String get serverUpdateInstalled => _text('serverUpdateInstalled');
+  String get serverUpdateCheckAgain => _text('serverUpdateCheckAgain');
+  String get serverUpdateFailed => _text('serverUpdateFailed');
   String get serverMemory => _text('serverMemory');
   String get serverCpu => _text('serverCpu');
   String get builtInServerServices => _text('builtInServerServices');

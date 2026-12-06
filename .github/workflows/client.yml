@@ -218,5 +218,6 @@ jobs:
             echo 'Remote preview tag does not select these build assets' >&2
             exit 1
           fi
+          python3 -m scripts.release.notes "$GITHUB_REF_NAME" > release-notes.md
           gh release create "$GITHUB_REF_NAME" client-preview-assets/* --verify-tag --prerelease --latest=false \
-            --title "Ekdys $GITHUB_REF_NAME" --notes 'Development preview. macOS uses ad-hoc signing, Android uses development signing, Linux targets x64 GTK desktops, Windows is a UI preview, and iOS is an unsigned build candidate.'
+            --title "Ekdys $GITHUB_REF_NAME" --notes-file release-notes.md

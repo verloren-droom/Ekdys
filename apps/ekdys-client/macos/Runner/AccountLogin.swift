@@ -812,12 +812,17 @@ final class AccountLogin {
   }
 
   private func validManagementAction(_ action: Any) -> Bool {
-    if let action = action as? String { return ["status", "restart", "start", "stop"].contains(action) }
+    if let action = action as? String { return ["status", "restart", "start", "stop", "check-native-update"].contains(action) }
     if let publication = action as? [String: [UInt8]], publication.count == 1,
        let hash = publication["publish-packages"] {
       return hash.count == 32
     }
     guard let envelope = action as? [String: [String: Any]], envelope.count == 1 else { return false }
+    if let selection = envelope["apply-native-update"] {
+      guard selection.count == 2, let current = selection["current"] as? String,
+            let candidate = selection["candidate"] as? String, current != candidate else { return false }
+      return AccountSession.hex(current, length: 32) != nil && AccountSession.hex(candidate, length: 32) != nil
+    }
     func pluginTarget(_ target: [String: Any]) -> Bool {
       guard target.count == 3, let role = target["role"] as? String,
             ["application", "extension"].contains(role),
