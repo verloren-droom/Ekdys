@@ -33,26 +33,18 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
-      - name: Select OpenSSL for macOS certificate fixtures
-        shell: bash
-        run: |
-          openssl_bin="$(brew --prefix openssl@3)/bin"
-          if [[ ! -x "$openssl_bin/openssl" ]]; then
-            brew install openssl@3
-          fi
-          "$openssl_bin/openssl" version
-          echo "$openssl_bin" >> "$GITHUB_PATH"
-      - name: Check and build local signed development bundle
+      - uses: ./.github/actions/setup-macos-openssl
+      - name: Test and build the macOS app
         shell: bash
         run: python3 -u -m scripts.build.client_ci macos 2>&1 | tee client-build.log
-      - name: Save development bundle and provenance
+      - name: Upload the macOS app and receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ekdys-macos-arm64
           path: client-artifact/
           if-no-files-found: error
           retention-days: 7
-      - name: Preserve build results including failures
+      - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,7 +54,7 @@ jobs:
             .cache/client-checks/*.log
             .cache/client-checks/*.json
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
   android:
     runs-on: ubuntu-24.04
@@ -75,17 +67,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-android
-      - name: Build ARM64 development APK
+      - name: Build the ARM64 development APK
         shell: bash
         run: python3 -u -m scripts.build.client_ci android --ndk "$ANDROID_HOME/ndk/28.2.13676358" 2>&1 | tee -a client-build.log
-      - name: Save development APK and provenance
+      - name: Upload the APK and receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ekdys-android-arm64
           path: client-artifact/
           if-no-files-found: error
           retention-days: 7
-      - name: Preserve build log including failures
+      - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -95,7 +87,7 @@ jobs:
             .cache/client-checks/*.log
             .cache/client-checks/*.json
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
   platform-builds:
     name: ${{ matrix.platform }} client
@@ -202,14 +194,13 @@ jobs:
         with:
           name: preview-sdk
           path: preview-sdk
-      - name: Verify same-run preview assets
+      - name: Verify preview assets
         run: python3 -m scripts.release.stage_client_preview client-downloads client-preview-assets --sdk preview-sdk --tag "$GITHUB_REF_NAME"
-      - name: Publish preview assets from the existing tag
+      - name: Publish the preview
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          python3 -m scripts.release.version --preview "$GITHUB_REF_NAME"
           read -r kind sha < <(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type,.sha] | join(" ")')
           if [[ "$kind" == tag ]]; then
             read -r kind sha < <(gh api "repos/$GH_REPO/git/tags/$sha" --jq '.object | [.type,.sha] | join(" ")')

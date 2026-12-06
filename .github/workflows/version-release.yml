@@ -26,6 +26,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - id: check
+        name: Check release eligibility
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.release.auto_version plan
@@ -42,7 +43,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      - name: Recheck main and create the stable tag and draft
+      - name: Create the tag and release draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.release.auto_version publish

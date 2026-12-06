@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: Run containing a verified unsigned APK for the stable tag
+        description: Android build run ID
         type: string
         required: true
       version:
-        description: Stable version for a signed rebuild artifact from the default branch
+        description: Stable tag for a rebuild from main
         type: string
 
 permissions:
@@ -63,7 +63,7 @@ jobs:
           run-id: ${{ env.ANDROID_CANDIDATE_RUN }}
           name: android-unsigned-candidate
           path: android-candidate
-      - name: Sign and verify the selected unsigned candidate
+      - name: Sign and verify the APK
         env:
           SOURCE_COMMIT: ${{ needs.select.outputs.commit }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ vars.ANDROID_RELEASE_KEY_ALIAS }}
@@ -120,7 +120,7 @@ jobs:
               ], input=(password + '\n').encode(), check=True)
           del password
           PY
-      - name: Upload the verified release APK and receipts
+      - name: Upload the signed APK and receipts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ekdys-android-arm64-release

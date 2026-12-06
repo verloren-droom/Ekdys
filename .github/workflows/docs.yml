@@ -18,5 +18,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; verified 2026-11-01
         with:
           persist-credentials: false
-      - name: Check process documents and local links
+      - name: Check documentation links
         run: python3 -m scripts.checks.docs
+      - name: Check current release notes
+        run: |
+          version="$(python3 -c 'from scripts.release.version import product_version; print(product_version())')"
+          python3 -m scripts.release.notes "v$version"

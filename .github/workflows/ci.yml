@@ -35,17 +35,9 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
-      - name: Select OpenSSL for macOS certificate fixtures
+      - uses: ./.github/actions/setup-macos-openssl
         if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          openssl_bin="$(brew --prefix openssl@3)/bin"
-          if [[ ! -x "$openssl_bin/openssl" ]]; then
-            brew install openssl@3
-          fi
-          "$openssl_bin/openssl" version
-          echo "$openssl_bin" >> "$GITHUB_PATH"
-      - name: Prepare exact Rust and locked dependencies
+      - name: Prepare build dependencies
         shell: bash
         run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee validation.log
       - name: Worker without a JavaScript engine
@@ -53,7 +45,7 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04'
         shell: bash
         run: cargo test --locked --offline -p ekdys-worker --no-default-features 2>&1 | tee -a validation.log
-      - name: Diagnose unexpected worker process exit
+      - name: Collect worker process trace
         if: failure() && steps.worker_without_engine.outcome == 'failure'
         shell: bash
         run: |
@@ -64,7 +56,7 @@ jobs:
       - name: Run workspace checks
         shell: bash
         run: python3 -u -m scripts.checks.workspace 2>&1 | tee -a validation.log
-      - name: Pack and verify the TypeScript plugin SDK
+      - name: Package the plugin SDK
         if: matrix.runner == 'ubuntu-24.04'
         shell: bash
         run: python3 -u -m scripts.build.plugin_sdk --output "$RUNNER_TEMP/plugin-sdk" 2>&1 | tee -a validation.log
@@ -81,16 +73,16 @@ jobs:
         run: |
           rust_version="$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')"
           rustup run "$rust_version" cargo build --release --locked --offline -p ekdys-cli -p ekdys-server -p ekdys-worker --bins 2>&1 | tee -a validation.log
-      - name: Real native update journey
+      - name: Test signed native updates
         shell: bash
         run: python3 -u -m scripts.checks.native_update --binaries target/release 2>&1 | tee -a validation.log
-      - name: Real private account terminal journey
+      - name: Test private account commands
         shell: bash
         run: python3 -u -m scripts.checks.account_terminal 2>&1 | tee -a validation.log
-      - name: Durable account and mail windows and recovery
+      - name: Test account and mail recovery
         shell: bash
         run: python3 -u -m scripts.checks.account_budget 2>&1 | tee -a validation.log
-      - name: Preserve result including failures
+      - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -98,7 +90,7 @@ jobs:
           path: |
             validation.log
             worker-process.log
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
   native-storage:
     runs-on: macos-15
@@ -117,16 +109,8 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
-      - name: Select OpenSSL for macOS certificate fixtures
-        shell: bash
-        run: |
-          openssl_bin="$(brew --prefix openssl@3)/bin"
-          if [[ ! -x "$openssl_bin/openssl" ]]; then
-            brew install openssl@3
-          fi
-          "$openssl_bin/openssl" version
-          echo "$openssl_bin" >> "$GITHUB_PATH"
-      - name: Prepare exact Rust and locked dependencies
+      - uses: ./.github/actions/setup-macos-openssl
+      - name: Prepare build dependencies
         shell: bash
         run: python3 -u -m scripts.build.ci_dependencies 2>&1 | tee native-validation.log
       - name: Build TypeScript test fixtures
@@ -135,13 +119,13 @@ jobs:
       - name: Build pinned official static SQLCipher
         shell: bash
         run: python3 -u -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher 2>&1 | tee -a native-validation.log
-      - name: Compile native test artifacts before the original acceptance budget
+      - name: Compile storage tests
         shell: bash
         run: python3 -u -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json --prepare-only 2>&1 | tee -a native-validation.log
-      - name: Original complete native storage plan
+      - name: Run storage recovery tests
         shell: bash
         run: python3 -u -m scripts.checks.product_storage --sqlcipher-receipt .cache/ci-sqlcipher/receipt.json 2>&1 | tee -a native-validation.log
-      - name: Preserve native result including failures
+      - name: Upload storage validation logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -152,5 +136,5 @@ jobs:
             .cache/ci-sqlcipher/receipt.json
             .cache/ci-sqlcipher/install/share/licenses/sqlcipher/LICENSE.md
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14

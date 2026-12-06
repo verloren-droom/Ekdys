@@ -1,0 +1,14 @@
+name: Prepare OpenSSL on macOS
+description: Put Homebrew OpenSSL 3 on PATH for certificate tests
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        openssl_bin="$(brew --prefix openssl@3)/bin"
+        if [[ ! -x "$openssl_bin/openssl" ]]; then
+          brew install openssl@3
+        fi
+        "$openssl_bin/openssl" version
+        echo "$openssl_bin" >> "$GITHUB_PATH"
