@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+### 原生更新 CI 使用发行构建（2026-12-06）
+
+提交 `08bfb5d` 的 Ubuntu 工作区测试及 TypeScript SDK 打包通过。随后原生更新旅程将 `target/debug` 交给发行打包器，在准备首个候选时被拒绝。工作流为该旅程离线构建 `target/release` 下的四个程序，沿原发行打包器核验逐文件 64 MiB、总计 128 MiB 及摘要。本机 macOS ARM64 用 Release 产物通过原生更新的 11 项场景。 [产品工作流](../../.github/workflows/ci.yml) · [更新契约](../contracts/host/self-update.md#权威与输入)
+
 ### GitHub Actions 三项回归（2026-12-06）
 
 提交 `42e9b0c` 的 Ubuntu 工作区测试已通过 Worker 大帧拒绝用例，后续当前状态服务误拒绝 Linux 匿名管道。Linux 改为核验 FIFO 所在的内核 `pipefs`。在 x86_64/glibc 虚拟机定向验证了原超时、溢出及 EOF 用例，并验证已删除目录项的命名 FIFO 仍会被拒绝。macOS 客户端的图片导出测试改为等待界面报告写入完成，再比较完整文件字节。 [当前状态契约](../contracts/host/current-state.md#部署命令与密钥输入)

@@ -75,9 +75,14 @@ jobs:
           path: ${{ runner.temp }}/plugin-sdk/ekdys-plugin-sdk-*.tgz
           if-no-files-found: error
           retention-days: 14
+      - name: Build native update release binaries
+        shell: bash
+        run: |
+          rust_version="$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')"
+          rustup run "$rust_version" cargo build --release --locked --offline -p ekdys-cli -p ekdys-server -p ekdys-worker --bins 2>&1 | tee -a validation.log
       - name: Real native update journey
         shell: bash
-        run: python3 -u -m scripts.checks.native_update --binaries target/debug 2>&1 | tee -a validation.log
+        run: python3 -u -m scripts.checks.native_update --binaries target/release 2>&1 | tee -a validation.log
       - name: Real private account terminal journey
         shell: bash
         run: python3 -u -m scripts.checks.account_terminal 2>&1 | tee -a validation.log
