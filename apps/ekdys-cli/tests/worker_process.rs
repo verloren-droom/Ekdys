@@ -607,12 +607,21 @@ fn internal_worker_rejects_invalid_request_without_data_output() {
     extra.extend_from_slice(valid);
     extra.push(0);
     frames.push(extra);
+    // This declaration is in range and must be rejected for a missing body.
     frames.push((1_048_577_u32).to_be_bytes().to_vec());
+    frames.push(
+        u32::try_from(ekdys_executor::MAX_REQUEST_FRAME_BYTES + 1)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec(),
+    );
     frames.push(vec![0, 0]);
     for frame in frames {
         channel::rejects_invalid_frame(&worker_artifact::executable(), &frame);
     }
     assert_eq!(worker("globalThis.handle = x => x;", "19").unwrap(), "19");
+    let large_source = " ".repeat(512 * 1024) + "globalThis.handle = x => x;";
+    assert_eq!(worker(&large_source, "20").unwrap(), "20");
 }
 
 #[test]

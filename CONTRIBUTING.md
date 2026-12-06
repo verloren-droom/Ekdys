@@ -9,7 +9,7 @@
 1. 查看 [需求与就绪状态](docs/product/requirements.md)、[已确认决策](docs/decisions/README.md)，理解 [架构边界](docs/architecture/overview.md)。
 2. 在任务或 PR 中填写 [变更说明](docs/templates/change.md)：问题、验收条件、范围、风险、验证方式。不要为简单文案改动创建一套设计文档。
 3. 行为契约改变时先更新 [关键契约](docs/contracts/README.md) 或新建具体契约；跨边界、难以回退的技术选择记录 [ADR](docs/templates/adr.md)。
-4. 用短分支完成一个可验收结果。分支可用 `docs/主题`、`feat/主题`、`fix/主题`；提交说明应说明实际改变。
+4. 用短分支完成一个可验收结果。分支可用 `docs/主题`、`feat/主题`、`fix/主题`。提交信息遵循 Conventional Commits 1.0，首行写成 `type(scope): description` 或 `type: description`，例如 `fix(worker): handle truncated requests`。需要补充原因或影响时，空一行后写正文。
 5. 执行与风险匹配的检查，结果写进 PR。文档使用 `python3 -m scripts.checks.docs`；M1 Rust、TS/JS 与 CLI 的验证入口和限制见 [本地宿主验证记录](docs/development/m1/local-host.md)，SDK 的构建和测试命令见 [SDK 开发指南](sdk/ts/GUIDE.md#在仓库中构建与测试)。
 6. 对照 [PR 模板](.github/pull_request_template.md) 审查。处理完适用问题再合并，未验证平台必须明确标注。
 

@@ -213,6 +213,11 @@ pub fn rejects_invalid_frame(worker: &Path, frame: &[u8]) {
     drop(channel);
     written.unwrap();
     shutdown.unwrap();
-    assert_eq!(status.and_then(|s| s.code()), Some(1));
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(1),
+        "invalid {}-byte frame: worker status {status:?}",
+        frame.len(),
+    );
     assert_eq!(output.unwrap(), 0, "invalid request must not deliver data");
 }

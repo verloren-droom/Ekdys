@@ -182,18 +182,24 @@ mod supported {
             ])?],
         );
         // No file-backed/shared memory or executable mappings, including an
-        // inherited descriptor. Untrusted code cannot create another thread.
+        // inherited descriptor. Accept both ABI encodings of the int -1 used
+        // by libc for the unused descriptor in an anonymous mapping.
         rules.insert(
             libc::SYS_mmap,
-            vec![rule(vec![
-                condition(2, SeccompCmpOp::MaskedEq(libc::PROT_EXEC as u64), 0)?,
-                condition(
-                    3,
-                    SeccompCmpOp::MaskedEq((libc::MAP_ANONYMOUS | libc::MAP_SHARED) as u64),
-                    libc::MAP_ANONYMOUS as u64,
-                )?,
-                condition(4, SeccompCmpOp::Eq, u64::MAX)?,
-            ])?],
+            [u64::MAX, u64::from(u32::MAX)]
+                .into_iter()
+                .map(|anonymous_fd| {
+                    rule(vec![
+                        condition(2, SeccompCmpOp::MaskedEq(libc::PROT_EXEC as u64), 0)?,
+                        condition(
+                            3,
+                            SeccompCmpOp::MaskedEq((libc::MAP_ANONYMOUS | libc::MAP_SHARED) as u64),
+                            libc::MAP_ANONYMOUS as u64,
+                        )?,
+                        condition(4, SeccompCmpOp::Eq, anonymous_fd)?,
+                    ])
+                })
+                .collect::<Result<Vec<_>, _>>()?,
         );
         rules.insert(
             libc::SYS_mprotect,

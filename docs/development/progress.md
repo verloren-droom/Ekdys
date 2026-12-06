@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+### Linux Worker 匿名内存分配（2026-12-06）
+
+提交 `6c09ca7` 的客户端五目标构建、macOS 产品检查与原生存储已通过。Ubuntu 的 `show-default` 回归已通过，后续 `worker_process` 的无效请求拒绝测试失败。Linux x86_64/glibc 虚拟机用同一测试程序对照验证，修复前的 Worker 读取截断的大帧时因匿名 `mmap` 被 seccomp 拒绝而收到 `SIGSYS`。`mmap` 规则限定私有、匿名且不可执行的映射，并接受描述符占位值 `-1` 的两种 ABI 表示。修复后的 `worker_process` 11 项测试串行通过，覆盖截断帧和超限帧的退出码及空响应，以及合法大帧执行。对照日志位于 `.cache/ci-diagnosis-20261205/worker-probe/linux-x64-worker-ci-verification.log`。GitHub Ubuntu 完整流程待复验。 [Worker 契约](../contracts/host/worker.md#linux计算进程的系统调用隔离)
+
+macOS ARM64 使用 OpenSSL 3 和四个 Rust 测试线程通过完整工作区检查。日志位于 `.cache/ci-diagnosis-20261205/workspace-worker-ci-loopback.log`。
+
 ### GitHub Actions 后续修复（2026-12-06）
 
 提交 `f7d75e8` 的 GitHub 原生存储八阶段通过，Android、Linux 和 Windows 客户端构建通过。macOS 和 iOS 客户端在获取 Flutter 前失败，日志显示公开 Git 仓库克隆要求输入凭据。Apple 客户端改用 Flutter 官方 macOS SDK 归档，核对 SHA-256 和原固定提交。Ubuntu 产品检查通过 Clippy 和 Rust 测试编译，随后 CLI 回归在读取拒绝结果时收到 Linux socket 重置。测试现在按完整帧和子进程退出结果判定，核对意外输入的拒绝诊断。 [客户端构建](updates.md#flutter-客户端构建与发布) · [产品工作流](../../.github/workflows/ci.yml)
