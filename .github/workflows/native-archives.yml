@@ -1,4 +1,4 @@
-name: Publish server archives
+name: Publish server and CLI archives
 
 on:
   workflow_run:
@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     environment: release-publication
     concurrency:
-      group: server-release-${{ github.event.workflow_run.id || inputs.source_run }}
+      group: native-archives-${{ github.event.workflow_run.id || inputs.source_run }}
       cancel-in-progress: false
     permissions:
       actions: read
@@ -42,7 +42,7 @@ jobs:
           run-id: ${{ env.NATIVE_RUN }}
           pattern: native-candidate-*
           path: native-builds
-      - name: Verify the native release and publish server archives
+      - name: Verify and publish the server and CLI archives
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.release.server_archive native-builds
+        run: python3 -m scripts.release.native_archives native-builds

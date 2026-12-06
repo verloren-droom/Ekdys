@@ -138,7 +138,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 Linux 客户端和原生 CLI／服务端的签发任务可向同一 Release 追加已验证资产。对既有标签，签发任务在 `main` 运行并填写 `version`，按远端标签提交核对候选记录。已存在的文件只有字节数和 SHA-256 完全相同才视为同一上传。发布方在 `native-release`、`android-production` 和 `release-publication` 配置保护环境和相应权限。
 
-[服务端归档工作流](../../.github/workflows/server-release.yml)从同一标签的成功原生构建读取由[目标配置](../../scripts/release/native_targets.json)选择的包。每份 `Ekdys-Server-<版本>-<平台>-<架构>.tar.gz` 包含服务端、CLI、worker、key provider 和构建记录，适用于手动部署。macOS ARM64 归档包含 SQLCipher，Linux x64 归档使用 reference 构建。流水线复核选定提交以及四个程序的大小和 SHA-256。原生更新器继续使用独立签名的更新记录和程序附件。
+[原生归档工作流](../../.github/workflows/native-archives.yml)从同一标签的成功原生构建读取由[目标配置](../../scripts/release/native_targets.json)选择的包。`Ekdys-Server-<版本>-<平台>-<架构>.tar.gz` 包含服务端、CLI、worker、key provider 和 `release.json`，适用于手动部署。macOS ARM64 服务端包含 SQLCipher，Linux x64 服务端使用 reference 构建。`Ekdys-CLI-<版本>-<平台>-<架构>.tar.gz` 包含独立 CLI 和匹配的 worker，采用与当前图形客户端相同的 reference 类型。两种归档的版本、源码提交、目标、文件大小及 SHA-256 写入 `native.json`。原生更新器使用单独签发的 `release-<目标>-<类型>.json`、`.sig` 和原生程序附件。
 
 [Create release for a new product version](../../.github/workflows/version-release.yml) 在 main 的 Product checks、Flutter client builds and previews、Documentation 均通过同一当前提交后，读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流；同一标签仍指向当前已通过检查的 main 提交时，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
 

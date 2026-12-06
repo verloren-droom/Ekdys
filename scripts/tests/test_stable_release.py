@@ -9,46 +9,51 @@ from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, apple, auto_version, server_archive, stable, version
+from scripts.release import android, apple, auto_version, native_archives, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
-    def test_server_archives_preserve_verified_programs_and_refuse_changed_bytes(self):
+    def test_native_archives_preserve_verified_programs_and_refuse_changed_bytes(self):
         commit, tag = 'a' * 40, 'v0.2.0'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'native-builds'
             destination = root / 'archives'
             destination.mkdir()
-            targets = json.loads(Path(server_archive.__file__).with_name('native_targets.json').read_text())
+            targets = json.loads(Path(native_archives.__file__).with_name('native_targets.json').read_text())
             for entry in targets['include']:
                 candidate = source / f"native-candidate-{entry['target']}-{entry['flavor']}"
                 candidate.mkdir(parents=True)
                 files = []
-                for name in server_archive.NAMES:
+                for name in native_archives.NAMES:
                     binary = candidate / name
                     binary.write_text(name)
                     files.append(dict(name=name, bytes=binary.stat().st_size, sha256=file_sha256(binary)))
                 record = dict(format=1, version=tag[1:], sourceRevision=commit, files=files,
                               target=entry['target'], flavor=entry['flavor'])
                 (candidate / 'release.json').write_text(json.dumps(record))
-            paths = server_archive.pack(source, destination, tag, commit)
+            paths = native_archives.pack(source, destination, tag, commit)
             self.assertEqual({path.name for path in paths.values()}, {
-                f"Ekdys-Server-{tag[1:]}-{entry['archive']}.tar.gz"
-                for entry in targets['include'] if 'archive' in entry
+                f"Ekdys-{application}-{tag[1:]}-{entry['platform']}.tar.gz"
+                for entry in targets['include'] for application in entry.get('archives', [])
             })
-            for path in paths.values():
+            for (application, _, _), path in paths.items():
                 with tarfile.open(path, 'r:gz') as archive:
-                    self.assertEqual(archive.getnames(), [*server_archive.NAMES, 'release.json'])
-                    self.assertEqual(archive.getmember('ekdys-server').mode, 0o755)
-                    self.assertEqual(archive.extractfile('ekdys-server').read(), b'ekdys-server')
-            publisher = next(entry for entry in targets['include'] if 'archive' in entry)
+                    programs = native_archives.PROGRAMS[application]
+                    expected = [name for name in native_archives.NAMES if name in programs]
+                    if application == 'Server':
+                        expected.append('release.json')
+                    self.assertEqual(archive.getnames(), expected)
+                    for name in programs:
+                        self.assertEqual(archive.getmember(name).mode, 0o755)
+                        self.assertEqual(archive.extractfile(name).read(), name.encode())
+            publisher = next(entry for entry in targets['include'] if 'Server' in entry.get('archives', []))
             package = source / f"native-candidate-{publisher['target']}-{publisher['flavor']}"
             (package / 'ekdys-server').write_bytes(b'x' * len('ekdys-server'))
             rejected = root / 'rejected'
             rejected.mkdir()
             with self.assertRaisesRegex(ValueError, 'differs from its receipt'):
-                server_archive.pack(source, rejected, tag, commit)
+                native_archives.pack(source, rejected, tag, commit)
 
     def test_android_candidate_selection_recovers_successful_build_after_signing_failure(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
