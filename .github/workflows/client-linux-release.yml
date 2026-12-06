@@ -3,6 +3,9 @@ name: Verify and stage Linux client release
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: Stable version tag when running from main
+        type: string
       source_run:
         description: Exact client build run containing the Linux candidate
         type: string
@@ -21,11 +24,13 @@ permissions:
 
 jobs:
   publish:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+    if: >-
+      (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.version != '') ||
+      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') && inputs.version == '')
     runs-on: ubuntu-24.04
     environment: release-publication
     concurrency:
-      group: stable-release-linux-${{ github.ref }}
+      group: stable-release-linux-${{ inputs.version || github.ref_name }}
       cancel-in-progress: false
     permissions:
       actions: write
@@ -46,4 +51,5 @@ jobs:
           LINUX_RELEASE_PUBLIC_KEY: ${{ vars.LINUX_RELEASE_PUBLIC_KEY }}
           LINUX_RELEASE_SHA256: ${{ inputs.sha256 }}
           LINUX_RELEASE_SIGNATURE: ${{ inputs.signature }}
-        run: python3 -m scripts.release.stable stage-linux signed-client
+          RELEASE_TAG: ${{ inputs.version }}
+        run: python3 -m scripts.release.stable stage-linux signed-client --tag "$RELEASE_TAG"

@@ -52,7 +52,7 @@ class StableReleaseTests(unittest.TestCase):
                     receipt_path = root / f'{platform}.json'
                     receipt = json.loads(receipt_path.read_text())
                     self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
-                    self.assertIn(receipt_path.name, stable.required_assets())
+                    self.assertIn(receipt_path.name, stable.PUBLICATION_ASSETS)
                     receipt_path.unlink()
                 (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
                 upload.reset_mock()
@@ -151,11 +151,10 @@ class StableReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             asset = Path(directory) / 'asset.zip'
             asset.write_bytes(b'fixture')
-            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
-                  patch.object(stable, 'draft', return_value={'assets': [{'name': asset.name}]}),
+            with (patch.object(stable, 'draft', return_value={'assets': [{'name': asset.name}]}),
                   patch.object(stable, 'gh') as gh):
                 with self.assertRaisesRegex(ValueError, 'already exists'):
-                    stable.stage_assets([asset])
+                    stable.upload_assets('v0.1.1', [asset])
                 gh.assert_not_called()
             with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
                   patch.object(stable, 'gh', return_value=json.dumps([[{
@@ -169,19 +168,28 @@ class StableReleaseTests(unittest.TestCase):
             asset.write_bytes(b'fixture')
             existing = dict(name=asset.name, state='uploaded', size=asset.stat().st_size,
                             digest='sha256:' + file_sha256(asset))
-            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
-                  patch.object(stable, 'draft', return_value={'assets': [existing]}),
+            with (patch.object(stable, 'draft', return_value={'assets': [existing]}),
                   patch.object(stable, 'gh') as gh):
-                stable.stage_assets([asset])
+                stable.upload_assets('v0.1.1', [asset])
                 gh.assert_not_called()
 
-    def test_publish_rejects_missing_native_and_client_assets(self):
-        with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
-              patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
+    def test_published_release_accepts_signed_supplement_without_redispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            asset = Path(directory) / 'linux.sig'
+            asset.write_bytes(b'fixture')
+            existing = dict(name=asset.name, state='uploaded', size=asset.stat().st_size,
+                            digest='sha256:' + file_sha256(asset))
+            with (patch.object(stable, 'draft', side_effect=[{'draft': False, 'assets': []}, {'assets': [existing]}]),
+                  patch.object(stable, 'gh') as gh):
+                stable.upload_assets('v0.1.1', [asset], schedule=True, allow_published=True)
+                gh.assert_called_once_with('release', 'upload', 'v0.1.1', str(asset))
+
+    def test_publish_rejects_missing_client_assets(self):
+        with (patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
               patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
               patch.object(stable, 'gh', return_value=b'[]') as gh):
             with self.assertRaisesRegex(ValueError, 'missing verified assets'):
-                stable.publish(Path('unused'))
+                stable.publish(Path('unused'), 'v0.1.1')
             gh.assert_called_once_with('api', 'repos/owner/repo/releases/1/assets?per_page=100')
 
     def test_complete_draft_uploads_sdk_and_publishes_only_after_confirmation(self):
@@ -190,16 +198,15 @@ class StableReleaseTests(unittest.TestCase):
             archive = sdk / 'ekdys-plugin-sdk-0.1.1.tgz'
             archive.write_bytes(b'verified sdk')
             assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64)
-                      for name in sorted(stable.required_assets())]
+                      for name in sorted(stable.PUBLICATION_ASSETS)]
             uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
                                       digest='sha256:' + file_sha256(archive))]
-            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
-                  patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
+            with (patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
                   patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
-                  patch.object(stable, 'stage_assets') as stage,
+                  patch.object(stable, 'upload_assets') as stage,
                   patch.object(stable, 'gh', side_effect=[json.dumps(assets).encode(), json.dumps(uploaded).encode(), b'']) as gh):
-                stable.publish(sdk)
-                stage.assert_called_once_with((archive,))
+                stable.publish(sdk, 'v0.1.1')
+                stage.assert_called_once_with('v0.1.1', (archive,))
                 self.assertEqual(gh.call_args.args, ('release', 'edit', 'v0.1.1', '--draft=false', '--prerelease=false', '--latest'))
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
@@ -220,7 +227,7 @@ class StableReleaseTests(unittest.TestCase):
                                                  '-in', str(receipt)]).hex()
             env = {'LINUX_RELEASE_SHA256': digest, 'LINUX_RELEASE_PUBLIC_KEY': public, 'LINUX_RELEASE_SIGNATURE': signature}
             with (patch.dict('os.environ', env), patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
-                  patch.object(stable, 'stage_assets') as stage):
+                  patch.object(stable, 'upload_assets') as stage):
                 stable.stage_linux(root)
                 self.assertEqual(stage.call_count, 1)
                 archive.write_bytes(b'changed archive')

@@ -134,7 +134,9 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 `v<版本>` 标签推送触发原生候选构建，构建序号默认采用该工作流的运行编号；手动候选可显式选更高序号。promote 独立选定 runner／flavor、精确候选 run／artifact、记录摘要及公开签名，进入 native-release 环境，使用变量 NATIVE_RELEASE_PUBLIC_KEY 作为独立公钥；缺失或错误即失败。工作流从同一版本标签编译可信验证器，验证签名、完整候选字节与目标／类型。显式 publish=true 将已核验资产上传至该标签的草稿 Release。Android 签名任务和 Apple 归档发布工作流在 release-publication 环境将各自验证过的整包和回执上传至草稿。Linux GTK 客户端使用同版本标签产生的候选，通过 [Linux 签发入口](../../.github/workflows/client-linux-release.yml) 提供候选运行编号、独立确认的 SHA-256 及对原 artifact.json 的离线 Ed25519 签名（128 字符小写 hex）；release-publication 环境配置独立 LINUX_RELEASE_PUBLIC_KEY（32 字节公钥的 hex）。三种原生目标各自使用带目标和类型的附件名，共享版本标签。已存在资产拒绝覆盖。
 
-发布方配置 native-release、android-production 及 release-publication 保护环境，并限制正式版本标签和审核权限。待已签发的 Linux reference、macOS reference、macOS sqlcipher 四程序组、签发的 Android 和 Linux 客户端，以及两个 Apple 归档全部进入同一草稿后，最后一个资产上传任务自动调度 [Publish stable version](../../.github/workflows/stable-release.yml)。该流程构建和验证 SDK、检查所需附件齐全及 GitHub 摘要，然后将草稿发布为稳定 Release。若调度失败，按原版本标签手动运行同一流程。Windows 界面壳沿开发预览交付。
+签名 Android APK 和两个 Apple 归档齐备后，上传任务从 `main` 调度 [Publish stable version](../../.github/workflows/stable-release.yml)。流程从选定正式标签构建 SDK，验证附件和 GitHub 摘要，再公开同一个 Release。也可在 `main` 手动选择 `version` 重跑。Windows 界面壳沿开发预览交付。
+
+Linux 客户端和原生 CLI／服务端的签发任务可向同一 Release 追加已验证资产。对既有标签，签发任务在 `main` 运行并填写 `version`，按远端标签提交核对候选记录。已存在的文件只有字节数和 SHA-256 完全相同才视为同一上传。发布方在 `native-release`、`android-production` 和 `release-publication` 配置保护环境和相应权限。
 
 [Create release for a new product version](../../.github/workflows/version-release.yml) 在 main 的 Product checks、Flutter client builds and previews、Documentation 均通过同一当前提交后，读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流；同一标签仍指向当前已通过检查的 main 提交时，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
 

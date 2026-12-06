@@ -2,28 +2,42 @@ name: Publish stable version
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   sdk:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
     runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
     steps:
+      - name: Validate the requested tag format
+        run: '[[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.version }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.2'
           package-manager-cache: false
       - name: Build and verify the release SDK
+        id: verified
         run: |
-          python3 -m scripts.release.version "$GITHUB_REF_NAME"
+          python3 -m scripts.release.version "$RELEASE_TAG"
           npm --prefix sdk/ts ci --ignore-scripts
           npm --prefix sdk/ts run build
           python3 -m scripts.build.plugin_sdk --output release-sdk
+          printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sdk
@@ -34,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release-publication
     concurrency:
-      group: stable-release-${{ github.ref }}
+      group: stable-release-${{ inputs.version }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -49,4 +63,6 @@ jobs:
       - name: Verify complete draft and publish the stable version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.release.stable publish --sdk release-sdk
+          RELEASE_TAG: ${{ inputs.version }}
+          SOURCE_COMMIT: ${{ needs.sdk.outputs.commit }}
+        run: python3 -m scripts.release.stable publish --sdk release-sdk --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT"

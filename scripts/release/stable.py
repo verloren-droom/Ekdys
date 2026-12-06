@@ -13,11 +13,12 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
-from scripts.release.native import NAMES
-from scripts.release.version import validate_tag
+from scripts.release.version import VERSION, validate_tag
 
 
 CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
+PUBLICATION_ASSETS = {name for platform in ('android', 'ios', 'macos')
+                      for name in (CLIENT_ASSETS[platform], f'{platform}.json')}
 
 
 def gh(*args):
@@ -39,8 +40,14 @@ def tagged_commit(tag):
     return obj['sha']
 
 
-def context():
-    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REF_TYPE') != 'tag':
+def context(tag=None):
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        raise ValueError('Stable publication belongs to a protected GitHub Actions workflow.')
+    if tag:
+        if os.environ.get('GITHUB_REF') != 'refs/heads/main' or not re.fullmatch('v' + VERSION, tag):
+            raise ValueError('Select a stable version tag from main.')
+        return tag, tagged_commit(tag)
+    if os.environ.get('GITHUB_REF_TYPE') != 'tag':
         raise ValueError('Stable publication requires a selected GitHub Actions version tag.')
     tag = validate_tag(os.environ.get('GITHUB_REF_NAME', ''))
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
@@ -69,17 +76,12 @@ def draft(tag, *, create=False, allow_published=False):
     return release
 
 
-def stage_assets(paths, *, schedule=False):
-    tag, _ = context()
-    upload_assets(tag, paths, schedule=schedule)
-
-
-def upload_assets(tag, paths, *, schedule=False):
+def upload_assets(tag, paths, *, schedule=False, allow_published=False):
     paths = tuple(paths)
     names = {path.name for path in paths}
     if not paths or len(names) != len(paths) or any(not path.is_file() or path.is_symlink() for path in paths):
         raise ValueError('Invalid verified release assets.')
-    release = draft(tag, create=True)
+    release = draft(tag, create=True, allow_published=allow_published)
     expected = {path.name: (path.stat().st_size, 'sha256:' + file_sha256(path)) for path in paths}
     existing = {asset['name']: asset for asset in release['assets']}
 
@@ -92,16 +94,17 @@ def upload_assets(tag, paths, *, schedule=False):
     remaining = [path for path in paths if path.name not in existing]
     if remaining:
         gh('release', 'upload', tag, *map(str, remaining))
-    confirmed = {asset['name']: asset for asset in draft(tag)['assets']}
+    confirmed = {asset['name']: asset for asset in draft(tag, allow_published=allow_published)['assets']}
     if any(name not in confirmed or not matches(confirmed[name], name) for name in names):
         raise ValueError('Release asset upload was not confirmed with the verified bytes.')
-    if schedule:
-        if required_assets() <= {name for name, asset in confirmed.items() if asset['state'] == 'uploaded'}:
-            gh('workflow', 'run', 'stable-release.yml', '--ref', tag)
+    if schedule and release['draft'] and PUBLICATION_ASSETS <= {
+        name for name, asset in confirmed.items() if asset['state'] == 'uploaded'
+    }:
+        gh('workflow', 'run', 'stable-release.yml', '--ref', 'main', '-f', f'version={tag}')
 
 
-def stage_android(directory, selection=None):
-    tag, commit = context() if selection is None else selection
+def stage_android(directory, selection):
+    tag, commit = selection
     asset = directory / CLIENT_ASSETS['android']
     receipt_path = directory / 'package.json'
     if (not receipt_path.is_file() or receipt_path.is_symlink() or receipt_path.stat().st_size > 8192
@@ -122,8 +125,8 @@ def stage_android(directory, selection=None):
         upload_assets(tag, (asset, public_receipt), schedule=True)
 
 
-def stage_linux(directory):
-    _, commit = context()
+def stage_linux(directory, tag=None):
+    tag, commit = context(tag)
     name = CLIENT_ASSETS['linux']
     asset = directory / name
     receipt_path = directory / 'artifact.json'
@@ -153,29 +156,19 @@ def stage_linux(directory):
                         '-rawin', '-in', str(receipt_path), '-sigfile', str(detached)], check=True, timeout=30)
         public_receipt = root / 'linux.json'
         shutil.copyfile(receipt_path, public_receipt)
-        stage_assets((asset, public_receipt, detached), schedule=True)
+        upload_assets(tag, (asset, public_receipt, detached), schedule=True, allow_published=True)
 
 
-def required_assets():
-    names = set(CLIENT_ASSETS.values()) | {f'{platform}.json' for platform in CLIENT_ASSETS}
-    matrix = json.loads(Path(__file__).with_name('native_targets.json').read_text())
-    for item in matrix['include']:
-        target = f'{item["target"]}-{item["flavor"]}'
-        names.update(f'{program}-{target}' for program in NAMES)
-        names.update((f'release-{target}.json', f'release-{target}.sig', f'SHA256SUMS-{target}'))
-    names.add('linux.sig')
-    return names
-
-
-def publish(sdk):
-    tag, _ = context()
+def publish(sdk, tag):
     release = draft(tag, allow_published=True)
     repository = os.environ['GITHUB_REPOSITORY']
     assets = json.loads(gh('api', f'repos/{repository}/releases/{release["id"]}/assets?per_page=100'))
     names = {asset['name'] for asset in assets}
-    missing = required_assets() - names
+    missing = PUBLICATION_ASSETS - names
     if missing:
         raise ValueError('Release draft is missing verified assets: ' + ', '.join(sorted(missing)))
+    if any(name.startswith('previous-') for name in names):
+        raise ValueError('Remove archived build assets from the draft before publication.')
     if (len(assets) > 64 or len(names) != len(assets) or any(
             asset['state'] != 'uploaded' or asset['size'] <= 0
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or '') for asset in assets)):
@@ -190,7 +183,7 @@ def publish(sdk):
     else:
         if not release['draft']:
             raise ValueError('Published release is missing the verified SDK archive.')
-        stage_assets((archive,))
+        upload_assets(tag, (archive,))
     # The upload must be visible with the exact digest before publishing.
     uploaded = json.loads(gh('api', f'repos/{repository}/releases/{release["id"]}/assets?per_page=100'))
     sdk_assets = [item for item in uploaded if item['name'] == archive.name]
@@ -206,20 +199,22 @@ def publish(sdk):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    stage = commands.add_parser('stage-client')
-    stage.add_argument('platform', choices=('android',))
-    stage.add_argument('directory', type=Path)
     linux = commands.add_parser('stage-linux')
     linux.add_argument('directory', type=Path)
+    linux.add_argument('--tag')
     final = commands.add_parser('publish')
     final.add_argument('--sdk', type=Path, required=True)
+    final.add_argument('--tag', required=True)
+    final.add_argument('--commit', required=True)
     args = parser.parse_args()
-    if args.command == 'stage-client':
-        stage_android(args.directory)
-    elif args.command == 'stage-linux':
-        stage_linux(args.directory)
+    if args.command == 'stage-linux':
+        stage_linux(args.directory, args.tag)
     else:
-        publish(args.sdk)
+        if (os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REF') != 'refs/heads/main'
+                or not re.fullmatch('v' + VERSION, args.tag or '') or not re.fullmatch(r'[0-9a-f]{40}', args.commit or '')
+                or tagged_commit(args.tag) != args.commit):
+            parser.error('Publication must select an unchanged stable version tag from main.')
+        publish(args.sdk, args.tag)
 
 
 if __name__ == '__main__':

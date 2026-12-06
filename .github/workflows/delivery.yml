@@ -35,9 +35,12 @@ on:
         options: [reference, sqlcipher]
         default: reference
       publish:
-        description: Stage the verified target in the selected version's stable draft Release
+        description: Publish the verified target to the selected stable release
         type: boolean
         default: false
+      version:
+        description: Stable version tag when promoting from main
+        type: string
 
 permissions:
   contents: read
@@ -126,7 +129,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     environment: native-release
     concurrency:
-      group: stable-release-native-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.flavor }}
+      group: stable-release-native-${{ inputs.version || github.ref_name }}-${{ inputs.runner }}-${{ inputs.flavor }}
       cancel-in-progress: false
     timeout-minutes: 30
     permissions:
@@ -183,5 +186,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_COMMIT: ${{ github.sha }}
-        run: python3 -m scripts.release.publish_native --source signed-release
+          RELEASE_TAG: ${{ inputs.version }}
+        run: python3 -m scripts.release.publish_native --source signed-release --tag "$RELEASE_TAG"
