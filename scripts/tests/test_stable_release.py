@@ -31,10 +31,11 @@ class StableReleaseTests(unittest.TestCase):
                 self.assertEqual(len(args[1]), 4)
                 for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
                     name = PREVIEW_ASSETS[platform]
-                    receipt = json.loads((root / f'{name}.receipt.json').read_text())
+                    receipt_path = root / f'{platform}.json'
+                    receipt = json.loads(receipt_path.read_text())
                     self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
-                    self.assertIn(f'{name}.receipt.json', stable.required_assets())
-                    (root / f'{name}.receipt.json').unlink()
+                    self.assertIn(receipt_path.name, stable.required_assets())
+                    receipt_path.unlink()
                 (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
                 upload.reset_mock()
                 with self.assertRaisesRegex(ValueError, 'digest mismatch'):

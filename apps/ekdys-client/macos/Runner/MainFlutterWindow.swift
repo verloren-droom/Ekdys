@@ -77,6 +77,22 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     startInterface()
     super.awakeFromNib()
     delegate = self
+    updateMinimumContentSize()
+  }
+
+  func windowDidChangeScreen(_ notification: Notification) {
+    updateMinimumContentSize()
+  }
+
+  private func updateMinimumContentSize() {
+    let minimum = NSSize(width: 800, height: 520)
+    guard let screen = screen ?? NSScreen.main else {
+      contentMinSize = minimum
+      return
+    }
+    let available = contentRect(forFrameRect: screen.visibleFrame).size
+    contentMinSize = NSSize(width: min(minimum.width, max(1, available.width)),
+                            height: min(minimum.height, max(1, available.height)))
   }
 
   func showFromTray() {

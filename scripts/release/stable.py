@@ -117,7 +117,7 @@ def stage_android(directory):
     if not re.fullmatch(r'[0-9a-f]{64}', receipt.get('certificate_sha256', '')):
         raise ValueError('The Android APK requires a verified release certificate.')
     with tempfile.TemporaryDirectory() as temporary:
-        public_receipt = Path(temporary) / f'{asset.name}.receipt.json'
+        public_receipt = Path(temporary) / 'android.json'
         shutil.copyfile(receipt_path, public_receipt)
         stage_assets((asset, public_receipt), schedule=True)
 
@@ -147,23 +147,23 @@ def stage_linux(directory):
         # The signature covers the exact same source-bound receipt provided to the offline signer.
         public = root / 'public.der'
         public.write_bytes(bytes.fromhex('302a300506032b6570032100' + public_key))
-        detached = root / f'{name}.receipt.sig'
+        detached = root / 'linux.sig'
         detached.write_bytes(bytes.fromhex(signature))
         subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', str(public),
                         '-rawin', '-in', str(receipt_path), '-sigfile', str(detached)], check=True, timeout=30)
-        public_receipt = root / f'{name}.receipt.json'
+        public_receipt = root / 'linux.json'
         shutil.copyfile(receipt_path, public_receipt)
         stage_assets((asset, public_receipt, detached), schedule=True)
 
 
 def required_assets():
-    names = {name for asset in CLIENT_ASSETS.values() for name in (asset, f'{asset}.receipt.json')}
+    names = set(CLIENT_ASSETS.values()) | {f'{platform}.json' for platform in CLIENT_ASSETS}
     matrix = json.loads(Path(__file__).with_name('native_targets.json').read_text())
     for item in matrix['include']:
         target = f'{item["target"]}-{item["flavor"]}'
         names.update(f'{program}-{target}' for program in NAMES)
         names.update((f'release-{target}.json', f'release-{target}.sig', f'SHA256SUMS-{target}'))
-    names.add(f'{CLIENT_ASSETS["linux"]}.receipt.sig')
+    names.add('linux.sig')
     return names
 
 

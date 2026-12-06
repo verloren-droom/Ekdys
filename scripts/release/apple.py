@@ -44,7 +44,7 @@ def find_tag_run():
     release = find_release(tag)
     if release is not None:
         archives = {PREVIEW_ASSETS[platform] for platform in APPLE_SIGNING}
-        names = archives | {f'{name}.receipt.json' for name in archives}
+        names = archives | {f'{platform}.json' for platform in APPLE_SIGNING}
         uploaded = {asset['name'] for asset in release['assets'] if asset['state'] == 'uploaded'}
         if not release['draft'] or names <= uploaded:
             return None
@@ -64,7 +64,7 @@ def stage(run_id, source, downloads):
         asset, receipt = read_candidate(downloads / platform, platform, commit)
         if file_sha256(asset) != receipt['sha256']:
             raise ValueError(f'Client archive digest mismatch for {platform}.')
-        public_receipt = downloads / f'{asset.name}.receipt.json'
+        public_receipt = downloads / f'{platform}.json'
         with public_receipt.open('x') as output:
             json.dump({**receipt, 'code_signing': signing, 'build_run': int(run_id)}, output, indent=2)
             output.write('\n')

@@ -6482,6 +6482,9 @@ void main() {
       for (final size in [
         const Size(390, 844),
         const Size(844, 390),
+        const Size(759, 520),
+        const Size(760, 520),
+        const Size(800, 520),
         const Size(1280, 800),
         const Size(1280, 220),
         const Size(700, 320),

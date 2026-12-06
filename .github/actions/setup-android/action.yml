@@ -10,6 +10,7 @@ runs:
     - shell: bash
       env:
         BUILD_RUNTIME: ${{ inputs.build-runtime }}
+        ANDROID_SETUP_PATH: ${{ github.action_path }}
       run: |
         (
           set -euo pipefail
@@ -37,6 +38,8 @@ runs:
           "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses < <(yes)
           "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${packages[@]}"
           if [[ "$BUILD_RUNTIME" == true ]]; then
+            gradle_user_dir="${GRADLE_USER_HOME:-$HOME/.gradle}"
+            install -D -m 0644 "$ANDROID_SETUP_PATH/repositories.gradle" "$gradle_user_dir/init.d/ekdys-repositories.gradle"
             toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
             rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy --target aarch64-linux-android
             sudo apt-get update

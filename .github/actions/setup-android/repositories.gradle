@@ -1,0 +1,7 @@
+// Apply to the Flutter SDK's included build as well as the app.
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}

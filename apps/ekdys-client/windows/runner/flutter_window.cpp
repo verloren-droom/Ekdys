@@ -1,9 +1,36 @@
 #include "flutter_window.h"
 
+#include <algorithm>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "launch_at_login.h"
+
+namespace {
+
+constexpr int kMinimumContentWidth = 800;
+constexpr int kMinimumContentHeight = 520;
+
+void ApplyMinimumSize(HWND window, MINMAXINFO& limits) {
+  const UINT dpi = GetDpiForWindow(window);
+  if (dpi == 0) return;
+  RECT frame{0, 0, MulDiv(kMinimumContentWidth, dpi, USER_DEFAULT_SCREEN_DPI),
+             MulDiv(kMinimumContentHeight, dpi, USER_DEFAULT_SCREEN_DPI)};
+  AdjustWindowRectExForDpi(&frame, GetWindowLong(window, GWL_STYLE), FALSE,
+                           GetWindowLong(window, GWL_EXSTYLE), dpi);
+  LONG width = frame.right - frame.left;
+  LONG height = frame.bottom - frame.top;
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+    width = std::min(width, monitor.rcWork.right - monitor.rcWork.left);
+    height = std::min(height, monitor.rcWork.bottom - monitor.rcWork.top);
+  }
+  limits.ptMinTrackSize.x = std::max(limits.ptMinTrackSize.x, width);
+  limits.ptMinTrackSize.y = std::max(limits.ptMinTrackSize.y, height);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -100,6 +127,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_GETMINMAXINFO) {
+    const LRESULT result = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+    ApplyMinimumSize(hwnd, *reinterpret_cast<MINMAXINFO*>(lparam));
+    return result;
+  }
   if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {

@@ -2,6 +2,8 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include <algorithm>
+
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_tray.h"
 #include "device_access.h"
@@ -13,6 +15,34 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static constexpr int kMinimumContentWidth = 800;
+static constexpr int kMinimumContentHeight = 520;
+
+static gboolean update_minimum_size(GtkWidget* widget, GdkEventConfigure*,
+                                    gpointer) {
+  GdkDisplay* display = gtk_widget_get_display(widget);
+  GdkWindow* surface = gtk_widget_get_window(widget);
+  GdkMonitor* monitor = surface
+                            ? gdk_display_get_monitor_at_window(display, surface)
+                            : gdk_display_get_primary_monitor(display);
+  GdkGeometry geometry{};
+  geometry.min_width = kMinimumContentWidth;
+  geometry.min_height = kMinimumContentHeight;
+  if (monitor) {
+    GdkRectangle area{};
+    gdk_monitor_get_workarea(monitor, &area);
+    geometry.min_width = std::max(1, std::min(area.width, geometry.min_width));
+    geometry.min_height = std::max(1, std::min(area.height, geometry.min_height));
+  }
+  if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "minimum-width")) != geometry.min_width ||
+      GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "minimum-height")) != geometry.min_height) {
+    g_object_set_data(G_OBJECT(widget), "minimum-width", GINT_TO_POINTER(geometry.min_width));
+    g_object_set_data(G_OBJECT(widget), "minimum-height", GINT_TO_POINTER(geometry.min_height));
+    gtk_window_set_geometry_hints(GTK_WINDOW(widget), nullptr, &geometry, GDK_HINT_MIN_SIZE);
+  }
+  return FALSE;
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -30,6 +60,8 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
+  update_minimum_size(GTK_WIDGET(window), nullptr, nullptr);
+  g_signal_connect(window, "configure-event", G_CALLBACK(update_minimum_size), nullptr);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
