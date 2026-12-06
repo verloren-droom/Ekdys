@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+### `v0.1.1` 公开发行（2026-12-06）
+
+Ubuntu、macOS 产品检查、原生存储、五个平台客户端构建和文档检查均通过标签源码 `ab72d54` 的主分支复验。Android 候选复跑和独立签名通过后，`v0.1.1` 以正式签名 APK、macOS ad-hoc ZIP、iOS 未签名 ZIP、三份短名回执和 SDK 公开。旧草稿附件已移除。对三份公开应用附件原位增加版本号，并核对改名前后的 GitHub 资产 ID、大小及 SHA-256。后续正式和预览附件从标签生成文件名，客户端在 18 项定向回归中验证版本化及历史附件的识别和下载。Linux 与原生 CLI／服务端按各自签发流程追加。 [正式 Release](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1) · [公开发布运行](https://github.com/verloren-droom/Ekdys/actions/runs/47628606210)
+
 ### Android Kotlin 插件解析（2026-12-06）
 
 `v0.1.1` 的 Android 候选运行 `47626930889` 在解析 Flutter 使用的 `org.jetbrains.kotlin.jvm:2.2.20` 插件标记时失败。Maven Central 和 Gradle Plugin Portal 均可获取该标记和对应 Kotlin Gradle 插件的 POM。公用 Android 准备保留 Maven Central 优先和两个官方源，识别 Kotlin 插件标记解析失败并沿原构建入口有界重试。 [失败运行](https://github.com/verloren-droom/Ekdys/actions/runs/47626930889)

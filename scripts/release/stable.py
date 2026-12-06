@@ -10,15 +10,19 @@ import tempfile
 
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.version import VERSION, validate_tag
 
 
 CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
-PUBLICATION_ASSETS = {name for platform in ('android', 'ios', 'macos')
-                      for name in (CLIENT_ASSETS[platform], f'{platform}.json')}
+
+
+def publication_ready(tag, names):
+    return all(f'{platform}.json' in names and (
+        CLIENT_ASSETS[platform] in names or versioned_client_asset(CLIENT_ASSETS[platform], tag) in names
+    ) for platform in ('android', 'ios', 'macos'))
 
 
 def gh(*args):
@@ -97,9 +101,9 @@ def upload_assets(tag, paths, *, schedule=False, allow_published=False):
     confirmed = {asset['name']: asset for asset in draft(tag, allow_published=allow_published)['assets']}
     if any(name not in confirmed or not matches(confirmed[name], name) for name in names):
         raise ValueError('Release asset upload was not confirmed with the verified bytes.')
-    if schedule and release['draft'] and PUBLICATION_ASSETS <= {
+    if schedule and release['draft'] and publication_ready(tag, {
         name for name, asset in confirmed.items() if asset['state'] == 'uploaded'
-    }:
+    }):
         gh('workflow', 'run', 'stable-release.yml', '--ref', 'main', '-f', f'version={tag}')
 
 
@@ -120,9 +124,11 @@ def stage_android(directory, selection):
     if not re.fullmatch(r'[0-9a-f]{64}', receipt.get('certificate_sha256', '')):
         raise ValueError('The Android APK requires a verified release certificate.')
     with tempfile.TemporaryDirectory() as temporary:
+        published = Path(temporary) / versioned_client_asset(asset.name, tag)
+        shutil.copyfile(asset, published)
         public_receipt = Path(temporary) / 'android.json'
-        shutil.copyfile(receipt_path, public_receipt)
-        upload_assets(tag, (asset, public_receipt), schedule=True)
+        public_receipt.write_text(json.dumps({**receipt, 'artifact': published.name}, indent=2) + '\n')
+        upload_assets(tag, (published, public_receipt), schedule=True)
 
 
 def stage_linux(directory, tag=None):
@@ -156,7 +162,9 @@ def stage_linux(directory, tag=None):
                         '-rawin', '-in', str(receipt_path), '-sigfile', str(detached)], check=True, timeout=30)
         public_receipt = root / 'linux.json'
         shutil.copyfile(receipt_path, public_receipt)
-        upload_assets(tag, (asset, public_receipt, detached), schedule=True, allow_published=True)
+        published = root / versioned_client_asset(asset.name, tag)
+        shutil.copyfile(asset, published)
+        upload_assets(tag, (published, public_receipt, detached), schedule=True, allow_published=True)
 
 
 def publish(sdk, tag):
@@ -164,9 +172,8 @@ def publish(sdk, tag):
     repository = os.environ['GITHUB_REPOSITORY']
     assets = json.loads(gh('api', f'repos/{repository}/releases/{release["id"]}/assets?per_page=100'))
     names = {asset['name'] for asset in assets}
-    missing = PUBLICATION_ASSETS - names
-    if missing:
-        raise ValueError('Release draft is missing verified assets: ' + ', '.join(sorted(missing)))
+    if not publication_ready(tag, names):
+        raise ValueError('Release draft is missing verified assets for Android, iOS or macOS.')
     if any(name.startswith('previous-') for name in names):
         raise ValueError('Remove archived build assets from the draft before publication.')
     if (len(assets) > 64 or len(names) != len(assets) or any(

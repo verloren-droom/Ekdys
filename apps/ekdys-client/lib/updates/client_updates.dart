@@ -43,6 +43,10 @@ String? clientAssetName(String? target) => switch (target) {
   _ => null,
 };
 
+String _versionedAssetName(String name, String version) => name
+    .replaceFirst('Ekdys-', 'Ekdys-$version-')
+    .replaceFirst('-preview.zip', '.zip');
+
 Map<String, ReleaseAsset> _assets(Object? value, Map<String, int> limits) {
   if (value is! List || value.length > 64) {
     throw const FormatException('client_release_assets');
@@ -159,8 +163,18 @@ ClientRelease? parseClientReleases(
       final name = preview != null && target == 'x86_64-pc-windows-msvc'
           ? 'Ekdys-windows-x64-preview.zip'
           : clientAssetName(target);
-      final assets = _assets(value['assets'], {?name: maxClientDownloadBytes});
-      latest = ClientRelease(version, assets[name], preview: preview);
+      final versioned = name == null
+          ? null
+          : _versionedAssetName(name, candidate.displayVersion);
+      final assets = _assets(value['assets'], {
+        ?versioned: maxClientDownloadBytes,
+        ?name: maxClientDownloadBytes,
+      });
+      latest = ClientRelease(
+        version,
+        assets[versioned] ?? assets[name],
+        preview: preview,
+      );
     }
   }
   return latest;
@@ -171,7 +185,7 @@ ClientRelease? parseClientReleases(
 ClientRelease? parseCliReleases(String source, CliBuildInfo build) {
   final suffix = '${build.target}-${build.flavor}';
   final bundle = clientAssetName(build.target);
-  final fileLimits = {
+  final nativeFiles = {
     for (final name in [
       'ekdys-cli',
       'ekdys-worker',
@@ -181,7 +195,6 @@ ClientRelease? parseCliReleases(String source, CliBuildInfo build) {
       '$name-$suffix': 64 * 1024 * 1024,
     'release-$suffix.json': 4096,
     'release-$suffix.sig': 128,
-    ?bundle: maxClientDownloadBytes,
   };
   ClientRelease? latest;
   for (final value in _publishedReleases(source)) {
@@ -190,14 +203,20 @@ ClientRelease? parseCliReleases(String source, CliBuildInfo build) {
         (latest != null && !_newer(version, latest.version))) {
       continue;
     }
-    final assets = _assets(value['assets'], fileLimits);
+    final versioned = bundle == null
+        ? null
+        : _versionedAssetName(bundle, version);
+    final assets = _assets(value['assets'], {
+      ...nativeFiles,
+      ?versioned: maxClientDownloadBytes,
+      ?bundle: maxClientDownloadBytes,
+    });
     final native =
         assets['release-$suffix.sig']?.bytes == 128 &&
-        fileLimits.keys
-            .where((name) => name != bundle)
-            .every(assets.containsKey);
-    if (native || assets[bundle] != null) {
-      latest = ClientRelease(version, assets[bundle]);
+        nativeFiles.keys.every(assets.containsKey);
+    final archive = assets[versioned] ?? assets[bundle];
+    if (native || archive != null) {
+      latest = ClientRelease(version, archive);
     }
   }
   return latest;

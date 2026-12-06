@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, check_host_assets
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, check_host_assets, versioned_client_asset
 from scripts.release.stage_client_preview import stage
 from scripts.release.version import product_version
 
@@ -114,6 +114,15 @@ class ClientPreviewTests(unittest.TestCase):
         (sdk / 'artifact.json').write_text(json.dumps(receipt))
         stage(self.downloads, self.output, self.revision, sdk=sdk)
         self.assertEqual((self.output / name).read_bytes(), b'sdk')
+
+    def test_preview_attachment_names_and_checksums_use_the_selected_version(self):
+        tag = f'v{product_version()}-preview.7'
+        stage(self.downloads, self.output, self.revision, tag=tag)
+        checksums = (self.output / 'SHA256SUMS').read_text()
+        for original in self.artifacts.values():
+            name = versioned_client_asset(original.name, tag)
+            self.assertEqual(file_sha256(original), file_sha256(self.output / name))
+            self.assertIn(f'{file_sha256(original)}  {name}\n', checksums)
 
     def test_refuses_different_checkout_or_changed_bytes(self):
         with self.assertRaisesRegex(ValueError, 'receipt mismatch'):

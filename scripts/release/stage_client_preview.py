@@ -12,10 +12,10 @@ import subprocess
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import (
-    FLUTTER_REVISION, PREVIEW_ASSETS, artifact_identity,
+    FLUTTER_REVISION, PREVIEW_ASSETS, artifact_identity, versioned_client_asset,
 )
 from scripts.ekdys_tools.validation import unique_fields
-from scripts.release.version import product_version
+from scripts.release.version import product_version, validate_tag
 
 
 def read_candidate(directory, platform, source_revision):
@@ -41,13 +41,17 @@ def read_candidate(directory, platform, source_revision):
     return artifact, receipt
 
 
-def stage(downloads, output, source_revision, *, sdk=None):
+def stage(downloads, output, source_revision, *, sdk=None, tag=None):
     if not re.fullmatch(r'[0-9a-f]{40}', source_revision):
         raise ValueError('Invalid source revision')
     if output.exists() or output.is_symlink():
         raise ValueError('Preview staging directory already exists')
     assets = [read_candidate(downloads / name.split('.', 1)[0], platform, source_revision)
               for platform, name in PREVIEW_ASSETS.items()]
+    if tag is not None:
+        validate_tag(tag, preview=True)
+        assets = [(artifact, {**receipt, 'artifact': versioned_client_asset(artifact.name, tag)})
+                  for artifact, receipt in assets]
 
     if sdk is not None:
         name = f'ekdys-plugin-sdk-{product_version()}.tgz'
@@ -66,7 +70,7 @@ def stage(downloads, output, source_revision, *, sdk=None):
             raise ValueError('SDK archive receipt mismatch')
         assets.append((artifact, receipt))
 
-    checksums = ''.join(f'{receipt["sha256"]}  {artifact.name}\n' for artifact, receipt in assets)
+    checksums = ''.join(f'{receipt["sha256"]}  {receipt["artifact"]}\n' for _, receipt in assets)
     provenance = {
         'source_revision': source_revision,
         'flutter_revision': FLUTTER_REVISION,
@@ -77,7 +81,7 @@ def stage(downloads, output, source_revision, *, sdk=None):
     with ExitStack() as cleanup:
         cleanup.callback(output.rmdir)
         for artifact, receipt in assets:
-            candidate = output / artifact.name
+            candidate = output / receipt['artifact']
             with artifact.open('rb') as source, candidate.open('xb') as destination:
                 cleanup.callback(candidate.unlink)
                 shutil.copyfileobj(source, destination)
@@ -97,9 +101,10 @@ def main():
     parser.add_argument('downloads', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--sdk', type=Path)
+    parser.add_argument('--tag')
     args = parser.parse_args()
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    stage(args.downloads, args.output, revision, sdk=args.sdk)
+    stage(args.downloads, args.output, revision, sdk=args.sdk, tag=args.tag)
 
 
 if __name__ == '__main__':

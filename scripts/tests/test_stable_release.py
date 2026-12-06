@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt
+from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
 from scripts.release import android, apple, auto_version, stable, version
 
 
@@ -40,20 +40,23 @@ class StableReleaseTests(unittest.TestCase):
                 asset = directory / PREVIEW_ASSETS[platform]
                 asset.write_bytes(platform.encode())
                 (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(asset, platform, commit)))
+            def verify(selected, paths, *, schedule):
+                self.assertEqual(selected, tag)
+                self.assertTrue(schedule)
+                self.assertEqual(len(paths), 4)
+                files = {path.name: path for path in paths}
+                for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
+                    name = versioned_client_asset(PREVIEW_ASSETS[platform], tag)
+                    receipt = json.loads(files[f'{platform}.json'].read_text())
+                    self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
+                    self.assertEqual(receipt['artifact'], name)
+                    self.assertEqual(receipt['sha256'], file_sha256(files[name]))
+
             with (patch.object(apple, 'source_run', return_value=(tag, commit)),
                   patch.object(apple, 'draft', return_value={'draft': True, 'body': ''}),
-                  patch.object(apple, 'gh'), patch.object(apple, 'upload_assets') as upload):
+                  patch.object(apple, 'gh'), patch.object(apple, 'upload_assets', side_effect=verify) as upload):
                 apple.stage(run, version.ROOT, root)
-                args = upload.call_args.args
-                self.assertEqual(args[0], tag)
-                self.assertEqual(len(args[1]), 4)
-                for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
-                    name = PREVIEW_ASSETS[platform]
-                    receipt_path = root / f'{platform}.json'
-                    receipt = json.loads(receipt_path.read_text())
-                    self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
-                    self.assertIn(receipt_path.name, stable.PUBLICATION_ASSETS)
-                    receipt_path.unlink()
+                upload.assert_called_once()
                 (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
                 upload.reset_mock()
                 with self.assertRaisesRegex(ValueError, 'digest mismatch'):
@@ -197,8 +200,10 @@ class StableReleaseTests(unittest.TestCase):
             sdk = Path(directory)
             archive = sdk / 'ekdys-plugin-sdk-0.1.1.tgz'
             archive.write_bytes(b'verified sdk')
-            assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64)
-                      for name in sorted(stable.PUBLICATION_ASSETS)]
+            names = [name for platform in ('ios', 'macos', 'android') for name in (
+                versioned_client_asset(PREVIEW_ASSETS[platform], 'v0.1.1'), f'{platform}.json'
+            )]
+            assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64) for name in names]
             uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
                                       digest='sha256:' + file_sha256(archive))]
             with (patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),

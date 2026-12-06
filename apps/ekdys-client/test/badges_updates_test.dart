@@ -446,7 +446,9 @@ void main() {
       };
       final preview = {
         ...release('v0.1.1-preview.2', prerelease: true),
-        'assets': [bundle],
+        'assets': [
+          {...bundle, 'name': 'Ekdys-0.1.1-preview.2-macos-arm64.zip'},
+        ],
       };
       final stable = {
         ...release('v0.1.1'),
@@ -467,7 +469,10 @@ void main() {
       expect(updates.release?.displayVersion, '0.1.1-preview.2');
       await updates.checkCli(cli, preview: installed.preview);
       expect(updates.cliRelease?.displayVersion, '0.1.1-preview.2');
-      expect(updates.downloadAsset?.name, 'Ekdys-macos-arm64.zip');
+      expect(
+        updates.downloadAsset?.name,
+        'Ekdys-0.1.1-preview.2-macos-arm64.zip',
+      );
       source = jsonEncode([preview, stable]);
       await updates.check(installed);
       expect(updates.release?.displayVersion, '0.1.1');
@@ -544,12 +549,16 @@ void main() {
       source = jsonEncode([
         {
           ...release('v0.2.0'),
-          'assets': [bundle],
+          'assets': [
+            bundle,
+            {...bundle, 'name': 'Ekdys-0.3.0-macos-arm64.zip', 'id': 100},
+            {...bundle, 'name': 'Ekdys-0.2.0-macos-arm64.zip', 'id': 101},
+          ],
         },
       ]);
       await updates.checkCli(cli);
       expect(updates.cliRelease?.version, '0.2.0');
-      expect(updates.downloadAsset?.name, 'Ekdys-macos-arm64.zip');
+      expect(updates.downloadAsset?.name, 'Ekdys-0.2.0-macos-arm64.zip');
 
       source = jsonEncode([nativeRelease('0.1.1'), nativeRelease('0.1.0')]);
       await updates.checkCli(cli);

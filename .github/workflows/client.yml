@@ -203,7 +203,7 @@ jobs:
           name: preview-sdk
           path: preview-sdk
       - name: Verify same-run preview assets
-        run: python3 -m scripts.release.stage_client_preview client-downloads client-preview-assets --sdk preview-sdk
+        run: python3 -m scripts.release.stage_client_preview client-downloads client-preview-assets --sdk preview-sdk --tag "$GITHUB_REF_NAME"
       - name: Publish preview assets from the existing tag
         env:
           GH_TOKEN: ${{ github.token }}

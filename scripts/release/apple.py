@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS
+from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, versioned_client_asset
 from scripts.release.stable import draft, find_release, gh, tagged_commit, upload_assets
 from scripts.release.stage_client_preview import read_candidate
 from scripts.release.version import VERSION, product_version
@@ -43,7 +45,7 @@ def find_tag_run():
     repository = os.environ['GITHUB_REPOSITORY']
     release = find_release(tag)
     if release is not None:
-        archives = {PREVIEW_ASSETS[platform] for platform in APPLE_SIGNING}
+        archives = {versioned_client_asset(PREVIEW_ASSETS[platform], tag) for platform in APPLE_SIGNING}
         names = archives | {f'{platform}.json' for platform in APPLE_SIGNING}
         uploaded = {asset['name'] for asset in release['assets'] if asset['state'] == 'uploaded'}
         if not release['draft'] or names <= uploaded:
@@ -61,24 +63,29 @@ def stage(run_id, source, downloads):
     tag, commit = source_run(run_id)
     if tag != 'v' + product_version(source):
         raise ValueError('Apple build tag does not match the product version.')
-    paths = []
-    for platform, signing in APPLE_SIGNING.items():
-        asset, receipt = read_candidate(downloads / platform, platform, commit)
-        if file_sha256(asset) != receipt['sha256']:
-            raise ValueError(f'Client archive digest mismatch for {platform}.')
-        public_receipt = downloads / f'{platform}.json'
-        with public_receipt.open('x') as output:
-            json.dump({**receipt, 'code_signing': signing, 'build_run': int(run_id)}, output, indent=2)
-            output.write('\n')
-        paths.extend((asset, public_receipt))
     release = draft(tag, create=True, allow_published=True)
     if not release['draft']:
         print(f'{tag} is already published.')
         return
-    notes = release.get('body') or ''
-    if APPLE_NOTES not in notes:
-        gh('release', 'edit', tag, '--notes', (notes.strip() + '\n\n' + APPLE_NOTES).strip())
-    upload_assets(tag, paths, schedule=True)
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        paths = []
+        for platform, signing in APPLE_SIGNING.items():
+            asset, receipt = read_candidate(downloads / platform, platform, commit)
+            published = root / versioned_client_asset(asset.name, tag)
+            shutil.copyfile(asset, published)
+            if file_sha256(published) != receipt['sha256']:
+                raise ValueError(f'Client archive digest mismatch for {platform}.')
+            public_receipt = root / f'{platform}.json'
+            with public_receipt.open('x') as output:
+                json.dump({**receipt, 'artifact': published.name, 'code_signing': signing,
+                           'build_run': int(run_id)}, output, indent=2)
+                output.write('\n')
+            paths.extend((published, public_receipt))
+        notes = release.get('body') or ''
+        if APPLE_NOTES not in notes:
+            gh('release', 'edit', tag, '--notes', (notes.strip() + '\n\n' + APPLE_NOTES).strip())
+        upload_assets(tag, paths, schedule=True)
 
 
 def main():
