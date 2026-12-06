@@ -138,7 +138,12 @@ impl RegistrationEndpoint {
                         if stopped() || Instant::now() >= deadline {
                             break;
                         }
-                        owner.current_selection(control)?;
+                        match owner.current_selection(control) {
+                            Err(code) if listener_stopped(code, deadline, stopped) => break,
+                            result => {
+                                result?;
+                            }
+                        }
                     }
                     Err(error) => return Err(error),
                 }
@@ -183,7 +188,6 @@ fn login(
         ) {
             Ok(()) => (),
             Err(code) if listener_stopped(code, deadline, stopped) => return Ok(()),
-            Err("current_unavailable") if stopped() => return Ok(()),
             Err(code) if password_workflow_rejected(code) => (),
             Err(error) => return Err(error),
         }
@@ -194,7 +198,10 @@ fn login(
 fn listener_stopped(code: &str, deadline: Instant, stopped: &dyn Fn() -> bool) -> bool {
     match code {
         "peer_deadline_exceeded" | "account_email_expired" => Instant::now() >= deadline,
-        "peer_cancelled" | "account_email_cancelled" => stopped(),
+        "peer_cancelled"
+        | "account_email_cancelled"
+        | "current_unavailable"
+        | "user_directory_retired" => stopped(),
         "user_directory_cancelled_or_expired" => Instant::now() >= deadline || stopped(),
         _ => false,
     }
@@ -498,10 +505,16 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                         Err(code) if listener_stopped(code, deadline, &stopped) => break,
                         Err("peer_admission_exhausted") if with_login => break,
                         Err(code) if !budget.is_empty() && email_workflow_rejected(code) => {
-                            directory
+                            let selection = directory
                                 .lock()
                                 .map_err(|_| "user_directory_retired")?
-                                .current_selection(&control)?;
+                                .current_selection(&control);
+                            match selection {
+                                Err(code) if listener_stopped(code, deadline, &stopped) => break,
+                                result => {
+                                    result?;
+                                }
+                            }
                             send(
                                 &mut channel,
                                 &serde_json::json!({"state":"rejected", "workflow":workflow, "code":code}),

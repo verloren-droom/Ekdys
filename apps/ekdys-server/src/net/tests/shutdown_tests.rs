@@ -63,17 +63,20 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     let flags = fcntl(&socket.tcp, FcntlArg::F_GETFL).unwrap();
     let timeout = socket.tcp.write_timeout().unwrap();
     socket.poll = POLL;
-    socket.deadline = Instant::now() + HANDSHAKE_TIME;
-    socket.write_deadline = Instant::now() + WRITE_TIME;
+    let (started, operation) = mpsc::sync_channel(0);
     let (finished, result) = mpsc::sync_channel(1);
     let writer = thread::spawn(move || {
-        let written = socket
-            .write_all(&vec![b'f'; 1_048_576])
-            .map_err(|error| error.kind());
+        let bytes = vec![b'f'; 1_048_576];
+        let now = Instant::now();
+        socket.deadline = now + HANDSHAKE_TIME;
+        socket.write_deadline = now + WRITE_TIME;
+        started.send(now).unwrap();
+        let written = socket.write_all(&bytes).map_err(|error| error.kind());
         let _ = finished.send(written);
         socket
     });
-    let pending = result.recv_timeout(POLL * 4);
+    let start = operation.recv_timeout(WRITE_TIME).unwrap();
+    let pending = result.recv_timeout((start + POLL * 4).saturating_duration_since(Instant::now()));
     let drained = io::copy(&mut (&mut peer).take(filled as u64), &mut io::sink());
     let mut marker = vec![0; 1_048_576];
     let received = peer.read_exact(&mut marker);
