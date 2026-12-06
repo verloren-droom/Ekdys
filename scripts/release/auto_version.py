@@ -15,7 +15,6 @@ WORKFLOWS = {
     'client.yml': (),
     'delivery.yml': ('-f', 'operation=candidate'),
     'client-android-release.yml': (),
-    'client-macos-release.yml': (),
 }
 
 
@@ -70,7 +69,7 @@ def publish_version():
         return
     if not matches:
         gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'Ekdys {tag}',
-           '--notes', 'Ekdys stable release. Signed platform assets are staged before publication.')
+           '--notes', 'Ekdys stable release. The macOS ZIP uses ad-hoc signing and the iOS ZIP is unsigned.')
     # A tag created with GITHUB_TOKEN does not generate push workflow events.
     # Reconcile previous dispatches before resuming a partially completed publication.
     for workflow, inputs in WORKFLOWS.items():

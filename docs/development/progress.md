@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+### Apple 归档与第一方插件发行（2026-12-06）
+
+当前产品 Release 的 Apple 附件由同一正式标签的客户端 CI 提供。macOS 使用 ad-hoc 签名的 ARM64 ZIP，iOS 使用需另行签名的 ARM64 `.app` ZIP。GitHub 已为 `v0.1.1` 生成两份归档，可从原构建运行 `47612259216` 补发。Android 候选已构建，签名步骤失败。公共产品 Release 仍待 Android、Linux 与原生签发资产齐备。 [Apple 归档流程](updates.md#macos-与-ios-当前发行) · [GitHub 客户端运行](https://github.com/verloren-droom/Ekdys/actions/runs/47612259216)
+
+第一方插件由默认分支产品检查触发。工作流按清单版本发布独立标签、归档及校验清单，并从同一批已验证文件更新 `plugin-packages` 分支。本机通过实际 CLI 核对聊天客户端、聊天服务端和 AI Agent 的归档，并通过本地 Git 验证制品分支创建、快进和保留其他插件的文件。完整工作区检查通过，含 229 项 Python 测试及 159 份文档检查。日志位于 `.cache/ci-diagnosis-20261205/apple-plugin-release-workspace.log`。 [插件发行说明](../../plugins/README.md#开发插件)
+
 ### 统一版本发行与自动更新（2026-12-06）
 
 main 的产品、客户端及文档检查均通过当前提交后，自动比较产品配置与远端正式标签。版本递增时创建 `v<版本>` 标签及发行草稿，并启动该源码版本的客户端构建、原生 Release 候选及正式签名流程。重跑时核对已创建标签、草稿和构建调度。各平台资产按实际身份、签名或收据及摘要进入同一草稿，全部齐备后自动构建 SDK 并发布。预览标签统一为 `v<版本>-preview.<序号>`，发布五个客户端制品、SDK、摘要及构建来源。客户端及包内 CLI 从匹配的应用包更新，独立 CLI／服务端核验原生签名版本、目标、flavor、序号及内容。 [发行和更新流程](updates.md) · [原生更新契约](../contracts/host/self-update.md)

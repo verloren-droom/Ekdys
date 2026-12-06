@@ -18,33 +18,36 @@ from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.version import product_version
 
 
+def read_candidate(directory, platform, source_revision):
+    name = PREVIEW_ASSETS[platform]
+    receipt_path = directory / 'artifact.json'
+    artifact = directory / name
+    if (directory.is_symlink() or receipt_path.is_symlink() or artifact.is_symlink()
+            or not receipt_path.is_file() or not artifact.is_file()):
+        raise ValueError(f'Missing client receipt or asset for {platform}')
+    with receipt_path.open('rb') as source:
+        receipt_bytes = source.read(4096)
+    if not 0 < len(receipt_bytes) < 4096:
+        raise ValueError(f'Invalid client receipt size for {platform}')
+    receipt = json.loads(receipt_bytes, object_pairs_hook=unique_fields)
+    expected = artifact_identity(name, platform, source_revision)
+    if (not isinstance(receipt, dict) or set(receipt) != {*expected, 'bytes', 'sha256'}
+            or any(receipt[key] != value for key, value in expected.items())
+            or type(receipt['bytes']) is not int or receipt['bytes'] <= 0
+            or artifact.stat().st_size != receipt['bytes']
+            or not isinstance(receipt['sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['sha256'])
+            or receipt['development_only'] is not True or receipt['published'] is not False):
+        raise ValueError(f'Client receipt mismatch for {platform}')
+    return artifact, receipt
+
+
 def stage(downloads, output, source_revision, *, sdk=None):
     if not re.fullmatch(r'[0-9a-f]{40}', source_revision):
         raise ValueError('Invalid source revision')
     if output.exists() or output.is_symlink():
         raise ValueError('Preview staging directory already exists')
-    assets = []
-    for platform, name in PREVIEW_ASSETS.items():
-        directory = downloads / name.split('.', 1)[0]
-        receipt_path = directory / 'artifact.json'
-        artifact = directory / name
-        if (directory.is_symlink() or receipt_path.is_symlink() or artifact.is_symlink()
-                or not receipt_path.is_file() or not artifact.is_file()):
-            raise ValueError(f'Missing preview receipt or asset for {platform}')
-        with receipt_path.open('rb') as source:
-            receipt_bytes = source.read(4096)
-        if not 0 < len(receipt_bytes) < 4096:
-            raise ValueError(f'Invalid preview receipt size for {platform}')
-        receipt = json.loads(receipt_bytes, object_pairs_hook=unique_fields)
-        expected = artifact_identity(name, platform, source_revision)
-        if (not isinstance(receipt, dict) or set(receipt) != {*expected, 'bytes', 'sha256'}
-                or any(receipt[key] != value for key, value in expected.items())
-                or type(receipt['bytes']) is not int or receipt['bytes'] <= 0
-                or artifact.stat().st_size != receipt['bytes']
-                or not isinstance(receipt['sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['sha256'])
-                or receipt['development_only'] is not True or receipt['published'] is not False):
-            raise ValueError(f'Preview receipt mismatch for {platform}')
-        assets.append((artifact, receipt))
+    assets = [read_candidate(downloads / name.split('.', 1)[0], platform, source_revision)
+              for platform, name in PREVIEW_ASSETS.items()]
 
     if sdk is not None:
         name = f'ekdys-plugin-sdk-{product_version()}.tgz'

@@ -7,10 +7,52 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.release import auto_version, stable, version
+from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt
+from scripts.release import apple, auto_version, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
+    def test_apple_release_stages_the_two_verified_archives_from_the_same_run(self):
+        commit, tag, run = 'a' * 40, 'v' + version.product_version(), '123'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for platform in ('macos', 'ios'):
+                directory = root / platform
+                directory.mkdir()
+                asset = directory / PREVIEW_ASSETS[platform]
+                asset.write_bytes(platform.encode())
+                (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(asset, platform, commit)))
+            with (patch.object(apple, 'source_run', return_value=(tag, commit)),
+                  patch.object(apple, 'draft', return_value={'draft': True, 'body': ''}),
+                  patch.object(apple, 'gh'), patch.object(apple, 'upload_assets') as upload):
+                apple.stage(run, version.ROOT, root)
+                args = upload.call_args.args
+                self.assertEqual(args[0], tag)
+                self.assertEqual(len(args[1]), 4)
+                for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
+                    name = PREVIEW_ASSETS[platform]
+                    receipt = json.loads((root / f'{name}.receipt.json').read_text())
+                    self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
+                    self.assertIn(f'{name}.receipt.json', stable.required_assets())
+                    (root / f'{name}.receipt.json').unlink()
+                (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
+                upload.reset_mock()
+                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                    apple.stage(run, version.ROOT, root)
+                upload.assert_not_called()
+
+    def test_apple_run_must_match_the_stable_tag_commit(self):
+        repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
+        run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='workflow_dispatch',
+                   conclusion='success', head_repository={'full_name': repository})
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
+              patch.object(apple, 'gh', return_value=json.dumps(run).encode()),
+              patch.object(apple, 'tagged_commit', return_value=commit) as selected):
+            self.assertEqual(apple.source_run('123'), (tag, commit))
+            selected.return_value = 'b' * 40
+            with self.assertRaisesRegex(ValueError, 'unchanged stable tag'):
+                apple.source_run('123')
+
     def test_automatic_tags_only_advance_the_product_version(self):
         tags = ['v0.9.0', 'v0.10.0', 'v2.0.0-preview.4', 'client-preview-1']
         self.assertFalse(auto_version.new_version(tags, '0.9.1'))

@@ -37,4 +37,6 @@
 
 在 `plugin.json` 声明执行目标、权限和入口。将 TS／JS 和依赖打成单个 `plugin.js`，入口为 `globalThis.handle`，脚本总计最多 1 MiB。随包资源须在清单中声明。服务端包由管理员按签名部署策略选用。 [SDK 入门](../sdk/ts/README.md) · [清单字段](../docs/contracts/host/plugin-host.md#manifest-版本-1) · [包格式](../docs/contracts/host/package-admission.md#格式上限与失败) · [服务端部署](../docs/development/local-servers.md#远程管理与受信部署计划)
 
-从仓库根目录执行 `npm --prefix sdk/ts run build` 和 `node plugins/build.mjs`，可批量构建并检查第一方包。发布目标由同一份清单选择。 [包清单](packages.txt) · [发布工作流](../.github/workflows/plugin-packages.yml)
+从仓库根目录执行 `npm --prefix sdk/ts run build` 和 `node plugins/build.mjs`，可批量构建并检查第一方包。发布目标由同一份清单选择。 [包清单](packages.txt)
+
+修改插件发版时递增其 `plugin.json` 版本。聊天的客户端和服务端使用同一插件版本，并同时发布到 `plugin-chat-ts-v<版本>`。AI Agent 使用 `plugin-ai-agent-v<版本>`。每个 Release 提供归档和校验清单，客户端通过 `plugin-packages` 检查同批制品。服务端归档由管理员按独立签名的部署计划选用。 [发布工作流](../.github/workflows/plugin-packages.yml) · [GitHub Releases](https://github.com/verloren-droom/Ekdys/releases)

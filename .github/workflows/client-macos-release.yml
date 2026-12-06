@@ -9,7 +9,4 @@ permissions:
 jobs:
   signed-macos:
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
-    permissions:
-      contents: write
-      actions: write
     uses: verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@main

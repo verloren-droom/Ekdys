@@ -4,19 +4,19 @@ server和CLI共用[原生更新契约](../contracts/host/self-update.md)，通�
 
 ## GitHub 下载渠道
 
-Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verloren-droom/Ekdys/releases)下载构建好的安装附件。Flutter 使用独立的客户端 tag，CLI／Server 共用已签名的原生发行记录。第一方插件直接使用[同一 GitHub 仓库的制品分支](../contracts/host/package-sources.md#客户端插件更新)。
+Client、CLI 和 Server 使用 `v<版本>` 的 [GitHub Releases](https://github.com/verloren-droom/Ekdys/releases) 下载构建产物。CLI／Server 共用已签名的原生发行记录。第一方插件通过独立的 `plugin-<名称>-v<版本>` Release 提供归档，并把同批构建发布到 [插件制品分支](../contracts/host/package-sources.md#客户端插件更新)。
 
 ## Flutter 客户端构建与发布
 
-[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `v*-preview.*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 和 iOS 从 Flutter 官方发行源下载 macOS SDK，校验归档 SHA-256 后解压并核对实际 Flutter 提交。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
+[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及产品标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 和 iOS 从 Flutter 官方发行源下载 macOS SDK，校验归档 SHA-256 后解压并核对实际 Flutter 提交。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
 
 | 目标 | 构建产物 | 发布位置 |
 | --- | --- | --- |
-| macOS arm64 | 含 CLI／worker 的 ad-hoc 签名 ZIP | Actions 与开发预览 Release |
+| macOS arm64 | 含 CLI／worker 的 ad-hoc 签名 ZIP | Actions、开发预览及当前正式 Release |
 | Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
 | Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz | Actions 与开发预览 Release |
 | Windows x64 | Flutter 界面壳 ZIP | Actions 与开发预览 Release |
-| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions 与开发预览 Release |
+| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions、开发预览及当前正式 Release |
 
 仓库启用 Actions 后，推送 `v0.1.1-preview.1` 等 `v<版本>-preview.N` 标签会触发整套构建；版本必须与 Cargo 工作区和 Flutter pubspec 一致。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建含五个平台构建、已验证 TypeScript SDK、SHA256SUMS 和构建来源记录的预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。正式版本标签的客户端构建也保留候选供签发。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
 
@@ -37,9 +37,15 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 正式客户端签名和公证仍需提供相应平台的签名环境及独立公开身份。对外提供测试材料时可分享应用 ID、Team ID、公钥及证书指纹。口令、可导出私钥与认证令牌通过对应签名工具的私密输入提交。
 
+### macOS 与 iOS 当前发行
+
+正式版本当前采用客户端 CI 的 `Ekdys-macos-arm64.zip` 和 `Ekdys-ios-arm64-unsigned.zip`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。Release 说明及随附回执标明签名状态。
+
+[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 从同一正式标签的成功客户端运行获取两个归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。已有版本可在 `main` 手动运行，填写对应标签的成功客户端 `source_run`。默认分支客户端检查通过时也会查找当前产品版本的已完成标签运行，用于补发已有归档。
+
 ### macOS 正式构建自动化
 
-当前 macOS 测试通过客户端 CI 的 ARM64 Release 预览 ZIP 交付。包使用 ad hoc 签名并包含 CLI 和 worker，适用于测试 Mac 上的功能验证。登录恢复及插件授权的持久保护需要 Data Protection Keychain 权限。预览包缺少该权限，账号需手动登录，全新插件库可以使用会话内授权。正式公证包可在具备发行凭据后，对选定的 `v*`（正式版本标签） 标签手动运行[正式构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
+具备 Apple 发行凭据后，可对正式标签手动运行[公证构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
 
 在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `v*`（正式版本标签） 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
 
@@ -118,7 +124,7 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 [Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。原生更新旅程用 release profile 构建四个程序，通过发行打包器的大小和摘要检查后执行合成签名、安装及恢复。后续验证私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`。Rust 测试先离线编译测试产物，期限为 600 秒，再执行工作区测试，期限为 180 秒。工作区其余步骤各有 180 秒期限。准备和验证日志同时输出到 Actions 步骤和制品。
 
-Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。手动运行的第一方插件工作流由同一源码提交构建插件，并用 CLI 记录包摘要。发布任务核对检出的源码提交、待发布目录和包摘要，将通过验证的安装文件写入制品分支。校验收据留在本次 Actions 制品中。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
+Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流将同批安装文件及归档快进写入 `plugin-packages` 分支。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
 原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，提前生成 TypeScript 夹具，并在验收计时前构建测试与 worker。该任务的准备和验收都使用 `CARGO_PROFILE_DEV_OPT_LEVEL=1`，启用基础优化及调试断言。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
 
@@ -126,9 +132,9 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 [Native delivery](../../.github/workflows/delivery.yml)的candidate操作先复用完整CI，再构建Linux reference、macOS reference及macOS sqlcipher四程序未签候选；sqlcipher先准备固定官方前缀，再沿上述收据入口构建。候选artifact按`native-candidate-OS-ARCH-FLAVOR`区分类型，原生构建收据／诊断／许可证单独上传。reference不含SQLCipher功能，不能更新sqlcipher安装；所选目标资格及实际运行结果见[进度](progress.md)，配置存在不表示GitHub已执行或正式支持全部matrix。不可变产物记录默认365天有效，短期最新／撤销选择的正式治理仍开放，不能把此期限当作全局新鲜度保证。签名前须独立复核源码提交、产物、依赖、安全及摘要，不在普通CI保管发布私钥。
 
-`v<版本>` 标签推送触发原生候选构建，构建序号默认采用该工作流的运行编号；手动候选可显式选更高序号。promote 独立选定 runner／flavor、精确候选 run／artifact、记录摘要及公开签名，进入 native-release 环境，使用变量 NATIVE_RELEASE_PUBLIC_KEY 作为独立公钥；缺失或错误即失败。工作流从同一版本标签编译可信验证器，验证签名、完整候选字节与目标／类型。显式 publish=true 将已核验资产上传至该标签的草稿 Release。正式 Android 和 macOS 签名任务同样在 release-publication 环境将验签后的整包及与提交绑定的回执上传至草稿。Linux GTK 客户端使用同版本标签产生的候选，通过 [Linux 签发入口](../../.github/workflows/client-linux-release.yml) 提供候选运行编号、独立确认的 SHA-256 及对原 artifact.json 的离线 Ed25519 签名（128 字符小写 hex）；release-publication 环境配置独立 LINUX_RELEASE_PUBLIC_KEY（32 字节公钥的 hex）。三种原生目标各自使用带目标和类型的附件名，共享版本标签。已存在资产拒绝覆盖。
+`v<版本>` 标签推送触发原生候选构建，构建序号默认采用该工作流的运行编号；手动候选可显式选更高序号。promote 独立选定 runner／flavor、精确候选 run／artifact、记录摘要及公开签名，进入 native-release 环境，使用变量 NATIVE_RELEASE_PUBLIC_KEY 作为独立公钥；缺失或错误即失败。工作流从同一版本标签编译可信验证器，验证签名、完整候选字节与目标／类型。显式 publish=true 将已核验资产上传至该标签的草稿 Release。Android 签名任务和 Apple 归档发布工作流在 release-publication 环境将各自验证过的整包和回执上传至草稿。Linux GTK 客户端使用同版本标签产生的候选，通过 [Linux 签发入口](../../.github/workflows/client-linux-release.yml) 提供候选运行编号、独立确认的 SHA-256 及对原 artifact.json 的离线 Ed25519 签名（128 字符小写 hex）；release-publication 环境配置独立 LINUX_RELEASE_PUBLIC_KEY（32 字节公钥的 hex）。三种原生目标各自使用带目标和类型的附件名，共享版本标签。已存在资产拒绝覆盖。
 
-发布方配置 native-release、client-production、android-production 及 release-publication 保护环境，并限制正式版本标签和审核权限。待已签发的 Linux reference、macOS reference、macOS sqlcipher 四程序组及正式 macOS／Android／Linux 客户端全部进入同一草稿后，最后一个资产上传任务自动调度 [Publish stable version](../../.github/workflows/stable-release.yml)。该流程构建和验证 SDK、检查所需附件齐全及 GitHub 摘要，然后将草稿发布为稳定 Release。若调度失败，按原版本标签手动运行同一流程。Windows 界面壳和未签名 iOS 客户端沿开发预览交付。后续正式平台签名与独立发布资格仍按各平台条件验收。
+发布方配置 native-release、android-production 及 release-publication 保护环境，并限制正式版本标签和审核权限。待已签发的 Linux reference、macOS reference、macOS sqlcipher 四程序组、签发的 Android 和 Linux 客户端，以及两个 Apple 归档全部进入同一草稿后，最后一个资产上传任务自动调度 [Publish stable version](../../.github/workflows/stable-release.yml)。该流程构建和验证 SDK、检查所需附件齐全及 GitHub 摘要，然后将草稿发布为稳定 Release。若调度失败，按原版本标签手动运行同一流程。Windows 界面壳沿开发预览交付。
 
 [Create release for a new product version](../../.github/workflows/version-release.yml) 在 main 的 Product checks、Flutter client builds and previews、Documentation 均通过同一当前提交后，读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流；同一标签仍指向当前已通过检查的 main 提交时，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
 

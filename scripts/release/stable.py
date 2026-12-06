@@ -17,7 +17,7 @@ from scripts.release.native import NAMES
 from scripts.release.version import validate_tag
 
 
-CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'android', 'linux')}
+CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
 
 
 def gh(*args):
@@ -29,35 +29,41 @@ def gh(*args):
     return stdout
 
 
+def tagged_commit(tag):
+    repository = os.environ['GITHUB_REPOSITORY']
+    obj = json.loads(gh('api', f'repos/{repository}/git/ref/tags/{tag}'))['object']
+    if obj['type'] == 'tag':
+        obj = json.loads(gh('api', f'repos/{repository}/git/tags/{obj["sha"]}'))['object']
+    if obj['type'] != 'commit':
+        raise ValueError('The remote release tag must select a commit.')
+    return obj['sha']
+
+
 def context():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REF_TYPE') != 'tag':
         raise ValueError('Stable publication requires a selected GitHub Actions version tag.')
     tag = validate_tag(os.environ.get('GITHUB_REF_NAME', ''))
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    repository = os.environ['GITHUB_REPOSITORY']
-    obj = json.loads(gh('api', f'repos/{repository}/git/ref/tags/{tag}'))['object']
-    if obj['type'] == 'tag':
-        obj = json.loads(gh('api', f'repos/{repository}/git/tags/{obj["sha"]}'))['object']
-    if obj['type'] != 'commit' or obj['sha'] != commit:
+    if tagged_commit(tag) != commit:
         raise ValueError('The remote release tag does not select this checkout.')
     return tag, commit
 
 
-def draft(tag, *, create=False, allow_published=False):
+def find_release(tag):
     repository = os.environ['GITHUB_REPOSITORY']
+    pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repository}/releases?per_page=100'))
+    matches = [release for page in pages for release in page if release['tag_name'] == tag]
+    if len(matches) > 1:
+        raise ValueError('Multiple releases select the same stable tag.')
+    return matches[0] if matches else None
 
-    def selected():
-        pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repository}/releases?per_page=100'))
-        matches = [release for page in pages for release in page if release['tag_name'] == tag]
-        if len(matches) > 1:
-            raise ValueError('Multiple releases select the same stable tag.')
-        return matches[0] if matches else None
 
-    release = selected()
+def draft(tag, *, create=False, allow_published=False):
+    release = find_release(tag)
     if release is None and create:
         gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'Ekdys {tag}',
            '--notes', 'Ekdys stable release. Verify the native signing record before installation.')
-        release = selected()
+        release = find_release(tag)
     if release is None or release['prerelease'] or (not release['draft'] and not allow_published):
         raise ValueError('The selected release must still be a stable draft.')
     return release
@@ -65,6 +71,10 @@ def draft(tag, *, create=False, allow_published=False):
 
 def stage_assets(paths, *, schedule=False):
     tag, _ = context()
+    upload_assets(tag, paths, schedule=schedule)
+
+
+def upload_assets(tag, paths, *, schedule=False):
     paths = tuple(paths)
     names = {path.name for path in paths}
     if not paths or len(names) != len(paths) or any(not path.is_file() or path.is_symlink() for path in paths):
@@ -90,9 +100,9 @@ def stage_assets(paths, *, schedule=False):
             gh('workflow', 'run', 'stable-release.yml', '--ref', tag)
 
 
-def stage_client(directory, platform):
+def stage_android(directory):
     tag, commit = context()
-    asset = directory / CLIENT_ASSETS[platform]
+    asset = directory / CLIENT_ASSETS['android']
     receipt_path = directory / 'package.json'
     if (not receipt_path.is_file() or receipt_path.is_symlink() or receipt_path.stat().st_size > 8192
             or not asset.is_file() or asset.is_symlink()):
@@ -100,13 +110,11 @@ def stage_client(directory, platform):
     receipt = json.loads(receipt_path.read_text(), object_pairs_hook=unique_fields)
     if (receipt.get('version') != tag[1:] or receipt.get('source_revision') != commit
             or receipt.get('flutter_revision') != FLUTTER_REVISION
-            or receipt.get('archive' if platform == 'macos' else 'artifact') != asset.name
+            or receipt.get('artifact') != asset.name
             or receipt.get('bytes') != asset.stat().st_size or asset.stat().st_size <= 0
             or receipt.get('sha256') != file_sha256(asset)):
         raise ValueError('Signed client receipt does not match this release.')
-    if platform == 'macos' and (receipt.get('signing') != 'distribution' or not receipt.get('notarization_id')):
-        raise ValueError('The macOS archive requires distribution signing and notarization.')
-    if platform == 'android' and not re.fullmatch(r'[0-9a-f]{64}', receipt.get('certificate_sha256', '')):
+    if not re.fullmatch(r'[0-9a-f]{64}', receipt.get('certificate_sha256', '')):
         raise ValueError('The Android APK requires a verified release certificate.')
     with tempfile.TemporaryDirectory() as temporary:
         public_receipt = Path(temporary) / f'{asset.name}.receipt.json'
@@ -199,7 +207,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     stage = commands.add_parser('stage-client')
-    stage.add_argument('platform', choices=('macos', 'android'))
+    stage.add_argument('platform', choices=('android',))
     stage.add_argument('directory', type=Path)
     linux = commands.add_parser('stage-linux')
     linux.add_argument('directory', type=Path)
@@ -207,7 +215,7 @@ def main():
     final.add_argument('--sdk', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'stage-client':
-        stage_client(args.directory, args.platform)
+        stage_android(args.directory)
     elif args.command == 'stage-linux':
         stage_linux(args.directory)
     else:

@@ -10,12 +10,12 @@ from scripts import ROOT
 VERSION = r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}'
 
 
-def product_version():
-    with (ROOT / 'Cargo.toml').open('rb') as source:
+def product_version(root=ROOT):
+    with (root / 'Cargo.toml').open('rb') as source:
         version = tomllib.load(source)['workspace']['package']['version']
     client = re.search(r'^version: ([^+\s]+)\+[0-9]+\s*$',
-                       (ROOT / 'apps/ekdys-client/pubspec.yaml').read_text(), re.M)
-    sdk = json.loads((ROOT / 'sdk/ts/package.json').read_text())['version']
+                       (root / 'apps/ekdys-client/pubspec.yaml').read_text(), re.M)
+    sdk = json.loads((root / 'sdk/ts/package.json').read_text())['version']
     if not re.fullmatch(VERSION, version) or client is None or client[1] != version or sdk != version:
         raise ValueError('Client, native and SDK product versions must agree.')
     return version
