@@ -1,6 +1,6 @@
 use ekdys_core::{
     encoding::{encode_hex, parse_hex},
-    parse_json,
+    parse_json, version_parts,
 };
 use ring::{
     digest::{SHA256, digest},
@@ -79,7 +79,7 @@ impl Release {
         let record: Record =
             serde_json::from_value(parse_json(text).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
         if record.format != 1
-            || record.version != "0.1.1"
+            || version_parts(&record.version).is_none()
             || record.sequence == 0
             || record.target != TARGET
             || record.flavor != FLAVOR
@@ -137,6 +137,9 @@ impl Release {
     pub fn sequence(&self) -> u64 {
         self.record.sequence
     }
+    pub fn version(&self) -> &str {
+        &self.record.version
+    }
     pub fn files(&self) -> &[Artifact] {
         &self.record.files
     }
@@ -160,6 +163,7 @@ impl Release {
     pub(crate) fn require_newer(&self, current: Option<&Self>) -> Result<bool, &'static str> {
         if let Some(current) = current {
             if self.sequence() < current.sequence()
+                || version_parts(self.version()) < version_parts(current.version())
                 || self.sequence() == current.sequence() && self.hash() != current.hash()
             {
                 return Err("update_rollback_rejected");

@@ -488,7 +488,7 @@
     "manifest": {
       "formatVersion": 1,
       "id": "dev.ekdys.probe-js",
-      "version": "1.0.0",
+      "version": "01.0.0",
       "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",

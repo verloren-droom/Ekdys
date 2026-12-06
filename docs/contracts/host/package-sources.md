@@ -75,7 +75,7 @@ CLI 目录的 `catalog.json` 按安装顺序保存最多 64 个精确包摘要�
 
 受信操作者独立提供Ed25519发布公钥、发布记录的完整SHA-256及非零发布序号。三者在读取待验文件前检查；不得从包、元数据、旁文件、签名响应或下载内容学习。原始UTF-8 JSON最多4096B，先核对独立完整摘要，再验证Ed25519签名，然后严格解析为对象，无位置数组、重复／未知字段；签名消息为ASCII `Ekdys plugin release\0\x01`、原JSON字节数u64大端、完整原JSON。签名以128字符小写hex（64B）公共参数传入，没有发布私钥或自动信任登记入口。
 
-记录精确包含`version:1`、非零`sequence`、`issuedAt/expiresAt` Unix秒、`pluginId`、`packageVersion:"0.1.1"`、`target:"portable-js"`及`disposition`。有效期最多86400秒，拒绝未来签发、过期、序号与独立选择不符及不支持目标。`disposition`为`{"status":"active","archiveSha256":...,"packageSha256":...}`或仅`{"status":"revoked"}`；撤销记录明确拒绝，不能用仍有效的旧签名绕过独立当前选择。版本标识不充当发布序号。
+记录精确包含`version:1`、非零`sequence`、`issuedAt/expiresAt` Unix秒、`pluginId`、`packageVersion`（规范三段数字版本）、`target:"portable-js"`及`disposition`。有效期最多86400秒，拒绝未来签发、过期、序号与独立选择不符及不支持目标。`disposition`为`{"status":"active","archiveSha256":...,"packageSha256":...}`或仅`{"status":"revoked"}`；撤销记录明确拒绝，不能用仍有效的旧签名绕过独立当前选择。包版本必须与实际清单版本相同。版本标识不充当发布序号。
 
 认证的活动记录拥有归档／插件包摘要及单调到期边界。读取归档、有界解压、包摘要及插件ID／版本匹配和新目录发布沿同一15秒Control，重要阶段及manifest可见前复核同一记录到期／控制。开始时以系统Unix时间核验签发与期限，随后单调时钟阻止墙钟回退延长本次有效期，墙钟前跳亦可令其提前失效；时钟及独立选择来源仍是部署信任边界。发布后到期／控制失效按`package_publication_unknown`处理，保留候选，不删除或重放。运行仍须经过依赖、扩权确认及 Host 授权检查。
 

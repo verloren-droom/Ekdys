@@ -1,0 +1,151 @@
+"""Exercise version selection and draft publication without contacting GitHub."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.ekdys_tools.checksums import file_sha256
+from scripts.release import auto_version, stable, version
+
+
+class StableReleaseTests(unittest.TestCase):
+    def test_automatic_tags_only_advance_the_product_version(self):
+        tags = ['v0.9.0', 'v0.10.0', 'v2.0.0-preview.4', 'client-preview-1']
+        self.assertFalse(auto_version.new_version(tags, '0.9.1'))
+        self.assertFalse(auto_version.new_version(tags, '0.10.0'))
+        self.assertTrue(auto_version.new_version(tags, '0.10.1'))
+        self.assertTrue(auto_version.new_version(['client-preview-1'], '0.1.1'))
+
+    def test_automatic_tag_requires_all_checks_on_current_main(self):
+        commit = 'a' * 40
+        runs = [{'path': path, 'head_sha': commit, 'head_branch': 'main', 'conclusion': 'success', 'id': index + 1}
+                for index, path in enumerate(sorted(auto_version.CHECKS))]
+        tags = []
+
+        def reply(*args):
+            endpoint = args[-1]
+            if endpoint.endswith('git/ref/heads/main'):
+                return json.dumps({'object': {'sha': commit}}).encode()
+            if '/tags?' in endpoint:
+                return json.dumps([tags]).encode()
+            return json.dumps([{'workflow_runs': runs}]).encode()
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+              patch.object(auto_version.subprocess, 'check_output', return_value=commit),
+              patch.object(auto_version, 'product_version', return_value='0.2.0'),
+              patch.object(auto_version, 'gh', side_effect=reply)):
+            self.assertEqual(auto_version.plan(), ('v0.2.0', commit, False))
+            tags.append({'name': 'v0.2.0', 'commit': {'sha': commit}})
+            self.assertIsNone(auto_version.plan())
+            self.assertEqual(auto_version.plan(allow_existing=True), ('v0.2.0', commit, True))
+            runs[0]['conclusion'] = 'failure'
+            self.assertIsNone(auto_version.plan(allow_existing=True))
+
+    def test_resume_dispatches_only_missing_workflows_for_existing_tag(self):
+        commit, tag = 'a' * 40, 'v0.2.0'
+        def reply(*args):
+            endpoint = args[-1]
+            if args[0] == 'workflow':
+                return b''
+            if '/releases?' in endpoint:
+                return json.dumps([[{'tag_name': tag, 'draft': True, 'prerelease': False}]]).encode()
+            runs = [{'head_sha': commit, 'head_branch': tag}] if '/client.yml/' in endpoint else []
+            return json.dumps([{'workflow_runs': runs}]).encode()
+
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+              patch.object(auto_version, 'plan', return_value=(tag, commit, True)),
+              patch.object(auto_version, 'gh', side_effect=reply) as gh):
+            auto_version.publish_version()
+            dispatched = [call.args for call in gh.call_args_list if call.args[0] == 'workflow']
+            self.assertEqual(dispatched, [('workflow', 'run', workflow, '--ref', tag, *inputs)
+                                          for workflow, inputs in auto_version.WORKFLOWS.items() if workflow != 'client.yml'])
+
+    def test_tag_matches_shared_product_version(self):
+        tag = 'v' + version.product_version()
+        self.assertEqual(version.validate_tag(tag), tag)
+        self.assertEqual(version.validate_tag(tag + '-preview.2', preview=True), tag)
+        for invalid in (tag + '-preview.2', 'client-' + tag, 'v00.1.1', tag + '.1'):
+            with self.subTest(tag=invalid), self.assertRaises(ValueError):
+                version.validate_tag(invalid)
+
+    def test_staging_cannot_replace_existing_assets_or_publish_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            asset = Path(directory) / 'asset.zip'
+            asset.write_bytes(b'fixture')
+            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
+                  patch.object(stable, 'draft', return_value={'assets': [{'name': asset.name}]}),
+                  patch.object(stable, 'gh') as gh):
+                with self.assertRaisesRegex(ValueError, 'already exists'):
+                    stable.stage_assets([asset])
+                gh.assert_not_called()
+            with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+                  patch.object(stable, 'gh', return_value=json.dumps([[{
+                      'tag_name': 'v0.1.1', 'draft': False, 'prerelease': True}]]).encode())):
+                with self.assertRaisesRegex(ValueError, 'stable draft'):
+                    stable.draft('v0.1.1')
+
+    def test_stage_resumes_only_matching_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            asset = Path(directory) / 'asset.zip'
+            asset.write_bytes(b'fixture')
+            existing = dict(name=asset.name, state='uploaded', size=asset.stat().st_size,
+                            digest='sha256:' + file_sha256(asset))
+            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
+                  patch.object(stable, 'draft', return_value={'assets': [existing]}),
+                  patch.object(stable, 'gh') as gh):
+                stable.stage_assets([asset])
+                gh.assert_not_called()
+
+    def test_publish_rejects_missing_native_and_client_assets(self):
+        with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
+              patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
+              patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+              patch.object(stable, 'gh', return_value=b'[]') as gh):
+            with self.assertRaisesRegex(ValueError, 'missing verified assets'):
+                stable.publish(Path('unused'))
+            gh.assert_called_once_with('api', 'repos/owner/repo/releases/1/assets?per_page=100')
+
+    def test_complete_draft_uploads_sdk_and_publishes_only_after_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            archive = sdk / 'ekdys-plugin-sdk-0.1.1.tgz'
+            archive.write_bytes(b'verified sdk')
+            assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64)
+                      for name in sorted(stable.required_assets())]
+            uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
+                                      digest='sha256:' + file_sha256(archive))]
+            with (patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
+                  patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
+                  patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+                  patch.object(stable, 'stage_assets') as stage,
+                  patch.object(stable, 'gh', side_effect=[json.dumps(assets).encode(), json.dumps(uploaded).encode(), b'']) as gh):
+                stable.publish(sdk)
+                stage.assert_called_once_with((archive,))
+                self.assertEqual(gh.call_args.args, ('release', 'edit', 'v0.1.1', '--draft=false', '--prerelease=false', '--latest'))
+
+    def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / stable.CLIENT_ASSETS['linux']
+            archive.write_bytes(b'synthetic archive')
+            digest = file_sha256(archive)
+            receipt = root / 'artifact.json'
+            receipt.write_text(json.dumps(dict(source_revision='a' * 40, flutter_revision=stable.FLUTTER_REVISION,
+                                               platform='linux', artifact=archive.name,
+                                               bytes=archive.stat().st_size, sha256=digest)))
+            key = root / 'synthetic-key.pem'
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(key)], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            public = subprocess.check_output(['openssl', 'pkey', '-in', str(key), '-pubout', '-outform', 'DER'])[-32:].hex()
+            signature = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', str(key),
+                                                 '-in', str(receipt)]).hex()
+            env = {'LINUX_RELEASE_SHA256': digest, 'LINUX_RELEASE_PUBLIC_KEY': public, 'LINUX_RELEASE_SIGNATURE': signature}
+            with (patch.dict('os.environ', env), patch.object(stable, 'context', return_value=('v0.1.1', 'a' * 40)),
+                  patch.object(stable, 'stage_assets') as stage):
+                stable.stage_linux(root)
+                self.assertEqual(stage.call_count, 1)
+                archive.write_bytes(b'changed archive')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    stable.stage_linux(root)
+                self.assertEqual(stage.call_count, 1)

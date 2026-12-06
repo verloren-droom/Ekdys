@@ -1,0 +1,48 @@
+name: Create release for a new product version
+
+on:
+  workflow_run:
+    workflows: [Product checks, Flutter client builds and previews, Documentation]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: version-release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      create: ${{ steps.check.outputs.create }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.auto_version plan
+  release:
+    needs: plan
+    if: needs.plan.outputs.create == 'true'
+    runs-on: ubuntu-24.04
+    environment: release-publication
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Recheck main and create the stable tag and draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.auto_version publish

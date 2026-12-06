@@ -136,7 +136,7 @@ fn reviewed_snapshots_survive_disk_changes_and_still_require_host_authorization(
     // A reference fingerprint never bypasses strict manifest validation.
     for invalid_manifest in [
         MANIFEST.replace("\"scope\":\"self\"", "\"scope\":\"other\""),
-        MANIFEST.replace("\"version\":\"0.1.1\"", "\"version\":\"0.2.0\""),
+        MANIFEST.replace("\"version\":\"0.1.1\"", "\"version\":\"0.02.0\""),
         MANIFEST.replace("\"target\":\"server\"", "\"target\":\"unsupported\""),
         MANIFEST.replace("\"entry\":\"plugin.js\"", "\"entry\":\"../plugin.js\""),
     ] {

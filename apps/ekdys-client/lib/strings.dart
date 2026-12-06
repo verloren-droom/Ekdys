@@ -367,19 +367,19 @@ final class ClientStrings {
       '${_text('updateAvailable')} ${displayVersion(version)}',
     UpdateStatus.failed => _text('updateCheckFailed'),
   };
-  String cliUpdateStatus(UpdateStatus status, CliReleaseCheck? release) =>
-      switch (status) {
-        UpdateStatus.idle => '',
-        UpdateStatus.checking => checkingUpdates,
-        UpdateStatus.unavailable => _text('noCliRelease'),
-        UpdateStatus.current =>
-          '${_text('cliBuildMatches')} #${release!.latest}',
-        UpdateStatus.available =>
-          release!.installed == null
-              ? '${_text('cliBuildUnmatched')} #${release.latest}'
-              : '${_text('cliBuildNewer')} #${release.latest}',
-        UpdateStatus.failed => _text('updateCheckFailed'),
-      };
+  String cliUpdateStatus(
+    UpdateStatus status,
+    ClientRelease? release,
+  ) => switch (status) {
+    UpdateStatus.idle => '',
+    UpdateStatus.checking => checkingUpdates,
+    UpdateStatus.unavailable => _text('noCliRelease'),
+    UpdateStatus.current =>
+      '${_text('cliBuildMatches')} ${displayVersion(release!.displayVersion)}',
+    UpdateStatus.available =>
+      '${_text('cliBuildNewer')} ${displayVersion(release!.displayVersion)}',
+    UpdateStatus.failed => _text('updateCheckFailed'),
+  };
   String commandLabel(ClientCommand command) => switch (command) {
     ClientCommand.plugins => plugins,
     ClientCommand.workspace => workspace,

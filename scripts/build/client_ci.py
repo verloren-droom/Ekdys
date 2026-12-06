@@ -146,12 +146,12 @@ def main():
             bundle = APP / 'build/windows/x64/runner/Release'
             if not (bundle / 'Ekdys.exe').is_file():
                 raise RuntimeError('Windows bundle is missing its executable')
-            artifact = Path(shutil.make_archive(str(output / 'Ekdys-windows-x64-preview'), 'zip', bundle))
+            artifact = Path(shutil.make_archive(str(output / PREVIEW_ASSETS['windows'].removesuffix('.zip')), 'zip', bundle))
         else:
             bundle = APP / 'build/ios/iphoneos/Ekdys.app'
             if not (bundle / 'Ekdys').is_file():
                 raise RuntimeError('iOS bundle is missing its executable')
-            artifact = output / 'Ekdys-ios-arm64-unsigned.zip'
+            artifact = output / PREVIEW_ASSETS['ios']
             run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
         check_host_assets(path.relative_to(bundle).as_posix() for path in bundle.rglob('*'))
     shutil.copy2(metadata, output / 'build-info.json')

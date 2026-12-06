@@ -12,9 +12,12 @@ const clientRepository = 'verloren-droom/Ekdys';
 enum UpdateStatus { idle, checking, unavailable, current, available, failed }
 
 class ClientRelease {
-  const ClientRelease(this.version, this.asset);
+  const ClientRelease(this.version, this.asset, {this.preview});
   final String version;
   final ReleaseAsset? asset;
+  final int? preview;
+  String get displayVersion =>
+      preview == null ? version : '$version-preview.$preview';
 }
 
 const maxClientDownloadBytes = 128 * 1024 * 1024;
@@ -77,12 +80,21 @@ Map<String, ReleaseAsset> _assets(Object? value, Map<String, int> limits) {
   return selected;
 }
 
+final _productVersion = RegExp(
+  r'^(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}(?![\s\S])',
+);
+
 List<int> _version(String text) {
-  if (!RegExp(r'^\d{1,5}\.\d{1,5}\.\d{1,5}$').hasMatch(text)) {
+  if (!_productVersion.hasMatch(text)) {
     throw const FormatException('client_release_version');
   }
   return text.split('.').map(int.parse).toList();
 }
+
+String? _stableVersion(String tag) =>
+    tag.startsWith('v') && _productVersion.hasMatch(tag.substring(1))
+    ? tag.substring(1)
+    : null;
 
 bool _newer(String candidate, String current) {
   final a = _version(candidate);
@@ -93,7 +105,16 @@ bool _newer(String candidate, String current) {
   return false;
 }
 
-Iterable<Map<String, dynamic>> _publishedReleases(String source) sync* {
+bool _available(ClientRelease candidate, String current, int? preview) =>
+    _newer(candidate.version, current) ||
+    (candidate.version == current &&
+        preview != null &&
+        (candidate.preview == null || candidate.preview! > preview));
+
+Iterable<Map<String, dynamic>> _publishedReleases(
+  String source, {
+  bool includePreview = false,
+}) sync* {
   final releases = jsonDecode(source);
   if (releases is! List || releases.length > 20) {
     throw const FormatException('client_releases');
@@ -105,64 +126,81 @@ Iterable<Map<String, dynamic>> _publishedReleases(String source) sync* {
         value['tag_name'] is! String) {
       throw const FormatException('client_releases');
     }
-    if (value['draft'] == false && value['prerelease'] == false) yield value;
+    if (value['draft'] == false &&
+        (includePreview || value['prerelease'] == false)) {
+      yield value;
+    }
   }
 }
 
 /// Public availability hints only; never authenticates or installs executables.
-ClientRelease? parseClientReleases(String source, {String? target}) {
+ClientRelease? parseClientReleases(
+  String source, {
+  String? target,
+  bool includePreview = false,
+}) {
   ClientRelease? latest;
-  final name = clientAssetName(target);
-  for (final value in _publishedReleases(source)) {
+  for (final value in _publishedReleases(
+    source,
+    includePreview: includePreview,
+  )) {
     final tag = value['tag_name'] as String;
-    if (!RegExp(r'^client-v\d{1,5}\.\d{1,5}\.\d{1,5}$').hasMatch(tag)) continue;
-    final version = tag.substring('client-v'.length);
-    if (latest == null || _newer(version, latest.version)) {
+    final match = includePreview && value['prerelease'] == true
+        ? RegExp(r'^v(.+)-preview\.([1-9][0-9]{0,9})(?![\s\S])').firstMatch(tag)
+        : null;
+    final version = value['prerelease'] == true
+        ? (match == null ? null : _stableVersion('v${match.group(1)}'))
+        : _stableVersion(tag);
+    if (version == null) continue;
+    final preview = match == null ? null : int.parse(match.group(2)!);
+    final candidate = ClientRelease(version, null, preview: preview);
+    if (latest == null ||
+        _available(candidate, latest.version, latest.preview)) {
+      final name = preview != null && target == 'x86_64-pc-windows-msvc'
+          ? 'Ekdys-windows-x64-preview.zip'
+          : clientAssetName(target);
       final assets = _assets(value['assets'], {?name: maxClientDownloadBytes});
-      latest = ClientRelease(version, assets[name]);
+      latest = ClientRelease(version, assets[name], preview: preview);
     }
   }
   return latest;
 }
 
-typedef CliReleaseCheck = ({BigInt latest, BigInt? installed});
-
-/// Compare the two runtime assets by their bytes before desktop code signing.
-CliReleaseCheck? parseCliReleases(String source, CliBuildInfo build) {
-  const programs = ['ekdys-cli', 'ekdys-worker'];
+/// The bundled CLI is delivered through the same platform application package.
+/// Native assets provide a public availability hint for standalone installations.
+ClientRelease? parseCliReleases(String source, CliBuildInfo build) {
   final suffix = '${build.target}-${build.flavor}';
-  final tag = RegExp('^build-([1-9][0-9]{0,19})-${RegExp.escape(suffix)}\$');
+  final bundle = clientAssetName(build.target);
   final fileLimits = {
-    for (final name in [...programs, 'ekdys-server', 'ekdys-key-provider'])
+    for (final name in [
+      'ekdys-cli',
+      'ekdys-worker',
+      'ekdys-server',
+      'ekdys-key-provider',
+    ])
       '$name-$suffix': 64 * 1024 * 1024,
     'release-$suffix.json': 4096,
     'release-$suffix.sig': 128,
+    ?bundle: maxClientDownloadBytes,
   };
-  final maxSequence = BigInt.one << 64;
-  BigInt? latest;
-  BigInt? installed;
-  final seen = <BigInt>{};
+  ClientRelease? latest;
   for (final value in _publishedReleases(source)) {
-    final match = tag.firstMatch(value['tag_name'] as String);
-    if (match == null) continue;
-    final sequence = BigInt.parse(match.group(1)!);
-    if (sequence >= maxSequence || !seen.add(sequence)) {
-      throw const FormatException('cli_release_sequence');
-    }
-    final assets = _assets(value['assets'], fileLimits);
-    if (assets.length != fileLimits.length ||
-        assets['release-$suffix.sig']!.bytes != 128) {
+    final version = _stableVersion(value['tag_name'] as String);
+    if (version == null ||
+        (latest != null && !_newer(version, latest.version))) {
       continue;
     }
-    if (latest == null || sequence > latest) latest = sequence;
-    if (programs.every(
-          (name) => assets['$name-$suffix']!.sha256 == build.sha256[name],
-        ) &&
-        (installed == null || sequence > installed)) {
-      installed = sequence;
+    final assets = _assets(value['assets'], fileLimits);
+    final native =
+        assets['release-$suffix.sig']?.bytes == 128 &&
+        fileLimits.keys
+            .where((name) => name != bundle)
+            .every(assets.containsKey);
+    if (native || assets[bundle] != null) {
+      latest = ClientRelease(version, assets[bundle]);
     }
   }
-  return latest == null ? null : (latest: latest, installed: installed);
+  return latest;
 }
 
 class ClientUpdates extends ChangeNotifier {
@@ -171,16 +209,22 @@ class ClientUpdates extends ChangeNotifier {
   UpdateStatus status = UpdateStatus.idle;
   ClientRelease? release;
   UpdateStatus cliStatus = UpdateStatus.idle;
-  CliReleaseCheck? cliRelease;
+  ClientRelease? cliRelease;
+  bool cliUpdateAvailable = false;
   bool get busy =>
       status == UpdateStatus.checking || cliStatus == UpdateStatus.checking;
-  bool get hasUpdate =>
-      release != null ||
-      switch (cliRelease) {
-        (latest: final latest, installed: final BigInt installed) =>
-          latest > installed,
-        _ => false,
-      };
+  bool get hasUpdate => release != null || cliUpdateAvailable;
+  ReleaseAsset? get downloadAsset {
+    final client = release;
+    final runtime = cliUpdateAvailable ? cliRelease : null;
+    if (runtime?.asset != null &&
+        (client?.asset == null ||
+            _available(runtime!, client!.version, client.preview))) {
+      return runtime?.asset;
+    }
+    return client?.asset;
+  }
+
   HttpClient? _client;
   bool _disposed = false;
 
@@ -232,8 +276,13 @@ class ClientUpdates extends ChangeNotifier {
   }
 
   Future<void> check(ClientBuildInfo info) => _check(cli: false, (source) {
-    final value = parseClientReleases(source, target: info.target);
-    final available = value != null && _newer(value.version, info.version);
+    final value = parseClientReleases(
+      source,
+      target: info.target,
+      includePreview: info.preview != null,
+    );
+    final available =
+        value != null && _available(value, info.version, info.preview);
     release = available ? value : null;
     return value == null
         ? UpdateStatus.unavailable
@@ -242,15 +291,30 @@ class ClientUpdates extends ChangeNotifier {
         : UpdateStatus.current;
   });
 
-  Future<void> checkCli(CliBuildInfo build) => _check(cli: true, (source) {
-    final value = parseCliReleases(source, build);
-    cliRelease = value;
-    return value == null
-        ? UpdateStatus.unavailable
-        : value.latest == value.installed
-        ? UpdateStatus.current
-        : UpdateStatus.available;
-  });
+  Future<void> checkCli(CliBuildInfo build, {int? preview}) =>
+      _check(cli: true, (source) {
+        var value = parseCliReleases(source, build);
+        if (preview != null) {
+          final bundle = parseClientReleases(
+            source,
+            target: build.target,
+            includePreview: true,
+          );
+          if (bundle?.asset != null &&
+              (value == null ||
+                  _available(bundle!, value.version, value.preview))) {
+            value = bundle;
+          }
+        }
+        cliRelease = value;
+        cliUpdateAvailable =
+            value != null && _available(value, build.version, preview);
+        return value == null
+            ? UpdateStatus.unavailable
+            : cliUpdateAvailable
+            ? UpdateStatus.available
+            : UpdateStatus.current;
+      });
 
   Future<void> _check(
     UpdateStatus Function(String) read, {

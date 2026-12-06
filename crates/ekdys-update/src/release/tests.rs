@@ -30,7 +30,9 @@ fn authenticated_release_rejects_tampering_schema_targets_limits_and_expiry() {
         ("target", serde_json::json!("other")),
         ("format", 2.into()),
         ("sequence", 0.into()),
-        ("version", "9.0.0".into()),
+        ("version", "v9.0.0".into()),
+        ("version", "0.01.1".into()),
+        ("version", "0.1.1-preview.1".into()),
         ("extra", true.into()),
         ("flavor", "other".into()),
         ("sourceRevision", "unknown".into()),
@@ -104,6 +106,12 @@ fn release_sequence_floor_and_exact_file_integrity_are_enforced() {
     let (raw, sig, key) = signed(3);
     let new = Release::verify(&raw, &sig, &key, true).unwrap();
     assert!(new.require_newer(Some(&current)).unwrap());
+    let mut future: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    future["version"] = "0.2.0".into();
+    let (future, sig, key) = sign(future.to_string().as_bytes());
+    let future = Release::verify(&future, &sig, &key, true).unwrap();
+    assert_eq!(future.version(), "0.2.0");
+    assert!(future.require_newer(Some(&current)).unwrap());
     assert!(matches(b"test", &new.files()[0]));
     assert!(!matches(b"tesT", &new.files()[0]));
     assert!(!matches(b"test!", &new.files()[0]));

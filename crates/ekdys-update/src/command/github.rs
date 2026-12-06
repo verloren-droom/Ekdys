@@ -57,7 +57,7 @@ impl Github {
     pub(super) fn reader<'a>(
         &'a self,
         deadline: &'a Deadline,
-    ) -> Result<Box<Reader<'a>>, &'static str> {
+    ) -> Result<SourceReader<'a>, &'static str> {
         let roots = ekdys_private::files::read(&self.roots, 65536, false)
             .map_err(|_| "update_roots_invalid")?;
         let crls = ekdys_private::files::read(&self.crls, 32768, false)
@@ -104,48 +104,51 @@ impl Github {
         let https::Response::Body(metadata) = metadata else {
             return Err("update_repository_invalid");
         };
-        let assets = parse_assets(&metadata)?;
-        Ok(Box::new(move |name, max| {
-            deadline.check()?;
-            let asset_name = asset_name(name)?;
-            let id = assets
-                .get(&asset_name)
-                .ok_or("update_release_asset_missing")?;
-            let response = https::github(
-                https::Request {
-                    host: "api.github.com",
-                    authority: "api.github.com",
-                    address: api,
-                    port: 443,
-                    path: &format!("/repos/{}/releases/assets/{id}", self.repository),
-                    max,
-                    expected: None,
-                },
-                &config,
-                deadline,
-                true,
-            )?;
-            match response {
-                https::Response::Body(bytes) => Ok(bytes),
-                https::Response::Redirect(location) => {
-                    let path = redirect_path(&location)?;
-                    // Exactly one provider-specific redirect. No credentials or arbitrary host.
-                    https::get(
-                        https::Request {
-                            host: "release-assets.githubusercontent.com",
-                            authority: "release-assets.githubusercontent.com",
-                            address: assets_address,
-                            port: 443,
-                            path,
-                            max,
-                            expected: None,
-                        },
-                        &config,
-                        deadline,
-                    )
+        let (version, assets) = parse_assets(&metadata)?;
+        Ok((
+            Box::new(move |name, max| {
+                deadline.check()?;
+                let asset_name = asset_name(name)?;
+                let id = assets
+                    .get(&asset_name)
+                    .ok_or("update_release_asset_missing")?;
+                let response = https::github(
+                    https::Request {
+                        host: "api.github.com",
+                        authority: "api.github.com",
+                        address: api,
+                        port: 443,
+                        path: &format!("/repos/{}/releases/assets/{id}", self.repository),
+                        max,
+                        expected: None,
+                    },
+                    &config,
+                    deadline,
+                    true,
+                )?;
+                match response {
+                    https::Response::Body(bytes) => Ok(bytes),
+                    https::Response::Redirect(location) => {
+                        let path = redirect_path(&location)?;
+                        // Exactly one provider-specific redirect. No credentials or arbitrary host.
+                        https::get(
+                            https::Request {
+                                host: "release-assets.githubusercontent.com",
+                                authority: "release-assets.githubusercontent.com",
+                                address: assets_address,
+                                port: 443,
+                                path,
+                                max,
+                                expected: None,
+                            },
+                            &config,
+                            deadline,
+                        )
+                    }
                 }
-            }
-        }))
+            }),
+            Some(version),
+        ))
     }
 }
 fn asset_name(name: &str) -> Result<String, &'static str> {
@@ -178,6 +181,7 @@ fn redirect_path(location: &str) -> Result<&str, &'static str> {
 struct ApiRelease {
     draft: bool,
     prerelease: bool,
+    tag_name: String,
     assets: Vec<ApiAsset>,
 }
 #[derive(Deserialize)]
@@ -186,7 +190,8 @@ struct ApiAsset {
     name: String,
     state: String,
 }
-fn parse_assets(raw: &[u8]) -> Result<BTreeMap<String, u64>, &'static str> {
+type AssetSelection = ([u32; 3], BTreeMap<String, u64>);
+fn parse_assets(raw: &[u8]) -> Result<AssetSelection, &'static str> {
     if raw.len() > 262144 {
         return Err("update_repository_invalid");
     }
@@ -196,32 +201,53 @@ fn parse_assets(raw: &[u8]) -> Result<BTreeMap<String, u64>, &'static str> {
         return Err("update_repository_invalid");
     }
     let manifest_name = asset_name("release.json")?;
+    let mut latest = None;
     for release in releases {
         if release.draft || release.prerelease {
             continue;
         }
+        let Some(version) = release
+            .tag_name
+            .strip_prefix('v')
+            .and_then(ekdys_core::version_parts)
+        else {
+            continue;
+        };
         if release.assets.len() > 64 {
             return Err("update_repository_invalid");
         }
         if !release.assets.iter().any(|a| a.name == manifest_name) {
             continue;
         }
-        let mut selected = BTreeMap::new();
-        for name in ["release.json", "release.sig"]
-            .into_iter()
-            .chain(crate::NAMES)
+        if latest
+            .as_ref()
+            .is_some_and(|(current, _)| *current > version)
         {
-            let expected = asset_name(name)?;
-            let mut matching = release.assets.iter().filter(|v| v.name == expected);
-            let asset = matching.next().ok_or("update_release_asset_missing")?;
-            if matching.next().is_some() || asset.state != "uploaded" || asset.id == 0 {
-                return Err("update_repository_invalid");
-            }
-            selected.insert(expected, asset.id);
+            continue;
         }
-        return Ok(selected);
+        if latest
+            .as_ref()
+            .is_some_and(|(current, _)| *current == version)
+        {
+            return Err("update_repository_invalid");
+        }
+        latest = Some((version, release.assets));
     }
-    Err("update_release_asset_missing")
+    let (version, assets) = latest.ok_or("update_release_asset_missing")?;
+    let mut selected = BTreeMap::new();
+    for name in ["release.json", "release.sig"]
+        .into_iter()
+        .chain(crate::NAMES)
+    {
+        let expected = asset_name(name)?;
+        let mut matching = assets.iter().filter(|v| v.name == expected);
+        let asset = matching.next().ok_or("update_release_asset_missing")?;
+        if matching.next().is_some() || asset.state != "uploaded" || asset.id == 0 {
+            return Err("update_repository_invalid");
+        }
+        selected.insert(expected, asset.id);
+    }
+    Ok((version, selected))
 }
 
 #[cfg(test)]
@@ -291,8 +317,24 @@ mod tests {
             "ekdys-key-provider",
         ]
         .map(|n| serde_json::json!({"id":1,"name":asset_name(n).unwrap(),"state":"uploaded"}));
-        let mut value = serde_json::json!([{"draft":false,"prerelease":false,"assets":assets}]);
-        assert_eq!(parse_assets(value.to_string().as_bytes()).unwrap().len(), 6);
+        let mut value = serde_json::json!([{"tag_name":"v0.1.1","draft":false,"prerelease":false,"assets":assets}]);
+        let (version, selected) = parse_assets(value.to_string().as_bytes()).unwrap();
+        assert_eq!(version, [0, 1, 1]);
+        assert_eq!(selected.len(), 6);
+        let mut latest = value[0].clone();
+        latest["tag_name"] = "v0.10.0".into();
+        for asset in latest["assets"].as_array_mut().unwrap() {
+            asset["id"] = 2.into();
+        }
+        let mut unordered = value.clone();
+        unordered.as_array_mut().unwrap().push(latest);
+        assert!(
+            parse_assets(unordered.to_string().as_bytes())
+                .unwrap()
+                .1
+                .values()
+                .all(|id| *id == 2)
+        );
         let duplicate = value[0]["assets"][0].clone();
         value[0]["assets"].as_array_mut().unwrap().push(duplicate);
         assert!(parse_assets(value.to_string().as_bytes()).is_err());

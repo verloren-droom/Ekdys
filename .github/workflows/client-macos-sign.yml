@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   signing:
-    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/client-v')
+    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
     runs-on:
       group: ekdys-release-signers
       labels: ekdys-macos-arm64
@@ -31,20 +31,12 @@ jobs:
           from pathlib import Path
           import platform
           import subprocess
-          import tempfile
-
-          from scripts import ROOT
           from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
-          from scripts.ekdys_tools.client_metadata import write_client_metadata
+          from scripts.release.version import validate_tag
 
           if platform.machine() != 'arm64':
               raise SystemExit('This release workflow targets macOS arm64.')
-          with tempfile.TemporaryDirectory() as directory:
-              metadata = Path(directory) / 'version.json'
-              write_client_metadata(ROOT / 'apps/ekdys-client', destination=metadata)
-              version = json.loads(metadata.read_text())['client']['version']
-          if os.environ['GITHUB_REF_NAME'] != f'client-v{version}':
-              raise SystemExit(f'Expected release tag client-v{version}.')
+          validate_tag(os.environ['GITHUB_REF_NAME'])
           flutter = os.environ['MACOS_FLUTTER']
           if not flutter or not Path(flutter).is_absolute():
               raise SystemExit('Set MACOS_FLUTTER to the absolute path of the pinned Flutter executable.')
@@ -89,3 +81,25 @@ jobs:
           path: ${{ env.MACOS_RELEASE_OUTPUT }}/notarization*.json
           if-no-files-found: ignore
           retention-days: 14
+  publish:
+    needs: signing
+    runs-on: ubuntu-24.04
+    environment: release-publication
+    concurrency:
+      group: stable-release-macos-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Ekdys-macos-arm64-release
+          path: signed-client
+      - name: Stage notarized macOS assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.stable stage-client macos signed-client

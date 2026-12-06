@@ -122,7 +122,7 @@ test("manifest dependencies reject invalid shapes, identities, versions and dupl
     [{ ...dependency, id: "dev." + "a".repeat(93) }],
     [{ ...dependency, id: "dev.provider\ud800" }],
     [{ ...dependency, version: "^0.1.1" }],
-    [{ ...dependency, version: "0.2.0" }],
+    [{ ...dependency, version: "0.02.0" }],
     [{ ...dependency, required: "true" }],
     [{ id: dependency.id, version: dependency.version }],
     [{ id: dependency.id, required: true }],
@@ -134,6 +134,17 @@ test("manifest dependencies reject invalid shapes, identities, versions and dupl
       assert.equal(error.code, "invalid_manifest");
       return true;
     });
+  }
+});
+
+test("manifest and exact dependency versions are independent of the SDK version", () => {
+  const value = JSON.parse(manifest);
+  const next = { ...value, version: "2.10.3", dependencies: [
+    { id: "dev.ekdys.provider", version: "1.0.0", required: true },
+  ] };
+  assert.deepEqual(parseManifest(JSON.stringify(next)), next);
+  for (const version of ["02.10.3", "2.10.3\n", "2.10", "v2.10.3", "2.10.3-beta"]) {
+    assert.throws(() => parseManifest(JSON.stringify({ ...next, version })), ValidationError);
   }
 });
 

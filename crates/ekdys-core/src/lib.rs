@@ -2,6 +2,24 @@
 //! No transport, persistence, identity verification, or OS sandbox is provided.
 pub mod encoding;
 
+/// Canonical three-component release versions with bounded decimal components.
+pub fn version_parts(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.');
+    let mut parsed = [0; 3];
+    for part in &mut parsed {
+        let text = parts.next()?;
+        if text.is_empty()
+            || text.len() > 5
+            || (text.len() > 1 && text.starts_with('0'))
+            || !text.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        *part = text.parse().ok()?;
+    }
+    parts.next().is_none().then_some(parsed)
+}
+
 /// Byte ceiling for a declared plugin input and its UTF-8 event value.
 pub const MAX_PLUGIN_INPUT_BYTES: usize = 2048;
 /// Upload one storage page, including its bounded request metadata.

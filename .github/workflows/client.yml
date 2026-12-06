@@ -3,7 +3,7 @@ name: Flutter client builds and previews
 on:
   push:
     branches: ['**']
-    tags: ['client-preview-*']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -150,9 +150,41 @@ jobs:
           path: client-build.log
           if-no-files-found: ignore
           retention-days: 14
+  preview-sdk:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-preview.')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Build and verify the SDK
+        run: |
+          python3 -m scripts.release.version --preview "$GITHUB_REF_NAME"
+          npm --prefix sdk/ts ci --ignore-scripts
+          npm --prefix sdk/ts run build
+          python3 -m scripts.build.plugin_sdk --output preview-sdk
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from scripts.ekdys_tools.checksums import file_sha256
+          directory = Path('preview-sdk')
+          (archive,) = directory.glob('*.tgz')
+          (directory / 'artifact.json').write_text(json.dumps(dict(
+              platform='typescript', artifact=archive.name, source_revision=os.environ['GITHUB_SHA'],
+              bytes=archive.stat().st_size, sha256=file_sha256(archive))))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-sdk
+          path: preview-sdk/
+          if-no-files-found: error
   publish-preview:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-preview-')
-    needs: [macos, android, platform-builds]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-preview.')
+    needs: [macos, android, platform-builds, preview-sdk]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: client-preview
@@ -166,17 +198,18 @@ jobs:
         with:
           pattern: Ekdys-*
           path: client-downloads
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preview-sdk
+          path: preview-sdk
       - name: Verify same-run preview assets
-        run: python3 -m scripts.release.stage_client_preview client-downloads client-preview-assets
+        run: python3 -m scripts.release.stage_client_preview client-downloads client-preview-assets --sdk preview-sdk
       - name: Publish preview assets from the existing tag
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^client-preview-[1-9][0-9]{0,9}$ ]]; then
-            echo 'Expected client-preview-N with a positive sequence' >&2
-            exit 1
-          fi
+          python3 -m scripts.release.version --preview "$GITHUB_REF_NAME"
           read -r kind sha < <(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type,.sha] | join(" ")')
           if [[ "$kind" == tag ]]; then
             read -r kind sha < <(gh api "repos/$GH_REPO/git/tags/$sha" --jq '.object | [.type,.sha] | join(" ")')
@@ -186,4 +219,4 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" client-preview-assets/* --verify-tag --prerelease --latest=false \
-            --title "Ekdys $GITHUB_REF_NAME" --notes 'Development preview. macOS uses ad-hoc signing, Android uses development signing, and Linux targets x64 GTK desktops. Windows and unsigned iOS build candidates are available in the corresponding Actions run.'
+            --title "Ekdys $GITHUB_REF_NAME" --notes 'Development preview. macOS uses ad-hoc signing, Android uses development signing, Linux targets x64 GTK desktops, Windows is a UI preview, and iOS is an unsigned build candidate.'

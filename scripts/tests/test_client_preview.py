@@ -9,6 +9,7 @@ from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, check_host_assets
 from scripts.release.stage_client_preview import stage
+from scripts.release.version import product_version
 
 
 class ClientPreviewTests(unittest.TestCase):
@@ -86,8 +87,7 @@ class ClientPreviewTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'SDK identity mismatch'):
                 client_ci.prepare_flutter(sdk, 'darwin')
 
-    def test_stages_only_verified_installable_assets(self):
-        (self.downloads / 'Ekdys-ios-arm64-unsigned').mkdir()
+    def test_stages_all_five_verified_preview_assets(self):
         with patch('scripts.release.stage_client_preview.file_sha256', wraps=file_sha256) as digest:
             stage(self.downloads, self.output, self.revision)
         self.assertCountEqual([call.args[0] for call in digest.call_args_list],
@@ -98,6 +98,22 @@ class ClientPreviewTests(unittest.TestCase):
             self.assertEqual((self.output / original.name).read_bytes(), original.read_bytes())
         with self.assertRaisesRegex(ValueError, 'already exists'):
             stage(self.downloads, self.output, self.revision)
+
+    def test_stages_sdk_from_the_same_revision(self):
+        sdk = self.output.with_name('sdk')
+        sdk.mkdir()
+        name = f'ekdys-plugin-sdk-{product_version()}.tgz'
+        archive = sdk / name
+        archive.write_bytes(b'sdk')
+        receipt = dict(platform='typescript', artifact=name, source_revision='b' * 40,
+                       bytes=3, sha256=file_sha256(archive))
+        (sdk / 'artifact.json').write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, 'receipt mismatch'):
+            stage(self.downloads, self.output, self.revision, sdk=sdk)
+        receipt['source_revision'] = self.revision
+        (sdk / 'artifact.json').write_text(json.dumps(receipt))
+        stage(self.downloads, self.output, self.revision, sdk=sdk)
+        self.assertEqual((self.output / name).read_bytes(), b'sdk')
 
     def test_refuses_different_checkout_or_changed_bytes(self):
         with self.assertRaisesRegex(ValueError, 'receipt mismatch'):

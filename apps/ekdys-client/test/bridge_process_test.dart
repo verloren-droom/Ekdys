@@ -277,7 +277,10 @@ globalThis.handle = (input) => {
     await bridge.start(cli);
     final runtime = bridge.runtime;
     expect(runtime.status, RuntimeStatus.ready);
-    expect(runtime.version, '0.1.1');
+    final buildInfo = await Process.run(cli, ['update', 'build-info']);
+    expect(buildInfo.exitCode, 0);
+    final identity = jsonDecode(buildInfo.stdout as String) as Map;
+    expect(runtime.version, identity['version']);
     expect(runtime.capabilities, {'widget.echo'});
     final pid = runtime.processId;
     await bridge.open(Directory.systemTemp.path);

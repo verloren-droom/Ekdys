@@ -55,7 +55,7 @@ class _VersionPanelState extends State<VersionPanel> {
     if (!mounted) return;
     final release = updates.release;
     final s = widget.strings;
-    final status = s.updateStatus(updates.status, release?.version);
+    final status = s.updateStatus(updates.status, release?.displayVersion);
     if (status.isEmpty) return;
     if (updates.status == UpdateStatus.failed) {
       await showClientError(
@@ -73,9 +73,9 @@ class _VersionPanelState extends State<VersionPanel> {
     );
   }
 
-  Future<void> _checkCli(CliBuildInfo build) async {
+  Future<void> _checkCli(CliBuildInfo build, int? preview) async {
     final updates = widget.updates;
-    await updates.checkCli(build);
+    await updates.checkCli(build, preview: preview);
     if (!mounted) return;
     final message = widget.strings.cliUpdateStatus(
       updates.cliStatus,
@@ -90,12 +90,17 @@ class _VersionPanelState extends State<VersionPanel> {
         presentation: ErrorPresentation.timedToast,
       );
     } else {
-      _showMessage(message);
+      _showMessage(
+        updates.cliStatus == UpdateStatus.available &&
+                updates.cliRelease?.asset == null
+            ? '$message · ${widget.strings.noPlatformAsset}'
+            : message,
+      );
     }
   }
 
   Future<void> _downloadUpdate() async {
-    final asset = widget.updates.release?.asset;
+    final asset = widget.updates.downloadAsset;
     if (asset == null || _download != null) return;
     final download = ReleaseDownload();
     setState(() {
@@ -229,7 +234,9 @@ class _VersionPanelState extends State<VersionPanel> {
               _versionRow(
                 id: 'client-version',
                 name: s.clientVersion,
-                version: info?.version,
+                version: info == null || info.preview == null
+                    ? info?.version
+                    : '${info.version}-preview.${info.preview}',
                 leading: const BrandLogo(BrandLogo.client, size: 20),
                 actionId: 'check-updates',
                 checking: checking,
@@ -244,10 +251,10 @@ class _VersionPanelState extends State<VersionPanel> {
                   leading: const BrandLogo(BrandLogo.cli, size: 20),
                   actionId: 'check-cli-updates',
                   checking: updates.cliStatus == UpdateStatus.checking,
-                  updateAvailable: updates.cliStatus == UpdateStatus.available,
-                  onCheck: busy ? null : () => _checkCli(cli),
+                  updateAvailable: updates.cliUpdateAvailable,
+                  onCheck: busy ? null : () => _checkCli(cli, info?.preview),
                 ),
-              if (updates.release?.asset != null && _download == null)
+              if (updates.downloadAsset != null && _download == null)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: FilledButton(

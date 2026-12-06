@@ -9,6 +9,7 @@ from unittest.mock import patch
 from scripts.build import native_release as build_native_release
 from scripts.ekdys_tools import native_linkage
 from scripts.release import native as native_release
+from scripts.release.version import product_version
 
 
 class NativeReleaseTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class NativeReleaseTests(unittest.TestCase):
             for dependency in ("@rpath/libsqlcipher.dylib", "/tmp/libsqlcipher.dylib", "/usr/lib/../local/libevil.dylib"):
                 with self.subTest(dependency=dependency), self.assertRaises(ValueError):
                     native_linkage.macos_dependencies(report(binary, dependency), binary)
-            identity = json.dumps(dict(target="aarch64-apple-darwin", flavor="sqlcipher", version="0.1.1")).encode()
+            identity = json.dumps(dict(target="aarch64-apple-darwin", flavor="sqlcipher", version=product_version())).encode()
             with patch.object(native_release, "run_process_group", return_value=((identity, b""), 0, False)), \
                  patch.object(native_linkage, "inspect_output") as inspection:
                 wrong_flavor = root / "wrong-flavor"

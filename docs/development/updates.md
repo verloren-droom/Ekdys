@@ -8,17 +8,17 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ## Flutter 客户端构建与发布
 
-[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `client-preview-*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 和 iOS 从 Flutter 官方发行源下载 macOS SDK，校验归档 SHA-256 后解压并核对实际 Flutter 提交。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
+[客户端 CI](../../.github/workflows/client.yml) 在分支提交、PR、手动触发及 `v*-preview.*` 标签推送时构建五个目标。Flutter 提交与使用 Pub 官方源的依赖锁文件固定。macOS 和 iOS 从 Flutter 官方发行源下载 macOS SDK，校验归档 SHA-256 后解压并核对实际 Flutter 提交。macOS 使用同次构建的 CLI、worker 和测试包执行界面及授权回归，其他目标各自执行构建及产物核对。Android 由[公用 SDK 准备步骤](../../.github/actions/setup-android/action.yml)安装并校验固定命令行工具，同时准备 Android 平台、Build Tools 和 NDK。Actions 产物包含实际源码提交、Flutter 提交、版本元数据、字节数和 SHA-256。准备和构建日志实时输出并保留。
 
 | 目标 | 构建产物 | 发布位置 |
 | --- | --- | --- |
 | macOS arm64 | 含 CLI／worker 的 ad-hoc 签名 ZIP | Actions 与开发预览 Release |
 | Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
 | Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz | Actions 与开发预览 Release |
-| Windows x64 | Flutter 界面壳 ZIP | Actions |
-| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions |
+| Windows x64 | Flutter 界面壳 ZIP | Actions 与开发预览 Release |
+| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions 与开发预览 Release |
 
-仓库启用 Actions 后，推送 `client-preview-N` 标签会触发整套构建。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
+仓库启用 Actions 后，推送 `v0.1.1-preview.1` 等 `v<版本>-preview.N` 标签会触发整套构建；版本必须与 Cargo 工作区和 Flutter pubspec 一致。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建含五个平台构建、已验证 TypeScript SDK、SHA256SUMS 和构建来源记录的预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。正式版本标签的客户端构建也保留候选供签发。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
 
 含原生运行时的开发预览从当前源码构建 CLI 与 worker。macOS 和 Android 在封装时校对实际二进制，Linux 在归档前核对内置 CLI、worker 的摘要与本次构建元数据。第一方插件单独构建，交付前由同源码的 CLI 校验清单、入口和资源。 [客户端构建](../../apps/ekdys-client/README.md#构建与检查) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
@@ -39,9 +39,9 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ### macOS 正式构建自动化
 
-当前 macOS 测试通过客户端 CI 的 ARM64 Release 预览 ZIP 交付。包使用 ad hoc 签名并包含 CLI 和 worker，适用于测试 Mac 上的功能验证。登录恢复及插件授权的持久保护需要 Data Protection Keychain 权限。预览包缺少该权限，账号需手动登录，全新插件库可以使用会话内授权。正式公证包可在具备发行凭据后，对选定的 `client-v*` 标签手动运行[正式构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
+当前 macOS 测试通过客户端 CI 的 ARM64 Release 预览 ZIP 交付。包使用 ad hoc 签名并包含 CLI 和 worker，适用于测试 Mac 上的功能验证。登录恢复及插件授权的持久保护需要 Data Protection Keychain 权限。预览包缺少该权限，账号需手动登录，全新插件库可以使用会话内授权。正式公证包可在具备发行凭据后，对选定的 `v*`（正式版本标签） 标签手动运行[正式构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
 
-在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `client-v*` 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
+在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `v*`（正式版本标签） 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
 
 在 `client-production` 环境中设置以下普通变量。签名私钥和公证认证凭据由签名机的钥匙串保管。
 
@@ -54,9 +54,9 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 ### Android 正式构建自动化
 
-[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `client-v*` 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。两个 Ubuntu 托管 Runner 分别构建未签候选和执行签名，自动准备固定 Flutter、Rust、JDK 21、Android SDK 和 NDK。签名任务只在 `android-production` 环境内读取签名秘密，核对同次运行的候选提交、Flutter 版本、APK 摘要及原生运行程序，最后上传验签通过的 ARM64 APK、SHA-256 和收据。普通分支、PR 和预览构建不读取发行密钥。
+[Android 正式构建工作流](../../.github/workflows/client-android-release.yml)在推送 `v*`（正式版本标签） 标签时调用 `main` 上的[签名工作流](../../.github/workflows/client-android-sign.yml)。两个 Ubuntu 托管 Runner 分别构建未签候选和执行签名，自动准备固定 Flutter、Rust、JDK 21、Android SDK 和 NDK。签名任务只在 `android-production` 环境内读取签名秘密，核对同次运行的候选提交、Flutter 版本、APK 摘要及原生运行程序，最后上传验签通过的 ARM64 APK、SHA-256 和收据。普通分支、PR 和预览构建不读取发行密钥。
 
-在 GitHub 仓库 Settings → Environments 创建 `android-production`。将部署来源限定为 `client-v*` 标签，并保护相应发行标签和 `main`。按下表添加环境 Variables 与 Environment secrets。
+在 GitHub 仓库 Settings → Environments 创建 `android-production`。将部署来源限定为 `v*`（正式版本标签） 标签，并保护相应发行标签和 `main`。按下表添加环境 Variables 与 Environment secrets。
 
 | Environment variables | 值 |
 | --- | --- |
@@ -70,17 +70,17 @@ Client、CLI 和 Server 使用[项目 Tags／Releases](https://github.com/verlor
 
 在本机将密钥库编码到剪贴板并直接粘贴到 Secret 值中。macOS 可执行 `base64 -i /private/path/ekdys-release.p12 \| tr -d '\\n' \| pbcopy`。密码通过本机钥匙串或既有保管渠道取得。发行密钥库本地保留备份，密钥库和密码均不写入 Git、日志或构建制品。签名任务在私有临时目录解码密钥库，以匿名管道输入密码，结束后清理临时文件。独立本机签名入口仍可使用原路径配置和离线保管方式。
 
-正式客户端发布可采用`client-v0.1.1`等tag。客户端“检查更新”只读取[项目Releases](https://github.com/verloren-droom/Ekdys/releases)的稳定客户端tag，不与`build-N-TARGET-FLAVOR`原生发行混淆。当前更新器识别 `Ekdys-macos-arm64.zip`、`Ekdys-macos-x64.zip`、`Ekdys-android-arm64.apk` 和 `Ekdys-linux-x64.tar.gz`；GitHub返回的asset ID、uploaded状态、大小及sha256摘要必须完整，不能从不明下载地址取包。用户点“下载更新”后在应用内流式下载、核对大小／摘要并系统选址保存，无需浏览器。该同源摘要不替代原签名发行记录，也不代表已安装；客户端整体签名、公证、安装生命周期及独立发布根仍待正式交付，不复用server／CLI四文件记录来冒充GUI安装器。
+正式客户端、CLI 和服务端共用 `v0.1.1` 等语义版本标签及同一个 [GitHub Release](https://github.com/verloren-droom/Ekdys/releases)。正式客户端检查更新仅选择已公开的稳定版本，按版本数字顺序比较。带预览序号的构建也可检查后续预览及同版正式发行。当前更新器识别 `Ekdys-macos-arm64.zip`、`Ekdys-macos-x64.zip`、`Ekdys-android-arm64.apk` 和 `Ekdys-linux-x64.tar.gz`；GitHub返回的asset ID、uploaded状态、大小及sha256摘要必须完整，不能从不明下载地址取包。用户点“下载更新”后在应用内流式下载、核对大小／摘要并系统选址保存，无需浏览器。该同源摘要不替代原签名发行记录，也不代表已安装；客户端整体签名、公证、安装生命周期及独立发布根仍待正式交付，不复用server／CLI四文件记录来冒充GUI安装器。
 
 客户端与ekdys-cli版本分别来自pubspec和本次实际构建CLI的`update build-info`，元数据构建时生成并嵌入。未提供随包CLI的平台仅显示客户端行。当前自有产品版本0.1.1、客户端构建号0。
 
 | 更新对象 | 更新入口与安装单位 |
 | --- | --- |
-| Flutter客户端 | 设置中的客户端检查／下载，只消费`client-v` tag及当前平台固定附件，下载保存不等于安装 |
+| Flutter客户端 | 设置中的客户端检查／下载，只消费`v<版本>` 稳定 tag及当前平台固定附件，下载保存不等于安装 |
 | 客户端随包CLI／worker | 设置单独显示ekdys-cli的版本并检查原生发行。当前仍随客户端整包更新，独立安装沿原生签名更新器 |
-| 独立安装的CLI／server | 沿下方`update check-github`／`apply-github`及原生签名发行记录更新；不消费客户端tag，不修改GUI应用包 |
+| 独立安装的CLI／server | 沿下方`update check-github`／`apply-github`及原生签名发行记录更新；使用同一稳定 tag 下匹配目标与类型的签名记录，不修改 GUI 应用包 |
 
-设置的ekdys-cli“检查更新”复用客户端公开GitHub查询。按实际目标和构建类型筛选`build-N-TARGET-FLAVOR`，对比签名前CLI／worker摘要以识别当前发行序号。同一0.1.1版本的后续构建也可提示。没有匹配本机的发行记录时，界面只列出可查的发行序号。检查本身不下载二进制或修改安装。推荐后续采用按桥接协议及实际必需能力判断的独立运行时更新：产品版本用于展示及定位，不要求GUI与CLI版本相等，也不单独用语义版本范围证明兼容。当前桥接已严格检查初始协议version=1；后续可在该边界增加必要能力声明。外置运行时必须位于应用包外的私有受管目录，来源签名、target／flavor、CLI与worker组合及平台执行资格完整验证后，先停止／观察旧进程退出，再由原安装owner显式启用；拒绝不兼容候选，不静默回滚或从PATH挑选其他程序。内置版本可作为首次安装和显式恢复的基线，不能在更新失败时自动恢复旧授权。当前GUI尚未接通外置运行时选择／启用，该方向不是已交付的独立安装功能。
+设置的 ekdys-cli「检查更新」复用稳定版本列表。对随客户端安装的 CLI，若匹配当前平台整包，则提供整包下载，安装由系统流程完成。若只有独立原生发行，则提示版本，部署者使用下文签名更新命令。匹配原生资产时仍核对 target／flavor 和完整六件元数据与程序。发行记录内部的 sequence 继续作为独立安装防回滚依据。
 
 ## 构建与发布文件
 
@@ -126,7 +126,11 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 [Native delivery](../../.github/workflows/delivery.yml)的candidate操作先复用完整CI，再构建Linux reference、macOS reference及macOS sqlcipher四程序未签候选；sqlcipher先准备固定官方前缀，再沿上述收据入口构建。候选artifact按`native-candidate-OS-ARCH-FLAVOR`区分类型，原生构建收据／诊断／许可证单独上传。reference不含SQLCipher功能，不能更新sqlcipher安装；所选目标资格及实际运行结果见[进度](progress.md)，配置存在不表示GitHub已执行或正式支持全部matrix。不可变产物记录默认365天有效，短期最新／撤销选择的正式治理仍开放，不能把此期限当作全局新鲜度保证。签名前须独立复核源码提交、产物、依赖、安全及摘要，不在普通CI保管发布私钥。
 
-promote操作独立选定runner／flavor、精确候选run／artifact、记录摘要及公开签名，进入native-release环境，使用环境变量NATIVE_RELEASE_PUBLIC_KEY作为独立公钥；缺失或错误即失败。应在仓库设置保护该环境的required reviewers、允许分支及公钥修改权。工作流从本次受信checkout编译与所选flavor匹配的验证器，对下载候选验签且核对全部字节，不执行候选程序。sqlcipher验证器只显式启用`ekdys-update/sqlcipher`以选择期待的发行类型，不打开数据库或消费候选原生库；期待类型不从待验记录自动学习。实际target／flavor不符仍拒绝，不能用默认reference验证器提升sqlcipher候选。默认只交付已验证artifact；显式publish=true后，自动创建`build-SEQUENCE-TARGET-FLAVOR` tag及Release，不改写现有tag，不部署／重启用户设备。签名sourceRevision必须等于本次promotion checkout，不能给另一提交贴tag。每个target／flavor独立Release，避免多个平台并发半发布；更新器查询最近20个Release中本平台的记录，不依赖GitHub的单一Latest标记。发布失败可能已创建远端对象，须人工查看，不自动重放或覆盖。
+`v<版本>` 标签推送触发原生候选构建，构建序号默认采用该工作流的运行编号；手动候选可显式选更高序号。promote 独立选定 runner／flavor、精确候选 run／artifact、记录摘要及公开签名，进入 native-release 环境，使用变量 NATIVE_RELEASE_PUBLIC_KEY 作为独立公钥；缺失或错误即失败。工作流从同一版本标签编译可信验证器，验证签名、完整候选字节与目标／类型。显式 publish=true 将已核验资产上传至该标签的草稿 Release。正式 Android 和 macOS 签名任务同样在 release-publication 环境将验签后的整包及与提交绑定的回执上传至草稿。Linux GTK 客户端使用同版本标签产生的候选，通过 [Linux 签发入口](../../.github/workflows/client-linux-release.yml) 提供候选运行编号、独立确认的 SHA-256 及对原 artifact.json 的离线 Ed25519 签名（128 字符小写 hex）；release-publication 环境配置独立 LINUX_RELEASE_PUBLIC_KEY（32 字节公钥的 hex）。三种原生目标各自使用带目标和类型的附件名，共享版本标签。已存在资产拒绝覆盖。
+
+发布方配置 native-release、client-production、android-production 及 release-publication 保护环境，并限制正式版本标签和审核权限。待已签发的 Linux reference、macOS reference、macOS sqlcipher 四程序组及正式 macOS／Android／Linux 客户端全部进入同一草稿后，最后一个资产上传任务自动调度 [Publish stable version](../../.github/workflows/stable-release.yml)。该流程构建和验证 SDK、检查所需附件齐全及 GitHub 摘要，然后将草稿发布为稳定 Release。若调度失败，按原版本标签手动运行同一流程。Windows 界面壳和未签名 iOS 客户端沿开发预览交付。后续正式平台签名与独立发布资格仍按各平台条件验收。
+
+[Create release for a new product version](../../.github/workflows/version-release.yml) 在 main 的 Product checks、Flutter client builds and previews、Documentation 均通过同一当前提交后，读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流；同一标签仍指向当前已通过检查的 main 提交时，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
 
 工作流配置的本地验证与 GitHub 实际运行分别登记。保护环境、正式离线签发、GitHub 端发布、Apple 平台签名及 Windows 运行时适配分别验收。
 

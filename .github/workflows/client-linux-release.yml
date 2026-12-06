@@ -1,0 +1,49 @@
+name: Verify and stage Linux client release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Exact client build run containing the Linux candidate
+        type: string
+        required: true
+      sha256:
+        description: Independently selected Linux archive SHA-256
+        type: string
+        required: true
+      signature:
+        description: Offline Ed25519 signature of the candidate artifact.json (128 lowercase hex)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    environment: release-publication
+    concurrency:
+      group: stable-release-linux-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: Ekdys-linux-x64
+          path: signed-client
+      - name: Verify independent signature and stage Linux client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINUX_RELEASE_PUBLIC_KEY: ${{ vars.LINUX_RELEASE_PUBLIC_KEY }}
+          LINUX_RELEASE_SHA256: ${{ inputs.sha256 }}
+          LINUX_RELEASE_SIGNATURE: ${{ inputs.signature }}
+        run: python3 -m scripts.release.stable stage-linux signed-client

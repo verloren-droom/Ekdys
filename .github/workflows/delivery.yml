@@ -1,6 +1,8 @@
 name: Native candidate and signed delivery
 
 on:
+  push:
+    tags: ['v*', '!v*-*']
   workflow_dispatch:
     inputs:
       operation:
@@ -8,9 +10,9 @@ on:
         options: [candidate, promote]
         required: true
       sequence:
-        description: Positive release sequence for candidate; versions remain 0.1.1
+        description: Positive monotonic release sequence for a manually selected candidate
         type: string
-        default: '1'
+        default: ''
       source_run:
         description: Candidate workflow run id for promote
         type: string
@@ -33,7 +35,7 @@ on:
         options: [reference, sqlcipher]
         default: reference
       publish:
-        description: Publish the verified target as a new build-N-TARGET GitHub Release
+        description: Stage the verified target in the selected version's stable draft Release
         type: boolean
         default: false
 
@@ -41,35 +43,45 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event_name == 'push' || inputs.operation == 'candidate'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        name: Select the configured native release targets
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then python3 -m scripts.release.version "$GITHUB_REF_NAME"; fi
+          echo "matrix=$(python3 -c 'import json; print(json.dumps(json.load(open("scripts/release/native_targets.json")), separators=(",", ":")))')" >> "$GITHUB_OUTPUT"
   checks:
-    if: inputs.operation == 'candidate'
+    if: github.event_name == 'push' || inputs.operation == 'candidate'
     uses: ./.github/workflows/ci.yml
   candidate:
-    if: inputs.operation == 'candidate'
-    needs: checks
+    if: github.event_name == 'push' || inputs.operation == 'candidate'
+    needs: [checks, plan]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            flavor: reference
-          - runner: macos-15
-            flavor: reference
-          - runner: macos-15
-            flavor: sqlcipher
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '1'
-      RELEASE_SEQUENCE: ${{ inputs.sequence }}
+      RELEASE_SEQUENCE: ${{ inputs.sequence || github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare exact Rust
         run: python3 -m scripts.build.ci_dependencies --rust-only
+      - name: Verify version tag
+        if: github.ref_type == 'tag'
+        run: python3 -m scripts.release.version "$GITHUB_REF_NAME"
       - name: Build pinned official SQLCipher for storage candidate
         if: matrix.flavor == 'sqlcipher'
         run: python3 -m scripts.build.sqlcipher --download --output .cache/ci-sqlcipher
@@ -79,6 +91,18 @@ jobs:
       - name: Prepare static SQLCipher candidate
         if: matrix.flavor == 'sqlcipher'
         run: python3 -m scripts.build.native_release --target-dir target/release-build --output native-candidate --sequence "$RELEASE_SEQUENCE" --native-receipt .cache/ci-sqlcipher/receipt.json
+      - name: Check the built candidate matches the configured target
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+          EXPECTED_FLAVOR: ${{ matrix.flavor }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          record = json.loads(Path('native-candidate/release.json').read_text())
+          if (record['target'], record['flavor']) != (os.environ['EXPECTED_TARGET'], os.environ['EXPECTED_FLAVOR']):
+              raise SystemExit('Native candidate differs from the configured target.')
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-candidate-${{ runner.os }}-${{ runner.arch }}-${{ matrix.flavor }}
@@ -101,10 +125,13 @@ jobs:
     if: inputs.operation == 'promote'
     runs-on: ${{ inputs.runner }}
     environment: native-release
+    concurrency:
+      group: stable-release-native-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.flavor }}
+      cancel-in-progress: false
     timeout-minutes: 30
     permissions:
       contents: write
-      actions: read
+      actions: write
     env:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_INCREMENTAL: '0'
@@ -151,7 +178,7 @@ jobs:
           path: release-assets/
           if-no-files-found: error
           retention-days: 7
-      - name: Create tag and Release from authenticated bytes
+      - name: Stage authenticated native assets in the stable draft
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}

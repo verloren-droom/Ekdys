@@ -1,5 +1,6 @@
 """Generate public client metadata from the build's actual version sources."""
 import json
+import os
 from pathlib import Path
 import re
 
@@ -28,6 +29,11 @@ def write_client_metadata(app: Path, cli_info=None, *, client_target=None, runti
         cli_info = {**cli_info, 'sha256': runtime}
     value = {'client': {'version': match[1], 'build': match[2],
                         'target': client_target or (cli_info or {}).get('target')}, 'cli': cli_info}
+    if os.environ.get('GITHUB_REF_TYPE') == 'tag':
+        tag = os.environ.get('GITHUB_REF_NAME', '')
+        preview = re.fullmatch(r'v' + re.escape(match[1]) + r'-preview\.([1-9][0-9]{0,9})', tag)
+        if preview:
+            value['client']['preview'] = int(preview[1])
     path = destination or app / 'assets/build-info.json'
     source = json.dumps(value, indent=2) + '\n'
     if not path.exists() or path.read_text() != source:

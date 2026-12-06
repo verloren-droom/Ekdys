@@ -102,9 +102,10 @@ def inspect_package(path, expected, target):
     if "component.json" not in files:
         raise ValueError("package_manifest_missing")
     manifest = json.loads(files.pop("component.json"))
+    profile = read_profile()
     if (manifest.get("component"), manifest.get("version"), manifest.get("profile"),
         manifest.get("target"), manifest.get("runtime_admitted")) != (
-            "ekdys-media", "0.1.1", "basic", target, False):
+            profile["component"], profile["version"], profile["profile"], target, False):
         raise ValueError("package_target_or_identity_mismatch")
     required = {"bin/ekdys-media-backend", "LICENSES/FFmpeg-LGPL-2.1.txt",
                 "LICENSES/FFmpeg-LICENSE.md", "LICENSES/zlib-README", "NOTICE.txt",
@@ -117,7 +118,7 @@ def inspect_package(path, expected, target):
     for name, content in files.items():
         if manifest["files"][name] != dict(bytes=len(content), sha256=digest(content)):
             raise ValueError("package_member_digest_mismatch")
-    if (manifest.get("sources") != read_profile()
+    if (manifest.get("sources") != profile
             or manifest.get("binary_sha256") != digest(files["bin/ekdys-media-backend"])):
         raise ValueError("package_profile_mismatch")
     return manifest, files

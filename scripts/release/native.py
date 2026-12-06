@@ -13,6 +13,7 @@ import time
 from scripts import ROOT
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools import native_linkage
+from scripts.release.version import VERSION, product_version
 
 NAMES = ("ekdys-cli", "ekdys-server", "ekdys-worker", "ekdys-key-provider")
 DOMAIN = b"Ekdys native release\0\x01"
@@ -38,7 +39,8 @@ def prepare(binaries, output, sequence, *, expected_flavor=None):
             raise ValueError("native build identity unavailable")
         return json.loads(result[0])
     build = identify(binaries / "ekdys-cli")
-    if identify(binaries / "ekdys-server") != build or build["version"] != "0.1.1":
+    if (identify(binaries / "ekdys-server") != build
+            or not re.fullmatch(VERSION, build["version"]) or build["version"] != product_version()):
         raise ValueError("native tool build identities differ")
     target, flavor = build["target"], build["flavor"]
     if not re.fullmatch(r"[a-z0-9_-]{1,80}", target) or flavor not in ("reference", "sqlcipher"):
@@ -69,7 +71,7 @@ def prepare(binaries, output, sequence, *, expected_flavor=None):
     revision = os.environ.get("GITHUB_SHA", "working-tree") if os.environ.get("GITHUB_ACTIONS") == "true" else "working-tree"
     if revision != "working-tree" and not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("invalid source revision")
-    raw = json.dumps(dict(format=1, version="0.1.1", sequence=int(sequence), target=target,
+    raw = json.dumps(dict(format=1, version=build["version"], sequence=int(sequence), target=target,
                           flavor=flavor, sourceRevision=revision, issuedAt=now, expiresAt=now + 31536000, files=files), separators=(",", ":")).encode()
     (output / "release.json").write_bytes(raw)
     (output / "signing-message").write_bytes(DOMAIN + len(raw).to_bytes(8, "big") + raw)

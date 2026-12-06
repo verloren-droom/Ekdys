@@ -90,7 +90,7 @@ fn authenticated_structure_time_bounds_and_monotonic_expiration_fail_closed() {
     for (field, value) in [
         ("version", 2.into()),
         ("target", "native".into()),
-        ("packageVersion", "0.2.0".into()),
+        ("packageVersion", "0.02.0".into()),
         ("pluginId", "../x".into()),
         ("expiresAt", 86501.into()),
         ("extra", true.into()),
@@ -139,5 +139,27 @@ fn authenticated_structure_time_bounds_and_monotonic_expiration_fail_closed() {
             )
             .is_err()
         );
+    }
+}
+
+#[test]
+fn signed_package_version_must_match_the_actual_manifest() {
+    let package = Package::from_parts(
+        r#"{"formatVersion":1,"id":"ekdys.probe-js","version":"0.2.0","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[]}"#,
+        "globalThis.handle = x => x;".into(),
+    ).unwrap();
+    let mut value = record();
+    value["disposition"]["packageSha256"] = encode_hex(&package.sha256).into();
+    for (version, expected) in [
+        ("0.1.1", Err("package_release_artifact_mismatch")),
+        ("0.2.0", Ok(())),
+    ] {
+        value["packageVersion"] = version.into();
+        let raw = value.to_string();
+        let (selected, signature) = signed(&raw, "7");
+        let release = selected
+            .verify_at(&raw, &signature, 150, Instant::now())
+            .unwrap();
+        assert_eq!(package.require_selected_release(&release), expected);
     }
 }

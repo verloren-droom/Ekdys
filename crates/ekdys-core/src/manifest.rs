@@ -282,7 +282,7 @@ impl Manifest {
                 .repository
                 .as_deref()
                 .is_some_and(|value| Repository::parse(value).is_none())
-            || self.version != "0.1.1"
+            || crate::version_parts(&self.version).is_none()
             || !matches!(self.target.as_str(), "server" | "client")
             || self.permissions.len() > MAX_PERMISSIONS
             || self.dependencies.len() > MAX_DEPENDENCIES
@@ -322,7 +322,7 @@ impl Manifest {
         for dependency in &self.dependencies {
             if !valid_plugin_id(&dependency.id)
                 || dependency.id == self.id
-                || dependency.version != "0.1.1"
+                || crate::version_parts(&dependency.version).is_none()
                 || !dependencies.insert(dependency.id.as_str())
             {
                 return Err(ManifestError);

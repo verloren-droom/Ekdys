@@ -16,7 +16,7 @@ import tempfile
 from scripts import ROOT
 from scripts.checks.client import APP, EVIDENCE, account_signing_entitlements
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import check_macos_release_assets
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, check_macos_release_assets
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 
 
@@ -191,6 +191,9 @@ def main():
                    'build': info['CFBundleVersion'], 'architecture': architecture, 'signing': args.mode,
                    'certificate_sha1': identity, 'embedded_provisioning_profile': profile is not None,
                    'notarization_id': submission}
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            receipt.update(source_revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+                           flutter_revision=FLUTTER_REVISION)
         (work / 'SHA256SUMS').write_text(f'{digest}  {name}\n')
         (work / 'package.json').write_text(json.dumps(receipt, indent=2) + '\n')
         for filename in (name, 'SHA256SUMS', 'package.json'):

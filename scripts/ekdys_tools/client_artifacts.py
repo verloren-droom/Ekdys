@@ -10,6 +10,8 @@ PREVIEW_ASSETS = {
     'macos': 'Ekdys-macos-arm64.zip',
     'android': 'Ekdys-android-arm64.apk',
     'linux': 'Ekdys-linux-x64.tar.gz',
+    'windows': 'Ekdys-windows-x64-preview.zip',
+    'ios': 'Ekdys-ios-arm64-unsigned.zip',
 }
 
 

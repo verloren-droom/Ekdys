@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   candidate:
-    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    if: github.repository == 'verloren-droom/Ekdys' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -21,15 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the release tag
-        run: |
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-          version = re.search(r'^version: (\d+\.\d+\.\d+)\+\d+$', Path('apps/ekdys-client/pubspec.yaml').read_text(), re.M)
-          if not version or os.environ['GITHUB_REF_NAME'] != f'client-v{version[1]}':
-              raise SystemExit('Release tag must match the client version.')
-          PY
+        run: python3 -m scripts.release.version "$GITHUB_REF_NAME"
       - uses: ./.github/actions/setup-android
       - name: Build the unsigned ARM64 release candidate
         shell: bash
@@ -127,3 +119,25 @@ jobs:
             ${{ runner.temp }}/ekdys-android-release/package.json
           if-no-files-found: error
           retention-days: 30
+  publish:
+    needs: signing
+    runs-on: ubuntu-24.04
+    environment: release-publication
+    concurrency:
+      group: stable-release-android-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Ekdys-android-arm64-release
+          path: signed-client
+      - name: Stage signed Android assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.stable stage-client android signed-client

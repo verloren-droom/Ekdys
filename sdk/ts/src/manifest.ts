@@ -63,7 +63,7 @@ export interface PermissionRequest {
  */
 export interface PluginDependency {
   id: string;
-  version: "0.1.1";
+  version: string;
   required: boolean;
 }
 
@@ -79,7 +79,7 @@ export interface PluginResource {
 export interface PluginManifest {
   formatVersion: 1;
   id: string;
-  version: "0.1.1";
+  version: string;
   publisher: string;
   description?: string;
   /** HTTPS repository URL with optional #branch=...&path=... selectors. */
@@ -95,6 +95,10 @@ export interface PluginManifest {
 
 function invalid(path: string, message: string): never {
   throw new ValidationError("invalid_manifest", path, message);
+}
+
+function validVersion(value: unknown): value is string {
+  return typeof value === "string" && /^(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}(?![\s\S])/u.test(value);
 }
 
 function record(value: unknown, path: string): Record<string, unknown> {
@@ -163,7 +167,7 @@ export function parseManifest(text: string): PluginManifest {
   ], "$", ["description", "repository", "dependencies", "contributions", "resources"]);
   if (manifest.formatVersion !== 1) invalid("$.formatVersion", "unsupported manifest version");
   identifier(manifest.id, "$.id");
-  if (manifest.version !== "0.1.1") invalid("$.version", "unsupported M1 plugin version");
+  if (!validVersion(manifest.version)) invalid("$.version", "invalid product version");
   identifier(manifest.publisher, "$.publisher");
   if (manifest.apiVersion !== 1) invalid("$.apiVersion", "unsupported host API version");
   if (manifest.target !== "server" && manifest.target !== "client") invalid("$.target", "unsupported execution target");
@@ -205,7 +209,7 @@ export function parseManifest(text: string): PluginManifest {
   const result: PluginManifest = {
     formatVersion: 1,
     id: manifest.id,
-    version: "0.1.1",
+    version: manifest.version,
     publisher: manifest.publisher,
     apiVersion: 1,
     target: manifest.target,
@@ -263,10 +267,10 @@ export function parseManifest(text: string): PluginManifest {
       identifier(dependency.id, `${path}.id`);
       if (dependency.id === manifest.id) invalid(`${path}.id`, "self dependency");
       if (dependencyIds.has(dependency.id)) invalid(`${path}.id`, "duplicate dependency");
-      if (dependency.version !== "0.1.1") invalid(`${path}.version`, "unsupported dependency version");
+      if (!validVersion(dependency.version)) invalid(`${path}.version`, "invalid dependency version");
       if (typeof dependency.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
       dependencyIds.add(dependency.id);
-      dependencies.push({ id: dependency.id, version: "0.1.1", required: dependency.required });
+      dependencies.push({ id: dependency.id, version: dependency.version, required: dependency.required });
     }
     result.dependencies = dependencies;
   }

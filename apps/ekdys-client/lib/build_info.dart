@@ -4,10 +4,16 @@ import 'dart:ffi';
 import 'package:flutter/services.dart';
 
 class ClientBuildInfo {
-  const ClientBuildInfo({required this.version, this.target, this.cli});
+  const ClientBuildInfo({
+    required this.version,
+    this.target,
+    this.cli,
+    this.preview,
+  });
   final String version;
   final String? target;
   final CliBuildInfo? cli;
+  final int? preview;
 
   static Future<ClientBuildInfo> load() async {
     final source = await rootBundle.loadString('assets/build-info.json');
@@ -21,11 +27,14 @@ class ClientBuildInfo {
       Abi.androidArm64 => 'aarch64-linux-android',
       Abi.linuxX64 => 'x86_64-unknown-linux-gnu',
       Abi.linuxArm64 => 'aarch64-unknown-linux-gnu',
+      Abi.windowsX64 => 'x86_64-pc-windows-msvc',
+      Abi.iosArm64 => 'aarch64-apple-ios',
       _ => null,
     };
     final target = client['target'] == installedTarget ? installedTarget : null;
     return ClientBuildInfo(
       version: client['version'] as String,
+      preview: client['preview'] as int?,
       target: target,
       cli: cli == null || target == null || cli['target'] != target
           ? null

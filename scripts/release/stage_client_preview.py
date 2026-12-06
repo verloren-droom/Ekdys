@@ -15,9 +15,10 @@ from scripts.ekdys_tools.client_artifacts import (
     FLUTTER_REVISION, PREVIEW_ASSETS, artifact_identity,
 )
 from scripts.ekdys_tools.validation import unique_fields
+from scripts.release.version import product_version
 
 
-def stage(downloads, output, source_revision):
+def stage(downloads, output, source_revision, *, sdk=None):
     if not re.fullmatch(r'[0-9a-f]{40}', source_revision):
         raise ValueError('Invalid source revision')
     if output.exists() or output.is_symlink():
@@ -43,6 +44,23 @@ def stage(downloads, output, source_revision):
                 or not isinstance(receipt['sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['sha256'])
                 or receipt['development_only'] is not True or receipt['published'] is not False):
             raise ValueError(f'Preview receipt mismatch for {platform}')
+        assets.append((artifact, receipt))
+
+    if sdk is not None:
+        name = f'ekdys-plugin-sdk-{product_version()}.tgz'
+        artifact = sdk / name
+        receipt_path = sdk / 'artifact.json'
+        if (artifact.is_symlink() or receipt_path.is_symlink() or not artifact.is_file()
+                or not receipt_path.is_file() or receipt_path.stat().st_size > 4096):
+            raise ValueError('Missing SDK archive or receipt')
+        receipt = json.loads(receipt_path.read_text(), object_pairs_hook=unique_fields)
+        if (set(receipt) != {'platform', 'artifact', 'source_revision', 'bytes', 'sha256'}
+                or receipt['platform'] != 'typescript' or receipt['artifact'] != name
+                or receipt['source_revision'] != source_revision
+                or type(receipt['bytes']) is not int or not 0 < receipt['bytes'] <= 4 * 1024 * 1024
+                or artifact.stat().st_size != receipt['bytes']
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['sha256'])):
+            raise ValueError('SDK archive receipt mismatch')
         assets.append((artifact, receipt))
 
     checksums = ''.join(f'{receipt["sha256"]}  {artifact.name}\n' for artifact, receipt in assets)
@@ -75,9 +93,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('downloads', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--sdk', type=Path)
     args = parser.parse_args()
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    stage(args.downloads, args.output, revision)
+    stage(args.downloads, args.output, revision, sdk=args.sdk)
 
 
 if __name__ == '__main__':

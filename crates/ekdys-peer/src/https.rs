@@ -403,7 +403,8 @@ fn transfer(
             Mode::GithubAsset => "Accept: application/octet-stream\r\n",
         };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: Ekdys/0.1.1\r\n{accept}Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: Ekdys/{}\r\n{accept}Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+            env!("CARGO_PKG_VERSION")
         );
         stream
             .write_all(request.as_bytes())

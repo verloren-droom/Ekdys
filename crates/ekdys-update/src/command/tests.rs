@@ -9,6 +9,21 @@ use rustls::{
 use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt, thread};
 
 #[test]
+fn github_tag_version_must_match_the_authenticated_record() {
+    let (raw, signature, key) = signed(1);
+    let mut reader = |name: &str, _: usize| match name {
+        "release.json" => Ok(raw.clone()),
+        "release.sig" => Ok(signature.as_bytes().to_vec()),
+        _ => Err("unexpected asset"),
+    };
+    assert_eq!(
+        load(&mut reader, &key, Some([0, 2, 0])).err(),
+        Some("update_release_version_mismatch")
+    );
+    assert!(load(&mut reader, &key, Some([0, 1, 1])).is_ok());
+}
+
+#[test]
 fn verified_https_release_rejects_wrong_signing_key_then_installs_and_recovers_legal_check() {
     let pki = pki::Pki::new();
     let root = pki.record_path("native-update");

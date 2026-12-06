@@ -3,7 +3,7 @@
 use crate::Package;
 use ekdys_core::{
     encoding::{encode_hex, parse_hex},
-    parse_json, valid_plugin_id,
+    parse_json, valid_plugin_id, version_parts,
 };
 use ring::{
     digest::{SHA256, digest},
@@ -92,7 +92,7 @@ impl ReleaseSelection {
         if record.version != 1
             || !valid_plugin_id(&record.plugin_id)
             || record.target != "portable-js"
-            || record.package_version != "0.1.1"
+            || version_parts(&record.package_version).is_none()
             || record.sequence == 0
             || record.expires_at <= record.issued_at
             || record.expires_at - record.issued_at > 86400
@@ -121,6 +121,7 @@ impl ReleaseSelection {
             .ok_or(INVALID)?;
         Ok(SelectedRelease {
             plugin_id: record.plugin_id,
+            package_version: record.package_version,
             archive_sha256,
             package_sha256,
             expires_at: record.expires_at,
@@ -158,6 +159,7 @@ enum Disposition {
 /// One authenticated active release. It grants no execution or Host permission.
 pub struct SelectedRelease {
     plugin_id: String,
+    package_version: String,
     archive_sha256: String,
     package_sha256: String,
     expires_at: u64,
@@ -208,7 +210,7 @@ impl Package {
     fn require_selected_release(&self, release: &SelectedRelease) -> Result<(), &'static str> {
         if encode_hex(&self.sha256) != release.package_sha256
             || self.manifest.id != release.plugin_id
-            || self.manifest.version != "0.1.1"
+            || self.manifest.version != release.package_version
         {
             return Err("package_release_artifact_mismatch");
         }

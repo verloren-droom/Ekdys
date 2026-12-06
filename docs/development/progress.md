@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+### 统一版本发行与自动更新（2026-12-06）
+
+main 的产品、客户端及文档检查均通过当前提交后，自动比较产品配置与远端正式标签。版本递增时创建 `v<版本>` 标签及发行草稿，并启动该源码版本的客户端构建、原生 Release 候选及正式签名流程。重跑时核对已创建标签、草稿和构建调度。各平台资产按实际身份、签名或收据及摘要进入同一草稿，全部齐备后自动构建 SDK 并发布。预览标签统一为 `v<版本>-preview.<序号>`，发布五个客户端制品、SDK、摘要及构建来源。客户端及包内 CLI 从匹配的应用包更新，独立 CLI／服务端核验原生签名版本、目标、flavor、序号及内容。 [发行和更新流程](updates.md) · [原生更新契约](../contracts/host/self-update.md)
+
+本机 macOS ARM64 使用固定 Rust 1.99.1、OpenSSL 3 及四个 Rust 测试线程通过完整工作区检查，Rust 1,044 项、SDK 89 项、Python 221 项通过、文档 159 份。随后添加的发布恢复和同摘要续传回归通过，定向 Python 19 项及客户端更新与下载 18 项通过，实际 CLI 桥接版本回归和修改文件的 Dart 静态分析通过。前次完整计划在原 Rust 文档测试阶段期限耗尽，保留其日志；成功复验日志为 `.cache/ci-diagnosis-20261205/versioned-release-workspace-recheck.log`。GitHub 自动触发及真实正式签发发布尚待验证，仍需原生／Linux 独立签名、Android 正式签名及 macOS Developer ID 公证环境。
+
 ### 原生更新 CI 使用发行构建（2026-12-06）
 
 提交 `08bfb5d` 的 Ubuntu 工作区测试及 TypeScript SDK 打包通过。随后原生更新旅程将 `target/debug` 交给发行打包器，在准备首个候选时被拒绝。工作流为该旅程离线构建 `target/release` 下的四个程序，沿原发行打包器核验逐文件 64 MiB、总计 128 MiB 及摘要。本机 macOS ARM64 用 Release 产物通过原生更新的 11 项场景。 [产品工作流](../../.github/workflows/ci.yml) · [更新契约](../contracts/host/self-update.md#权威与输入)

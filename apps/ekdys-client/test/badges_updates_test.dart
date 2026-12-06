@@ -50,9 +50,8 @@ const info = ClientBuildInfo(
 );
 
 Map<String, Object> nativeRelease(
-  String sequence, {
+  String version, {
   String? flavor,
-  bool matches = false,
   bool incomplete = false,
   bool prerelease = false,
 }) {
@@ -66,7 +65,7 @@ Map<String, Object> nativeRelease(
     if (!incomplete) 'release-$suffix.sig',
   ];
   return {
-    ...release('build-$sequence-$suffix', prerelease: prerelease),
+    ...release('v$version', prerelease: prerelease),
     'assets': [
       for (final (index, name) in names.indexed)
         {
@@ -74,8 +73,7 @@ Map<String, Object> nativeRelease(
           'id': index + 1,
           'size': name.endsWith('.sig') ? 128 : 200,
           'state': 'uploaded',
-          'digest':
-              'sha256:${index == 1 || (index == 0 && matches) ? cli.sha256[index == 0 ? 'ekdys-cli' : 'ekdys-worker'] : '3' * 64}',
+          'digest': 'sha256:${'3' * 64}',
         },
     ],
   };
@@ -420,25 +418,64 @@ void main() {
       final value = parseClientReleases(
         jsonEncode([
           release('build-99-aarch64-apple-darwin'),
-          release('client-v9.0.0', draft: true),
-          release('client-v8.0.0', prerelease: true),
-          release('client-v0.2.0'),
-          release('client-v0.10.0'),
+          release('v9.0.0', draft: true),
+          release('v8.0.0', prerelease: true),
+          release('v0.2.0'),
+          release('v0.10.0'),
         ]),
       )!;
       expect(value.version, '0.10.0');
       expect(() => parseClientReleases('{}'), throwsFormatException);
       expect(
-        () => parseClientReleases(
-          jsonEncode(List.filled(21, release('client-v0.2.0'))),
-        ),
+        () =>
+            parseClientReleases(jsonEncode(List.filled(21, release('v0.2.0')))),
         throwsFormatException,
       );
     },
   );
 
+  test(
+    'tagged preview builds can update to another preview or the stable release',
+    () async {
+      final bundle = {
+        'name': 'Ekdys-macos-arm64.zip',
+        'id': 42,
+        'size': 200,
+        'state': 'uploaded',
+        'digest': 'sha256:${'4' * 64}',
+      };
+      final preview = {
+        ...release('v0.1.1-preview.2', prerelease: true),
+        'assets': [bundle],
+      };
+      final stable = {
+        ...release('v0.1.1'),
+        'assets': [bundle],
+      };
+      var source = jsonEncode([preview]);
+      final updates = ClientUpdates(fetch: () async => source);
+      addTearDown(updates.dispose);
+      const installed = ClientBuildInfo(
+        version: '0.1.1',
+        target: 'aarch64-apple-darwin',
+        cli: cli,
+        preview: 1,
+      );
+      await updates.check(info);
+      expect(updates.status, UpdateStatus.unavailable);
+      await updates.check(installed);
+      expect(updates.release?.displayVersion, '0.1.1-preview.2');
+      await updates.checkCli(cli, preview: installed.preview);
+      expect(updates.cliRelease?.displayVersion, '0.1.1-preview.2');
+      expect(updates.downloadAsset?.name, 'Ekdys-macos-arm64.zip');
+      source = jsonEncode([preview, stable]);
+      await updates.check(installed);
+      expect(updates.release?.displayVersion, '0.1.1');
+    },
+  );
+
   test('checks keep bounded states, reject overlap and preserve available hint on failure', () async {
-    var source = jsonEncode([release('client-v0.2.0')]);
+    var source = jsonEncode([release('v0.2.0')]);
     var fail = false;
     final updates = ClientUpdates(
       fetch: () async {
@@ -454,7 +491,7 @@ void main() {
     expect(updates.status, UpdateStatus.failed);
     expect(updates.release!.version, '0.2.0');
     fail = false;
-    source = jsonEncode([release('client-v0.1.1')]);
+    source = jsonEncode([release('v0.1.1')]);
     await updates.check(info);
     expect(updates.status, UpdateStatus.current);
     expect(updates.release, isNull);
@@ -478,51 +515,56 @@ void main() {
   });
 
   test(
-    'CLI checks identify newer same-version builds and unknown local builds',
+    'CLI checks select versioned native assets or the matching client bundle',
     () async {
+      final bundle = {
+        'name': 'Ekdys-macos-arm64.zip',
+        'id': 99,
+        'size': 200,
+        'state': 'uploaded',
+        'digest': 'sha256:${'4' * 64}',
+      };
       var source = jsonEncode([
-        nativeRelease('99', flavor: 'sqlcipher'),
-        nativeRelease('98', incomplete: true),
-        nativeRelease('97', prerelease: true),
-        release('client-v9.0.0'),
-        nativeRelease('7'),
-        nativeRelease('5', matches: true),
+        nativeRelease('0.99.0', flavor: 'sqlcipher'),
+        nativeRelease('0.98.0', incomplete: true),
+        nativeRelease('0.97.0', prerelease: true),
+        release('v9.0.0'),
+        nativeRelease('0.2.0'),
+        nativeRelease('0.1.1'),
       ]);
       final updates = ClientUpdates(fetch: () async => source);
       addTearDown(updates.dispose);
       await updates.checkCli(cli);
       expect(updates.status, UpdateStatus.idle);
       expect(updates.cliStatus, UpdateStatus.available);
-      expect(updates.cliRelease, (
-        latest: BigInt.from(7),
-        installed: BigInt.from(5),
-      ));
+      expect(updates.cliRelease?.version, '0.2.0');
+      expect(updates.downloadAsset, isNull);
       expect(updates.hasUpdate, isTrue);
-      source = jsonEncode([nativeRelease('7')]);
-      await updates.checkCli(cli);
-      expect(updates.cliRelease, (latest: BigInt.from(7), installed: null));
-      expect(updates.hasUpdate, isFalse);
+
       source = jsonEncode([
-        nativeRelease('7', matches: true),
-        nativeRelease('5'),
+        {
+          ...release('v0.2.0'),
+          'assets': [bundle],
+        },
       ]);
+      await updates.checkCli(cli);
+      expect(updates.cliRelease?.version, '0.2.0');
+      expect(updates.downloadAsset?.name, 'Ekdys-macos-arm64.zip');
+
+      source = jsonEncode([nativeRelease('0.1.1'), nativeRelease('0.1.0')]);
       await updates.checkCli(cli);
       expect(updates.cliStatus, UpdateStatus.current);
       expect(updates.hasUpdate, isFalse);
+      expect(updates.downloadAsset, isNull);
+
       source = jsonEncode([
-        nativeRelease('7', incomplete: true),
-        release('client-v9.0.0'),
+        nativeRelease('0.2.0', incomplete: true),
+        release('v9.0.0'),
       ]);
       await updates.checkCli(cli);
       expect(updates.cliStatus, UpdateStatus.unavailable);
       expect(updates.cliRelease, isNull);
-      expect(
-        () => parseCliReleases(
-          jsonEncode([nativeRelease('18446744073709551616')]),
-          cli,
-        ),
-        throwsFormatException,
-      );
+      expect(parseCliReleases(jsonEncode([release('v00.1.1')]), cli), isNull);
     },
   );
 
@@ -573,9 +615,9 @@ void main() {
     (tester) async {
       final updates = ClientUpdates(
         fetch: () async => jsonEncode([
-          release('client-v0.2.0'),
-          nativeRelease('7'),
-          nativeRelease('5', matches: true),
+          release('v0.2.0'),
+          nativeRelease('0.2.0'),
+          nativeRelease('0.1.1'),
         ]),
       );
       addTearDown(updates.dispose);
@@ -652,7 +694,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Newer ekdys-cli release build #7'), findsOneWidget);
+      expect(
+        find.text(
+          'Newer ekdys-cli release: v0.2.0 · This release has no verified download metadata for this platform.',
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('download-update')), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -742,7 +789,7 @@ void main() {
   test(
     'release assets require exact platform, bound size and GitHub digest',
     () {
-      final raw = release('client-v0.2.0');
+      final raw = release('v0.2.0');
       final asset = <String, Object>{
         'name': 'Ekdys-macos-arm64.zip',
         'id': 1,

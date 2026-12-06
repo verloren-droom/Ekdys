@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 from scripts.release.native import assets, read
-from scripts.ekdys_tools.processes import run_process_group
+from scripts.release.stable import context, stage_assets
 
 
 def main():
@@ -25,23 +25,16 @@ def main():
         parser.error("a fixed commit is required")
     if record["sourceRevision"] != commit:
         parser.error("signed source revision must match the selected promotion checkout")
-    # No existing tag is rewritten. One release per target avoids incomplete
-    # merging of independently signed targets and parallel release mutations.
     flavor = record["flavor"]
     if flavor not in ("reference", "sqlcipher"):
         parser.error("invalid flavor")
-    tag = f"build-{sequence}-{target}-{flavor}"
+    tag, selected_commit = context()
+    if tag != f'v{record["version"]}' or commit != selected_commit:
+        parser.error("signed native release does not match the selected version tag")
     with tempfile.TemporaryDirectory(prefix="ekdys-release-assets-") as temporary:
         output = Path(temporary) / "assets"
         assets(args.source, output)
-        notes = Path(temporary) / "notes.md"
-        notes.write_text(f"Ekdys 0.1.1, build {sequence}, {target}.\n\n"
-                         "Verify the signed release record and all SHA-256 values before installation.\n")
-        command = ["gh", "release", "create", tag, "--target", commit, "--title", f"Ekdys build {sequence} ({target})",
-                   "--notes-file", str(notes), "--latest=false", *map(str, sorted(output.iterdir()))]
-        _, code, outlived = run_process_group(command, lambda p: p.wait(timeout=300))
-        if code or outlived:
-            raise RuntimeError("release publication failed or is unknown; inspect remote state, do not replay automatically")
+        stage_assets(sorted(output.iterdir()), schedule=True)
 
 
 if __name__ == "__main__":

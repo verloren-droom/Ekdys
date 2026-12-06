@@ -60,16 +60,19 @@ enum Source {
     },
 }
 impl Source {
-    fn reader<'a>(&'a self, deadline: &'a Deadline) -> Result<Box<Reader<'a>>, &'static str> {
+    fn reader<'a>(&'a self, deadline: &'a Deadline) -> Result<SourceReader<'a>, &'static str> {
         match self {
             Self::Github(source) => source.reader(deadline),
-            Self::Local(directory) => Ok(Box::new(move |name, max| {
-                deadline.check()?;
-                let bytes = ekdys_private::files::read(&directory.join(name), max, false)
-                    .map_err(|_| "update_source_invalid")?;
-                deadline.check()?;
-                Ok(bytes)
-            })),
+            Self::Local(directory) => Ok((
+                Box::new(move |name, max| {
+                    deadline.check()?;
+                    let bytes = ekdys_private::files::read(&directory.join(name), max, false)
+                        .map_err(|_| "update_source_invalid")?;
+                    deadline.check()?;
+                    Ok(bytes)
+                }),
+                None,
+            )),
             Self::Remote {
                 host,
                 address,
@@ -89,21 +92,24 @@ impl Source {
                 } else {
                     format!("{host}:{port}")
                 };
-                Ok(Box::new(move |name, max| {
-                    https::get(
-                        https::Request {
-                            host,
-                            authority: &authority,
-                            address: *address,
-                            port: *port,
-                            path: &format!("{path}/{name}"),
-                            max,
-                            expected: None,
-                        },
-                        &Arc::clone(&configuration),
-                        deadline,
-                    )
-                }))
+                Ok((
+                    Box::new(move |name, max| {
+                        https::get(
+                            https::Request {
+                                host,
+                                authority: &authority,
+                                address: *address,
+                                port: *port,
+                                path: &format!("{path}/{name}"),
+                                max,
+                                expected: None,
+                            },
+                            &Arc::clone(&configuration),
+                            deadline,
+                        )
+                    }),
+                    None,
+                ))
             }
         }
     }
@@ -195,8 +201,8 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
     {
         let deadline = Deadline(Instant::now() + Duration::from_secs(120));
         let source = Source::Local(source.into());
-        let mut reader = source.reader(&deadline)?;
-        let release = load(&mut reader, text(key)?)?;
+        let (mut reader, version) = source.reader(&deadline)?;
+        let release = load(&mut reader, text(key)?, version)?;
         if release.hash() != text(expected)? {
             return Err("update_candidate_mismatch");
         }
@@ -273,13 +279,13 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
                 serde_json::json!({"current":current_hash,"sequence":current.as_ref().map_or(0,|r|r.sequence()),"target":crate::TARGET,"recoveryRequired":recovery_required}),
             ),
             Operation::Check(source) => {
-                let mut reader = source.reader(&deadline)?;
-                let release = load(&mut reader, key)?;
+                let (mut reader, version) = source.reader(&deadline)?;
+                let release = load(&mut reader, key, version)?;
                 let available = release.require_newer(current.as_ref())?;
                 release.require_fresh()?;
                 deadline.check()?;
                 Ok(
-                    serde_json::json!({"current":current_hash,"candidate":release.hash(),"sequence":release.sequence(),"updateAvailable":available,"target":crate::TARGET,"recoveryRequired":recovery_required}),
+                    serde_json::json!({"current":current_hash,"candidate":release.hash(),"version":release.version(),"sequence":release.sequence(),"updateAvailable":available,"target":crate::TARGET,"recoveryRequired":recovery_required}),
                 )
             }
             Operation::Apply {
@@ -290,8 +296,8 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
                 if current_hash != expected {
                     return Err("update_current_mismatch");
                 }
-                let mut reader = source.reader(&deadline)?;
-                let release = load(&mut reader, key)?;
+                let (mut reader, version) = source.reader(&deadline)?;
+                let release = load(&mut reader, key, version)?;
                 if release.hash() != candidate {
                     return Err("update_candidate_mismatch");
                 }
@@ -351,15 +357,26 @@ pub fn run(args: &[OsString], mut output: impl Write) -> Result<(), &'static str
         })
 }
 type Reader<'a> = dyn FnMut(&str, usize) -> Result<Vec<u8>, &'static str> + 'a;
-fn load(reader: &mut Reader<'_>, key: &str) -> Result<Release, &'static str> {
+type SourceReader<'a> = (Box<Reader<'a>>, Option<[u32; 3]>);
+fn load(
+    reader: &mut Reader<'_>,
+    key: &str,
+    version: Option<[u32; 3]>,
+) -> Result<Release, &'static str> {
     let raw = reader("release.json", crate::MAX_RELEASE_BYTES)?;
     let signature = reader("release.sig", 128)?;
-    Release::verify(
+    let release = Release::verify(
         &raw,
         std::str::from_utf8(&signature).map_err(|_| "update_signature_invalid")?,
         key,
         true,
-    )
+    )?;
+    if let Some(version) = version
+        && ekdys_core::version_parts(release.version()) != Some(version)
+    {
+        return Err("update_release_version_mismatch");
+    }
+    Ok(release)
 }
 
 #[cfg(test)]
