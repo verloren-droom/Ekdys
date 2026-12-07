@@ -113,6 +113,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check Windows CLI and worker admission
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $channel = python -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())'
+          rustup toolchain install $channel --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $target = 'x86_64-pc-windows-msvc'
+          rustup target add --toolchain $channel $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RUSTC = rustup which --toolchain $channel rustc
+          rustup run $channel cargo build --locked --target $target -p ekdys-cli -p ekdys-worker --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $cli = "target/$target/debug/ekdys-cli.exe"
+          $worker = "target/$target/debug/ekdys-worker.exe"
+          $configuration = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          $version = [regex]::Match($configuration, '(?m)^version = "([^"]+)"$').Groups[1].Value
+          $info = & $cli update build-info | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.target -ne $target -or $info.version -ne $version -or
+              $info.flavor -ne 'reference') {
+            throw 'Windows CLI build info differs from this build.'
+          }
+          $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
+          $report = & $cli inspect $fixture
+          if ($LASTEXITCODE -ne 0 -or $report -notmatch 'dev.ekdys.widget') {
+            throw 'Windows CLI could not inspect the shared plugin fixture.'
+          }
+          $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
+          New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
+          try {
+            $diagnostic = & $cli inspect $junction 2>&1
+            if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'package_directory_rejected') {
+              throw 'Windows CLI did not reject a package directory junction.'
+            }
+          } finally {
+            [System.IO.Directory]::Delete($junction)
+          }
+          $output = & $worker
+          if ($LASTEXITCODE -ne 78 -or $output) { throw 'Windows worker did not refuse execution without isolation.' }
+          exit 0
       - name: Prepare Linux dependencies
         if: matrix.platform == 'linux'
         shell: bash

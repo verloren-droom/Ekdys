@@ -9,8 +9,25 @@ use std::{
 pub(super) struct Directory {
     #[cfg(unix)]
     file: File,
+    #[cfg(windows)]
+    _directory_guard: File,
     #[cfg(not(unix))]
     path: std::path::PathBuf,
+}
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const FILE_SHARE_READ_WRITE: u32 = 0x0000_0001 | 0x0000_0002;
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 impl Directory {
@@ -44,7 +61,30 @@ impl Directory {
             }
             Ok(Self { file })
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            if is_reparse_point(&metadata) {
+                return Err("package_directory_rejected");
+            }
+            // Hold the final directory open without delete sharing while reading
+            // its fixed entries. The caller still owns ancestor path selection.
+            let directory = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .map_err(|_| "package_unreadable")?;
+            let metadata = directory.metadata().map_err(|_| "package_unreadable")?;
+            if !metadata.is_dir() || is_reparse_point(&metadata) {
+                return Err("package_directory_rejected");
+            }
+            Ok(Self {
+                _directory_guard: directory,
+                path: path.into(),
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             Ok(Self { path: path.into() })
         }
@@ -122,15 +162,27 @@ impl Directory {
         let file = {
             let path = self.path.join(name);
             let metadata = fs::symlink_metadata(&path).map_err(|_| "package_unreadable")?;
+            #[cfg(windows)]
+            if is_reparse_point(&metadata) {
+                return Err("package_file_rejected");
+            }
             if !metadata.is_file() || metadata.len() > max as u64 {
                 return Err("package_file_rejected");
             }
-            OpenOptions::new()
-                .read(true)
-                .open(path)
-                .map_err(|_| "package_unreadable")?
+            let mut options = OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            options.open(path).map_err(|_| "package_unreadable")?
         };
         let metadata = file.metadata().map_err(|_| "package_unreadable")?;
+        #[cfg(windows)]
+        if is_reparse_point(&metadata) {
+            return Err("package_file_rejected");
+        }
         if !metadata.is_file() || metadata.len() > max as u64 {
             return Err("package_file_rejected");
         }

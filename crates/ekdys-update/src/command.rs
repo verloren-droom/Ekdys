@@ -200,13 +200,7 @@ pub fn run_controlled(
     check: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     if matches!(args,[h] if h=="build-info") {
-        return writeln!(
-            output,
-            "{}",
-            serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"target":crate::TARGET,"flavor":crate::FLAVOR})
-        )
-        .and_then(|()| output.flush())
-        .map_err(|_| "update_output_failed");
+        return crate::build_info(output);
     }
     if matches!(args,[h] if h=="--help") {
         return output

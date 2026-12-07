@@ -1,5 +1,6 @@
 //! Dedicated trusted computation child; Host authority stays in its caller.
 
+#[cfg(unix)]
 mod invocation;
 
 use std::{
@@ -7,8 +8,8 @@ use std::{
     process::ExitCode,
 };
 
+#[cfg(unix)]
 fn run() -> Result<(), &'static str> {
-    #[cfg(unix)]
     ekdys_executor::disable_core_dumps()?;
     // The executor sets / before exec on macOS; enforce it here as well for
     // direct invocation. This entry cannot protect another launcher's pre-main.
@@ -17,6 +18,11 @@ fn run() -> Result<(), &'static str> {
         return Err("worker_arguments_invalid");
     }
     invocation::run()
+}
+
+#[cfg(not(unix))]
+fn run() -> Result<(), &'static str> {
+    Err("worker_limits_unavailable")
 }
 
 fn main() -> ExitCode {
