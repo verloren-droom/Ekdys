@@ -129,29 +129,29 @@ jobs:
 
           $cli = "target/$target/debug/ekdys-cli.exe"
           $worker = "target/$target/debug/ekdys-worker.exe"
-          $configuration = Get-Content -LiteralPath 'Cargo.toml' -Raw
-          $version = [regex]::Match($configuration, '(?m)^version = "([^"]+)"$').Groups[1].Value
+          $version = python -c 'from scripts.release.version import product_version; print(product_version())'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info = & $cli update build-info | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $info.target -ne $target -or $info.version -ne $version -or
               $info.flavor -ne 'reference') {
-            throw 'Windows CLI build info differs from this build.'
+            throw "Expected Windows CLI $version ($target, reference), got $($info | ConvertTo-Json -Compress)."
           }
           $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
-          $report = & $cli inspect $fixture
-          if ($LASTEXITCODE -ne 0 -or $report -notmatch 'dev.ekdys.widget') {
+          $report = (& $cli inspect $fixture) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $report -cnotmatch '^Allowed M1 package: dev\.ekdys\.widget ') {
             throw 'Windows CLI could not inspect the shared plugin fixture.'
           }
           $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
           New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
           try {
-            $diagnostic = & $cli inspect $junction 2>&1
+            $diagnostic = (& $cli inspect $junction 2>&1) -join "`n"
             if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'package_directory_rejected') {
               throw 'Windows CLI did not reject a package directory junction.'
             }
           } finally {
             [System.IO.Directory]::Delete($junction)
           }
-          $output = & $worker
+          $output = (& $worker 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 78 -or $output) { throw 'Windows worker did not refuse execution without isolation.' }
           exit 0
       - name: Prepare Linux dependencies
@@ -193,9 +193,19 @@ jobs:
         run: |
           $installer = (Resolve-Path 'client-artifact/Ekdys-windows-x64-preview-setup.exe').Path
           $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys installer check'
-          $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"")
+          $executable = Join-Path $installDir 'Ekdys.exe'
+          $startupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $startupName = 'app.ekdys.client'
+          $startupCommand = '"' + $executable + '"'
+          $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"")
+          if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+            throw 'The Windows runner already has an Ekdys startup entry.'
+          }
+          $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
           if ($process.ExitCode -ne 0) { throw 'Ekdys install test failed.' }
+          if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+            throw 'Installation enabled startup without user action.'
+          }
           Push-Location 'apps/ekdys-client/build/windows/x64/runner/Release'
           try {
             foreach ($file in Get-ChildItem -File -Recurse -Force) {
@@ -208,7 +218,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          $app = Start-Process -FilePath (Join-Path $installDir 'Ekdys.exe') -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          $app = Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
           try {
             $deadline = [Diagnostics.Stopwatch]::StartNew()
             do {
@@ -224,11 +234,27 @@ jobs:
               if (!$app.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
             }
           }
-          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
-          $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
-          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath (Join-Path $installDir 'Ekdys.exe'))) {
-            throw 'Ekdys uninstall test failed.'
+          try {
+            # Seed the same current-user value the app writes when startup is enabled.
+            if (!(Test-Path -LiteralPath $startupKey)) { New-Item -Path $startupKey | Out-Null }
+            New-ItemProperty -Path $startupKey -Name $startupName -Value $startupCommand -PropertyType String | Out-Null
+            $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
+            if ($process.ExitCode -ne 0 -or (Get-ItemPropertyValue -Path $startupKey -Name $startupName) -cne $startupCommand) {
+              throw 'Ekdys reinstall failed or changed the existing startup entry.'
+            }
+            $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
+            $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+            if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $executable)) {
+              throw 'Ekdys uninstall test failed.'
+            }
+            if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+              throw 'Uninstall left the startup entry for the removed executable.'
+            }
+          } finally {
+            if ((Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue) -ceq $startupCommand) {
+              Remove-ItemProperty -Path $startupKey -Name $startupName
+            }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
