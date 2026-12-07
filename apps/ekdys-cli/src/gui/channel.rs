@@ -1,4 +1,5 @@
 //! Anonymous pipe frames with one absolute deadline, including partial I/O.
+use crate::gui_frames;
 use nix::{
     fcntl::{FcntlArg, FdFlag, OFlag, fcntl},
     poll::{PollFd, PollFlags, PollTimeout, poll},
@@ -13,9 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_REQUEST: usize = 4096;
-pub(super) const MAX_RESPONSE: usize = 16_384;
-const MAX_CATALOG_RESPONSE: usize = 32_768;
+pub(super) use crate::gui_frames::MAX_RESPONSE;
+
 pub(super) struct Channel {
     input: File,
     output: File,
@@ -103,25 +103,9 @@ impl Channel {
         timeout: Duration,
         large_result: bool,
     ) -> Result<Option<(String, Instant)>, &'static str> {
-        let mut prefix = [0; 4];
-        if !self.read(&mut prefix[..1], None)? {
-            return Ok(None);
-        }
-        let started = Instant::now();
-        let deadline = started + timeout;
-        if !self.read(&mut prefix[1..], Some(deadline))? {
-            return Err("gui_frame_truncated");
-        }
-        let length = u32::from_be_bytes(prefix) as usize;
-        let limit = if large_result {
-            MAX_RESPONSE
-        } else {
-            MAX_REQUEST
-        };
-        if length == 0 || length > limit {
-            return Err("gui_frame_too_large");
-        }
-        Ok(Some((self.read_text(length, deadline)?, started)))
+        gui_frames::receive(timeout, large_result, |buffer, deadline| {
+            self.read(buffer, deadline)
+        })
     }
 
     pub(super) fn read_text(
@@ -151,19 +135,7 @@ impl Channel {
     }
 
     pub(super) fn send(&self, value: &Value, deadline: Instant) -> Result<(), &'static str> {
-        let mut frame = Vec::with_capacity(128);
-        frame.extend_from_slice(&[0; 4]);
-        serde_json::to_writer(&mut frame, value).map_err(|_| "gui_output_invalid")?;
-        let length = frame.len() - 4;
-        let limit = if value["status"] == "plugin_list" {
-            MAX_CATALOG_RESPONSE
-        } else {
-            MAX_RESPONSE
-        };
-        if length > limit {
-            return Err("gui_output_too_large");
-        }
-        frame[..4].copy_from_slice(&(length as u32).to_be_bytes());
+        let frame = gui_frames::encode(value)?;
         let mut written = 0;
         while written < frame.len() {
             wait(&self.output, true, Some(deadline))?;
