@@ -70,7 +70,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.release.client_archives stage release-source apple-builds
-  windows:
+  desktop-previews:
+    name: Publish ${{ matrix.platform }} preview
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) ||
       (github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -78,13 +79,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release-publication
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.windows_only && '["windows"]' || '["linux","windows"]') }}
     env:
       CLIENT_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
     concurrency:
-      group: stable-release-windows
+      group: stable-release-preview-${{ matrix.platform }}-${{ github.event.workflow_run.head_branch || inputs.source_run }}
       cancel-in-progress: false
     permissions:
-      actions: read
+      actions: write
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,9 +99,10 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.CLIENT_RUN }}
-          name: Ekdys-windows-x64-preview
-          path: windows-build
-      - name: Verify and publish the Windows x64 preview
+          name: ${{ matrix.platform == 'windows' && 'Ekdys-windows-x64-preview' || 'Ekdys-linux-x64' }}
+          path: client-build
+      - name: Verify and publish the desktop preview
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.release.client_archives stage-windows windows-build
+          CLIENT_PLATFORM: ${{ matrix.platform }}
+        run: python3 -m scripts.release.client_archives stage-preview "$CLIENT_PLATFORM" client-build

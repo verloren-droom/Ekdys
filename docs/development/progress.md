@@ -10,7 +10,7 @@
 
 ### Windows 发行附件（2026-12-07）
 
-客户端补发同标签构建的未签名 x64 界面预览。服务端 WSL 2 x64 ZIP 封装同标签的 Linux x64 Reference 归档及部署步骤，原生适配与 WSL 2 实机部署待验。发行定向测试覆盖 Windows 附件摘要校验、WSL 归档内容和固定时间戳。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/47732192991) · [原生候选](https://github.com/verloren-droom/Ekdys/actions/runs/47732193050)
+客户端 0.1.1 补发同标签构建的未签名 x64 界面预览。服务端 WSL 2 x64 ZIP 封装同标签的 Linux x64 Reference 归档及部署步骤，原生适配与 WSL 2 实机部署待验。后续正式客户端发行在公开前核对 Android、iOS、macOS、Linux 和 Windows 附件。发行定向测试覆盖各平台附件齐备检查、Windows 附件摘要和 WSL 归档内容。 [客户端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740885181) · [服务端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740895129)
 
 ### `v0.1.1` 公开发行（2026-12-06）
 

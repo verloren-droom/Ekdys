@@ -18,11 +18,24 @@ from scripts.release.version import VERSION, validate_tag
 
 
 CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
+CLIENT_PREVIEW_ASSETS = {
+    'linux': ('linux-x64-preview.tar.gz', 'linux-preview.json'),
+    'windows': ('windows-x64-preview.zip', 'windows.json'),
+}
+
+
+def preview_assets(platform, tag):
+    suffix, receipt = CLIENT_PREVIEW_ASSETS[platform]
+    return f'ekdys-{tag[1:]}-{suffix}', receipt
 
 
 def publication_ready(tag, names):
-    return all(f'{platform}.json' in names and versioned_client_asset(CLIENT_ASSETS[platform], tag) in names
-               for platform in ('android', 'ios', 'macos'))
+    required = {name for platform in ('android', 'ios', 'macos') for name in (
+        versioned_client_asset(CLIENT_ASSETS[platform], tag), f'{platform}.json',
+    )}
+    linux_signed = {'linux.json', 'linux.sig', versioned_client_asset(CLIENT_ASSETS['linux'], tag)}
+    return (required.union(preview_assets('windows', tag)) <= names
+            and (linux_signed <= names or set(preview_assets('linux', tag)) <= names))
 
 
 def gh(*args):
@@ -182,7 +195,7 @@ def publish(sdk, tag):
     assets = json.loads(gh('api', f'repos/{repository}/releases/{release["id"]}/assets?per_page=100'))
     names = {asset['name'] for asset in assets}
     if not publication_ready(tag, names):
-        raise ValueError('Release draft is missing verified assets for Android, iOS or macOS.')
+        raise ValueError('Release is missing verified assets for one or more client platforms.')
     if any(name.startswith('previous-') for name in names):
         raise ValueError('Remove archived build assets from the draft before publication.')
     if (len(assets) > 64 or len(names) != len(assets) or any(

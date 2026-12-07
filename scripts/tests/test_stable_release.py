@@ -218,34 +218,38 @@ class StableReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unchanged stable tag'):
                 client_archives.source_run('123')
 
-    def test_windows_archive_is_verified_before_publishing_as_a_preview(self):
+    def test_desktop_archives_are_verified_before_publishing_as_previews(self):
         commit, tag, run = 'a' * 40, 'v0.2.0', '123'
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            candidate = directory / PREVIEW_ASSETS['windows']
-            candidate.write_bytes(b'preview')
-            (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(candidate, 'windows', commit)))
+        for platform, names in (
+            ('windows', ('ekdys-0.2.0-windows-x64-preview.zip', 'windows.json')),
+            ('linux', ('ekdys-0.2.0-linux-x64-preview.tar.gz', 'linux-preview.json')),
+        ):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                candidate = directory / PREVIEW_ASSETS[platform]
+                candidate.write_bytes(b'preview')
+                (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(candidate, platform, commit)))
 
-            def verify(selected, paths, *, allow_published):
-                self.assertEqual(selected, tag)
-                self.assertTrue(allow_published)
-                archive, receipt = paths
-                self.assertEqual(archive.name, 'ekdys-0.2.0-windows-x64-preview.zip')
-                self.assertEqual(archive.read_bytes(), candidate.read_bytes())
-                record = json.loads(receipt.read_text())
-                self.assertEqual((record['artifact'], record['sha256']), (archive.name, file_sha256(archive)))
-                self.assertEqual((record['source_revision'], record['code_signing']), (commit, 'unsigned'))
+                def verify(selected, paths, *, schedule, allow_published):
+                    self.assertEqual(selected, tag)
+                    self.assertTrue(schedule and allow_published)
+                    archive, receipt = paths
+                    self.assertEqual((archive.name, receipt.name), names)
+                    self.assertEqual(archive.read_bytes(), candidate.read_bytes())
+                    record = json.loads(receipt.read_text())
+                    self.assertEqual((record['artifact'], record['sha256']), (archive.name, file_sha256(archive)))
+                    self.assertEqual((record['source_revision'], record['code_signing']), (commit, 'unsigned'))
 
-            with (patch.object(client_archives, 'source_run', return_value=(tag, commit)) as selected,
-                  patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
-                client_archives.stage_windows(run, directory)
-                selected.assert_called_once_with(run, {'windows client'})
-                upload.assert_called_once()
-                candidate.write_bytes(b'PREVIEW')
-                upload.reset_mock()
-                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
-                    client_archives.stage_windows(run, directory)
-                upload.assert_not_called()
+                with (patch.object(client_archives, 'source_run', return_value=(tag, commit)) as selected,
+                      patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
+                    client_archives.stage_preview(run, directory, platform)
+                    selected.assert_called_once_with(run, {f'{platform} client'})
+                    upload.assert_called_once()
+                    candidate.write_bytes(b'PREVIEW')
+                    upload.reset_mock()
+                    with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                        client_archives.stage_preview(run, directory, platform)
+                    upload.assert_not_called()
 
     def test_completed_apple_builds_can_stage_when_another_platform_failed(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
@@ -375,6 +379,8 @@ class StableReleaseTests(unittest.TestCase):
             names = [name for platform in ('ios', 'macos', 'android') for name in (
                 versioned_client_asset(PREVIEW_ASSETS[platform], 'v0.1.1'), f'{platform}.json'
             )]
+            for platform in ('linux', 'windows'):
+                names.extend(stable.preview_assets(platform, 'v0.1.1'))
             assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64) for name in names]
             uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
                                       digest='sha256:' + file_sha256(archive))]
@@ -392,9 +398,16 @@ class StableReleaseTests(unittest.TestCase):
         candidates = [PREVIEW_ASSETS[platform] for platform in ('ios', 'macos', 'android')]
         exact = {versioned_client_asset(name, tag) for name in candidates}
         uppercase = {name.replace('ekdys-', 'Ekdys-', 1) for name in exact}
-        self.assertTrue(stable.publication_ready(tag, original | exact))
-        self.assertFalse(stable.publication_ready(tag, original | set(candidates)))
-        self.assertFalse(stable.publication_ready(tag, original | uppercase))
+        windows = set(stable.preview_assets('windows', tag))
+        linux = set(stable.preview_assets('linux', tag))
+        signed_linux = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
+        self.assertTrue(stable.publication_ready(tag, original | exact | windows | linux))
+        self.assertTrue(stable.publication_ready(tag, original | exact | windows | signed_linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows | (signed_linux - {'linux.sig'})))
+        self.assertFalse(stable.publication_ready(tag, original | set(candidates) | windows | linux))
+        self.assertFalse(stable.publication_ready(tag, original | uppercase | windows | linux))
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

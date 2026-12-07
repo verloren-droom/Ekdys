@@ -45,9 +45,9 @@
 
 [客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将两个 Apple 归档暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
 
-### Windows 客户端预览
+### Linux 与 Windows 客户端预览
 
-同一工作流单独发布 `ekdys-<版本>-windows-x64-preview.zip` 界面预览包，`windows.json` 标明签名状态。在 `main` 手动运行时勾选 `windows_only` 即可补发 Windows 附件。
+同一工作流自动暂存未签名的 `ekdys-<版本>-linux-x64-preview.tar.gz` 和 `ekdys-<版本>-windows-x64-preview.zip`，并附 `linux-preview.json` 和 `windows.json`。Windows 为界面预览。在 `main` 手动运行时勾选 `windows_only` 即可补发 Windows 附件。
 
 ### macOS 正式构建自动化
 
@@ -155,7 +155,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-Android 签发和 Apple 归档在 `release-publication` 环境将已核验整包及回执暂存到产品草稿。签名 Android APK 和两个 Apple 归档齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。流程从选定正式标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
+已核验的客户端归档及回执暂存到产品草稿。签名 Android APK、两个 Apple 归档、Windows x64 预览和 Linux x64 归档齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 
