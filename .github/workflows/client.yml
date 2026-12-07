@@ -124,11 +124,71 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y clang cmake libclang-dev libgtk-3-dev libstdc++-12-dev ninja-build pkg-config
           ) 2>&1 | tee client-build.log
+      - name: Prepare the Windows installer compiler
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          $path = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          if ((Get-FileHash -LiteralPath $setup).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') {
+            throw 'The Inno Setup download does not match the pinned SHA-256.'
+          }
+          $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$path`"")
+          $compiler = Join-Path $path 'ISCC.exe'
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw 'Could not install the verified Inno Setup compiler.'
+          }
+          "INNO_SETUP_COMPILER=$compiler" >> $env:GITHUB_ENV
       - name: Build platform bundle
         env:
           CLIENT_PLATFORM: ${{ matrix.platform }}
         shell: bash
         run: python -u -m scripts.build.client_ci "$CLIENT_PLATFORM" 2>&1 | tee -a client-build.log
+      - name: Verify Windows install, launch, and uninstall
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path 'client-artifact/installer/Ekdys-windows-x64-setup.exe').Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys installer check'
+          $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"")
+          if ($process.ExitCode -ne 0) { throw 'Ekdys install test failed.' }
+          Push-Location 'apps/ekdys-client/build/windows/x64/runner/Release'
+          try {
+            foreach ($file in Get-ChildItem -File -Recurse -Force) {
+              $relative = Resolve-Path -LiteralPath $file.FullName -Relative
+              $installed = Join-Path $installDir $relative
+              if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
+                throw "Installed file differs from the verified bundle: $relative"
+              }
+            }
+          } finally {
+            Pop-Location
+          }
+          $app = Start-Process -FilePath (Join-Path $installDir 'Ekdys.exe') -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Installed Ekdys exited before showing a window ($($app.ExitCode))." }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            } while ($deadline.Elapsed.TotalSeconds -lt 30)
+            if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Installed Ekdys did not show a window.' }
+          } finally {
+            if (!$app.HasExited) {
+              $app.Kill()
+              if (!$app.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
+            }
+          }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
+          $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath (Join-Path $installDir 'Ekdys.exe'))) {
+            throw 'Ekdys uninstall test failed.'
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

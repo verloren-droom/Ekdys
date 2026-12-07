@@ -9,8 +9,9 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
+from scripts.ekdys_tools.client_artifacts import CLIENT_INSTALLERS, PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
 from scripts.release import android, auto_version, client_archives, native_archives, notes, publish_native, server, stable, version
+from tests.support.windows_client import windows_archive
 
 
 class StableReleaseTests(unittest.TestCase):
@@ -173,7 +174,7 @@ class StableReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'same main revision'):
                 android.select('123', tag)
 
-    def test_apple_release_stages_the_two_verified_archives_from_the_same_run(self):
+    def test_apple_release_stages_the_archives_and_disk_image_from_the_same_run(self):
         commit, tag, run = 'a' * 40, 'v' + version.product_version(), '123'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -183,10 +184,15 @@ class StableReleaseTests(unittest.TestCase):
                 asset = directory / PREVIEW_ASSETS[platform]
                 asset.write_bytes(platform.encode())
                 (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(asset, platform, commit)))
+                if platform == 'macos':
+                    image = directory / 'installer' / CLIENT_INSTALLERS[platform]
+                    image.parent.mkdir()
+                    image.write_bytes(b'disk image fixture')
+                    (image.parent / 'artifact.json').write_text(json.dumps(artifact_receipt(image, platform, commit)))
             def verify(selected, paths, *, schedule):
                 self.assertEqual(selected, tag)
                 self.assertTrue(schedule)
-                self.assertEqual(len(paths), 4)
+                self.assertEqual(len(paths), 6)
                 files = {path.name: path for path in paths}
                 for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
                     name = versioned_client_asset(PREVIEW_ASSETS[platform], tag)
@@ -194,6 +200,8 @@ class StableReleaseTests(unittest.TestCase):
                     self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
                     self.assertEqual(receipt['artifact'], name)
                     self.assertEqual(receipt['sha256'], file_sha256(files[name]))
+                image, image_receipt = stable.installer_assets('macos', tag)
+                self.assertEqual(json.loads(files[image_receipt].read_text())['sha256'], file_sha256(files[image]))
 
             with (patch.object(client_archives, 'source_run', return_value=(tag, commit)),
                   patch.object(client_archives, 'draft', return_value={'draft': True}),
@@ -227,25 +235,39 @@ class StableReleaseTests(unittest.TestCase):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
                 candidate = directory / PREVIEW_ASSETS[platform]
-                candidate.write_bytes(b'preview')
+                if platform == 'windows':
+                    windows_archive(candidate)
+                    installer = directory / 'installer' / CLIENT_INSTALLERS[platform]
+                    installer.parent.mkdir()
+                    installer.write_bytes(b'installer fixture')
+                    (installer.parent / 'artifact.json').write_text(json.dumps(artifact_receipt(installer, platform, commit)))
+                else:
+                    candidate.write_bytes(b'preview')
                 (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(candidate, platform, commit)))
 
                 def verify(selected, paths, *, schedule, allow_published):
                     self.assertEqual(selected, tag)
                     self.assertTrue(schedule and allow_published)
-                    archive, receipt = paths
+                    archive, receipt, *extra = paths
                     self.assertEqual((archive.name, receipt.name), names)
                     self.assertEqual(archive.read_bytes(), candidate.read_bytes())
                     record = json.loads(receipt.read_text())
                     self.assertEqual((record['artifact'], record['sha256']), (archive.name, file_sha256(archive)))
                     self.assertEqual((record['source_revision'], record['code_signing']), (commit, 'unsigned'))
+                    if platform == 'windows':
+                        setup, setup_receipt = extra
+                        self.assertEqual((setup.name, setup_receipt.name), stable.installer_assets(platform, tag))
+                        self.assertEqual(setup.read_bytes(), installer.read_bytes())
+                        self.assertEqual(json.loads(setup_receipt.read_text())['sha256'], file_sha256(setup))
+                    else:
+                        self.assertEqual(extra, [])
 
                 with (patch.object(client_archives, 'source_run', return_value=(tag, commit)) as selected,
                       patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
                     client_archives.stage_preview(run, directory, platform)
                     selected.assert_called_once_with(run, {f'{platform} client'})
                     upload.assert_called_once()
-                    candidate.write_bytes(b'PREVIEW')
+                    candidate.write_bytes(b'X' * candidate.stat().st_size)
                     upload.reset_mock()
                     with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                         client_archives.stage_preview(run, directory, platform)
@@ -381,6 +403,8 @@ class StableReleaseTests(unittest.TestCase):
             )]
             for platform in ('linux', 'windows'):
                 names.extend(stable.preview_assets(platform, 'v0.1.1'))
+            for platform in CLIENT_INSTALLERS:
+                names.extend(stable.installer_assets(platform, 'v0.1.1'))
             assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64) for name in names]
             uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
                                       digest='sha256:' + file_sha256(archive))]
@@ -399,15 +423,20 @@ class StableReleaseTests(unittest.TestCase):
         exact = {versioned_client_asset(name, tag) for name in candidates}
         uppercase = {name.replace('ekdys-', 'Ekdys-', 1) for name in exact}
         windows = set(stable.preview_assets('windows', tag))
+        installer = set(stable.installer_assets('windows', tag))
+        macos_dmg = set(stable.installer_assets('macos', tag))
         linux = set(stable.preview_assets('linux', tag))
         signed_linux = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
-        self.assertTrue(stable.publication_ready(tag, original | exact | windows | linux))
-        self.assertTrue(stable.publication_ready(tag, original | exact | windows | signed_linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows | (signed_linux - {'linux.sig'})))
-        self.assertFalse(stable.publication_ready(tag, original | set(candidates) | windows | linux))
-        self.assertFalse(stable.publication_ready(tag, original | uppercase | windows | linux))
+        all_installers = installer | macos_dmg
+        self.assertTrue(stable.publication_ready(tag, original | exact | windows | all_installers | linux))
+        self.assertTrue(stable.publication_ready(tag, original | exact | windows | all_installers | signed_linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows | macos_dmg | linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows | installer | linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | all_installers | linux))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows | all_installers))
+        self.assertFalse(stable.publication_ready(tag, original | exact | windows | all_installers | (signed_linux - {'linux.sig'})))
+        self.assertFalse(stable.publication_ready(tag, original | set(candidates) | windows | all_installers | linux))
+        self.assertFalse(stable.publication_ready(tag, original | uppercase | windows | all_installers | linux))
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

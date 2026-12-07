@@ -8,6 +8,12 @@
 
 更新弹窗直接显示发布描述。同版下载、窄屏确认和流式下载通过 Flutter 定向回归，下载进度按已收字节计算。正式及预览发布说明从标签对应的更新日志生成。管理员监督进程可显式接入签名安装，检查并更新已停止的应用服务。远程生产更新仍需适用目标的正式签发和实机验证。 [更新日志](../../CHANGELOG.md) · [更新入口](updates.md)
 
+### 桌面安装包（2026-12-07）
+
+Windows x64 构建随包提供 Visual C++ 运行库，并用同一 Flutter 构建目录生成安装 EXE 和便携 ZIP。发布检查验证 ZIP 的程序架构、启动依赖和构建信息。Windows CI 已配置静默安装、逐文件校验与卸载检查，实际运行待验证。受信签名身份、CLI 桥接和 worker 隔离待适配。 [安装器构建](updates.md#linux-与-windows-客户端预览)
+
+macOS 从构建 ZIP 的同一个应用生成 DMG。已用公开的 0.1.1 ARM64 归档在本机创建并挂载磁盘映像，复核 `Applications` 快捷方式和挂载后的应用签名。 [macOS 发行](updates.md#macos-与-ios-当前发行)
+
 ### Windows 发行附件（2026-12-07）
 
 客户端 0.1.1 补发同标签构建的未签名 x64 界面预览。服务端 WSL 2 x64 ZIP 封装同标签的 Linux x64 Reference 归档及部署步骤，原生适配与 WSL 2 实机部署待验。后续正式客户端发行在公开前核对 Android、iOS、macOS、Linux 和 Windows 附件。发行定向测试覆盖各平台附件齐备检查、Windows 附件摘要和 WSL 归档内容。 [客户端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740885181) · [服务端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740895129)

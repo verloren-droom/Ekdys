@@ -66,7 +66,7 @@ jobs:
           run-id: ${{ env.CLIENT_RUN }}
           name: Ekdys-ios-arm64-unsigned
           path: apple-builds/ios
-      - name: Verify the two archives and stage them in the stable release
+      - name: Verify and stage the Apple release packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.release.client_archives stage release-source apple-builds

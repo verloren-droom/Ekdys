@@ -12,14 +12,15 @@ import subprocess
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import (
-    FLUTTER_REVISION, PREVIEW_ASSETS, artifact_identity, versioned_client_asset,
+    CLIENT_INSTALLERS, FLUTTER_REVISION, PREVIEW_ASSETS,
+    artifact_identity, verify_windows_archive, versioned_client_asset,
 )
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.version import product_version, validate_tag
 
 
-def read_candidate(directory, platform, source_revision):
-    name = PREVIEW_ASSETS[platform]
+def read_candidate(directory, platform, source_revision, *, name=None):
+    name = name or PREVIEW_ASSETS[platform]
     receipt_path = directory / 'artifact.json'
     artifact = directory / name
     if (directory.is_symlink() or receipt_path.is_symlink() or artifact.is_symlink()
@@ -48,6 +49,9 @@ def stage(downloads, output, source_revision, *, sdk=None, tag=None):
         raise ValueError('Preview staging directory already exists')
     assets = [read_candidate(downloads / name.split('.', 1)[0], platform, source_revision)
               for platform, name in PREVIEW_ASSETS.items()]
+    for platform, name in CLIENT_INSTALLERS.items():
+        directory = downloads / PREVIEW_ASSETS[platform].removesuffix('.zip') / 'installer'
+        assets.append(read_candidate(directory, platform, source_revision, name=name))
     if tag is not None:
         validate_tag(tag, preview=True)
         assets = [(artifact, {**receipt, 'artifact': versioned_client_asset(artifact.name, tag)})
@@ -87,6 +91,8 @@ def stage(downloads, output, source_revision, *, sdk=None, tag=None):
                 shutil.copyfileobj(source, destination)
             if candidate.stat().st_size != receipt['bytes'] or file_sha256(candidate) != receipt['sha256']:
                 raise ValueError(f'Preview asset changed while staging {artifact.name}')
+            if receipt['platform'] == 'windows' and candidate.suffix == '.zip':
+                verify_windows_archive(candidate)
         for name, content in (('SHA256SUMS', checksums),
                               ('build-provenance.json', json.dumps(provenance, indent=2) + '\n')):
             path = output / name

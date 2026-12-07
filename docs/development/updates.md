@@ -43,11 +43,25 @@
 
 正式版本采用客户端 CI 的 macOS 和 iOS 归档。发布时从标签生成 `ekdys-<版本>-macos-arm64.zip`、`ekdys-<版本>-ios-arm64-unsigned.zip` 等附件名，预览附件包含 `preview.N`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。随附的 `macos.json`、`ios.json` 标明签名状态。Android 和 Linux 回执分别使用 `android.json`、`linux.json`，Linux 分离签名使用 `linux.sig`。Linux 回执保留签发前的 CI 文件名，使用回执 SHA-256 匹配发行附件。
 
-[客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将两个 Apple 归档暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
+[客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将 Apple 安装文件暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
+
+macOS ARM64 另提供同一构建的 `ekdys-<版本>-macos-arm64.dmg`。打开 DMG，将 `Ekdys.app` 拖到「应用程序」，随后从「应用程序」启动。客户端内更新继续使用同版 ZIP。DMG 内的应用沿用原构建的签名状态。
 
 ### Linux 与 Windows 客户端预览
 
-同一工作流自动暂存未签名的 `ekdys-<版本>-linux-x64-preview.tar.gz` 和 `ekdys-<版本>-windows-x64-preview.zip`，并附 `linux-preview.json` 和 `windows.json`。Windows 为界面预览。在 `main` 手动运行时勾选 `windows_only` 即可补发 Windows 附件。
+同一工作流自动暂存 Linux x64 预览归档、Windows x64 界面预览安装器和便携 ZIP。Windows 用户可直接运行 `ekdys-<版本>-windows-x64-preview-setup.exe`，默认安装到当前用户的应用目录，无需管理员权限。需要便携使用时下载 `ekdys-<版本>-windows-x64-preview.zip`。
+
+两个 Windows 包来自同一 Flutter Release 目录，随包提供 Visual C++ 运行库。Windows CI 用固定摘要的 Inno Setup 编译安装器，逐项核对安装文件并测试启动和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows 安装器和 ZIP。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
+
+### Windows 签名归档
+
+在 Windows 签名机的当前用户证书存储 `My` 中准备受信的代码签名证书及可用私钥，安装 Windows SDK，并在 PowerShell 7 中使用 `signtool.exe`。从受信的构建或发行记录独立取得 ZIP 的 SHA-256，从签名材料取得证书 SHA-256。
+
+```powershell
+pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateSha256 $archiveSha256 -CertificateSha256 $certSha256 -Output signed-windows
+```
+
+脚本为 `Ekdys.exe` 写入 Authenticode 签名和 RFC 3161 时间戳，核验签名链后输出签名 ZIP、公开证书 `Ekdys-Windows.cer` 和 `SHA256SUMS`。传入 `-InstallerCompiler` 指定 Inno Setup 的 `ISCC.exe`，可同时输出内含已签客户端的签名安装 EXE。安装后可在「设置 → 通用」开启自启动。 [签名入口](../../scripts/build/windows_signed.ps1) · [开机自启动](../contracts/host/client-ui.md#开机自启动)
 
 ### macOS 正式构建自动化
 
@@ -155,7 +169,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-已核验的客户端归档及回执暂存到产品草稿。签名 Android APK、两个 Apple 归档、Windows x64 预览和 Linux x64 归档齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
+已核验的客户端归档及回执暂存到产品草稿。五个平台的归档及 macOS DMG、Windows 安装 EXE 齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 

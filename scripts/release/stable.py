@@ -10,7 +10,7 @@ import tempfile
 
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
+from scripts.ekdys_tools.client_artifacts import CLIENT_INSTALLERS, FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.notes import release_notes
@@ -29,12 +29,20 @@ def preview_assets(platform, tag):
     return f'ekdys-{tag[1:]}-{suffix}', receipt
 
 
+def installer_assets(platform, tag):
+    name = versioned_client_asset(CLIENT_INSTALLERS[platform], tag)
+    if platform == 'windows':
+        name = name.replace('-setup.exe', '-preview-setup.exe')
+    return name, f'{platform}-installer.json'
+
+
 def publication_ready(tag, names):
     required = {name for platform in ('android', 'ios', 'macos') for name in (
         versioned_client_asset(CLIENT_ASSETS[platform], tag), f'{platform}.json',
     )}
     linux_signed = {'linux.json', 'linux.sig', versioned_client_asset(CLIENT_ASSETS['linux'], tag)}
-    return (required.union(preview_assets('windows', tag)) <= names
+    installers = {name for platform in CLIENT_INSTALLERS for name in installer_assets(platform, tag)}
+    return (required.union(installers, preview_assets('windows', tag)) <= names
             and (linux_signed <= names or set(preview_assets('linux', tag)) <= names))
 
 

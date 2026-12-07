@@ -1,7 +1,11 @@
 """Build identity and receipts shared by client CI and preview staging."""
+import json
 from pathlib import Path, PurePosixPath
+from struct import unpack_from
+from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
+from scripts.ekdys_tools.validation import unique_fields
 
 
 FLUTTER_REVISION = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
@@ -13,6 +17,56 @@ PREVIEW_ASSETS = {
     'windows': 'Ekdys-windows-x64-preview.zip',
     'ios': 'Ekdys-ios-arm64-unsigned.zip',
 }
+WINDOWS_TARGET = 'x86_64-pc-windows-msvc'
+CLIENT_INSTALLERS = {
+    'macos': 'Ekdys-macos-arm64.dmg',
+    'windows': 'Ekdys-windows-x64-setup.exe',
+}
+WINDOWS_BUILD_INFO = 'data/flutter_assets/assets/build-info.json'
+WINDOWS_REQUIRED_FILES = frozenset({
+    'Ekdys.exe',
+    'flutter_windows.dll',
+    'msvcp140.dll',
+    'vcruntime140.dll',
+    'vcruntime140_1.dll',
+    'data/app.so',
+    'data/icudtl.dat',
+    WINDOWS_BUILD_INFO,
+})
+
+
+def verify_windows_archive(path):
+    with ZipFile(path) as archive:
+        names = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+        windows_names = {name.casefold(): name for name in names}
+        if len(windows_names) != len(names):
+            raise ValueError('Windows archive contains duplicate file paths.')
+        missing = sorted(name for name in WINDOWS_REQUIRED_FILES if name.casefold() not in windows_names)
+        if missing:
+            raise ValueError('Windows archive is missing: ' + ', '.join(missing))
+        check_host_assets(names)
+        for name in names:
+            if name.lower().endswith(('.exe', '.dll')):
+                with archive.open(name) as binary:
+                    dos_header = binary.read(64)
+                    if len(dos_header) != 64 or dos_header[:2] != b'MZ':
+                        raise ValueError(f'Windows archive has an invalid PE header: {name}')
+                    pe_offset = unpack_from('<I', dos_header, 60)[0]
+                    if not 64 <= pe_offset <= 1024**2:
+                        raise ValueError(f'Windows archive has an invalid PE offset: {name}')
+                    binary.seek(pe_offset)
+                    if binary.read(6) != b'PE\x00\x00\x64\x86':
+                        raise ValueError(f'Windows archive has a non-x64 binary: {name}')
+        if any(archive.getinfo(windows_names[name.casefold()]).file_size == 0 for name in WINDOWS_REQUIRED_FILES):
+            raise ValueError('Windows archive has an empty required file.')
+        with archive.open(windows_names[WINDOWS_BUILD_INFO.casefold()]) as resource:
+            data = resource.read(4096)
+        if len(data) == 4096:
+            raise ValueError('Windows build metadata is too large.')
+        metadata = json.loads(data, object_pairs_hook=unique_fields)
+        client = metadata.get('client') if isinstance(metadata, dict) else None
+        if not isinstance(client, dict) or client.get('target') != WINDOWS_TARGET:
+            raise ValueError('Windows archive has incorrect build metadata.')
 
 
 def versioned_client_asset(name, tag):
