@@ -881,7 +881,7 @@ fn evaluate(
             && !fields.is_empty()
             && fields.len() <= avatar::MAX_PREVIEWS
             && fields.iter().all(|(id, preview)| {
-                ekdys_peer::account::management::user_id(id).is_some()
+                ekdys_core::encoding::parse_user_id(id).is_some()
                     && preview.as_str().is_some_and(|encoded| {
                         encoded.len() == data_encoding::BASE64.encode_len(avatar::PREVIEW_BYTES)
                             && data_encoding::BASE64

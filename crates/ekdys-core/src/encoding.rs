@@ -11,6 +11,14 @@ pub fn parse_hex<const SIZE: usize>(value: &str) -> Option<[u8; SIZE]> {
     Some(decoded)
 }
 
+/// Decode the public nonzero account identifier used by views and management.
+pub fn parse_user_id(value: &str) -> Option<[u8; 16]> {
+    value
+        .strip_prefix("user:")
+        .and_then(parse_hex)
+        .filter(|id| *id != [0; 16])
+}
+
 /// Decode canonical hex into a caller-sized buffer.
 pub fn decode_hex(value: &str, decoded: &mut [u8]) -> Option<()> {
     fn digit(byte: u8) -> Option<u8> {

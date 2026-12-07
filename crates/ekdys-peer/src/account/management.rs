@@ -5,7 +5,10 @@ use super::{
     registration,
 };
 use crate::Conversation;
-use ekdys_core::{JsonObject, encoding::parse_hex};
+use ekdys_core::{
+    JsonObject,
+    encoding::{parse_hex, parse_user_id},
+};
 use ring::{
     digest::{Context, SHA256},
     rand::{SecureRandom, SystemRandom},
@@ -256,13 +259,15 @@ impl ProfileModeration {
         let valid = match self {
             Self::Policy | Self::Pending => true,
             Self::Configure { words, .. } => valid_nickname_words(words),
-            Self::Queue { after } => after.as_deref().is_none_or(|id| user_id(id).is_some()),
+            Self::Queue { after } => after
+                .as_deref()
+                .is_none_or(|id| parse_user_id(id).is_some()),
             Self::Preview {
                 user, submission, ..
             }
             | Self::Decide {
                 user, submission, ..
-            } => user_id(user).is_some() && parse_hex::<16>(submission).is_some(),
+            } => parse_user_id(user).is_some() && parse_hex::<16>(submission).is_some(),
         };
         let offset_valid = !matches!(self, Self::Preview { offset, .. } if *offset >= super::avatar::MAX_BYTES || !offset.is_multiple_of(AVATAR_REVIEW_CHUNK));
         (valid && offset_valid)
@@ -275,13 +280,6 @@ pub fn valid_user_query(query: &str) -> bool {
     !query.is_empty() && query.len() <= 254 && query.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-pub fn user_id(value: &str) -> Option<[u8; 16]> {
-    value
-        .strip_prefix("user:")
-        .and_then(parse_hex)
-        .filter(|id| *id != [0; 16])
-}
-
 /// A single application command carried through the private control stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -292,7 +290,7 @@ pub struct PluginCommand {
 
 impl PluginCommand {
     pub fn control_line(&self, operator: Option<&str>) -> Result<Zeroizing<String>, &'static str> {
-        if operator.is_some_and(|id| user_id(id).is_none())
+        if operator.is_some_and(|id| parse_user_id(id).is_none())
             || self.plugin.is_empty()
             || self.plugin.len() > 64
             || !self
@@ -520,7 +518,7 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
             if page
                 .after
                 .as_deref()
-                .is_some_and(|id| user_id(id).is_none()) =>
+                .is_some_and(|id| parse_user_id(id).is_none()) =>
         {
             Err("account_management_user_cursor_invalid")
         }

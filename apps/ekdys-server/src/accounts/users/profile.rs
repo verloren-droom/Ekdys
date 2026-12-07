@@ -236,7 +236,7 @@ pub(super) fn project_names(
     let mut preview_ids = Vec::new();
     for row in ids {
         let id = row.as_str().ok_or(invalid)?;
-        let key = ekdys_peer::account::management::user_id(id).ok_or(invalid)?;
+        let key = ekdys_core::encoding::parse_user_id(id).ok_or(invalid)?;
         if names.contains_key(id) {
             continue;
         }

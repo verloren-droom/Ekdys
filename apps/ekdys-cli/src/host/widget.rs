@@ -748,7 +748,7 @@ impl WidgetNavigation {
                             && (item.group.is_none() || view.dialog.is_some())))
                     && item.account_id.as_deref().is_none_or(|id| {
                         item.group != Some(true)
-                            && ekdys_peer::account::management::user_id(id).is_some()
+                            && ekdys_core::encoding::parse_user_id(id).is_some()
                     })
                     && item
                         .indicator

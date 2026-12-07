@@ -521,10 +521,9 @@ impl<'a> Profiles<'a> {
                 user, submission, ..
             } => {
                 let action_on_submission = || {
-                    if !users
-                        .iter()
-                        .any(|u| Some(u.id) == management::user_id(user) && u.enabled)
-                    {
+                    if !users.iter().any(|u| {
+                        Some(u.id) == ekdys_core::encoding::parse_user_id(user) && u.enabled
+                    }) {
                         return Err(missing);
                     }
                     let record = self.record(user, Field::Avatar)?;

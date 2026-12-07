@@ -1176,7 +1176,7 @@ impl BackgroundThreads {
                 };
                 #[cfg(all(feature = "sqlcipher", unix))]
                 let command = if let Some(id) = command.strip_prefix("plugin-operator ") {
-                    if ekdys_peer::account::management::user_id(id).is_none() {
+                    if ekdys_core::encoding::parse_user_id(id).is_none() {
                         return Err("invalid_subject");
                     }
                     let ControlRead::Line(line) = input.read_line(owners)? else {
@@ -1201,7 +1201,7 @@ impl BackgroundThreads {
                         .participant_action
                         .as_ref()
                         .ok_or("account_plugin_policy_invalid")?;
-                    if ekdys_peer::account::management::user_id(account).is_none() {
+                    if ekdys_core::encoding::parse_user_id(account).is_none() {
                         return Err("invalid_subject");
                     }
                     let length = input

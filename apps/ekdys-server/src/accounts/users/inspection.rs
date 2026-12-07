@@ -220,7 +220,10 @@ impl UserInspection {
         page: &management::UserPage,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
-        let after = page.after.as_deref().and_then(management::user_id);
+        let after = page
+            .after
+            .as_deref()
+            .and_then(ekdys_core::encoding::parse_user_id);
         let query = page.query.as_ref().map(|query| query.to_ascii_lowercase());
         self.read(check, |users| {
             let mut rows: Vec<_> = users
@@ -260,7 +263,7 @@ impl UserInspection {
     ) -> Result<bool, &'static str> {
         self.read(check, |users| {
             ids.iter().all(|id| {
-                management::user_id(id)
+                ekdys_core::encoding::parse_user_id(id)
                     .is_some_and(|id| users.iter().any(|row| row.enabled && row.id == id))
             })
         })

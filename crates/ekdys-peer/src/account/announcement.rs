@@ -103,7 +103,8 @@ pub fn validate_audience(recipients: Option<&[String]>, limit: usize) -> Result<
         recipients.is_empty()
             || recipients.len() > limit
             || recipients.iter().enumerate().any(|(index, id)| {
-                super::management::user_id(id).is_none() || recipients[..index].contains(id)
+                ekdys_core::encoding::parse_user_id(id).is_none()
+                    || recipients[..index].contains(id)
             })
     }) {
         Err("announcement_recipients_invalid")
