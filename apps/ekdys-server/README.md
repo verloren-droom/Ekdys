@@ -14,7 +14,7 @@
 
 ### 1. 下载并校验
 
-从 `server-v<版本>` 发行下载对应的归档和 `server.json`。
+macOS 和 Linux 从 `server-v<版本>` 发行下载对应的归档和 `server.json`。
 
 | 平台 | 归档 | 构建类型 |
 | --- | --- | --- |
@@ -26,6 +26,8 @@
 ```sh
 openssl dgst -sha256 "$archive"
 ```
+
+Windows x64 使用 `ekdys-server-<版本>-windows-x64-wsl.zip` 和 `windows-wsl.json`。[WSL 2 部署步骤](deploy/windows/README.md)
 
 ### 2. 解压并配置
 

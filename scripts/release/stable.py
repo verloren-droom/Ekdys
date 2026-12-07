@@ -81,7 +81,7 @@ def draft(tag, *, create=False, allow_published=False):
             gh('release', 'create', tag, '--verify-tag', '--draft', '--title', title, '--notes', notes)
         except RuntimeError:
             # A concurrent signing or archive job may have created the same draft.
-            if not server or find_release(tag) is None:
+            if find_release(tag) is None:
                 raise
         release = find_release(tag)
     if release is None or release['prerelease'] or (not release['draft'] and not allow_published):

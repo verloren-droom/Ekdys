@@ -6,10 +6,11 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, apple, auto_version, native_archives, notes, publish_native, server, stable, version
+from scripts.release import android, auto_version, client_archives, native_archives, notes, publish_native, server, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
@@ -61,6 +62,16 @@ class StableReleaseTests(unittest.TestCase):
                     for name in programs:
                         self.assertEqual(archive.getmember(name).mode, 0o755)
                         self.assertEqual(archive.extractfile(name).read(), name.encode())
+            windows, receipt = native_archives.pack_windows_wsl(paths, destination, tag, commit)
+            linux = paths[native_archives.WSL_TARGET]
+            with ZipFile(windows) as package:
+                self.assertEqual(package.namelist(), ['README.md', 'SHA256SUMS', linux.name])
+                self.assertEqual(package.read(linux.name), linux.read_bytes())
+                self.assertEqual(package.read('SHA256SUMS').decode(), f'{file_sha256(linux)}  {linux.name}\n')
+                self.assertTrue(all(entry.date_time == (1980, 1, 1, 0, 0, 0) for entry in package.infolist()))
+            record = json.loads(receipt.read_text())
+            self.assertEqual((record['runtime'], record['sourceRevision']), ('wsl2', commit))
+            self.assertEqual((record['artifact'], record['sha256']), (windows.name, file_sha256(windows)))
             publisher = next(entry for entry in targets['include'] if 'Server' in entry.get('archives', []))
             package = source / f"native-candidate-{publisher['target']}-{publisher['flavor']}"
             (package / 'ekdys-server').write_bytes(b'x' * len('ekdys-server'))
@@ -184,15 +195,15 @@ class StableReleaseTests(unittest.TestCase):
                     self.assertEqual(receipt['artifact'], name)
                     self.assertEqual(receipt['sha256'], file_sha256(files[name]))
 
-            with (patch.object(apple, 'source_run', return_value=(tag, commit)),
-                  patch.object(apple, 'draft', return_value={'draft': True}),
-                  patch.object(apple, 'upload_assets', side_effect=verify) as upload):
-                apple.stage(run, version.ROOT, root)
+            with (patch.object(client_archives, 'source_run', return_value=(tag, commit)),
+                  patch.object(client_archives, 'draft', return_value={'draft': True}),
+                  patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
+                client_archives.stage(run, version.ROOT, root)
                 upload.assert_called_once()
                 (root / 'ios' / PREVIEW_ASSETS['ios']).write_bytes(b'IOS')
                 upload.reset_mock()
                 with self.assertRaisesRegex(ValueError, 'digest mismatch'):
-                    apple.stage(run, version.ROOT, root)
+                    client_archives.stage(run, version.ROOT, root)
                 upload.assert_not_called()
 
     def test_apple_run_must_match_the_stable_tag_commit(self):
@@ -200,12 +211,41 @@ class StableReleaseTests(unittest.TestCase):
         run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='workflow_dispatch',
                    status='completed', conclusion='success', head_repository={'full_name': repository})
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
-              patch.object(apple, 'gh', return_value=json.dumps(run).encode()),
-              patch.object(apple, 'tagged_commit', return_value=commit) as selected):
-            self.assertEqual(apple.source_run('123'), (tag, commit))
+              patch.object(client_archives, 'gh', return_value=json.dumps(run).encode()),
+              patch.object(client_archives, 'tagged_commit', return_value=commit) as selected):
+            self.assertEqual(client_archives.source_run('123'), (tag, commit))
             selected.return_value = 'b' * 40
             with self.assertRaisesRegex(ValueError, 'unchanged stable tag'):
-                apple.source_run('123')
+                client_archives.source_run('123')
+
+    def test_windows_archive_is_verified_before_publishing_as_a_preview(self):
+        commit, tag, run = 'a' * 40, 'v0.2.0', '123'
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            candidate = directory / PREVIEW_ASSETS['windows']
+            candidate.write_bytes(b'preview')
+            (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(candidate, 'windows', commit)))
+
+            def verify(selected, paths, *, allow_published):
+                self.assertEqual(selected, tag)
+                self.assertTrue(allow_published)
+                archive, receipt = paths
+                self.assertEqual(archive.name, 'ekdys-0.2.0-windows-x64-preview.zip')
+                self.assertEqual(archive.read_bytes(), candidate.read_bytes())
+                record = json.loads(receipt.read_text())
+                self.assertEqual((record['artifact'], record['sha256']), (archive.name, file_sha256(archive)))
+                self.assertEqual((record['source_revision'], record['code_signing']), (commit, 'unsigned'))
+
+            with (patch.object(client_archives, 'source_run', return_value=(tag, commit)) as selected,
+                  patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
+                client_archives.stage_windows(run, directory)
+                selected.assert_called_once_with(run, {'windows client'})
+                upload.assert_called_once()
+                candidate.write_bytes(b'PREVIEW')
+                upload.reset_mock()
+                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                    client_archives.stage_windows(run, directory)
+                upload.assert_not_called()
 
     def test_completed_apple_builds_can_stage_when_another_platform_failed(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
@@ -218,11 +258,11 @@ class StableReleaseTests(unittest.TestCase):
             return json.dumps({'jobs': jobs} if '/jobs?' in args[-1] else run).encode()
 
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
-              patch.object(apple, 'gh', side_effect=result), patch.object(apple, 'tagged_commit', return_value=commit)):
-            self.assertEqual(apple.source_run('123'), (tag, commit))
+              patch.object(client_archives, 'gh', side_effect=result), patch.object(client_archives, 'tagged_commit', return_value=commit)):
+            self.assertEqual(client_archives.source_run('123'), (tag, commit))
             jobs[1]['conclusion'] = 'failure'
-            with self.assertRaisesRegex(ValueError, 'both Apple archives'):
-                apple.source_run('123')
+            with self.assertRaisesRegex(ValueError, 'requested client archives'):
+                client_archives.source_run('123')
 
     def test_automatic_tags_only_advance_the_product_version(self):
         tags = ['v0.9.0', 'v0.10.0', 'v2.0.0-preview.4', 'client-preview-1']

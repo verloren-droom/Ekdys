@@ -1,4 +1,4 @@
-"""Stage the same-tag ad-hoc macOS and unsigned iOS CI archives."""
+"""Stage Apple archives and the unsigned Windows client preview."""
 import argparse
 import json
 import os
@@ -18,7 +18,7 @@ APPLE_SIGNING = {'macos': 'ad-hoc', 'ios': 'unsigned'}
 APPLE_BUILD_JOBS = {'macos', 'ios client'}
 
 
-def source_run(run_id):
+def source_run(run_id, required_jobs=APPLE_BUILD_JOBS):
     if not re.fullmatch(r'[1-9][0-9]{0,19}', run_id):
         raise ValueError('Select a positive client build run ID.')
     repository = os.environ['GITHUB_REPOSITORY']
@@ -33,8 +33,8 @@ def source_run(run_id):
     if run['conclusion'] != 'success':
         jobs = json.loads(gh('api', f'repos/{repository}/actions/runs/{run_id}/jobs?per_page=100'))['jobs']
         succeeded = {job['name'] for job in jobs if job['conclusion'] == 'success'}
-        if not APPLE_BUILD_JOBS <= succeeded:
-            raise ValueError('The selected run must build both Apple archives successfully.')
+        if not required_jobs <= succeeded:
+            raise ValueError('The selected run must build the requested client archives successfully.')
     return tag, commit
 
 
@@ -47,21 +47,33 @@ def stage(run_id, source, downloads):
         print(f'{tag} is already published.')
         return
     with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        paths = []
-        for platform, signing in APPLE_SIGNING.items():
-            asset, receipt = read_candidate(downloads / platform, platform, commit)
-            published = root / versioned_client_asset(asset.name, tag)
-            shutil.copyfile(asset, published)
-            if file_sha256(published) != receipt['sha256']:
-                raise ValueError(f'Client archive digest mismatch for {platform}.')
-            public_receipt = root / f'{platform}.json'
-            with public_receipt.open('x') as output:
-                json.dump({**receipt, 'artifact': published.name, 'code_signing': signing,
-                           'build_run': int(run_id)}, output, indent=2)
-                output.write('\n')
-            paths.extend((published, public_receipt))
+        paths = [path for platform, signing in APPLE_SIGNING.items()
+                 for path in stage_archive(run_id, downloads / platform, Path(temporary),
+                                           tag, commit, platform, signing)]
         upload_assets(tag, paths, schedule=True)
+
+
+def stage_archive(run_id, directory, root, tag, commit, platform, signing, *, preview=False):
+    asset, receipt = read_candidate(directory, platform, commit)
+    name = f'ekdys-{tag[1:]}-{asset.name.removeprefix("Ekdys-")}' if preview else versioned_client_asset(asset.name, tag)
+    published = root / name
+    shutil.copyfile(asset, published)
+    if file_sha256(published) != receipt['sha256']:
+        raise ValueError(f'Client archive digest mismatch for {platform}.')
+    public_receipt = root / f'{platform}.json'
+    with public_receipt.open('x', encoding='utf-8') as output:
+        json.dump({**receipt, 'artifact': name, 'code_signing': signing,
+                   'build_run': int(run_id)}, output, indent=2)
+        output.write('\n')
+    return published, public_receipt
+
+
+def stage_windows(run_id, downloads):
+    tag, commit = source_run(run_id, {'windows client'})
+    with tempfile.TemporaryDirectory() as temporary:
+        paths = stage_archive(run_id, downloads, Path(temporary), tag, commit,
+                              'windows', 'unsigned', preview=True)
+        upload_assets(tag, paths, allow_published=True)
 
 
 def main():
@@ -71,16 +83,20 @@ def main():
     publish = commands.add_parser('stage')
     publish.add_argument('source', type=Path)
     publish.add_argument('downloads', type=Path)
+    windows = commands.add_parser('stage-windows')
+    windows.add_argument('downloads', type=Path)
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true':
-        parser.error('Apple staging belongs to the protected release workflow.')
+        parser.error('Client archive staging belongs to the protected release workflow.')
     run_id = os.environ['CLIENT_RUN']
     if args.command == 'select':
         _, commit = source_run(run_id)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'commit={commit}\n')
-    else:
+    elif args.command == 'stage':
         stage(run_id, args.source, args.downloads)
+    else:
+        stage_windows(run_id, args.downloads)
 
 
 if __name__ == '__main__':

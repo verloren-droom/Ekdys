@@ -43,7 +43,11 @@
 
 正式版本采用客户端 CI 的 macOS 和 iOS 归档。发布时从标签生成 `ekdys-<版本>-macos-arm64.zip`、`ekdys-<版本>-ios-arm64-unsigned.zip` 等附件名，预览附件包含 `preview.N`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。随附的 `macos.json`、`ios.json` 标明签名状态。Android 和 Linux 回执分别使用 `android.json`、`linux.json`，Linux 分离签名使用 `linux.sig`。Linux 回执保留签发前的 CI 文件名，使用回执 SHA-256 匹配发行附件。
 
-[Apple 归档发布工作流](../../.github/workflows/client-apple-release.yml) 在客户端标签构建结束后获取两个成功的 Apple 归档，复核源码、Flutter 修订、大小和摘要后暂存到同一个 Release。草稿可在 `main` 手动暂存，填写对应标签的客户端 `source_run`。
+[客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将两个 Apple 归档暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
+
+### Windows 客户端预览
+
+同一工作流单独发布 `ekdys-<版本>-windows-x64-preview.zip` 界面预览包，`windows.json` 标明签名状态。在 `main` 手动运行时勾选 `windows_only` 即可补发 Windows 附件。
 
 ### macOS 正式构建自动化
 
@@ -142,7 +146,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 | 发布位置 | 附件 |
 | --- | --- |
-| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 和 `release.json`。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。 |
+| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 和 `release.json`。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 另提供含同版本 Linux x64 归档的 WSL 2 ZIP 和 `windows-wsl.json`。 |
 | `v<版本>` | `ekdys-cli-<版本>-<平台>-<架构>.tar.gz` 与 `cli.json`。归档包含 reference CLI 和匹配的 worker。 |
 
 服务端发行可独立公开，仓库 Latest 仍由客户端产品发行设置。安装按[服务端部署指南](../../apps/ekdys-server/README.md#快速部署)执行。
@@ -151,7 +155,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-Android 签发和 Apple 归档在 `release-publication` 环境将已核验整包及回执暂存到产品草稿。签名 Android APK 和两个 Apple 归档齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。流程从选定正式标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。Windows 界面壳沿开发预览交付。
+Android 签发和 Apple 归档在 `release-publication` 环境将已核验整包及回执暂存到产品草稿。签名 Android APK 和两个 Apple 归档齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。流程从选定正式标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 
