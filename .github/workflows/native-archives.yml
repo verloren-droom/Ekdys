@@ -1,4 +1,4 @@
-name: Publish server and CLI archives
+name: Publish CLI archives
 
 on:
   workflow_run:
@@ -42,7 +42,7 @@ jobs:
           run-id: ${{ env.NATIVE_RUN }}
           pattern: native-candidate-*
           path: native-builds
-      - name: Verify and publish the server and CLI archives
+      - name: Verify and stage the CLI archives
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.release.native_archives native-builds
+        run: python3 -m scripts.release.native_archives CLI native-builds

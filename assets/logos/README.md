@@ -12,3 +12,5 @@ python3 -m venv .cache/logo-tools
 .cache/logo-tools/bin/python -m pip install resvg-py==0.5.0 Pillow==13.0.0
 .cache/logo-tools/bin/python -m scripts.build.logos
 ```
+
+移动端开屏的静态标志从客户端 SVG 导出。Android 矢量轮廓、iOS 分层图像及两端的浅色和深色配色由同一命令生成。动画仍由各系统的开屏入口播放。只更新开屏静态资源可用 `--splash-only`，仅核对生成结果可用 `--check-splash`。这两个选项只依赖 Python 标准库。[客户端开屏](../../apps/ekdys-client/README.md#移动端开屏)

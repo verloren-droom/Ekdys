@@ -25,6 +25,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val attachmentExport = AttachmentExport(this)
+    private val updateInstaller = ClientUpdateInstaller(this)
     private var devices: DeviceAccess? = null
     private var pendingNotificationPermission: MethodChannel.Result? = null
     internal var requestingNotificationPermission = false
@@ -71,6 +72,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        updateInstaller.cleanAbandonedDownloads()
         flutterEngine.platformViewsController.registry
             .registerViewFactory("app.ekdys/media", LocalMediaPlayback(flutterEngine.dartExecutor.binaryMessenger))
         devices = DeviceAccess(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ekdys/device"))
@@ -171,31 +173,22 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
+                    "installUpdate" -> {
+                        if (pendingSave != null || copying) result.error("update_install_busy", null, null)
+                        else updateInstaller.install(call.argument("path"), result)
+                        return@setMethodCallHandler
+                    }
                 }
                 if (call.method != "saveUpdate") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
-                if (pendingSave != null || copying) {
+                if (pendingSave != null || copying || updateInstaller.busy) {
                     result.error("update_save_busy", null, null)
                     return@setMethodCallHandler
                 }
-                val file = try {
-                    call.argument<String>("path")?.let { File(it).canonicalFile }
-                } catch (_: Exception) {
-                    null
-                }
-                val root = try {
-                    cacheDir.canonicalPath + File.separator
-                } catch (_: Exception) {
-                    result.error("update_save_unavailable", null, null)
-                    return@setMethodCallHandler
-                }
-                if (file == null || !file.path.startsWith(root) ||
-                    file.parentFile?.name?.startsWith("ekdys-update-") != true ||
-                    file.name != "Ekdys-android-arm64.apk" ||
-                    !file.isFile || file.length() !in 1..(128L * 1024 * 1024)
-                ) {
+                val file = updateInstaller.candidate(call.argument("path"))
+                if (file == null) {
                     result.error("update_save_input", null, null)
                     return@setMethodCallHandler
                 }
@@ -203,7 +196,7 @@ class MainActivity : FlutterActivity() {
                 try {
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("application/vnd.android.package-archive")
+                        .setType(ClientUpdateInstaller.mime)
                         .putExtra(Intent.EXTRA_TITLE, file.name)
                     startActivityForResult(intent, SAVE_UPDATE)
                 } catch (_: Exception) {
@@ -443,8 +436,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    @Deprecated("Activity results are owned by the document picker")
+    @Deprecated("Activity results are owned by native system prompts")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (updateInstaller.selected(requestCode, resultCode)) return
         if (attachmentExport.selected(requestCode, resultCode, data)) return
         if (Document.entries.any { requestCode == it.request }) {
             val selection = pendingDocument ?: return
@@ -591,6 +585,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         attachmentExport.close()
+        updateInstaller.close()
         pendingAttachmentPaste?.success(null)
         pendingAttachmentPaste = null
         devices?.cancel()

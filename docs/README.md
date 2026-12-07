@@ -1,13 +1,14 @@
 # 文档导航
 
-首次使用可从[客户端](../apps/ekdys-client/README.md)、[自建服务器](development/local-servers.md)或[插件开发](../plugins/README.md)开始。当前实现、待验平台和交付顺序分别见[实施进度](development/progress.md)、[平台矩阵](clients/platforms.md)和[路线图](development/roadmap.md)。
+首次使用可从[客户端](../apps/ekdys-client/README.md)、[自建服务器](../apps/ekdys-server/README.md)或[插件开发](../plugins/README.md)开始。当前实现、待验平台和交付顺序分别见[实施进度](development/progress.md)、[平台矩阵](clients/platforms.md)和[路线图](development/roadmap.md)。
 
 ## 搭建与运行
 
 | 任务 | 指南 |
 | --- | --- |
+| 部署并管理服务端 | [快速部署](../apps/ekdys-server/README.md#快速部署) · [服务器配置](development/local-servers.md) |
 | 构建客户端与原生程序 | [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [构建与发行](development/updates.md) · [媒体组件](development/media.md) |
-| 配置账号与邮件 | [服务器连接](development/local-servers.md) · [发信邮箱](development/local-mail.md) · [私密输入向导](development/private-setup.md) · [外部材料](development/external-inputs.md) |
+| 配置账号与邮件 | [发信邮箱](development/local-mail.md) · [私密输入向导](development/private-setup.md) · [外部材料](development/external-inputs.md) |
 | 开发和测试插件 | [TypeScript SDK](../sdk/ts/README.md) · [SDK 开发指南](../sdk/ts/GUIDE.md) · [插件目录](../plugins/README.md) |
 | 运行检查 | [仓库命令](../scripts/README.md) · [测试资料](../tests/README.md) · [验证规范](development/verification.md) |
 

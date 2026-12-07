@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/splash_logo">
+    <target android:name="back_stone" android:animation="@animator/splash_back_stone"/>
+    <target android:name="front_stone" android:animation="@animator/splash_front_stone"/>
+    <target android:name="claw" android:animation="@animator/splash_claw"/>
+    <target android:name="crack" android:animation="@animator/splash_crack"/>
+    <target android:name="mark" android:animation="@animator/splash_rebound"/>
+    <target android:name="arcs" android:animation="@animator/splash_arcs"/>
+    <target android:name="arc_stroke" android:animation="@animator/splash_arc_fade"/>
+</animated-vector>

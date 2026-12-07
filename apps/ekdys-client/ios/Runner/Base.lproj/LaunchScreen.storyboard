@@ -3,6 +3,7 @@
     <dependencies>
         <deployment identifier="iOS"/>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="12089"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
     </dependencies>
     <scenes>
         <!--View Controller-->
@@ -12,18 +13,40 @@
                     <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="Logo" translatesAutoresizingMaskIntoConstraints="NO" id="vg4-cA-DGz">
-                                <rect key="frame" x="124" y="248" width="72" height="72"/>
+                            <view userInteractionEnabled="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="splash-badge">
+                                <rect key="frame" x="80" y="204" width="160" height="160"/>
+                                <subviews>
+                                    <imageView contentMode="scaleAspectFit" image="Logo" id="splash-disc">
+                                        <rect key="frame" x="0" y="0" width="160" height="160"/>
+                                    </imageView>
+                                    <view tag="13" userInteractionEnabled="NO" id="splash-mark">
+                                        <rect key="frame" x="0" y="0" width="160" height="160"/>
+                                        <subviews>
+                                            <imageView tag="10" contentMode="scaleAspectFit" image="SplashBackStone" id="splash-back">
+                                                <rect key="frame" x="24" y="24" width="112" height="112"/>
+                                            </imageView>
+                                            <imageView tag="11" contentMode="scaleAspectFit" image="SplashFrontStone" id="splash-front">
+                                                <rect key="frame" x="24" y="24" width="112" height="112"/>
+                                            </imageView>
+                                            <imageView tag="12" contentMode="scaleAspectFit" image="SplashClaw" id="splash-claw">
+                                                <rect key="frame" x="24" y="24" width="112" height="112"/>
+                                            </imageView>
+                                            <imageView contentMode="scaleAspectFit" image="SplashBody" id="splash-body">
+                                                <rect key="frame" x="24" y="24" width="112" height="112"/>
+                                            </imageView>
+                                        </subviews>
+                                    </view>
+                                </subviews>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="72" id="A4w-pV-Wq3"/>
-                                    <constraint firstAttribute="height" constant="72" id="EAu-35-E3p"/>
+                                    <constraint firstAttribute="width" constant="160" id="badge-width"/>
+                                    <constraint firstAttribute="height" constant="160" id="badge-height"/>
                                 </constraints>
-                            </imageView>
+                            </view>
                         </subviews>
-                        <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" name="SplashBackground"/>
                         <constraints>
-                            <constraint firstItem="vg4-cA-DGz" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="Jbj-1F-4fK"/>
-                            <constraint firstItem="vg4-cA-DGz" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="OsJ-c5-dbr"/>
+                            <constraint firstItem="splash-badge" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="Jbj-1F-4fK"/>
+                            <constraint firstItem="splash-badge" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="OsJ-c5-dbr"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -33,6 +56,13 @@
         </scene>
     </scenes>
     <resources>
-        <image name="Logo" width="216" height="216"/>
+        <image name="Logo" width="160" height="160"/>
+        <image name="SplashBackStone" width="128" height="128"/>
+        <image name="SplashFrontStone" width="128" height="128"/>
+        <image name="SplashClaw" width="128" height="128"/>
+        <image name="SplashBody" width="128" height="128"/>
+        <namedColor name="SplashBackground">
+            <color red="0.92549" green="0.92549" blue="0.96471" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
     </resources>
 </document>

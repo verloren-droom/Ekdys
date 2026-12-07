@@ -36,7 +36,7 @@ on:
         options: [reference, sqlcipher]
         default: reference
       publish:
-        description: Publish the verified target to the selected stable release
+        description: Stage the verified target in the independent server release
         type: boolean
         default: false
       version:
@@ -152,7 +152,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
-      actions: write
+      actions: read
     env:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_INCREMENTAL: '0'
@@ -199,7 +199,7 @@ jobs:
           path: release-assets/
           if-no-files-found: error
           retention-days: 7
-      - name: Stage authenticated native assets in the stable draft
+      - name: Stage authenticated native assets in the server release
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}

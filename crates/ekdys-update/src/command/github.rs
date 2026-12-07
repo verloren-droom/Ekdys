@@ -208,7 +208,7 @@ fn parse_assets(raw: &[u8]) -> Result<AssetSelection, &'static str> {
         }
         let Some(version) = release
             .tag_name
-            .strip_prefix('v')
+            .strip_prefix("server-v")
             .and_then(ekdys_core::version_parts)
         else {
             continue;
@@ -317,17 +317,21 @@ mod tests {
             "ekdys-key-provider",
         ]
         .map(|n| serde_json::json!({"id":1,"name":asset_name(n).unwrap(),"state":"uploaded"}));
-        let mut value = serde_json::json!([{"tag_name":"v0.1.1","draft":false,"prerelease":false,"assets":assets}]);
+        let mut value = serde_json::json!([{"tag_name":"server-v0.1.1","draft":false,"prerelease":false,"assets":assets}]);
         let (version, selected) = parse_assets(value.to_string().as_bytes()).unwrap();
         assert_eq!(version, [0, 1, 1]);
         assert_eq!(selected.len(), 6);
         let mut latest = value[0].clone();
-        latest["tag_name"] = "v0.10.0".into();
+        latest["tag_name"] = "server-v0.10.0".into();
         for asset in latest["assets"].as_array_mut().unwrap() {
             asset["id"] = 2.into();
         }
         let mut unordered = value.clone();
         unordered.as_array_mut().unwrap().push(latest);
+        let mut old_location = value[0].clone();
+        old_location["tag_name"] = "v99.0.0".into();
+        assert!(parse_assets(serde_json::json!([old_location]).to_string().as_bytes()).is_err());
+        unordered.as_array_mut().unwrap().push(old_location);
         assert!(
             parse_assets(unordered.to_string().as_bytes())
                 .unwrap()

@@ -22,11 +22,13 @@ SQLCipher发行仍采用上述四个固定程序及原签名格式，数据库�
 
 ## 命令与传输
 
+服务端独立发行使用 `server-v<版本>` 标签。它与对应 `v<版本>` 标签指向同一源码提交。四程序签名包在服务端发行交付，CLI 和服务端共用该签名包。签名、逐文件校验和安装序号沿原规则执行。
+
 两个程序均提供`update --help`、`update build-info`、`update verify-local PUBLIC_KEY SOURCE EXPECTED_CANDIDATE`、`update status PREFIX PUBLIC_KEY`、`update check-local PREFIX PUBLIC_KEY SOURCE`、`update apply-local PREFIX PUBLIC_KEY SOURCE EXPECTED_CURRENT EXPECTED_CANDIDATE`、`update recover PREFIX PUBLIC_KEY EXPECTED_CURRENT EXPECTED_CANDIDATE`。build-info返回当前工具的实际版本、目标及类型；verify-local验证完整候选但不执行或安装。无当前版本时EXPECTED_CURRENT为none，否则为完整发行记录SHA256。check只读，展示候选摘要、序号及是否有更新；apply要求操作者准确确认两份摘要，不因check成功自动安装。recover只消费明确选中的既有完整候选，不能扫描、猜测或重放业务操作。正常检查不会后台自动轮询或更新。
 
 网络命令`check`／`apply`以HOST IPV4 PORT ROOTS_PEM CRLS_PEM PATH代替SOURCE，apply最后仍需两个期待。固定IPv4及TLS1.3完整链／域名／CRL验证，地址及路径由本地操作者选择，禁止URL凭据、跳转、HTTP回退、解码、自动重试及镜像切换。目录内release.json、release.sig及四个固定文件逐个下载；签名、元数据和精确大小先于候选选择验证。整个操作120秒，包括下载及提交前复核，不刷新父期限；文件系统调用不因此获得硬实时中断保证。内存只持有一份有界二进制，下一文件前释放。网络不能提供信任根、安装路径或脚本。
 
-`check-github`／`apply-github`默认查询 `verloren-droom/Ekdys` 的 Releases。显式设置来源时接受`https://github.com/OWNER/REPO`（允许.git后缀）及独立ROOTS_PEM／CRLS_PEM，另外可显式提供API_IPV4／ASSETS_IPV4；显式地址和 DNS 结果均须符合公网 IPv4 策略。缺省由系统 DNS 各选首个符合策略的地址，套接字直接使用已验证地址，解析前后复核原期限，不对解析失败或地址失败自动轮换。系统DNS与文件I/O不因此具备可强制中断的实时保证。SSH、git协议、GitLab及任意仓库树网址拒绝，不clone或执行源码。只查询固定api.github.com的最多20个Release、262144B元数据、每Release至多64个asset，选择包含当前 target／flavor 记录的非草稿非预发布 `v<版本>` 标签中数字版本最高的一项；这不是独立全局最新证明。六个文件映射为release-TARGET-FLAVOR.json／.sig及NAME-TARGET-FLAVOR。资产仅按同仓库API的正整数ID获取，最多一次明确到release-assets.githubusercontent.com的HTTPS跳转，不接受其他主机、端口或凭据。只有该适配允许有界HTTP chunk framing，最多4096块、无扩展／trailer、不与Content-Length混用；普通HTTPS路径仍拒绝chunk及跳转。GitHub地址提供定位，全部签名／摘要／版本及本地floor仍独立复核；API限额、缺少本平台或元数据超限明确失败。
+`check-github`／`apply-github`默认查询 `verloren-droom/Ekdys` 的 Releases。显式设置来源时接受`https://github.com/OWNER/REPO`（允许.git后缀）及独立ROOTS_PEM／CRLS_PEM，另外可显式提供API_IPV4／ASSETS_IPV4；显式地址和 DNS 结果均须符合公网 IPv4 策略。缺省由系统 DNS 各选首个符合策略的地址，套接字直接使用已验证地址，解析前后复核原期限，不对解析失败或地址失败自动轮换。系统DNS与文件I/O不因此具备可强制中断的实时保证。SSH、git协议、GitLab及任意仓库树网址拒绝，不clone或执行源码。只查询固定api.github.com的最多20个Release、262144B元数据、每Release至多64个asset，选择包含当前 target／flavor 记录的非草稿非预发布 `server-v<版本>` 标签中数字版本最高的一项；这不是独立全局最新证明。六个文件映射为release-TARGET-FLAVOR.json／.sig及NAME-TARGET-FLAVOR。资产仅按同仓库API的正整数ID获取，最多一次明确到release-assets.githubusercontent.com的HTTPS跳转，不接受其他主机、端口或凭据。只有该适配允许有界HTTP chunk framing，最多4096块、无扩展／trailer、不与Content-Length混用；普通HTTPS路径仍拒绝chunk及跳转。GitHub地址提供定位，全部签名／摘要／版本及本地floor仍独立复核；API限额、缺少本平台或元数据超限明确失败。
 
 ## 安装与生命周期
 

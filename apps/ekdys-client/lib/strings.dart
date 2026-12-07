@@ -346,15 +346,43 @@ final class ClientStrings {
   String get preferenceSaveFailed => _text('preferenceSaveFailed');
   String get clientVersion => _text('clientVersion');
   String get cliVersion => 'ekdys-cli';
+  String get bundledCli => _text('bundledCli');
   String get checkUpdates => _text('checkUpdates');
   String get checkingUpdates => _text('checkingUpdates');
   String get pluginConnectionInactive => _text('pluginConnectionInactive');
   String get pluginConnectionSettings => _text('pluginConnectionSettings');
   String get statusUploadRate => _text('statusUploadRate');
   String get statusDownloadRate => _text('statusDownloadRate');
-  String get downloadUpdate => _text('downloadUpdate');
+  String get downloadAndInstall => _text('downloadAndInstall');
+  String get prepareUpdate => _text('prepareUpdate');
+  String get updateAvailableTitle => _text('updateAvailableTitle');
+  String get installedVersion => _text('installedVersion');
+  String get availableVersion => _text('availableVersion');
+  String get updateReleaseNotes => _text('updateReleaseNotes');
   String get downloadingUpdate => _text('downloadingUpdate');
-  String get downloadCurrentVersion => _text('downloadCurrentVersion');
+  String get showDownloadDetails => _text('showDownloadDetails');
+  String get hideDownloadDetails => _text('hideDownloadDetails');
+  String get downloadPaused => _text('downloadPaused');
+  String get downloadPausedShort => _text('downloadPausedShort');
+  String get pauseUpdateDownload => _text('pauseUpdateDownload');
+  String get resumeUpdateDownload => _text('resumeUpdateDownload');
+  String get cancelUpdateDownload => _text('cancelUpdateDownload');
+  String get updatePackageReady => _text('updatePackageReady');
+  String get updateArchiveOpened => _text('updateArchiveOpened');
+  String get openingUpdatePackage => _text('openingUpdatePackage');
+  String get updateOpenFailed => _text('updateOpenFailed');
+  String get verifyingUpdate => _text('verifyingUpdate');
+  String get cancellingUpdate => _text('cancellingUpdate');
+  String get savingUpdate => _text('savingUpdate');
+  String get saveUpdate => _text('saveUpdate');
+  String get installingUpdate => _text('installingUpdate');
+  String get updateNow => _text('updateNow');
+  String get allowUpdateInstall => _text('allowUpdateInstall');
+  String get updateInstallPermission => _text('updateInstallPermission');
+  String get updateInstallCancelled => _text('updateInstallCancelled');
+  String get updateInstalled => _text('updateInstalled');
+  String get updateInstallFailed => _text('updateInstallFailed');
+  String get updateSaveFailed => _text('updateSaveFailed');
   String get noPlatformAsset => _text('noPlatformAsset');
   String get downloadSaved => _text('downloadSaved');
   String get downloadCancelled => _text('downloadCancelled');
@@ -367,19 +395,6 @@ final class ClientStrings {
     UpdateStatus.current => _text('clientUpToDate'),
     UpdateStatus.available =>
       '${_text('updateAvailable')} ${displayVersion(version)}',
-    UpdateStatus.failed => _text('updateCheckFailed'),
-  };
-  String cliUpdateStatus(
-    UpdateStatus status,
-    ClientRelease? release,
-  ) => switch (status) {
-    UpdateStatus.idle => '',
-    UpdateStatus.checking => checkingUpdates,
-    UpdateStatus.unavailable => _text('noCliRelease'),
-    UpdateStatus.current =>
-      '${_text('cliBuildMatches')} ${displayVersion(release!.displayVersion)}',
-    UpdateStatus.available =>
-      '${_text('cliBuildNewer')} ${displayVersion(release!.displayVersion)}',
     UpdateStatus.failed => _text('updateCheckFailed'),
   };
   String commandLabel(ClientCommand command) => switch (command) {

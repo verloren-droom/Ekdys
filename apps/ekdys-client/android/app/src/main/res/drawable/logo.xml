@@ -1,10 +1,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp" android:viewportWidth="128" android:viewportHeight="128">
-    <path android:fillColor="#28796F" android:pathData="M12 65 C11 56 13 44 19 35 C23 29 30 23 37 19 C43 16 50 14.5 55.5 15 L58.5 23.5 C59 25 58.5 26 57.5 27 L47 37.5 C46 38.5 45.5 39.5 46 41 L48.5 48 C49 49.5 48.5 50.5 47.5 51.5 L33 66 C28 70.5 22 74.5 18 74.5 C14.5 74.5 12.5 71 12 65 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M68.5 16.5 C75 18 81 22.5 84 28.5 C87.5 35 86.5 43 82 49.5 C78.5 55 71 61 63 67.5 C56.5 73 48 76 40 73 L59 53 C60.5 51.5 60.5 50.5 60 49 L58 42.5 C57.5 41 58 40 59.5 38.5 L69 29 C70.5 27.5 71 26.5 70.5 25 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M40 85 C45 82.5 51 84 54 88 L48 96 L38 107.5 C37 109 35.5 109.5 33.5 109.5 H28 L34.5 99 L37 89 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M65 81 C70 80 75 82 78 86 L72 94 L66.5 107 C66 109 64.5 110.5 62.5 110.5 H57.5 L60 96 L63 86 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M76 78 C80 75.5 84.5 76.5 87 81 L93 89 L99 92 C100.5 93 100.5 94 99 95 L95.5 97.5 C94.5 98.5 93.5 98.5 92 97.5 L84 93 L76 86 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M78 77 C83 72.5 89 69 92.5 65 C92 61.5 92 57 93 52.5 C95 44.5 100 37 106 33.5 C108 32.5 109 33.5 108 36 L104 47.5 C103 50.5 104 52 107 50.5 L117 44.5 C119 43.5 120 44.5 120 47 C119 57 112 65.5 103.5 70.5 C96 75 92 79 87 83.5 C84 86 79 84 78 81 Z"/>
-    <path android:fillColor="#28796F" android:pathData="M20 85 C34 82.5 47 86 61.5 81 C69 78.5 75.5 73 80 66.5 L83.5 61.5 C85.5 59 88.5 60.5 87.5 63.5 L85 71.5 C88 70 90 71 91 73.5 C93 79 87 85.5 81 89 C70 94.5 55 96.5 40 96.5 L32 96 C25 95.5 19.5 92.5 17.5 89 C16.5 87.5 17.5 85.5 20 85 Z"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_back_stone"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_front_stone"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_rear_leg"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_middle_leg"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_front_leg"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_claw"/>
+    <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_body"/>
 </vector>

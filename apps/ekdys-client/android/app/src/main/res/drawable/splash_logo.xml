@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The padded viewport keeps the animated mark within the circular system mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp" android:height="240dp" android:viewportWidth="240" android:viewportHeight="240">
+    <group android:translateX="56" android:translateY="56">
+        <group android:name="mark" android:pivotX="64" android:pivotY="64">
+            <group android:name="back_stone" android:pivotX="30" android:pivotY="67">
+                <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_back_stone"/>
+            </group>
+            <group android:name="front_stone" android:pivotX="56" android:pivotY="66">
+                <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_front_stone"/>
+            </group>
+            <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_rear_leg"/>
+            <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_middle_leg"/>
+            <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_front_leg"/>
+            <group android:name="claw" android:pivotX="85" android:pivotY="77">
+                <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_claw"/>
+            </group>
+            <path android:fillColor="@color/logo_mark" android:pathData="@string/logo_body"/>
+            <path android:name="crack" android:strokeColor="#37947A"
+                android:strokeWidth="2.8" android:strokeLineCap="round"
+                android:strokeAlpha="0" android:trimPathEnd="0"
+                android:pathData="M35 70 L53 52 Q54.5 50.5 53.5 48.5 L51.8 42 Q51 39 53.8 36.3 L63 27 Q64.5 25.6 63.8 23.3 L62 16.8"/>
+            <group android:name="arcs" android:pivotX="64" android:pivotY="64">
+                <path android:name="arc_stroke" android:strokeColor="#359C87"
+                    android:strokeWidth="2.6" android:strokeLineCap="round"
+                    android:strokeAlpha="0"
+                    android:pathData="M14 14 A70.7107 70.7107 0 0 1 114 14 M114 114 A70.7107 70.7107 0 0 1 14 114"/>
+            </group>
+        </group>
+    </group>
+</vector>

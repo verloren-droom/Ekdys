@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, apple, auto_version, native_archives, notes, stable, version
+from scripts.release import android, apple, auto_version, native_archives, notes, publish_native, server, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
@@ -42,7 +42,11 @@ class StableReleaseTests(unittest.TestCase):
                 record = dict(format=1, version=tag[1:], sourceRevision=commit, files=files,
                               target=entry['target'], flavor=entry['flavor'])
                 (candidate / 'release.json').write_text(json.dumps(record))
-            paths = native_archives.pack(source, destination, tag, commit)
+            paths = {}
+            for application in native_archives.PROGRAMS:
+                packaged = native_archives.pack(source, destination, tag, commit, application)
+                self.assertEqual({key[0] for key in packaged}, {application})
+                paths.update(packaged)
             self.assertEqual({path.name for path in paths.values()}, {
                 f"ekdys-{application.lower()}-{tag[1:]}-{entry['platform']}.tar.gz"
                 for entry in targets['include'] for application in entry.get('archives', [])
@@ -63,7 +67,61 @@ class StableReleaseTests(unittest.TestCase):
             rejected = root / 'rejected'
             rejected.mkdir()
             with self.assertRaisesRegex(ValueError, 'differs from its receipt'):
-                native_archives.pack(source, rejected, tag, commit)
+                native_archives.pack(source, rejected, tag, commit, 'Server')
+
+    def test_server_publishes_separately_and_checks_tag_revision(self):
+        repository, product_tag, commit = 'owner/repo', 'v0.2.0', 'a' * 40
+        server_tag = 'server-v0.2.0'
+        reference = f'refs/tags/{server_tag}'
+        paths = [Path('ekdys-server-0.2.0-linux-x64.tar.gz'), Path('server.json')]
+        responses = [b'[]', b'{}', b'']
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
+              patch.object(server, 'tagged_commit', side_effect=[commit, commit]) as lookup,
+              patch.object(server, 'gh', side_effect=responses) as gh,
+              patch.object(server, 'draft', return_value={'draft': True}),
+              patch.object(server, 'upload_assets') as upload):
+            server.publish_archives(product_tag, commit, paths)
+            self.assertEqual([call.args for call in lookup.call_args_list], [(product_tag,), (server_tag,)])
+            self.assertEqual(gh.call_args_list[1].args,
+                             ('api', '--method', 'POST', 'repos/owner/repo/git/refs',
+                              '-f', f'ref={reference}', '-f', f'sha={commit}'))
+            upload.assert_called_once_with(server_tag, paths, allow_published=True)
+            self.assertEqual(gh.call_args.args,
+                             ('release', 'edit', server_tag, '--draft=false', '--prerelease=false', '--latest=false'))
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
+              patch.object(server, 'tagged_commit', side_effect=[commit, 'b' * 40]),
+              patch.object(server, 'gh', return_value=json.dumps([{'ref': reference}]).encode()),
+              patch.object(server, 'upload_assets') as upload):
+            with self.assertRaisesRegex(ValueError, 'server tag does not select'):
+                server.publish_archives(product_tag, commit, paths)
+            upload.assert_not_called()
+
+    def test_signed_native_assets_only_stage_in_the_server_release(self):
+        commit, tag = 'a' * 40, 'v0.2.0'
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / 'release.json').write_text(json.dumps({
+                'version': tag[1:], 'sourceRevision': commit, 'sequence': 1,
+                'target': 'aarch64-apple-darwin', 'flavor': 'reference',
+            }))
+
+            def export(selected, output):
+                self.assertEqual(selected, source)
+                output.mkdir()
+                (output / 'release-aarch64-apple-darwin-reference.sig').write_text('public signature')
+
+            with (patch.dict('os.environ', {'GITHUB_ACTIONS': 'true', 'PUBLISH_RELEASE': 'true'}),
+                  patch('sys.argv', ['publish_native', '--source', str(source), '--tag', tag]),
+                  patch.object(publish_native, 'context', return_value=(tag, commit)),
+                  patch.object(publish_native, 'assets', side_effect=export),
+                  patch.object(publish_native, 'release_tag', return_value='server-' + tag) as select,
+                  patch.object(publish_native, 'upload_assets') as upload):
+                publish_native.main()
+                select.assert_called_once_with(tag, commit)
+                release_tag, paths = upload.call_args.args
+                self.assertEqual(release_tag, 'server-' + tag)
+                self.assertEqual([path.name for path in paths], ['release-aarch64-apple-darwin-reference.sig'])
+                self.assertEqual(upload.call_args.kwargs, {'allow_published': True})
 
     def test_android_candidate_selection_recovers_successful_build_after_signing_failure(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
@@ -287,6 +345,16 @@ class StableReleaseTests(unittest.TestCase):
                 stable.publish(sdk, 'v0.1.1')
                 stage.assert_called_once_with('v0.1.1', (archive,))
                 self.assertEqual(gh.call_args.args, ('release', 'edit', 'v0.1.1', '--draft=false', '--prerelease=false', '--latest'))
+
+    def test_product_publication_accepts_only_current_versioned_asset_names(self):
+        tag = 'v0.1.1'
+        original = {f'{platform}.json' for platform in ('ios', 'macos', 'android')}
+        candidates = [PREVIEW_ASSETS[platform] for platform in ('ios', 'macos', 'android')]
+        exact = {versioned_client_asset(name, tag) for name in candidates}
+        uppercase = {name.replace('ekdys-', 'Ekdys-', 1) for name in exact}
+        self.assertTrue(stable.publication_ready(tag, original | exact))
+        self.assertFalse(stable.publication_ready(tag, original | set(candidates)))
+        self.assertFalse(stable.publication_ready(tag, original | uppercase))
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

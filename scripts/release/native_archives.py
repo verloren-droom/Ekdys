@@ -14,6 +14,7 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.native import NAMES, read
+from scripts.release.server import publish_archives
 from scripts.release.stable import gh, tagged_commit, upload_assets
 from scripts.release.version import VERSION
 
@@ -36,10 +37,11 @@ def select_run(run_id):
     return tag, commit
 
 
-def pack(downloads, output, tag, commit):
+def pack(downloads, output, tag, commit, application):
     matrix = json.loads(Path(__file__).with_name('native_targets.json').read_text())
-    targets = {(item['target'], item['flavor']): item for item in matrix['include'] if item.get('archives')}
-    selected = [(application, item['platform']) for item in targets.values() for application in item['archives']]
+    targets = {(item['target'], item['flavor']): item for item in matrix['include']
+               if application in item.get('archives', ())}
+    selected = [item['platform'] for item in targets.values()]
     if not selected or len(set(selected)) != len(selected):
         raise ValueError('Select one build for each published application, platform and architecture.')
     archives = {}
@@ -63,10 +65,9 @@ def pack(downloads, output, tag, commit):
         platform = configuration['platform']
         if not re.fullmatch(r'[a-z0-9]+-[a-z0-9]+', platform):
             raise ValueError('Invalid native archive platform and architecture.')
-        for application in configuration['archives']:
-            path = output / f'ekdys-{application.lower()}-{tag[1:]}-{platform}.tar.gz'
-            write_archive(path, candidate, files, PROGRAMS[application], raw if application == 'Server' else None)
-            archives[(application, *target)] = path
+        path = output / f'ekdys-{application.lower()}-{tag[1:]}-{platform}.tar.gz'
+        write_archive(path, candidate, files, PROGRAMS[application], raw if application == 'Server' else None)
+        archives[(application, *target)] = path
         seen.add(target)
     if seen != targets.keys():
         raise ValueError('The selected run is missing a configured native build.')
@@ -95,6 +96,7 @@ def write_archive(path, candidate, entries, programs, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('application', choices=PROGRAMS)
     parser.add_argument('downloads', type=Path)
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true':
@@ -102,8 +104,8 @@ def main():
     tag, commit = select_run(os.environ['NATIVE_RUN'])
     with tempfile.TemporaryDirectory() as temporary:
         output = Path(temporary)
-        archives = pack(args.downloads, output, tag, commit)
-        metadata = output / 'native.json'
+        archives = pack(args.downloads, output, tag, commit, args.application)
+        metadata = output / f'{args.application.lower()}.json'
         metadata.write_text(json.dumps({
             'version': tag[1:],
             'sourceRevision': commit,
@@ -111,7 +113,11 @@ def main():
                               artifact=path.name, bytes=path.stat().st_size, sha256=file_sha256(path))
                          for (application, target, flavor), path in sorted(archives.items())],
         }, indent=2) + '\n')
-        upload_assets(tag, [*archives.values(), metadata], allow_published=True)
+        paths = [*archives.values(), metadata]
+        if args.application == 'Server':
+            publish_archives(tag, commit, paths)
+        else:
+            upload_assets(tag, paths, allow_published=True)
 
 
 if __name__ == '__main__':

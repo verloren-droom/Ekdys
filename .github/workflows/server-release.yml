@@ -1,0 +1,48 @@
+name: Publish server archives
+
+on:
+  workflow_run:
+    workflows: [Native candidate and signed delivery]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful native candidate run for the stable version tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.display_title, 'candidate ') &&
+      startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-publication
+    concurrency:
+      group: server-archives-${{ github.event.workflow_run.id || inputs.source_run }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      NATIVE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.NATIVE_RUN }}
+          pattern: native-candidate-*
+          path: native-builds
+      - name: Verify and publish the server archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.native_archives Server native-builds

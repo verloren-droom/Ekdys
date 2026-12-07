@@ -6,7 +6,7 @@
 
 **支持自托管的开源插件平台**
 
-Ekdys 提供原生图形客户端、命令行工具和 TypeScript SDK。客户端插件可在本机独立运行，也可通过 CLI 连接自托管服务端，使用账号认证和数据共享功能。
+提供 Flutter 客户端、命令行工具和 TypeScript SDK。
 
 [![License · MIT](https://img.shields.io/badge/license-MIT-385F55?style=flat-square)](LICENSE)&nbsp;[![Core · Rust](https://img.shields.io/badge/core-Rust-975B47?style=flat-square)](docs/architecture/overview.md)&nbsp;[![Client · Flutter](https://img.shields.io/badge/client-Flutter-326E8C?style=flat-square)](apps/ekdys-client/README.md)&nbsp;[![Plugin SDK · TypeScript](https://img.shields.io/badge/plugin_SDK-TypeScript-315F89?style=flat-square)](sdk/ts/README.md)
 
@@ -38,9 +38,9 @@ flowchart LR
 
 ## 快速开始
 
-**使用客户端**　从源码构建 macOS 或 Android 客户端，打开「插件 → 添加插件」，核对来源并安装插件包。启用时按提示确认所需权限。 [客户端构建](apps/ekdys-client/README.md#构建与检查) · [插件安装](plugins/README.md#安装插件) · [平台支持](docs/clients/platforms.md#客户端目标矩阵)
+**使用客户端**　下载或构建 macOS、Android 客户端，在「插件 → 添加插件」中安装并按提示启用。 [下载客户端](https://github.com/verloren-droom/Ekdys/releases/latest) · [客户端构建](apps/ekdys-client/README.md#构建与检查) · [插件安装](plugins/README.md#安装插件) · [平台支持](docs/clients/platforms.md#客户端目标矩阵)
 
-**自建服务器**　启动 `ekdys-server` 并部署所需的服务端插件。普通用户和管理员导入同一份公开连接配置，使用各自的邮箱和密码登录。 [启动配置](docs/development/local-servers.md#标准服务端启动配置)
+**自建服务器**　配置 TLS 和插件后启动 `ekdys-server`。 [服务端快速部署](apps/ekdys-server/README.md#快速部署)
 
 ### 运行本地插件示例
 

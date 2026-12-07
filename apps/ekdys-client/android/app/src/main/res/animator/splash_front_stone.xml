@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="620" android:interpolator="@android:interpolator/linear">
+    <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+        <keyframe android:fraction="0" android:value="0"/>
+        <keyframe android:fraction="0.21" android:value="0"/>
+        <keyframe android:fraction="0.42" android:value="20"
+            android:interpolator="@android:interpolator/decelerate_cubic"/>
+        <keyframe android:fraction="0.55" android:value="20"/>
+        <keyframe android:fraction="1" android:value="0"
+            android:interpolator="@android:interpolator/fast_out_slow_in"/>
+    </propertyValuesHolder>
+    <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+        <keyframe android:fraction="0" android:value="0"/>
+        <keyframe android:fraction="0.21" android:value="0"/>
+        <keyframe android:fraction="0.42" android:value="6"
+            android:interpolator="@android:interpolator/decelerate_cubic"/>
+        <keyframe android:fraction="0.55" android:value="6"/>
+        <keyframe android:fraction="1" android:value="0"
+            android:interpolator="@android:interpolator/fast_out_slow_in"/>
+    </propertyValuesHolder>
+    <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+        <keyframe android:fraction="0" android:value="0"/>
+        <keyframe android:fraction="0.21" android:value="0"/>
+        <keyframe android:fraction="0.42" android:value="-10"
+            android:interpolator="@android:interpolator/decelerate_cubic"/>
+        <keyframe android:fraction="0.55" android:value="-10"/>
+        <keyframe android:fraction="1" android:value="0"
+            android:interpolator="@android:interpolator/fast_out_slow_in"/>
+    </propertyValuesHolder>
+</objectAnimator>

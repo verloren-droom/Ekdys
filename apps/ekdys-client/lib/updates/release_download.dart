@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import '../sha256.dart';
-import 'client_updates.dart';
+import 'release_asset.dart';
 
 class _DigestSink implements Sink<Digest> {
   Digest? value;
@@ -79,19 +79,64 @@ Uri githubAssetRedirect(String location) {
 /// it is not an independent publisher signature or permission to execute.
 class ReleaseDownload {
   HttpClient? _client;
+  StreamIterator<List<int>>? _body;
+  Future<void>? _closingBody;
+  Completer<void>? _pause;
   bool _cancelled = false;
   bool _expired = false;
 
   bool get cancelled => _cancelled;
 
+  void pause() {
+    if (!_cancelled && !_expired) _pause ??= Completer<void>();
+  }
+
+  void resume() {
+    final pause = _pause;
+    _pause = null;
+    pause?.complete();
+  }
+
   void cancel() {
     _cancelled = true;
+    _interrupt();
+  }
+
+  void _interrupt() {
+    resume();
     _client?.close(force: true);
+    _closingBody ??= _body?.cancel();
+    _closingBody?.ignore();
   }
 
   void _checkActive() {
     if (_expired) throw TimeoutException('client_download_timeout');
     if (_cancelled) throw StateError('client_download_cancelled');
+  }
+
+  Future<void> _waitUntilActive() async {
+    var pause = _pause;
+    while (pause != null) {
+      await pause.future;
+      pause = _pause;
+    }
+    _checkActive();
+  }
+
+  Stream<List<int>> _chunks(HttpClientResponse response) async* {
+    final body = _body = StreamIterator(response);
+    try {
+      while (true) {
+        await _waitUntilActive();
+        if (!await body.moveNext()) break;
+        await _waitUntilActive();
+        yield body.current;
+      }
+      _checkActive();
+    } finally {
+      _body = null;
+      await (_closingBody ?? body.cancel());
+    }
   }
 
   Future<void> download(
@@ -108,7 +153,7 @@ class ReleaseDownload {
     _client = client;
     final deadline = Timer(const Duration(minutes: 5), () {
       _expired = true;
-      client.close(force: true);
+      _interrupt();
     });
     try {
       Future<HttpClientResponse> get(Uri uri) async {
@@ -147,7 +192,7 @@ class ReleaseDownload {
               response.contentLength != asset.bytes)) {
         throw const FormatException('client_download_response');
       }
-      await writeVerifiedDownload(response, candidate, asset, (bytes) {
+      await writeVerifiedDownload(_chunks(response), candidate, asset, (bytes) {
         _checkActive();
         progress(bytes);
         _checkActive();

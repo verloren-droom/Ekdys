@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 from scripts.release.native import assets, read
+from scripts.release.server import release_tag
 from scripts.release.stable import context, upload_assets
 
 
@@ -34,7 +35,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ekdys-release-assets-") as temporary:
         output = Path(temporary) / "assets"
         assets(args.source, output)
-        upload_assets(tag, sorted(output.iterdir()), schedule=True, allow_published=True)
+        upload_assets(release_tag(tag, commit), sorted(output.iterdir()), allow_published=True)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 <img src="assets/brand/logo.svg" alt="Ekdys" width="72" height="72">
 
-Flutter 原生呈现的轻量客户端。GUI 负责图形输入、布局、语言、主题和临时显示副本。CLI 和 Rust 宿主负责账号连接、权限与受控执行。有服务端时，服务端是业务数据与访问裁决的权威。
+客户端使用 Flutter 构建。CLI 和 Rust 宿主负责账号连接、权限与插件执行。
 
 | 任务 | 操作 |
 | --- | --- |
@@ -92,9 +92,9 @@ Windows 和 macOS 13 及以上可在「设置 → 通用」使用「开机自启
 
 支持防窥的平台在「设置 → 隐私」提供「防窥模式」。开关默认关闭，重启时恢复用户选择。各系统能保护的捕获方式见[客户端契约](../../docs/contracts/host/client-ui.md#服务器配置与登录)。
 
-「设置 → 关于」分别显示客户端和随包 ekdys-cli 版本及各自的「检查更新」按钮。正式客户端检查稳定版本，预览客户端也检查后续预览。发现新版和适用安装包时，确认窗口显示 GitHub 发布说明、文件名和大小。查到同版且有安装包时，可以选择「下载当前版本」。下载卡片显示百分比和下载量，核对大小及 SHA-256 后通过系统对话框保存。
+在「设置 → 关于」检查客户端更新。点进度条可查看下载量、速度及暂停、继续和取消。Android 选择「下载并安装」后在系统确认。桌面选择「准备更新」，归档会交给系统处理，随后手动替换。
 
-随包 CLI 通过客户端整包更新。独立 CLI 使用原生签名更新命令，其同版更新以签名记录的构建序号为准。已配置签名更新的部署可在「用户 → 服务器管理 → 服务端更新」执行检查和安装。 [客户端与 CLI 更新](../../docs/development/updates.md) · [托管服务端更新](../../docs/development/updates.md#管理员远程更新托管服务端)
+随包 CLI 显示版本号，随客户端整包更新。 [独立 CLI 和服务端更新](../../docs/development/updates.md)
 
 设置和插件管理中的版本显示统一使用 `v` 前缀，例如 `v0.1.1`。检查更新、源码仓库与导入按钮采用相同的描边样式，空间不足时使用带提示的图标。版本区下方的「源码仓库」通过系统浏览器打开 Ekdys 的 GitHub 仓库。
 
@@ -161,6 +161,10 @@ python3 -m scripts.build.android_signed \
 
 `EXPECTED_CERT_SHA256` 使用可信备份中记录的发行证书指纹。首次发布可从刚创建的发行证书核对并记录。以前安装的 debug 签名包与正式 APK 的签名不同，Android 会拒绝直接覆盖。此入口产出用于侧载和项目下载渠道的 APK。Google Play 的 AAB 与 Play App Signing 使用独立发布流程。 [GitHub Actions 签名机构建](../../docs/development/updates.md#android-正式构建自动化)
 
+## 移动端开屏
+
+iOS 和 Android 12 及以上使用石巢标志开屏动画，较早的 Android 版本显示静态标志。iOS 开启「减少动态效果」时显示静态标志。桌面直接打开主窗口。
+
 ## 构建与检查
 
 从仓库根目录运行，显式指定Flutter工具，避免隐式下载／切换工具链：
@@ -191,7 +195,7 @@ macOS 通过 Runner 的 `FLTEnableImpeller` 配置选择 Skia Metal，以降低�
 
 包体按 `python3 -m scripts.checks.client build` 的 `logical_file_bytes` 核对。Flutter 的 `✓ Built …` 在打包脚本裁剪架构和重新签名之前打印。原生测试入口单独归档并计量，运行 `native` 后按上面的 `build` 命令恢复产品路径的单架构包。
 
-macOS、Linux 和 Android arm64 的客户端桥接从应用位置定位随包 CLI。Linux 的 Flutter 构建会调用 Python 3.11+ 与仓库固定的 Rust 工具链，按 Flutter 目标构建 CLI、worker 及其版本和摘要，支持 Linux x64 与 arm64 构建配置。iOS 原生界面及设备适配已接线，本地第三方插件等待隔离运行宿主。Android 使用包管理器的原生目录。测试插件保存在 `tests/fixtures/plugins/`，测试与产品构建各自取用相应资源。
+macOS、Linux 和 Android arm64 从应用位置查找随包 CLI。iOS 本地第三方插件宿主待接入。 [平台矩阵](../../docs/clients/platforms.md)
 
 ## 代码与支持范围
 
@@ -217,6 +221,6 @@ macOS、Linux 和 Android arm64 的客户端桥接从应用位置定位随包 CL
 | test/、test/journeys/ | 界面与真实进程回归，以及独立原生与性能验证入口 |
 | android、ios、linux、macos、windows | Flutter平台runner；存在目录不等于该平台已验收 |
 
-macOS arm64 有实际原生控件和账号进程回归。Android arm64 随包提供 CLI 和 worker，参考真机已验证精确准入插件的安装与挂载及回环合成账号会话。其他平台、真实外接键盘和软键盘、隔离、签名及分发的验证范围见[平台矩阵](../../docs/clients/platforms.md)和[实施进度](../../docs/development/progress.md)。
+macOS arm64 已验证 Flutter 窗口和账号进程，Android arm64 已在参考真机验证插件安装和本地账号会话。 [实施进度](../../docs/development/progress.md)
 
 测试资源放在仓库 `tests/fixtures/`，构建与测试输出放在 `.cache/` 和平台构建目录。客户端 `test/` 提供测试入口。主题源文件和可直接导入的示例位于 `themes/`。构建产物、发布流程及签名材料见[客户端构建与发布](../../docs/development/updates.md#flutter-客户端构建与发布)。

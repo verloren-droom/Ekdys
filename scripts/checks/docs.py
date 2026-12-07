@@ -13,6 +13,7 @@ from scripts import ROOT
 REQUIRED = (
     "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs/README.md",
     "apps/ekdys-client/README.md", "apps/ekdys-client/themes/README.md",
+    "apps/ekdys-server/README.md",
     "plugins/README.md", "assets/logos/README.md", "tests/README.md", "tests/fixtures/plugins/README.md",
     "scripts/README.md", "docs/development/m1/README.md", "docs/development/m2/README.md",
     "docs/development/workflow.md", "docs/product/requirements.md",
@@ -48,7 +49,7 @@ REQUIRED = (
     "plugins/remote-control/docs/design.md", "plugins/media-playback/docs/design.md",
     ".github/pull_request_template.md",
     ".github/workflows/docs.yml",
-    ".github/workflows/ci.yml", ".github/workflows/delivery.yml",
+    ".github/workflows/ci.yml", ".github/workflows/delivery.yml", ".github/workflows/server-release.yml",
     ".github/workflows/client.yml", ".github/workflows/plugin-packages.yml",
     "docs/contracts/host/self-update.md", "docs/development/updates.md",
     "docs/development/history/README.md", "sdk/ts/README.md", "sdk/ts/GUIDE.md",

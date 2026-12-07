@@ -21,10 +21,8 @@ CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'i
 
 
 def publication_ready(tag, names):
-    return all(f'{platform}.json' in names and (
-        CLIENT_ASSETS[platform] in names or versioned_client_asset(CLIENT_ASSETS[platform], tag) in names
-        or versioned_client_asset(CLIENT_ASSETS[platform], tag).replace('ekdys-', 'Ekdys-', 1) in names
-    ) for platform in ('android', 'ios', 'macos'))
+    return all(f'{platform}.json' in names and versioned_client_asset(CLIENT_ASSETS[platform], tag) in names
+               for platform in ('android', 'ios', 'macos'))
 
 
 def gh(*args):
@@ -74,8 +72,17 @@ def find_release(tag):
 def draft(tag, *, create=False, allow_published=False):
     release = find_release(tag)
     if release is None and create:
-        gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'Ekdys {tag}',
-           '--notes', release_notes(tag))
+        server = tag.startswith('server-')
+        title = f'Ekdys Server {tag.removeprefix("server-")}' if server else f'Ekdys {tag}'
+        notes = (f'服务端部署包和原生签名更新。\n\n[快速部署](https://github.com/'
+                 f'{os.environ["GITHUB_REPOSITORY"]}/blob/main/apps/ekdys-server/README.md#快速部署)'
+                 if server else release_notes(tag))
+        try:
+            gh('release', 'create', tag, '--verify-tag', '--draft', '--title', title, '--notes', notes)
+        except RuntimeError:
+            # A concurrent signing or archive job may have created the same draft.
+            if not server or find_release(tag) is None:
+                raise
         release = find_release(tag)
     if release is None or release['prerelease'] or (not release['draft'] and not allow_published):
         raise ValueError('The selected release must still be a stable draft.')

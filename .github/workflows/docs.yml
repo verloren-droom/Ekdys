@@ -20,6 +20,8 @@ jobs:
           persist-credentials: false
       - name: Check documentation links
         run: python3 -m scripts.checks.docs
+      - name: Check native launch artwork
+        run: python3 -m scripts.build.logos --check-splash
       - name: Check current release notes
         run: |
           version="$(python3 -c 'from scripts.release.version import product_version; print(product_version())')"

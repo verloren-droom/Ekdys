@@ -1,6 +1,7 @@
 <resources>
     <style name="LaunchTheme" parent="@style/NormalTheme">
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/logo</item>
-        <item name="android:windowSplashScreenBackground">?android:colorBackground</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo_animation</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_medallion</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
     </style>
 </resources>

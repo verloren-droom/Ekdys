@@ -8,17 +8,24 @@ import 'package:ekdys_client/updates/release_download.dart';
 import 'package:ekdys_client/build_info.dart';
 import 'package:ekdys_client/updates/client_updates.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
+import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
+import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_badge.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
+import 'package:ekdys_client/widgets/page_layout.dart';
+import 'package:ekdys_client/widgets/settings/settings_panel.dart';
 import 'package:ekdys_client/widgets/settings/version_panel.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'support/keyboard.dart';
+import 'support/widget_screenshots.dart';
 
 Map<String, Object> release(
   String tag, {
@@ -49,37 +56,8 @@ const info = ClientBuildInfo(
   cli: cli,
 );
 
-Map<String, Object> nativeRelease(
-  String version, {
-  String? flavor,
-  bool incomplete = false,
-  bool prerelease = false,
-}) {
-  final suffix = '${cli.target}-${flavor ?? cli.flavor}';
-  final names = [
-    'ekdys-cli-$suffix',
-    'ekdys-worker-$suffix',
-    'ekdys-server-$suffix',
-    'ekdys-key-provider-$suffix',
-    'release-$suffix.json',
-    if (!incomplete) 'release-$suffix.sig',
-  ];
-  return {
-    ...release('v$version', prerelease: prerelease),
-    'assets': [
-      for (final (index, name) in names.indexed)
-        {
-          'name': name,
-          'id': index + 1,
-          'size': name.endsWith('.sig') ? 128 : 200,
-          'state': 'uploaded',
-          'digest': 'sha256:${'3' * 64}',
-        },
-    ],
-  };
-}
-
 void main() {
+  if (screenshotDirectory.isNotEmpty) ScreenshotTestBinding();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
 
@@ -438,7 +416,7 @@ void main() {
     'tagged preview builds can update to another preview or the stable release',
     () async {
       final bundle = {
-        'name': 'Ekdys-macos-arm64.zip',
+        'name': 'ekdys-0.1.1-macos-arm64.zip',
         'id': 42,
         'size': 200,
         'state': 'uploaded',
@@ -447,7 +425,7 @@ void main() {
       final preview = {
         ...release('v0.1.1-preview.2', prerelease: true),
         'assets': [
-          {...bundle, 'name': 'Ekdys-0.1.1-preview.2-macos-arm64.zip'},
+          {...bundle, 'name': 'ekdys-0.1.1-preview.2-macos-arm64.zip'},
         ],
       };
       final stable = {
@@ -455,6 +433,20 @@ void main() {
         'assets': [bundle],
       };
       var source = jsonEncode([preview]);
+      final windows = {
+        ...preview,
+        'assets': [
+          {...bundle, 'name': 'ekdys-0.1.1-preview.2-windows-x64.zip'},
+        ],
+      };
+      expect(
+        parseClientReleases(
+          jsonEncode([windows]),
+          includePreview: true,
+          target: 'x86_64-pc-windows-msvc',
+        )?.asset?.name,
+        'ekdys-0.1.1-preview.2-windows-x64.zip',
+      );
       final updates = ClientUpdates(fetch: () async => source);
       addTearDown(updates.dispose);
       const installed = ClientBuildInfo(
@@ -467,11 +459,9 @@ void main() {
       expect(updates.status, UpdateStatus.unavailable);
       await updates.check(installed);
       expect(updates.release?.displayVersion, '0.1.1-preview.2');
-      await updates.checkCli(cli, preview: installed.preview);
-      expect(updates.cliRelease?.displayVersion, '0.1.1-preview.2');
       expect(
-        updates.downloadAsset?.name,
-        'Ekdys-0.1.1-preview.2-macos-arm64.zip',
+        updates.release?.asset?.name,
+        'ekdys-0.1.1-preview.2-macos-arm64.zip',
       );
       source = jsonEncode([preview, stable]);
       await updates.check(installed);
@@ -519,64 +509,6 @@ void main() {
     await first;
   });
 
-  test(
-    'CLI checks select versioned native assets or the matching client bundle',
-    () async {
-      final bundle = {
-        'name': 'Ekdys-macos-arm64.zip',
-        'id': 99,
-        'size': 200,
-        'state': 'uploaded',
-        'digest': 'sha256:${'4' * 64}',
-      };
-      var source = jsonEncode([
-        nativeRelease('0.99.0', flavor: 'sqlcipher'),
-        nativeRelease('0.98.0', incomplete: true),
-        nativeRelease('0.97.0', prerelease: true),
-        release('v9.0.0'),
-        nativeRelease('0.2.0'),
-        nativeRelease('0.1.1'),
-      ]);
-      final updates = ClientUpdates(fetch: () async => source);
-      addTearDown(updates.dispose);
-      await updates.checkCli(cli);
-      expect(updates.status, UpdateStatus.idle);
-      expect(updates.cliStatus, UpdateStatus.available);
-      expect(updates.cliRelease?.version, '0.2.0');
-      expect(updates.downloadAsset, isNull);
-      expect(updates.hasUpdate, isTrue);
-
-      source = jsonEncode([
-        {
-          ...release('v0.2.0'),
-          'assets': [
-            bundle,
-            {...bundle, 'name': 'Ekdys-0.3.0-macos-arm64.zip', 'id': 100},
-            {...bundle, 'name': 'Ekdys-0.2.0-macos-arm64.zip', 'id': 101},
-          ],
-        },
-      ]);
-      await updates.checkCli(cli);
-      expect(updates.cliRelease?.version, '0.2.0');
-      expect(updates.downloadAsset?.name, 'Ekdys-0.2.0-macos-arm64.zip');
-
-      source = jsonEncode([nativeRelease('0.1.1'), nativeRelease('0.1.0')]);
-      await updates.checkCli(cli);
-      expect(updates.cliStatus, UpdateStatus.current);
-      expect(updates.hasUpdate, isFalse);
-      expect(updates.downloadAsset, isNull);
-
-      source = jsonEncode([
-        nativeRelease('0.2.0', incomplete: true),
-        release('v9.0.0'),
-      ]);
-      await updates.checkCli(cli);
-      expect(updates.cliStatus, UpdateStatus.unavailable);
-      expect(updates.cliRelease, isNull);
-      expect(parseCliReleases(jsonEncode([release('v00.1.1')]), cli), isNull);
-    },
-  );
-
   testWidgets(
     'update actions show labels when a narrow settings row fits them',
     (tester) async {
@@ -603,118 +535,196 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final id in ['check-updates', 'check-cli-updates']) {
-        final control = find.byKey(ValueKey(id));
-        final button = find.descendant(
-          of: control,
-          matching: find.byType(OutlinedButton),
-        );
-        expect(
-          find.descendant(of: button, matching: find.text('检查更新')),
-          findsOneWidget,
-        );
-        expect(tester.getRect(button).right, 324);
-      }
+      final control = find.byKey(const ValueKey('check-updates'));
+      final button = find.descendant(
+        of: control,
+        matching: find.byType(OutlinedButton),
+      );
+      expect(
+        find.descendant(of: button, matching: find.text('检查更新')),
+        findsOneWidget,
+      );
+      expect(tester.getRect(button).right, 324);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets(
-    'checking opens a download confirmation for an update and offers a same-version download',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(360, 640);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      const notes =
-          'macOS uses ad-hoc signing.\n\nSee the release for details.';
-      Map<String, Object> withBundle(String version) => {
-        ...release('v$version'),
-        'body': notes,
-        'assets': [
-          for (final (index, name) in [
-            'Ekdys-macos-arm64.zip',
-            'Ekdys-$version-macos-arm64.zip',
-            'ekdys-$version-macos-arm64.zip',
-          ].indexed)
-            {
-              'name': name,
-              'id': index + 1,
-              'size': 25 * 1024 * 1024,
-              'state': 'uploaded',
-              'digest': 'sha256:${'4' * 64}',
-            },
-        ],
-      };
-      var source = jsonEncode([withBundle('0.2.0')]);
-      final updates = ClientUpdates(fetch: () async => source);
-      addTearDown(updates.dispose);
-      final strings = ClientStrings.resolve(const Locale('zh'));
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: clientTheme(Brightness.light),
-          home: Scaffold(
-            body: VersionPanel(
-              strings: strings,
-              info: Future.value(info),
-              updates: updates,
-            ),
+  testWidgets('only a newer downloadable release opens the update dialog', (
+    tester,
+  ) async {
+    mockKeyboardPresence(false);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const notes =
+        '优化移动端的启动画面，石巢标志在启动时短暂展开。\n'
+        '更新窗口并列显示当前版本与可用版本，下载进度集中展示。';
+    Map<String, Object> withBundle(String version, {String body = notes}) => {
+      ...release('v$version'),
+      'body': body,
+      'assets': [
+        for (final (index, name) in [
+          'Ekdys-macos-arm64.zip',
+          'Ekdys-$version-macos-arm64.zip',
+          'ekdys-$version-macos-arm64.zip',
+        ].indexed)
+          {
+            'name': name,
+            'id': index + 1,
+            'size': 25 * 1024 * 1024,
+            'state': 'uploaded',
+            'digest': 'sha256:${'4' * 64}',
+          },
+      ],
+    };
+    var source = jsonEncode([withBundle('0.2.0')]);
+    final updates = ClientUpdates(fetch: () async => source);
+    addTearDown(updates.dispose);
+    final preferences = PresentationPreferences();
+    addTearDown(preferences.dispose);
+    final themes = ThemeLibrary();
+    addTearDown(themes.dispose);
+    final strings = ClientStrings.resolve(const Locale('zh'));
+    final screenshot = GlobalKey();
+    final buildInfo = Future.value(info);
+    final config = ClientThemeConfig(
+      fontFamily: screenshotDirectory.isNotEmpty ? 'Preview' : null,
+    );
+    await loadScreenshotFonts(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: clientTheme(Brightness.light, config),
+        darkTheme: clientTheme(Brightness.dark, config),
+        builder: (context, child) =>
+            RepaintBoundary(key: screenshot, child: child!),
+        home: Scaffold(
+          body: Column(
+            children: [
+              PageHeader(
+                page: ClientPage.settings,
+                strings: strings,
+                padding: const EdgeInsets.all(16),
+                onOpen: (_) {},
+              ),
+              Expanded(
+                child: SettingsPanel(
+                  strings: strings,
+                  preferences: preferences,
+                  theme: ThemeMode.system,
+                  themes: themes,
+                  buildInfo: buildInfo,
+                  updates: updates,
+                ),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+    await tester.pumpAndSettle();
+    final check = find.byKey(const ValueKey('check-updates'));
+    await tester.ensureVisible(check);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(dialog, findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('更新说明')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text(notes)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('v0.1.1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('v0.2.0')),
+      findsOneWidget,
+    );
+    await captureWidgetScreenshot(tester, screenshot, 'update-mobile-light');
+    if (screenshotDirectory.isNotEmpty) {
+      tester.view.physicalSize = const Size(960, 620);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pumpAndSettle();
-      final check = find.byKey(const ValueKey('check-updates'));
-      await tester.tap(check);
+      await captureWidgetScreenshot(tester, screenshot, 'update-desktop-dark');
+      tester.view.physicalSize = const Size(360, 640);
+      tester.platformDispatcher.clearPlatformBrightnessTestValue();
       await tester.pumpAndSettle();
-      final dialog = find.byType(AlertDialog);
-      expect(dialog, findsOneWidget);
-      expect(
-        find.descendant(of: dialog, matching: find.text(notes)),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: dialog,
-          matching: find.text(strings.downloadUpdate),
-        ),
-        findsOneWidget,
-      );
-      expect(updates.downloadAsset?.id, 3);
-      expect(updates.hasUpdate, isTrue);
-      await tester.tap(
-        find.descendant(of: dialog, matching: find.text(strings.cancel)),
-      );
-      await tester.pumpAndSettle();
-      expect(dialog, findsNothing);
-      expect(find.text(strings.downloadUpdate), findsOneWidget);
+    }
+    expect(
+      find.descendant(of: dialog, matching: find.text(strings.prepareUpdate)),
+      findsOneWidget,
+    );
+    expect(updates.release?.asset?.id, 3);
+    expect(updates.hasUpdate, isTrue);
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text(strings.cancel)),
+    );
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(find.text(strings.prepareUpdate), findsNothing);
 
-      source = jsonEncode([withBundle('0.1.1')]);
-      await tester.tap(check);
-      await tester.pumpAndSettle();
-      expect(dialog, findsNothing);
-      expect(updates.status, UpdateStatus.current);
-      expect(updates.hasUpdate, isFalse);
-      expect(updates.downloadAsset?.name, 'ekdys-0.1.1-macos-arm64.zip');
-      expect(find.text(strings.downloadCurrentVersion), findsOneWidget);
+    tester.view.physicalSize = const Size(320, 420);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const endOfNotes = '更新说明结束。';
+    source = jsonEncode([
+      withBundle('0.2.0', body: '${'$notes\n\n' * 8}$endOfNotes'),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(check);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: dialog,
+      matching: find.byType(Scrollable),
+    );
+    final download = find.descendant(
+      of: dialog,
+      matching: find.text(strings.prepareUpdate),
+    );
+    final actionPosition = tester.getCenter(download);
+    await tester.drag(scroll, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(scroll).position.pixels,
+      greaterThan(0),
+    );
+    expect(tester.getCenter(download), actionPosition);
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text(strings.cancel)),
+    );
+    await tester.pumpAndSettle();
 
-      source = jsonEncode([withBundle('0.1.0')]);
-      await tester.tap(check);
-      await tester.pumpAndSettle();
-      expect(updates.downloadAsset, isNull);
-      expect(find.byKey(const ValueKey('download-update')), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await tester.ensureVisible(check);
+    source = jsonEncode([withBundle('0.1.1')]);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(updates.status, UpdateStatus.current);
+    expect(updates.hasUpdate, isFalse);
+    expect(updates.release, isNull);
+    expect(find.text('下载当前版本'), findsNothing);
+
+    source = jsonEncode([withBundle('0.1.0')]);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(updates.release, isNull);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
-    'versions stay separate and update is offered only with matching asset metadata',
+    'bundled CLI only displays its version and client updates require matching assets',
     (tester) async {
       final updates = ClientUpdates(
-        fetch: () async => jsonEncode([
-          release('v0.2.0'),
-          nativeRelease('0.2.0'),
-          nativeRelease('0.1.1'),
-        ]),
+        fetch: () async =>
+            jsonEncode([release('v0.2.0'), release('server-v9.0.0')]),
       );
       addTearDown(updates.dispose);
       tester.view.devicePixelRatio = 1;
@@ -741,7 +751,6 @@ void main() {
       final client = find.byKey(const ValueKey('client-version'));
       final button = find.byKey(const ValueKey('check-updates'));
       final cliLabel = find.byKey(const ValueKey('cli-version'));
-      final cliButton = find.byKey(const ValueKey('check-cli-updates'));
       for (final (row, label, key) in [
         (client, 'Client', 'client-version-value'),
         (cliLabel, 'ekdys-cli', 'cli-version-value'),
@@ -759,12 +768,15 @@ void main() {
         );
       }
       expect(find.byTooltip('Client · Check updates'), findsOneWidget);
-      expect(find.byTooltip('ekdys-cli · Check updates'), findsOneWidget);
+      expect(find.byTooltip('ekdys-cli · Check updates'), findsNothing);
+      expect(find.byKey(const ValueKey('check-cli-updates')), findsNothing);
+      final bundled = find.text('Bundled component');
+      expect(bundled, findsOneWidget);
       expect(
-        tester.getCenter(cliButton).dy,
+        tester.getCenter(bundled).dy,
         closeTo(tester.getCenter(cliLabel).dy, 1),
       );
-      expect(tester.getRect(cliButton).right, tester.getRect(button).right);
+      expect(tester.getRect(bundled).right, tester.getRect(button).right);
       expect(find.text('Versions & updates'), findsNothing);
       expect(
         tester.getCenter(button).dy,
@@ -779,24 +791,13 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(tester.getSize(panel).height, height);
-      expect(find.byKey(const ValueKey('download-update')), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
       expect(
         find.text(
           'Update available: v0.2.0 · This release has no verified download metadata for this platform.',
         ),
         findsOneWidget,
       );
-      await tester.tap(cliButton);
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'Newer ekdys-cli release: v0.2.0 · This release has no verified download metadata for this platform.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('download-update')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -887,18 +888,26 @@ void main() {
     () {
       final raw = release('v0.2.0');
       final asset = <String, Object>{
-        'name': 'Ekdys-macos-arm64.zip',
+        'name': 'ekdys-0.2.0-macos-arm64.zip',
         'id': 1,
         'size': 100,
         'state': 'uploaded',
         'digest': 'sha256:${'a' * 64}',
       };
+      raw['assets'] = [
+        {...asset, 'name': 'Ekdys-macos-arm64.zip'},
+        {...asset, 'name': 'Ekdys-0.2.0-macos-arm64.zip'},
+      ];
+      expect(
+        parseClientReleases(jsonEncode([raw]), target: info.target)!.asset,
+        isNull,
+      );
       raw['assets'] = [asset];
       final parsed = parseClientReleases(
         jsonEncode([raw]),
         target: info.target,
       )!;
-      expect(parsed.asset!.name, 'Ekdys-macos-arm64.zip');
+      expect(parsed.asset!.name, 'ekdys-0.2.0-macos-arm64.zip');
       expect(
         parseClientReleases(
           jsonEncode([raw]),
@@ -906,7 +915,7 @@ void main() {
         )!.asset,
         isNull,
       );
-      const linux = 'Ekdys-linux-x64.tar.gz';
+      const linux = 'ekdys-0.2.0-linux-x64.tar.gz';
       raw['assets'] = [
         asset,
         {...asset, 'id': 2, 'name': linux},

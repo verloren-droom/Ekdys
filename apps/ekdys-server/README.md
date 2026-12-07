@@ -1,0 +1,55 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="Ekdys Server 标志" width="88" height="88">
+
+# Ekdys Server
+
+自托管服务端，运行插件并提供账号登录、访问控制和数据共享。
+
+[下载服务端](https://github.com/verloren-droom/Ekdys/releases?q=server-v&expanded=true) · [快速部署](#快速部署) · [常用操作](#常用操作)
+
+</div>
+
+## 快速部署
+
+### 1. 下载并校验
+
+从 `server-v<版本>` 发行下载对应的归档和 `server.json`。
+
+| 平台 | 归档 | 构建类型 |
+| --- | --- | --- |
+| macOS ARM64 | `ekdys-server-<版本>-macos-arm64.tar.gz` | SQLCipher |
+| Linux x64 | `ekdys-server-<版本>-linux-x64.tar.gz` | Reference |
+
+将 `archive` 设为下载的文件路径，按 `server.json` 核对摘要。
+
+```sh
+openssl dgst -sha256 "$archive"
+```
+
+### 2. 解压并配置
+
+解压后将四个程序放在同一目录。按示例准备 TLS、启动配置和插件。 [启动配置示例](../../docs/development/local-servers.md#标准服务端启动配置) · [插件部署](../../plugins/README.md)
+
+```sh
+mkdir -m 700 ekdys-server && tar -xzf "$archive" -C ekdys-server
+```
+
+### 3. 启动服务
+
+设置配置文件的绝对路径 `startup_file` 和独立核对的 `startup_sha256`。默认监听 `127.0.0.1`。
+
+```sh
+cd ekdys-server
+./ekdys-server --serve-config "$startup_file" "$startup_sha256"
+```
+
+## 常用操作
+
+| 任务 | 入口 |
+| --- | --- |
+| 查看版本、架构和构建类型 | `./ekdys-server update build-info` |
+| 查看启动选项 | `./ekdys-server --help` |
+| 登录与管理 | 在客户端「用户」导入公开连接配置后登录。[图形登录](../../docs/development/local-servers.md#图形登录) · [服务器管理](../../docs/development/local-servers.md#远程管理与受信部署计划) |
+| 配置账号与邮件 | [私密终端设置](../../docs/development/private-setup.md) |
+| 签名安装与更新 | `./ekdys-server update --help` · [更新步骤](../../docs/development/updates.md#使用) |
