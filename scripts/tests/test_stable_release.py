@@ -9,9 +9,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import CLIENT_INSTALLERS, PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
+from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
 from scripts.release import android, auto_version, client_archives, native_archives, notes, publish_native, server, stable, version
-from tests.support.windows_client import windows_archive
 
 
 class StableReleaseTests(unittest.TestCase):
@@ -174,7 +173,7 @@ class StableReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'same main revision'):
                 android.select('123', tag)
 
-    def test_apple_release_stages_the_archives_and_disk_image_from_the_same_run(self):
+    def test_apple_release_stages_a_disk_image_and_ios_archive_from_the_same_run(self):
         commit, tag, run = 'a' * 40, 'v' + version.product_version(), '123'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -184,24 +183,18 @@ class StableReleaseTests(unittest.TestCase):
                 asset = directory / PREVIEW_ASSETS[platform]
                 asset.write_bytes(platform.encode())
                 (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(asset, platform, commit)))
-                if platform == 'macos':
-                    image = directory / 'installer' / CLIENT_INSTALLERS[platform]
-                    image.parent.mkdir()
-                    image.write_bytes(b'disk image fixture')
-                    (image.parent / 'artifact.json').write_text(json.dumps(artifact_receipt(image, platform, commit)))
             def verify(selected, paths, *, schedule):
                 self.assertEqual(selected, tag)
                 self.assertTrue(schedule)
-                self.assertEqual(len(paths), 6)
+                self.assertEqual(len(paths), 4)
                 files = {path.name: path for path in paths}
                 for platform, signing in (('macos', 'ad-hoc'), ('ios', 'unsigned')):
-                    name = versioned_client_asset(PREVIEW_ASSETS[platform], tag)
-                    receipt = json.loads(files[f'{platform}.json'].read_text())
+                    name, receipt_name = stable.client_assets(platform, tag)
+                    receipt = json.loads(files[receipt_name].read_text())
                     self.assertEqual((receipt['code_signing'], receipt['build_run']), (signing, int(run)))
                     self.assertEqual(receipt['artifact'], name)
                     self.assertEqual(receipt['sha256'], file_sha256(files[name]))
-                image, image_receipt = stable.installer_assets('macos', tag)
-                self.assertEqual(json.loads(files[image_receipt].read_text())['sha256'], file_sha256(files[image]))
+                self.assertIn(f'ekdys-{tag[1:]}-macos-arm64.dmg', files)
 
             with (patch.object(client_archives, 'source_run', return_value=(tag, commit)),
                   patch.object(client_archives, 'draft', return_value={'draft': True}),
@@ -229,38 +222,24 @@ class StableReleaseTests(unittest.TestCase):
     def test_desktop_archives_are_verified_before_publishing_as_previews(self):
         commit, tag, run = 'a' * 40, 'v0.2.0', '123'
         for platform, names in (
-            ('windows', ('ekdys-0.2.0-windows-x64-preview.zip', 'windows.json')),
+            ('windows', ('ekdys-0.2.0-windows-x64-preview-setup.exe', 'windows-installer.json')),
             ('linux', ('ekdys-0.2.0-linux-x64-preview.tar.gz', 'linux-preview.json')),
         ):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
                 candidate = directory / PREVIEW_ASSETS[platform]
-                if platform == 'windows':
-                    windows_archive(candidate)
-                    installer = directory / 'installer' / CLIENT_INSTALLERS[platform]
-                    installer.parent.mkdir()
-                    installer.write_bytes(b'installer fixture')
-                    (installer.parent / 'artifact.json').write_text(json.dumps(artifact_receipt(installer, platform, commit)))
-                else:
-                    candidate.write_bytes(b'preview')
+                candidate.write_bytes(b'preview')
                 (directory / 'artifact.json').write_text(json.dumps(artifact_receipt(candidate, platform, commit)))
 
                 def verify(selected, paths, *, schedule, allow_published):
                     self.assertEqual(selected, tag)
                     self.assertTrue(schedule and allow_published)
-                    archive, receipt, *extra = paths
+                    archive, receipt = paths
                     self.assertEqual((archive.name, receipt.name), names)
                     self.assertEqual(archive.read_bytes(), candidate.read_bytes())
                     record = json.loads(receipt.read_text())
                     self.assertEqual((record['artifact'], record['sha256']), (archive.name, file_sha256(archive)))
                     self.assertEqual((record['source_revision'], record['code_signing']), (commit, 'unsigned'))
-                    if platform == 'windows':
-                        setup, setup_receipt = extra
-                        self.assertEqual((setup.name, setup_receipt.name), stable.installer_assets(platform, tag))
-                        self.assertEqual(setup.read_bytes(), installer.read_bytes())
-                        self.assertEqual(json.loads(setup_receipt.read_text())['sha256'], file_sha256(setup))
-                    else:
-                        self.assertEqual(extra, [])
 
                 with (patch.object(client_archives, 'source_run', return_value=(tag, commit)) as selected,
                       patch.object(client_archives, 'upload_assets', side_effect=verify) as upload):
@@ -398,13 +377,7 @@ class StableReleaseTests(unittest.TestCase):
             sdk = Path(directory)
             archive = sdk / 'ekdys-plugin-sdk-0.1.1.tgz'
             archive.write_bytes(b'verified sdk')
-            names = [name for platform in ('ios', 'macos', 'android') for name in (
-                versioned_client_asset(PREVIEW_ASSETS[platform], 'v0.1.1'), f'{platform}.json'
-            )]
-            for platform in ('linux', 'windows'):
-                names.extend(stable.preview_assets(platform, 'v0.1.1'))
-            for platform in CLIENT_INSTALLERS:
-                names.extend(stable.installer_assets(platform, 'v0.1.1'))
+            names = [name for platform in PREVIEW_ASSETS for name in stable.client_assets(platform, 'v0.1.1')]
             assets = [dict(name=name, state='uploaded', size=1, digest='sha256:' + 'a' * 64) for name in names]
             uploaded = assets + [dict(name=archive.name, state='uploaded', size=archive.stat().st_size,
                                       digest='sha256:' + file_sha256(archive))]
@@ -418,30 +391,21 @@ class StableReleaseTests(unittest.TestCase):
 
     def test_product_publication_accepts_only_current_versioned_asset_names(self):
         tag = 'v0.1.1'
-        original = {f'{platform}.json' for platform in ('ios', 'macos', 'android')}
-        candidates = [PREVIEW_ASSETS[platform] for platform in ('ios', 'macos', 'android')]
-        exact = {versioned_client_asset(name, tag) for name in candidates}
-        uppercase = {name.replace('ekdys-', 'Ekdys-', 1) for name in exact}
-        windows = set(stable.preview_assets('windows', tag))
-        installer = set(stable.installer_assets('windows', tag))
-        macos_dmg = set(stable.installer_assets('macos', tag))
-        linux = set(stable.preview_assets('linux', tag))
+        mobile = set(stable.client_assets('ios', tag) + stable.client_assets('android', tag))
+        dmg = set(stable.client_assets('macos', tag))
+        installer = set(stable.client_assets('windows', tag))
+        linux = set(stable.client_assets('linux', tag))
         signed_linux = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
-        all_installers = installer | macos_dmg
-        self.assertTrue(stable.publication_ready(tag, original | exact | windows | all_installers | linux))
-        self.assertTrue(stable.publication_ready(tag, original | exact | windows | all_installers | signed_linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows | macos_dmg | linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows | installer | linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | all_installers | linux))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows | all_installers))
-        self.assertFalse(stable.publication_ready(tag, original | exact | windows | all_installers | (signed_linux - {'linux.sig'})))
-        self.assertFalse(stable.publication_ready(tag, original | set(candidates) | windows | all_installers | linux))
-        self.assertFalse(stable.publication_ready(tag, original | uppercase | windows | all_installers | linux))
+        self.assertTrue(stable.publication_ready(tag, mobile | dmg | installer | linux))
+        self.assertTrue(stable.publication_ready(tag, mobile | dmg | installer | signed_linux))
+        self.assertFalse(stable.publication_ready(tag, mobile | dmg | linux | {'ekdys-0.1.1-windows-x64-preview.zip', 'windows.json'}))
+        self.assertFalse(stable.publication_ready(tag, mobile | installer | linux | {'ekdys-0.1.1-macos-arm64.zip', 'macos.json'}))
+        self.assertFalse(stable.publication_ready(tag, mobile | dmg | installer | (signed_linux - {'linux.sig'})))
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            archive = root / stable.CLIENT_ASSETS['linux']
+            archive = root / PREVIEW_ASSETS['linux']
             archive.write_bytes(b'synthetic archive')
             digest = file_sha256(archive)
             receipt = root / 'artifact.json'

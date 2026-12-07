@@ -298,7 +298,7 @@
     "resumeUpdateDownload": "Resume",
     "cancelUpdateDownload": "Cancel download",
     "updatePackageReady": "Update package ready",
-    "updateArchiveOpened": "Download complete. After extracting, quit Ekdys and replace the current version.",
+    "updateArchiveOpened": "Update package opened. Quit Ekdys before replacing the current version.",
     "openingUpdatePackage": "Opening update package",
     "updateOpenFailed": "The system could not open the package. You can save it and open it manually.",
     "verifyingUpdate": "Verifying update package",

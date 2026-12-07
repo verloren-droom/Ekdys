@@ -14,10 +14,10 @@
 
 | 目标 | 构建产物 | 发布位置 |
 | --- | --- | --- |
-| macOS arm64 | 含 CLI／worker 的 ad-hoc 签名 ZIP | Actions、开发预览及当前正式 Release |
+| macOS arm64 | 含 CLI／worker 的 DMG，应用采用 ad-hoc 签名 | Actions、开发预览及当前正式 Release |
 | Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
 | Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz | Actions 与开发预览 Release |
-| Windows x64 | Flutter 界面壳 ZIP | Actions 与开发预览 Release |
+| Windows x64 | 未签名界面预览安装 EXE | Actions、开发预览及当前正式 Release |
 | iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions、开发预览及当前正式 Release |
 
 仓库启用 Actions 后，推送 `v0.1.1-preview.1` 等 `v<版本>-preview.N` 标签会触发整套构建；版本必须与 Cargo 工作区和 Flutter pubspec 一致。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建含五个平台构建、已验证 TypeScript SDK、SHA256SUMS 和构建来源记录的预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。正式版本标签的客户端构建也保留候选供签发。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
@@ -30,7 +30,7 @@
 
 | 对象 | 发布方准备 | 正式流程接入点 |
 | --- | --- | --- |
-| macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对从最终 ZIP 解压的 App。 [macOS 签名归档](../../apps/ekdys-client/README.md#macos-签名归档) |
+| macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对最终 DMG 内的 App。 [macOS 签名归档](../../apps/ekdys-client/README.md#macos-签名归档) |
 | Android | 直接分发使用发行密钥库和预期证书 SHA-256。Google Play 使用 Play App Signing 和上传密钥 | `python3 -m scripts.build.android_signed` 构建 ARM64 Release APK、对齐、签名并校验最终产物。 [Android 签名](../../apps/ekdys-client/README.md#android-签名) |
 | iOS | Apple Distribution 身份、与 Bundle ID 和 entitlement 对应的描述文件，以及目标渠道的发布权限 | 当前任务只生成无签名 `.app`。正式签名机执行 Xcode Archive／Export，按 TestFlight、App Store 或约定设备渠道分别验收 |
 | Windows | 支持 Authenticode 的签名服务或证书，以及 RFC 3161 时间戳服务 | 在最终 EXE／安装程序上签名并用 `signtool verify /pa` 检查发布者、签名及时间戳。Windows 运行时适配另验 |
@@ -41,31 +41,27 @@
 
 ### macOS 与 iOS 当前发行
 
-正式版本采用客户端 CI 的 macOS 和 iOS 归档。发布时从标签生成 `ekdys-<版本>-macos-arm64.zip`、`ekdys-<版本>-ios-arm64-unsigned.zip` 等附件名，预览附件包含 `preview.N`。macOS ZIP 采用 ad-hoc 签名并包含 CLI 和 worker，账号需手动登录，全新插件库可使用会话内授权。iOS ZIP 内是未签名 `Ekdys.app`，安装到真机前需 Apple 签名和设备配置。随附的 `macos.json`、`ios.json` 标明签名状态。Android 和 Linux 回执分别使用 `android.json`、`linux.json`，Linux 分离签名使用 `linux.sig`。Linux 回执保留签发前的 CI 文件名，使用回执 SHA-256 匹配发行附件。
+macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应用及 CLI 和 worker。打开 DMG 后把 Ekdys 拖到「应用程序」。iOS 发布 `ekdys-<版本>-ios-arm64-unsigned.zip`，安装到真机前需 Apple 签名和设备配置。`macos-installer.json` 和 `ios.json` 记录签名状态。预览附件包含 `preview.N`。
 
 [客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将 Apple 安装文件暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
 
-macOS ARM64 另提供同一构建的 `ekdys-<版本>-macos-arm64.dmg`。打开 DMG，将 `Ekdys.app` 拖到「应用程序」，随后从「应用程序」启动。客户端内更新继续使用同版 ZIP。DMG 内的应用沿用原构建的签名状态。
-
 ### Linux 与 Windows 客户端预览
 
-同一工作流自动暂存 Linux x64 预览归档、Windows x64 界面预览安装器和便携 ZIP。Windows 用户可直接运行 `ekdys-<版本>-windows-x64-preview-setup.exe`，默认安装到当前用户的应用目录，无需管理员权限。需要便携使用时下载 `ekdys-<版本>-windows-x64-preview.zip`。
-
-两个 Windows 包来自同一 Flutter Release 目录，随包提供 Visual C++ 运行库。Windows CI 用固定摘要的 Inno Setup 编译安装器，逐项核对安装文件并测试启动和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows 安装器和 ZIP。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
+同一工作流自动暂存 Linux x64 预览归档和 Windows 界面预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装，随包提供 Visual C++ 运行库。Windows CI 用固定摘要的 Inno Setup 编译安装器，逐项核对安装文件并测试启动和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
 
 ### Windows 签名归档
 
-在 Windows 签名机的当前用户证书存储 `My` 中准备受信的代码签名证书及可用私钥，安装 Windows SDK，并在 PowerShell 7 中使用 `signtool.exe`。从受信的构建或发行记录独立取得 ZIP 的 SHA-256，从签名材料取得证书 SHA-256。
+在 Windows 签名机的当前用户证书存储 `My` 中准备受信的代码签名证书及可用私钥，安装 Windows SDK 和 Inno Setup，并在 PowerShell 7 中运行签名入口。使用 CI 制品 `signing/` 内的输入 ZIP，从受信的构建记录独立取得它的 SHA-256，从签名材料取得证书 SHA-256。
 
 ```powershell
 pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateSha256 $archiveSha256 -CertificateSha256 $certSha256 -Output signed-windows
 ```
 
-脚本为 `Ekdys.exe` 写入 Authenticode 签名和 RFC 3161 时间戳，核验签名链后输出签名 ZIP、公开证书 `Ekdys-Windows.cer` 和 `SHA256SUMS`。传入 `-InstallerCompiler` 指定 Inno Setup 的 `ISCC.exe`，可同时输出内含已签客户端的签名安装 EXE。安装后可在「设置 → 通用」开启自启动。 [签名入口](../../scripts/build/windows_signed.ps1) · [开机自启动](../contracts/host/client-ui.md#开机自启动)
+脚本为客户端和最终安装 EXE 写入 Authenticode 签名及 RFC 3161 时间戳，验签后输出安装 EXE、公开证书和 `SHA256SUMS`。可用 `-InstallerCompiler` 指定 `ISCC.exe`。 [签名入口](../../scripts/build/windows_signed.ps1)
 
 ### macOS 正式构建自动化
 
-具备 Apple 发行凭据后，可对正式标签手动运行[公证构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本配置，将公证后的 ZIP、SHA-256、打包和公证回执保存为 Actions Artifact。
+具备 Apple 发行凭据后，可对正式标签手动运行[公证构建工作流](../../.github/workflows/client-macos-release.yml)。该入口调用 `main` 上的[签名工作流](../../.github/workflows/client-macos-sign.yml)，核对标签与 Flutter 版本，将含公证应用的 DMG、SHA-256 和回执保存为 Actions 制品。
 
 在专用 ARM64 Mac 上配置 Xcode、Python 3.11 或更新版本、项目固定的 Flutter 和 Rust 工具链，以及构建所需的原生依赖。以该 Mac 的 Runner 用户配置 Developer ID Application 签名身份和 `notarytool` 钥匙串条目，描述文件放在该用户可读的本机路径。将机器加入 `ekdys-release-signers` Runner 组并标记 `ekdys-macos-arm64`，将组访问限定为 `verloren-droom/Ekdys/.github/workflows/client-macos-sign.yml@refs/heads/main`。保护 `main` 与 `v*`（正式版本标签） 标签的写入，并把 `client-production` 环境的部署来源限制为正式标签。
 
@@ -96,13 +92,13 @@ pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateS
 
 在本机将密钥库编码到剪贴板并直接粘贴到 Secret 值中。macOS 可执行 `base64 -i /private/path/ekdys-release.p12 \| tr -d '\\n' \| pbcopy`。密码通过本机钥匙串或既有保管渠道取得。发行密钥库本地保留备份，密钥库和密码均不写入 Git、日志或构建制品。签名任务在私有临时目录解码密钥库，以匿名管道输入密码，结束后清理临时文件。独立本机签名入口仍可使用原路径配置和离线保管方式。
 
-客户端与独立 CLI 归档使用 `v<版本>` 产品 Release，服务端独立使用 `server-v<版本>` Release。两种标签指向同一版本的源码提交。正式客户端检查更新仅选择已公开的稳定版本，按版本数字顺序比较。带预览序号的构建也可检查后续预览及同版正式发行。当前更新器按标签版本和实际目标查找 `ekdys-<版本>-<平台和架构>` 格式的小写附件。GitHub 返回的 asset ID、uploaded 状态、大小及 SHA-256 摘要须完整。检查发现新版且有适配安装包时，客户端弹出下载确认，展示当前与可用版本、来自 GitHub Release 的「更新说明」和安装包。用户确认后，「检查更新」下方显示进度条，展开可查看下载量和速度，或暂停、继续及取消。校验大小和 SHA-256 后，Android 直接进入系统安装确认，桌面将归档交给系统工具。查到同版时仅显示检查结果。
+客户端与独立 CLI 归档使用 `v<版本>` 产品 Release，服务端独立使用 `server-v<版本>` Release。两种标签指向同一版本的源码提交。正式客户端检查更新仅选择已公开的稳定版本，按版本数字顺序比较。带预览序号的构建也可检查后续预览及同版正式发行。更新器按标签版本和实际目标查找适用安装包，并核对附件 ID、状态、大小及 SHA-256。确认下载后可查看进度、速度，或暂停、继续及取消。查到同版时仅显示检查结果。
 
 客户端与ekdys-cli版本分别来自pubspec和本次实际构建CLI的`update build-info`，元数据构建时生成并嵌入。未提供随包CLI的平台仅显示客户端行。产品版本和客户端构建号由构建配置提供。
 
 | 更新对象 | 更新入口与安装单位 |
 | --- | --- |
-| Flutter客户端 | 从设置检查并下载当前平台的更新包。Android 由系统确认安装，桌面由系统处理归档后手动替换 |
+| Flutter 客户端 | 从设置检查并下载。Android 由系统确认安装，macOS 打开 DMG，Linux 交给系统归档工具，Windows 保存 EXE 后手动运行 |
 | 客户端随包CLI／worker | 设置显示随包 CLI 版本，随客户端整包更新 |
 | 独立安装的CLI／server | 沿下方`update check-github`／`apply-github`及原生签名发行记录更新；使用 `server-v<版本>` 下匹配目标与类型的签名记录，不修改 GUI 应用包 |
 
@@ -169,7 +165,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-已核验的客户端归档及回执暂存到产品草稿。五个平台的归档及 macOS DMG、Windows 安装 EXE 齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
+已核验的客户端安装包及回执暂存到产品草稿。五个平台的安装包齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。macOS 使用 DMG，Windows 使用安装 EXE，Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 

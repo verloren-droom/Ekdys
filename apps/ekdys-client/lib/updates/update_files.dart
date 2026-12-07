@@ -14,7 +14,7 @@ bool canInstallUpdate(ReleaseAsset asset) =>
     Platform.isAndroid && asset.name.endsWith('-android-arm64.apk');
 
 Future<bool> openUpdatePackage(File file) async {
-  if (!file.path.endsWith('.zip') && !file.path.endsWith('.tar.gz')) {
+  if (!file.path.endsWith('.dmg') && !file.path.endsWith('.tar.gz')) {
     return false;
   }
   return launchUrl(file.uri, mode: LaunchMode.externalApplication);

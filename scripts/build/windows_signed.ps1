@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [uri]$TimestampUrl = 'https://timestamp.digicert.com',
     [string]$SignTool = 'signtool.exe',
-    [string]$InstallerCompiler
+    [string]$InstallerCompiler = 'ISCC.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,7 @@ if (Test-Path -LiteralPath $destination) {
     throw 'Select a new output directory.'
 }
 $signToolPath = (Get-Command -Name $SignTool -CommandType Application).Source
+$compilerPath = (Get-Command -Name $InstallerCompiler -CommandType Application).Source
 $hashAlgorithm = [System.Security.Cryptography.HashAlgorithmName]::SHA256
 $certificate = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
     $_.HasPrivateKey -and $_.GetCertHashString($hashAlgorithm) -eq $CertificateSha256
@@ -68,32 +69,24 @@ try {
 
     $result = Join-Path $work 'result'
     [System.IO.Directory]::CreateDirectory($result) | Out-Null
-    $zipName = $candidateFile.BaseName + '-signed.zip'
-    $signedZip = Join-Path $result $zipName
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($bundle, $signedZip)
+    $metadataPath = Join-Path $bundle 'data/flutter_assets/assets/build-info.json'
+    $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+    $version = $metadata.client.version
+    if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+        $metadata.client.target -ne 'x86_64-pc-windows-msvc') {
+        throw 'Invalid Windows build metadata.'
+    }
+    $installerScript = Join-Path $PSScriptRoot '../../apps/ekdys-client/windows/installer.iss'
+    $setupName = 'Ekdys-windows-x64-signed-setup'
+    $setup = Join-Path $result ($setupName + '.exe')
+    & $compilerPath /Qp "/DBundleDir=$bundle" "/DProductVersion=$version" "/O$result" "/F$setupName" $installerScript
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup -PathType Leaf)) {
+        throw 'Could not compile the Windows installer.'
+    }
+    Invoke-EkdysCodeSigning $setup
     $publicCertificate = Join-Path $result 'Ekdys-Windows.cer'
     [System.IO.File]::WriteAllBytes($publicCertificate, $signer.RawData)
-    $artifacts = @($signedZip, $publicCertificate)
-    if ($InstallerCompiler) {
-        $compilerPath = (Get-Command -Name $InstallerCompiler -CommandType Application).Source
-        $metadataPath = Join-Path $bundle 'data/flutter_assets/assets/build-info.json'
-        $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-        $version = $metadata.client.version
-        if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
-            $metadata.client.target -ne 'x86_64-pc-windows-msvc') {
-            throw 'Invalid Windows build metadata.'
-        }
-        $installerScript = Join-Path $PSScriptRoot '../../apps/ekdys-client/windows/installer.iss'
-        $setup = Join-Path $result ($candidateFile.BaseName + '-signed-setup.exe')
-        $setupName = [System.IO.Path]::GetFileNameWithoutExtension($setup)
-        & $compilerPath /Qp "/DBundleDir=$bundle" "/DProductVersion=$version" "/O$result" "/F$setupName" $installerScript
-        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup -PathType Leaf)) {
-            throw 'Could not compile the Windows installer.'
-        }
-        Invoke-EkdysCodeSigning $setup
-        $artifacts += $setup
-    }
-    Get-FileHash -LiteralPath $artifacts -Algorithm SHA256 | ForEach-Object {
+    Get-FileHash -LiteralPath $setup, $publicCertificate -Algorithm SHA256 | ForEach-Object {
         '{0}  {1}' -f $_.Hash.ToLowerInvariant(), (Split-Path -Leaf $_.Path)
     } | Set-Content -LiteralPath (Join-Path $result 'SHA256SUMS') -Encoding ascii
     [System.IO.Directory]::Move($result, $destination)

@@ -102,7 +102,7 @@ jobs:
             artifact: Ekdys-linux-x64
           - platform: windows
             runner: windows-2025
-            artifact: Ekdys-windows-x64-preview
+            artifact: Ekdys-windows-x64-preview-setup
           - platform: ios
             runner: macos-15
             artifact: Ekdys-ios-arm64-unsigned
@@ -150,7 +150,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $installer = (Resolve-Path 'client-artifact/installer/Ekdys-windows-x64-setup.exe').Path
+          $installer = (Resolve-Path 'client-artifact/Ekdys-windows-x64-preview-setup.exe').Path
           $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys installer check'
           $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"")

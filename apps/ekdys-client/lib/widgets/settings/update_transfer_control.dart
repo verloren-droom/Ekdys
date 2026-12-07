@@ -194,7 +194,8 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
     final asset = transfer.asset;
     final issue = transfer.notice;
     final install = asset != null && transfer.supportsInstall(asset);
-    final saveFallback =
+    final save =
+        asset?.requiresManualLaunch == true ||
         issue == UpdateTransferNotice.openFailed ||
         issue == UpdateTransferNotice.saveFailed;
     final cancel = IconButton(
@@ -205,7 +206,7 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
     final primary = FilledButton.tonal(
       onPressed: install
           ? transfer.install
-          : saveFallback
+          : save
           ? transfer.save
           : transfer.openPackage,
       style: FilledButton.styleFrom(
@@ -217,7 +218,7 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
             ? issue == UpdateTransferNotice.permissionRequired
                   ? s.allowUpdateInstall
                   : s.updateNow
-            : saveFallback
+            : save
             ? s.saveUpdate
             : s.prepareUpdate,
         maxLines: 1,

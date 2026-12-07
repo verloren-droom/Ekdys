@@ -11,17 +11,13 @@ from scripts.ekdys_tools.validation import unique_fields
 FLUTTER_REVISION = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
 CLIENT_CHECKS_DIRECTORY = Path('.cache/client-checks')
 PREVIEW_ASSETS = {
-    'macos': 'Ekdys-macos-arm64.zip',
+    'macos': 'Ekdys-macos-arm64.dmg',
     'android': 'Ekdys-android-arm64.apk',
     'linux': 'Ekdys-linux-x64.tar.gz',
-    'windows': 'Ekdys-windows-x64-preview.zip',
+    'windows': 'Ekdys-windows-x64-preview-setup.exe',
     'ios': 'Ekdys-ios-arm64-unsigned.zip',
 }
 WINDOWS_TARGET = 'x86_64-pc-windows-msvc'
-CLIENT_INSTALLERS = {
-    'macos': 'Ekdys-macos-arm64.dmg',
-    'windows': 'Ekdys-windows-x64-setup.exe',
-}
 WINDOWS_BUILD_INFO = 'data/flutter_assets/assets/build-info.json'
 WINDOWS_REQUIRED_FILES = frozenset({
     'Ekdys.exe',
@@ -70,8 +66,12 @@ def verify_windows_archive(path):
 
 
 def versioned_client_asset(name, tag):
-    platform = name.removeprefix('Ekdys-').replace('-preview.zip', '.zip')
+    platform = name.removeprefix('Ekdys-')
     return f'ekdys-{tag[1:]}-{platform}'
+
+
+def preview_artifact_name(platform):
+    return PREVIEW_ASSETS[platform].split('.', 1)[0]
 
 
 def check_host_assets(names):

@@ -99,7 +99,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.CLIENT_RUN }}
-          name: ${{ matrix.platform == 'windows' && 'Ekdys-windows-x64-preview' || 'Ekdys-linux-x64' }}
+          name: ${{ matrix.platform == 'windows' && 'Ekdys-windows-x64-preview-setup' || 'Ekdys-linux-x64' }}
           path: client-build
       - name: Verify and publish the desktop preview
         env:

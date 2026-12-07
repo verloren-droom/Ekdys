@@ -8,6 +8,8 @@
 
 更新弹窗直接显示发布描述。同版下载、窄屏确认和流式下载通过 Flutter 定向回归，下载进度按已收字节计算。正式及预览发布说明从标签对应的更新日志生成。管理员监督进程可显式接入签名安装，检查并更新已停止的应用服务。远程生产更新仍需适用目标的正式签发和实机验证。 [更新日志](../../CHANGELOG.md) · [更新入口](updates.md)
 
+0.1.1 公开发行已将 Windows 和 macOS 的客户端 ZIP 撤下，改用安装 EXE 和 DMG。后续正式版和预览版共用相同的安装格式，客户端更新按标签匹配对应文件。 [0.1.1 发行](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1)
+
 ### 桌面安装包（2026-12-07）
 
 Windows x64 构建随包提供 Visual C++ 运行库，并用同一 Flutter 构建目录生成安装 EXE 和便携 ZIP。发布检查验证 ZIP 的程序架构、启动依赖和构建信息。Windows 2025 构建机通过静默安装、逐文件摘要比对、从其他工作目录启动窗口和卸载。受信签名身份、CLI 桥接和 worker 隔离待适配。 [Windows 验证](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225/job/146391249787) · [安装器构建](updates.md#linux-与-windows-客户端预览)

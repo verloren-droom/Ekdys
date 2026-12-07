@@ -99,7 +99,7 @@ void main() {
   final bytes = utf8.encode('synthetic release transport');
   final asset = ReleaseAsset(
     id: 42,
-    name: 'Ekdys-macos-arm64.zip',
+    name: 'Ekdys-macos-arm64.dmg',
     bytes: bytes.length,
     sha256: sha256.convert(bytes).toString(),
   );
@@ -145,7 +145,7 @@ void main() {
             'assets': [
               {
                 'id': 42,
-                'name': 'ekdys-0.2.0-macos-arm64.zip',
+                'name': 'ekdys-0.2.0-macos-arm64.dmg',
                 'size': releaseSize,
                 'digest': 'sha256:$releaseDigest',
                 'state': 'uploaded',
@@ -366,7 +366,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(openedPackage?.path, endsWith('/ekdys-0.2.0-macos-arm64.zip'));
+      expect(openedPackage?.path, endsWith('/ekdys-0.2.0-macos-arm64.dmg'));
       expect(check, findsOneWidget);
       await tester.runAsync(() async {
         expect(await openedPackage!.exists(), isTrue);

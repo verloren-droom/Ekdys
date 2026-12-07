@@ -13,6 +13,8 @@ class ReleaseAsset {
   final String name;
   final int bytes;
   final String sha256;
+  bool get requiresManualLaunch =>
+      name.endsWith('-windows-x64-preview-setup.exe');
 }
 
 String formatUpdateBytes(int bytes, int total, {bool includeUnit = true}) {

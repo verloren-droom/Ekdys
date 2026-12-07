@@ -100,6 +100,12 @@ class _VersionPanelState extends State<VersionPanel> {
   ) async {
     final asset = transfer.asset;
     if (asset == null || transfer.stage != UpdateTransferStage.ready) return;
+    if (asset.requiresManualLaunch) {
+      if (noticeContext.mounted) {
+        showClientSuccess(noticeContext, strings.updatePackageReady);
+      }
+      return;
+    }
     if (transfer.supportsInstall(asset)) {
       if (noticeContext.mounted) {
         showClientSuccess(noticeContext, strings.updatePackageReady);

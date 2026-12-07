@@ -67,7 +67,7 @@ jobs:
         with:
           name: Ekdys-macos-arm64-release
           path: |
-            ${{ env.MACOS_RELEASE_OUTPUT }}/Ekdys-macos-arm64.zip
+            ${{ env.MACOS_RELEASE_OUTPUT }}/Ekdys-macos-arm64.dmg
             ${{ env.MACOS_RELEASE_OUTPUT }}/SHA256SUMS
             ${{ env.MACOS_RELEASE_OUTPUT }}/package.json
             ${{ env.MACOS_RELEASE_OUTPUT }}/notarization.json

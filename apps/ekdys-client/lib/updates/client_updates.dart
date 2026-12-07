@@ -23,16 +23,12 @@ class ClientRelease {
       preview == null ? version : '$version-preview.$preview';
 }
 
-String? _clientAssetName(
-  String? target,
-  String version, {
-  bool preview = false,
-}) => switch (target) {
-  'aarch64-apple-darwin' => 'ekdys-$version-macos-arm64.zip',
-  'x86_64-apple-darwin' => 'ekdys-$version-macos-x64.zip',
+String? _clientAssetName(String? target, String version) => switch (target) {
+  'aarch64-apple-darwin' => 'ekdys-$version-macos-arm64.dmg',
+  'x86_64-apple-darwin' => 'ekdys-$version-macos-x64.dmg',
   'aarch64-linux-android' => 'ekdys-$version-android-arm64.apk',
   'x86_64-unknown-linux-gnu' => 'ekdys-$version-linux-x64.tar.gz',
-  'x86_64-pc-windows-msvc' when preview => 'ekdys-$version-windows-x64.zip',
+  'x86_64-pc-windows-msvc' => 'ekdys-$version-windows-x64-preview-setup.exe',
   _ => null,
 };
 
@@ -154,11 +150,7 @@ ClientRelease? parseClientReleases(
     final candidate = ClientRelease(version, null, preview: preview);
     if (latest == null ||
         _available(candidate, latest.version, latest.preview)) {
-      final name = _clientAssetName(
-        target,
-        candidate.displayVersion,
-        preview: preview != null,
-      );
+      final name = _clientAssetName(target, candidate.displayVersion);
       final assets = _assets(value['assets'], {?name: maxClientDownloadBytes});
       latest = ClientRelease(
         version,

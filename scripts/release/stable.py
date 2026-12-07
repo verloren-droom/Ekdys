@@ -10,40 +10,25 @@ import tempfile
 
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import CLIENT_INSTALLERS, FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.notes import release_notes
 from scripts.release.version import VERSION, validate_tag
 
 
-CLIENT_ASSETS = {platform: PREVIEW_ASSETS[platform] for platform in ('macos', 'ios', 'android', 'linux')}
-CLIENT_PREVIEW_ASSETS = {
-    'linux': ('linux-x64-preview.tar.gz', 'linux-preview.json'),
-    'windows': ('windows-x64-preview.zip', 'windows.json'),
-}
-
-
-def preview_assets(platform, tag):
-    suffix, receipt = CLIENT_PREVIEW_ASSETS[platform]
-    return f'ekdys-{tag[1:]}-{suffix}', receipt
-
-
-def installer_assets(platform, tag):
-    name = versioned_client_asset(CLIENT_INSTALLERS[platform], tag)
-    if platform == 'windows':
-        name = name.replace('-setup.exe', '-preview-setup.exe')
-    return name, f'{platform}-installer.json'
+def client_assets(platform, tag):
+    name = versioned_client_asset(PREVIEW_ASSETS[platform], tag)
+    if platform == 'linux':
+        return name.removesuffix('.tar.gz') + '-preview.tar.gz', 'linux-preview.json'
+    receipt = f'{platform}-installer.json' if platform in ('macos', 'windows') else f'{platform}.json'
+    return name, receipt
 
 
 def publication_ready(tag, names):
-    required = {name for platform in ('android', 'ios', 'macos') for name in (
-        versioned_client_asset(CLIENT_ASSETS[platform], tag), f'{platform}.json',
-    )}
-    linux_signed = {'linux.json', 'linux.sig', versioned_client_asset(CLIENT_ASSETS['linux'], tag)}
-    installers = {name for platform in CLIENT_INSTALLERS for name in installer_assets(platform, tag)}
-    return (required.union(installers, preview_assets('windows', tag)) <= names
-            and (linux_signed <= names or set(preview_assets('linux', tag)) <= names))
+    required = {name for platform in ('android', 'ios', 'macos', 'windows') for name in client_assets(platform, tag)}
+    linux_signed = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
+    return required <= names and (linux_signed <= names or set(client_assets('linux', tag)) <= names)
 
 
 def gh(*args):
@@ -139,7 +124,7 @@ def upload_assets(tag, paths, *, schedule=False, allow_published=False):
 
 def stage_android(directory, selection):
     tag, commit = selection
-    asset = directory / CLIENT_ASSETS['android']
+    asset = directory / PREVIEW_ASSETS['android']
     receipt_path = directory / 'package.json'
     if (not receipt_path.is_file() or receipt_path.is_symlink() or receipt_path.stat().st_size > 8192
             or not asset.is_file() or asset.is_symlink()):
@@ -163,7 +148,7 @@ def stage_android(directory, selection):
 
 def stage_linux(directory, tag=None):
     tag, commit = context(tag)
-    name = CLIENT_ASSETS['linux']
+    name = PREVIEW_ASSETS['linux']
     asset = directory / name
     receipt_path = directory / 'artifact.json'
     if (not asset.is_file() or asset.is_symlink() or not receipt_path.is_file()

@@ -114,7 +114,7 @@ Windows 和 macOS 13 及以上可在「设置 → 通用」使用「开机自启
 
 ### macOS 签名归档
 
-从仓库根目录执行以下命令。`--identity` 优先使用 `security find-identity` 列出的指纹，钥匙串中同名的证书也能准确选择。`--output` 指向新目录。脚本按锁文件准备依赖，构建并签名 Ekdys、CLI 和 worker，重新解压 ZIP 核对后生成 `SHA256SUMS` 和 `package.json`。
+从仓库根目录执行以下命令。`--identity` 优先使用 `security find-identity` 列出的指纹，钥匙串中同名的证书也能准确选择。`--output` 指向新目录。脚本按锁文件准备依赖，构建并签名 Ekdys、CLI 和 worker，挂载 DMG 核验后生成 `SHA256SUMS` 和 `package.json`。
 
 站外分发用 `distribution`。准备 **Developer ID Application** 身份、与它及 Ekdys App ID 匹配的 **Developer ID** 描述文件，并通过 `notarytool store-credentials` 把 Apple 公证凭据存入钥匙串。交互输入应用专用密码。
 
@@ -131,7 +131,7 @@ python3 -m scripts.build.macos_signed distribution \
   --output .cache/ekdys-distribution
 ```
 
-站外分发包启用 Hardened Runtime 和安全时间戳。脚本提交给 Apple 公证，保存提交回执，在获批后装订票据并对解压后的应用执行签名、票据与 Gatekeeper 检查。通过后才输出发布 ZIP。离线依赖缓存可用 `--pub-cache DIR --offline`，时间戳和公证仍需网络。 [GitHub Actions 签名机构建](../../docs/development/updates.md#macos-正式构建自动化) · [Apple 的公证工作流](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+站外分发包启用 Hardened Runtime 和安全时间戳。脚本将应用提交给 Apple 公证，装订票据后核验 DMG 内应用的签名、票据和 Gatekeeper 资格。离线依赖缓存可用 `--pub-cache DIR --offline`，时间戳和公证仍需网络。 [GitHub Actions 签名机构建](../../docs/development/updates.md#macos-正式构建自动化) · [Apple 的公证工作流](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 本机验证可选 `development`，传入 Apple Development 证书指纹。添加匹配证书和 App ID 的 `--profile /path/to/Ekdys.provisionprofile` 后，可继续验收跨重启的钥匙串登录恢复。
 

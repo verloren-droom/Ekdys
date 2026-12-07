@@ -8,9 +8,8 @@ import shutil
 import tempfile
 
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import CLIENT_INSTALLERS, verify_windows_archive, versioned_client_asset
 from scripts.release.stable import (
-    CLIENT_PREVIEW_ASSETS, draft, gh, installer_assets, preview_assets, tagged_commit, upload_assets,
+    client_assets, draft, gh, tagged_commit, upload_assets,
 )
 from scripts.release.stage_client_preview import read_candidate
 from scripts.release.version import VERSION, product_version
@@ -50,32 +49,18 @@ def stage(run_id, source, downloads):
         return
     with tempfile.TemporaryDirectory() as temporary:
         paths = [path for platform, signing in APPLE_SIGNING.items()
-                 for path in stage_platform(run_id, downloads / platform, Path(temporary),
-                                            tag, commit, platform, signing)]
+                 for path in stage_archive(run_id, downloads / platform, Path(temporary),
+                                          tag, commit, platform, signing)]
         upload_assets(tag, paths, schedule=True)
 
 
-def stage_platform(run_id, directory, root, tag, commit, platform, signing, *, preview=False):
-    paths = stage_archive(run_id, directory, root, tag, commit, platform, signing, preview=preview)
-    if platform in CLIENT_INSTALLERS:
-        paths += stage_archive(run_id, directory / 'installer', root, tag, commit, platform, signing, installer=True)
-    return paths
-
-
-def stage_archive(run_id, directory, root, tag, commit, platform, signing, *, preview=False, installer=False):
-    asset, receipt = read_candidate(directory, platform, commit, name=CLIENT_INSTALLERS[platform] if installer else None)
-    if installer:
-        name, receipt_name = installer_assets(platform, tag)
-    elif preview:
-        name, receipt_name = preview_assets(platform, tag)
-    else:
-        name, receipt_name = versioned_client_asset(asset.name, tag), f'{platform}.json'
+def stage_archive(run_id, directory, root, tag, commit, platform, signing):
+    asset, receipt = read_candidate(directory, platform, commit)
+    name, receipt_name = client_assets(platform, tag)
     published = root / name
     shutil.copyfile(asset, published)
     if file_sha256(published) != receipt['sha256']:
         raise ValueError(f'Client archive digest mismatch for {platform}.')
-    if platform == 'windows' and not installer:
-        verify_windows_archive(published)
     public_receipt = root / receipt_name
     with public_receipt.open('x', encoding='utf-8') as output:
         json.dump({**receipt, 'artifact': name, 'code_signing': signing,
@@ -87,7 +72,7 @@ def stage_archive(run_id, directory, root, tag, commit, platform, signing, *, pr
 def stage_preview(run_id, downloads, platform):
     tag, commit = source_run(run_id, {f'{platform} client'})
     with tempfile.TemporaryDirectory() as temporary:
-        paths = stage_platform(run_id, downloads, Path(temporary), tag, commit, platform, 'unsigned', preview=True)
+        paths = stage_archive(run_id, downloads, Path(temporary), tag, commit, platform, 'unsigned')
         upload_assets(tag, paths, schedule=True, allow_published=True)
 
 
@@ -99,7 +84,7 @@ def main():
     publish.add_argument('source', type=Path)
     publish.add_argument('downloads', type=Path)
     preview = commands.add_parser('stage-preview')
-    preview.add_argument('platform', choices=CLIENT_PREVIEW_ASSETS)
+    preview.add_argument('platform', choices=('linux', 'windows'))
     preview.add_argument('downloads', type=Path)
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true':

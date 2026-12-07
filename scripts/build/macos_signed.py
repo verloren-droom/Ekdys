@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an Apple-signed Ekdys ZIP for development or notarized distribution."""
+"""Build an Apple-signed Ekdys disk image for development or notarized distribution."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -18,6 +18,7 @@ from scripts.checks.client import APP, EVIDENCE, account_signing_entitlements
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, check_macos_release_assets
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
+from scripts.ekdys_tools.macos_image import build_macos_disk_image
 
 
 def run(*command, capture=False, timeout=120):
@@ -84,11 +85,7 @@ def notarize(app, work, output, credential):
     return submission_id
 
 
-def verify_archive(archive, work, identifier, architecture, identity, profile, entitlements, distribution):
-    run('unzip', '-tq', archive)
-    expanded = work / 'expanded'
-    run('ditto', '-x', '-k', archive, expanded)
-    app = expanded / 'Ekdys.app'
+def verify_app(app, identifier, architecture, identity, profile, entitlements, distribution):
     check_macos_release_assets(path.relative_to(app).as_posix() for path in app.rglob('*'))
     contents = app / 'Contents'
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
@@ -127,7 +124,7 @@ def main():
     parser.add_argument('--identity', required=True, help='Keychain signing identity fingerprint or unique full name')
     parser.add_argument('--profile', type=Path, help='Apple macOS provisioning profile for this application')
     parser.add_argument('--notary-profile', help='Existing notarytool Keychain profile name')
-    parser.add_argument('--output', type=Path, required=True, help='New directory for the verified ZIP and receipts')
+    parser.add_argument('--output', type=Path, required=True, help='New directory for the verified DMG and receipts')
     parser.add_argument('--pub-cache', type=Path)
     parser.add_argument('--pub-hosted-url')
     parser.add_argument('--offline', action='store_true')
@@ -180,11 +177,19 @@ def main():
             run('ditto', built, app)
         architecture = run('lipo', '-archs', app / 'Contents/MacOS/Ekdys', capture=True).decode().strip()
         asset_arch = {'arm64': 'arm64', 'x86_64': 'x64'}[architecture]
-        name = f'Ekdys-macos-{asset_arch}' + ('' if distribution else '-development') + '.zip'
+        name = f'Ekdys-macos-{asset_arch}' + ('' if distribution else '-development') + '.dmg'
         submission = notarize(app, work, output, args.notary_profile) if distribution else None
         archive = work / name
-        archive_app(app, archive)
-        info = verify_archive(archive, work, identifier, architecture, identity, profile, entitlements, distribution)
+        build_macos_disk_image(app, archive)
+        mount = work / 'mounted'
+        mount.mkdir()
+        run('hdiutil', 'attach', '-quiet', '-nobrowse', '-readonly', '-mountpoint', mount, archive)
+        try:
+            if (mount / 'Applications').readlink() != Path('/Applications'):
+                raise ValueError('The disk image is missing the Applications shortcut.')
+            info = verify_app(mount / 'Ekdys.app', identifier, architecture, identity, profile, entitlements, distribution)
+        finally:
+            run('hdiutil', 'detach', '-quiet', mount)
         digest = file_sha256(archive)
         receipt = {'archive': name, 'sha256': digest, 'bytes': archive.stat().st_size,
                    'bundle_identifier': identifier, 'version': info['CFBundleShortVersionString'],

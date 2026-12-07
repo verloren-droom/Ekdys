@@ -13,11 +13,12 @@ import tempfile
 from scripts import ROOT
 from scripts.ekdys_tools.client_artifacts import (
     check_host_assets,
-    CLIENT_CHECKS_DIRECTORY, CLIENT_INSTALLERS, FLUTTER_REVISION, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
+    CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
     artifact_receipt, verify_windows_archive,
 )
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digests, write_client_metadata
 from scripts.ekdys_tools.checksums import file_sha256
+from scripts.ekdys_tools.macos_image import build_macos_disk_image
 from scripts.ekdys_tools.processes import run_process_group
 
 APP = ROOT / 'apps/ekdys-client'
@@ -73,16 +74,6 @@ def verify_linux_bundle(bundle):
     return metadata
 
 
-def build_macos_disk_image(bundle, image):
-    with tempfile.TemporaryDirectory() as temporary:
-        contents = Path(temporary)
-        run(['ditto', bundle, contents / 'Ekdys.app'])
-        (contents / 'Applications').symlink_to('/Applications', target_is_directory=True)
-        run(['hdiutil', 'create', '-quiet', '-volname', 'Ekdys', '-fs', 'HFS+', '-format', 'UDZO',
-             '-srcfolder', contents, image], timeout=300)
-    run(['hdiutil', 'verify', '-quiet', image])
-
-
 def build_windows_installer(bundle, installer, metadata):
     compiler = os.environ.get('INNO_SETUP_COMPILER', 'ISCC.exe')
     version = json.loads(metadata.read_text())['client']['version']
@@ -123,7 +114,6 @@ def main():
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'
-    installer = None
     if args.platform == 'macos':
         run([sys.executable, '-m', 'scripts.build.ci_dependencies'])
         run(['npm', '--prefix', 'sdk/ts', 'run', 'build:fixtures'])
@@ -133,11 +123,8 @@ def main():
         run([sys.executable, '-m', 'scripts.checks.client', 'build', '--flutter', flutter], timeout=1200)
         bundle = APP / 'build/macos/Build/Products/Release/Ekdys.app'
         architecture = 'arm64' if platform.machine() == 'arm64' else 'x64'
-        artifact = output / (PREVIEW_ASSETS['macos'] if architecture == 'arm64' else 'Ekdys-macos-x64.zip')
-        run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
-        installer = output / 'installer' / artifact.with_suffix('.dmg').name
-        installer.parent.mkdir()
-        build_macos_disk_image(bundle, installer)
+        artifact = output / (PREVIEW_ASSETS['macos'] if architecture == 'arm64' else 'Ekdys-macos-x64.dmg')
+        build_macos_disk_image(bundle, artifact)
         shutil.copy2(ROOT / CLIENT_CHECKS_DIRECTORY / 'package.json', output / 'package.json')
     elif args.platform == 'android':
         run([sys.executable, '-m', 'scripts.checks.client', 'android', '--flutter', flutter,
@@ -169,11 +156,13 @@ def main():
         elif args.platform == 'windows':
             bundle = APP / 'build/windows/x64/runner/Release'
             metadata = bundle / WINDOWS_BUILD_INFO
-            artifact = Path(shutil.make_archive(str(output / PREVIEW_ASSETS['windows'].removesuffix('.zip')), 'zip', bundle))
-            verify_windows_archive(artifact)
-            installer = output / 'installer' / CLIENT_INSTALLERS['windows']
-            installer.parent.mkdir()
-            build_windows_installer(bundle, installer, metadata)
+            signing = output / 'signing'
+            signing.mkdir()
+            candidate = Path(shutil.make_archive(str(signing / 'Ekdys-windows-x64-signing-input'), 'zip', bundle))
+            verify_windows_archive(candidate)
+            (signing / 'SHA256SUMS').write_text(f'{file_sha256(candidate)}  {candidate.name}\n')
+            artifact = output / PREVIEW_ASSETS['windows']
+            build_windows_installer(bundle, artifact, metadata)
         else:
             bundle = APP / 'build/ios/iphoneos/Ekdys.app'
             if not (bundle / 'Ekdys').is_file():
@@ -186,10 +175,6 @@ def main():
     record = artifact_receipt(artifact, args.platform, revision)
     (output / 'artifact.json').write_text(json.dumps(record, indent=2) + '\n')
     (output / 'SHA256SUMS').write_text(record['sha256'] + '  ' + artifact.name + '\n')
-    if installer is not None:
-        record = artifact_receipt(installer, args.platform, revision)
-        (installer.parent / 'artifact.json').write_text(json.dumps(record, indent=2) + '\n')
-        (installer.parent / 'SHA256SUMS').write_text(record['sha256'] + '  ' + installer.name + '\n')
 
 
 if __name__ == '__main__':

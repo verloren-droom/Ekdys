@@ -416,7 +416,7 @@ void main() {
     'tagged preview builds can update to another preview or the stable release',
     () async {
       final bundle = {
-        'name': 'ekdys-0.1.1-macos-arm64.zip',
+        'name': 'ekdys-0.1.1-macos-arm64.dmg',
         'id': 42,
         'size': 200,
         'state': 'uploaded',
@@ -425,7 +425,7 @@ void main() {
       final preview = {
         ...release('v0.1.1-preview.2', prerelease: true),
         'assets': [
-          {...bundle, 'name': 'ekdys-0.1.1-preview.2-macos-arm64.zip'},
+          {...bundle, 'name': 'ekdys-0.1.1-preview.2-macos-arm64.dmg'},
         ],
       };
       final stable = {
@@ -436,7 +436,10 @@ void main() {
       final windows = {
         ...preview,
         'assets': [
-          {...bundle, 'name': 'ekdys-0.1.1-preview.2-windows-x64.zip'},
+          {
+            ...bundle,
+            'name': 'ekdys-0.1.1-preview.2-windows-x64-preview-setup.exe',
+          },
         ],
       };
       expect(
@@ -445,8 +448,25 @@ void main() {
           includePreview: true,
           target: 'x86_64-pc-windows-msvc',
         )?.asset?.name,
-        'ekdys-0.1.1-preview.2-windows-x64.zip',
+        'ekdys-0.1.1-preview.2-windows-x64-preview-setup.exe',
       );
+      final stableWindows = {
+        ...stable,
+        'assets': [
+          {...bundle, 'name': 'ekdys-0.1.1-windows-x64-preview.zip'},
+          {
+            ...bundle,
+            'id': 43,
+            'name': 'ekdys-0.1.1-windows-x64-preview-setup.exe',
+          },
+        ],
+      };
+      final windowsAsset = parseClientReleases(
+        jsonEncode([stableWindows]),
+        target: 'x86_64-pc-windows-msvc',
+      )?.asset;
+      expect(windowsAsset?.id, 43);
+      expect(windowsAsset?.requiresManualLaunch, isTrue);
       final updates = ClientUpdates(fetch: () async => source);
       addTearDown(updates.dispose);
       const installed = ClientBuildInfo(
@@ -461,7 +481,7 @@ void main() {
       expect(updates.release?.displayVersion, '0.1.1-preview.2');
       expect(
         updates.release?.asset?.name,
-        'ekdys-0.1.1-preview.2-macos-arm64.zip',
+        'ekdys-0.1.1-preview.2-macos-arm64.dmg',
       );
       source = jsonEncode([preview, stable]);
       await updates.check(installed);
@@ -565,9 +585,9 @@ void main() {
       'body': body,
       'assets': [
         for (final (index, name) in [
-          'Ekdys-macos-arm64.zip',
-          'Ekdys-$version-macos-arm64.zip',
-          'ekdys-$version-macos-arm64.zip',
+          'Ekdys-macos-arm64.dmg',
+          'Ekdys-$version-macos-arm64.dmg',
+          'ekdys-$version-macos-arm64.dmg',
         ].indexed)
           {
             'name': name,
@@ -811,7 +831,7 @@ void main() {
       final bytes = utf8.encode('synthetic update file');
       final asset = ReleaseAsset(
         id: 1,
-        name: 'Ekdys-macos-arm64.zip',
+        name: 'Ekdys-macos-arm64.dmg',
         bytes: bytes.length,
         sha256: sha256.convert(bytes).toString(),
       );
@@ -888,15 +908,15 @@ void main() {
     () {
       final raw = release('v0.2.0');
       final asset = <String, Object>{
-        'name': 'ekdys-0.2.0-macos-arm64.zip',
+        'name': 'ekdys-0.2.0-macos-arm64.dmg',
         'id': 1,
         'size': 100,
         'state': 'uploaded',
         'digest': 'sha256:${'a' * 64}',
       };
       raw['assets'] = [
-        {...asset, 'name': 'Ekdys-macos-arm64.zip'},
-        {...asset, 'name': 'Ekdys-0.2.0-macos-arm64.zip'},
+        {...asset, 'name': 'Ekdys-macos-arm64.dmg'},
+        {...asset, 'name': 'Ekdys-0.2.0-macos-arm64.dmg'},
       ];
       expect(
         parseClientReleases(jsonEncode([raw]), target: info.target)!.asset,
@@ -907,7 +927,7 @@ void main() {
         jsonEncode([raw]),
         target: info.target,
       )!;
-      expect(parsed.asset!.name, 'ekdys-0.2.0-macos-arm64.zip');
+      expect(parsed.asset!.name, 'ekdys-0.2.0-macos-arm64.dmg');
       expect(
         parseClientReleases(
           jsonEncode([raw]),

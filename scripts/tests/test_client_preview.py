@@ -7,8 +7,8 @@ from unittest.mock import patch
 from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import (
-    CLIENT_INSTALLERS, FLUTTER_REVISION, PREVIEW_ASSETS,
-    artifact_receipt, check_host_assets, verify_windows_archive, versioned_client_asset,
+    FLUTTER_REVISION, PREVIEW_ASSETS,
+    artifact_receipt, check_host_assets, preview_artifact_name, verify_windows_archive, versioned_client_asset,
 )
 from scripts.release.stage_client_preview import stage
 from scripts.release.version import product_version
@@ -26,20 +26,10 @@ class ClientPreviewTests(unittest.TestCase):
         self.output = root / 'assets'
         self.artifacts = {}
         for platform, name in PREVIEW_ASSETS.items():
-            directory = self.downloads / name.split('.', 1)[0]
+            directory = self.downloads / preview_artifact_name(platform)
             directory.mkdir(parents=True)
             artifact = directory / name
-            if platform == 'windows':
-                windows_archive(artifact)
-            else:
-                artifact.write_bytes(platform.encode())
-            if platform in CLIENT_INSTALLERS:
-                installer_dir = directory / 'installer'
-                installer_dir.mkdir()
-                installer = installer_dir / CLIENT_INSTALLERS[platform]
-                installer.write_bytes(b'installer fixture')
-                (installer_dir / 'artifact.json').write_text(json.dumps(artifact_receipt(installer, platform, self.revision)))
-                self.artifacts[f'{platform}_installer'] = installer
+            artifact.write_bytes(platform.encode())
             receipt = artifact_receipt(artifact, platform, self.revision)
             (directory / 'artifact.json').write_text(json.dumps(receipt))
             self.artifacts[platform] = artifact
@@ -97,20 +87,21 @@ class ClientPreviewTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'SDK identity mismatch'):
                 client_ci.prepare_flutter(sdk, 'darwin')
 
-    def test_stages_all_five_platforms_and_both_installers(self):
+    def test_stages_one_package_per_platform(self):
         with patch('scripts.release.stage_client_preview.file_sha256', wraps=file_sha256) as digest:
             stage(self.downloads, self.output, self.revision)
         self.assertCountEqual([call.args[0] for call in digest.call_args_list],
                               [self.output / path.name for path in self.artifacts.values()])
         self.assertEqual({path.name for path in self.output.iterdir()},
-                         {*PREVIEW_ASSETS.values(), *CLIENT_INSTALLERS.values(), 'SHA256SUMS', 'build-provenance.json'})
+                         {*PREVIEW_ASSETS.values(), 'SHA256SUMS', 'build-provenance.json'})
         for original in self.artifacts.values():
             self.assertEqual((self.output / original.name).read_bytes(), original.read_bytes())
         with self.assertRaisesRegex(ValueError, 'already exists'):
             stage(self.downloads, self.output, self.revision)
 
     def test_windows_archive_requires_redistributables_and_x64_binaries(self):
-        windows = self.artifacts['windows']
+        windows = self.output.with_name('windows-signing-input.zip')
+        windows_archive(windows)
         verify_windows_archive(windows)
         windows_archive(windows, missing={'vcruntime140_1.dll'})
         with self.assertRaisesRegex(ValueError, 'missing: vcruntime140_1.dll'):
