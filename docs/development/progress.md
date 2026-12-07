@@ -16,6 +16,8 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 Windows x64 安装 EXE 随包提供 Visual C++ 运行库，签名输入在构建制品中单独归档。Windows 2025 构建机通过静默安装、逐文件摘要比对、从其他工作目录启动窗口和卸载。安装检查增加首次安装、自启动项的覆盖安装保留和卸载清理。受信签名身份、CLI 桥接和 worker 隔离待适配。 [Windows 验证](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225/job/146391249787) · [安装器构建](updates.md#linux-与-windows-客户端预览)
 
+提交 `46aa02b` 通过 Windows x64 原生 CLI 检查和 worker 拒绝验证，以及安装器首次安装、启动、覆盖安装保留自启动和卸载清理。同期 SQLCipher 检查发现聊天存储测试仍引用已迁移的账号 ID 解析函数。测试改用共享解析函数后，本机已重新编译 SQLCipher 服务端测试。 [Windows 复验](https://github.com/verloren-droom/Ekdys/actions/runs/47772800336/job/146473107968) · [原生存储失败记录](https://github.com/verloren-droom/Ekdys/actions/runs/47772800331/job/146473070682)
+
 macOS 从构建 ZIP 的同一个应用生成 DMG。已用公开的 0.1.1 ARM64 归档在本机创建并挂载磁盘映像，复核 `Applications` 快捷方式和挂载后的应用签名。提交 `da6abcc` 的客户端五端构建通过，Windows EXE 与 macOS DMG 下载摘要与构建回执一致。同期原生存储验收在第八阶段达到原总时限。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225) · [存储记录](https://github.com/verloren-droom/Ekdys/actions/runs/47747085299/job/146391249415)
 
 ### Windows 发行附件（2026-12-07）

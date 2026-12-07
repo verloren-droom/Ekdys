@@ -28,7 +28,7 @@ fn projection(result: &Value) -> Value {
         assert!(refs.as_array().is_some_and(|refs| refs.len() <= 20
             && refs.iter().all(|id| {
                 id.as_str()
-                    .and_then(ekdys_peer::account::management::user_id)
+                    .and_then(ekdys_core::encoding::parse_user_id)
                     .is_some()
             })));
     }
