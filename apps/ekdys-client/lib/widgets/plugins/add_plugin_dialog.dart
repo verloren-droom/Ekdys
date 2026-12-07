@@ -238,8 +238,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         ),
       );
     } on Exception {
-      if (mounted)
+      if (mounted) {
         await _notice(s.inspectLocalPlugin, s.pluginInspectionFailed);
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }
