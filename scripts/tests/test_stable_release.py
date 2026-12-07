@@ -1,5 +1,6 @@
 """Exercise version selection and draft publication without contacting GitHub."""
 import json
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import tarfile
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
-from scripts.release import android, auto_version, client_archives, native_archives, notes, publish_native, server, stable, version
+from scripts.release import android, auto_version, client_archives, client_manifest, native_archives, notes, publish_native, server, stable, version
 
 
 class StableReleaseTests(unittest.TestCase):
@@ -224,8 +225,10 @@ class StableReleaseTests(unittest.TestCase):
     def test_desktop_archives_are_verified_before_publishing_as_previews(self):
         commit, tag, run = 'a' * 40, 'v0.2.0', '123'
         for platform, names in (
-            ('windows', ('ekdys-0.2.0-windows-x64-preview-setup.exe', 'windows-installer.json')),
-            ('linux', ('ekdys-0.2.0-linux-x64-preview.tar.gz', 'linux-preview.json')),
+            ('windows', ('ekdys-0.2.0-windows-x64-preview-setup.exe',
+                         'staged-ekdys-0.2.0-windows-x64-preview-setup.exe.json')),
+            ('linux', ('ekdys-0.2.0-linux-x64-preview.tar.gz',
+                       'staged-ekdys-0.2.0-linux-x64-preview.tar.gz.json')),
         ):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
@@ -357,7 +360,7 @@ class StableReleaseTests(unittest.TestCase):
 
     def test_published_release_accepts_signed_supplement_without_redispatch(self):
         with tempfile.TemporaryDirectory() as directory:
-            asset = Path(directory) / 'linux.sig'
+            asset = Path(directory) / client_manifest.LINUX_SIGNATURE
             asset.write_bytes(b'fixture')
             existing = dict(name=asset.name, state='uploaded', size=asset.stat().st_size,
                             digest='sha256:' + file_sha256(asset))
@@ -385,10 +388,12 @@ class StableReleaseTests(unittest.TestCase):
                                       digest='sha256:' + file_sha256(archive))]
             with (patch.object(stable, 'draft', return_value={'id': 1, 'draft': True}),
                   patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+                  patch.object(stable, 'refresh_latest') as refresh,
                   patch.object(stable, 'upload_assets') as stage,
                   patch.object(stable, 'gh', side_effect=[json.dumps(assets).encode(), json.dumps(uploaded).encode(), b'']) as gh):
                 stable.publish(sdk, 'v0.1.1')
                 stage.assert_called_once_with('v0.1.1', (archive,))
+                refresh.assert_called_once_with('v0.1.1', 1)
                 self.assertEqual(gh.call_args.args, ('release', 'edit', 'v0.1.1', '--draft=false', '--prerelease=false', '--latest'))
 
     def test_product_publication_accepts_only_current_versioned_asset_names(self):
@@ -397,12 +402,55 @@ class StableReleaseTests(unittest.TestCase):
         dmg = set(stable.client_assets('macos', tag))
         installer = set(stable.client_assets('windows', tag))
         linux = set(stable.client_assets('linux', tag))
-        signed_linux = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
+        signed = versioned_client_asset(PREVIEW_ASSETS['linux'], tag)
+        signed_linux = {client_manifest.receipt_name(signed), client_manifest.LINUX_SIGNATURE, signed}
         self.assertTrue(stable.publication_ready(tag, mobile | dmg | installer | linux))
         self.assertTrue(stable.publication_ready(tag, mobile | dmg | installer | signed_linux))
         self.assertFalse(stable.publication_ready(tag, mobile | dmg | linux | {'ekdys-0.1.1-windows-x64-preview.zip', 'windows.json'}))
         self.assertFalse(stable.publication_ready(tag, mobile | installer | linux | {'ekdys-0.1.1-macos-arm64.zip', 'macos.json'}))
-        self.assertFalse(stable.publication_ready(tag, mobile | dmg | installer | (signed_linux - {'linux.sig'})))
+        self.assertFalse(stable.publication_ready(
+            tag, mobile | dmg | installer | (signed_linux - {client_manifest.LINUX_SIGNATURE})))
+
+    def test_latest_manifest_folds_staging_json_and_preserves_exact_linux_signature(self):
+        source, tag = 'a' * 40, 'v0.1.1'
+        assets, files = [], {}
+
+        def asset(name, payload):
+            payload = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            files[name] = payload
+            row = dict(name=name, state='uploaded', size=len(payload),
+                       digest='sha256:' + sha256(payload).hexdigest())
+            assets.append(row)
+            return dict(artifact=name, bytes=row['size'], sha256=row['digest'][7:])
+
+        def read(row):
+            return files[row['name']]
+
+        for platform in PREVIEW_ASSETS:
+            name, receipt = stable.client_assets(platform, tag)
+            item = asset(name, platform.encode())
+            asset(receipt, dict(**item, source_revision=source, platform=platform))
+        signed = versioned_client_asset(PREVIEW_ASSETS['linux'], tag)
+        item = asset(signed, b'signed archive')
+        item['artifact'] = PREVIEW_ASSETS['linux']
+        original = (json.dumps(dict(**item, source_revision=source, platform='linux'), indent=3) + '\n').encode()
+        asset(client_manifest.receipt_name(signed), original)
+        asset(client_manifest.LINUX_SIGNATURE, bytes(range(64)))
+        cli = asset('ekdys-cli-0.1.1-linux-x64.tar.gz', b'cli archive')
+        asset(client_manifest.CLI_RECEIPT, dict(version='0.1.1', sourceRevision=source, archives=[cli]))
+        before, staged = client_manifest.assemble(tag, assets, read)
+        records = {record['artifact']: record for record in json.loads(before)['assets']}
+        self.assertEqual(records[signed]['signed_receipt'].encode(), original)
+        self.assertEqual(bytes.fromhex(records[signed]['signature']), bytes(range(64)))
+        self.assertEqual(records[cli['artifact']]['source_revision'], source)
+        self.assertEqual(len(records), 7)
+        asset('latest.json', before)
+        for receipt in staged:
+            assets.remove(receipt)
+        self.assertEqual(client_manifest.assemble(tag, assets, read), (before, []))
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            next(row for row in assets if row['name'] == signed)['digest'] = 'sha256:' + 'b' * 64
+            client_manifest.assemble(tag, assets, read)
 
     def test_linux_receipt_requires_independent_signature_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

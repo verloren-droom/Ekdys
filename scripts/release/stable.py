@@ -1,5 +1,6 @@
 """Assemble one immutable stable GitHub Release from verified platform assets."""
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,21 +14,18 @@ from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, PREVIEW_ASSETS, versioned_client_asset
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.validation import unique_fields
+from scripts.release import client_manifest
+from scripts.release.client_manifest import client_assets
 from scripts.release.notes import release_notes
 from scripts.release.version import VERSION, validate_tag
 
 
-def client_assets(platform, tag):
-    name = versioned_client_asset(PREVIEW_ASSETS[platform], tag)
-    if platform == 'linux':
-        return name.removesuffix('.tar.gz') + '-preview.tar.gz', 'linux-preview.json'
-    receipt = f'{platform}-installer.json' if platform in ('macos', 'windows') else f'{platform}.json'
-    return name, receipt
-
-
 def publication_ready(tag, names):
+    if {client_manifest.NAME, client_manifest.BACKUP} & names:
+        return bool(client_manifest.package_names(tag, names))
     required = {name for platform in ('android', 'ios', 'macos', 'windows') for name in client_assets(platform, tag)}
-    linux_signed = {'linux.json', 'linux.sig', versioned_client_asset(PREVIEW_ASSETS['linux'], tag)}
+    linux = versioned_client_asset(PREVIEW_ASSETS['linux'], tag)
+    linux_signed = {linux, client_manifest.receipt_name(linux), client_manifest.LINUX_SIGNATURE}
     return required <= names and (linux_signed <= names or set(client_assets('linux', tag)) <= names)
 
 
@@ -116,10 +114,68 @@ def upload_assets(tag, paths, *, schedule=False, allow_published=False):
     confirmed = {asset['name']: asset for asset in draft(tag, allow_published=allow_published)['assets']}
     if any(name not in confirmed or not matches(confirmed[name], name) for name in names):
         raise ValueError('Release asset upload was not confirmed with the verified bytes.')
-    if schedule and release['draft'] and publication_ready(tag, {
+    if schedule and publication_ready(tag, {
         name for name, asset in confirmed.items() if asset['state'] == 'uploaded'
     }):
         gh('workflow', 'run', 'stable-release.yml', '--ref', 'main', '-f', f'version={tag}')
+
+
+def refresh_latest(tag, release_id):
+    repository = os.environ['GITHUB_REPOSITORY']
+    endpoint = f'repos/{repository}/releases/assets'
+
+    def attachments():
+        return {asset['name']: asset for asset in json.loads(
+            gh('api', f'repos/{repository}/releases/{release_id}/assets?per_page=100'))}
+
+    def read(asset):
+        if asset['state'] != 'uploaded' or not 0 < asset['size'] <= client_manifest.MAX_METADATA:
+            raise ValueError(f'Invalid update metadata asset: {asset["name"]}')
+        raw = gh('api', '-H', 'Accept: application/octet-stream', f'{endpoint}/{asset["id"]}')
+        if len(raw) != asset['size'] or 'sha256:' + sha256(raw).hexdigest() != asset['digest']:
+            raise ValueError(f'Update metadata digest mismatch: {asset["name"]}')
+        return raw
+
+    def rename(asset, name):
+        changed = json.loads(gh('api', '--method', 'PATCH', f'{endpoint}/{asset["id"]}', '-f', f'name={name}'))
+        if changed['name'] != name or changed['id'] != asset['id'] or changed['digest'] != asset['digest']:
+            raise ValueError('The update metadata rename was not confirmed.')
+
+    def delete(asset):
+        gh('api', '--method', 'DELETE', f'{endpoint}/{asset["id"]}')
+
+    assets = attachments()
+    contents, receipts = client_manifest.assemble(tag, assets.values(), read)
+    digest = 'sha256:' + sha256(contents).hexdigest()
+    current = assets.get(client_manifest.NAME)
+    backup = assets.get(client_manifest.BACKUP)
+    if current is None or current['digest'] != digest:
+        with tempfile.TemporaryDirectory() as temporary:
+            staged_name = f'latest-{digest[7:23]}.json'
+            staged = Path(temporary) / staged_name
+            staged.write_bytes(contents)
+            upload_assets(tag, (staged,), allow_published=True)
+            candidate = attachments()[staged_name]
+            if candidate['digest'] != digest or candidate['size'] != len(contents):
+                raise ValueError('The staged update metadata was not confirmed.')
+            if current is not None:
+                if backup is not None:
+                    delete(backup)
+                rename(current, client_manifest.BACKUP)
+                backup = current
+            try:
+                rename(candidate, client_manifest.NAME)
+            except Exception:
+                if backup is not None and client_manifest.NAME not in attachments():
+                    rename(backup, client_manifest.NAME)
+                raise
+    active = attachments()[client_manifest.NAME]
+    if read(active) != contents:
+        raise ValueError('The public update metadata was not confirmed.')
+    for receipt in receipts:
+        delete(receipt)
+    if backup is not None:
+        delete(backup)
 
 
 def stage_android(directory, selection):
@@ -141,7 +197,7 @@ def stage_android(directory, selection):
     with tempfile.TemporaryDirectory() as temporary:
         published = Path(temporary) / versioned_client_asset(asset.name, tag)
         shutil.copyfile(asset, published)
-        public_receipt = Path(temporary) / 'android.json'
+        public_receipt = Path(temporary) / client_manifest.receipt_name(published.name)
         public_receipt.write_text(json.dumps({**receipt, 'artifact': published.name}, indent=2) + '\n')
         upload_assets(tag, (published, public_receipt), schedule=True)
 
@@ -171,13 +227,13 @@ def stage_linux(directory, tag=None):
         # The signature covers the exact same source-bound receipt provided to the offline signer.
         public = root / 'public.der'
         public.write_bytes(bytes.fromhex('302a300506032b6570032100' + public_key))
-        detached = root / 'linux.sig'
+        detached = root / client_manifest.LINUX_SIGNATURE
         detached.write_bytes(bytes.fromhex(signature))
         subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', str(public),
                         '-rawin', '-in', str(receipt_path), '-sigfile', str(detached)], check=True, timeout=30)
-        public_receipt = root / 'linux.json'
-        shutil.copyfile(receipt_path, public_receipt)
         published = root / versioned_client_asset(asset.name, tag)
+        public_receipt = root / client_manifest.receipt_name(published.name)
+        shutil.copyfile(receipt_path, public_receipt)
         shutil.copyfile(asset, published)
         upload_assets(tag, (published, public_receipt, detached), schedule=True, allow_published=True)
 
@@ -213,6 +269,7 @@ def publish(sdk, tag):
             or sdk_assets[0]['size'] != archive.stat().st_size
             or sdk_assets[0]['digest'] != 'sha256:' + file_sha256(archive)):
         raise ValueError('SDK upload is not confirmed.')
+    refresh_latest(tag, release['id'])
     if release['draft']:
         gh('release', 'edit', tag, '--draft=false', '--prerelease=false', '--latest')
     print(f'Published stable release {tag}.')

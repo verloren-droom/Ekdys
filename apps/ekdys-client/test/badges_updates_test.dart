@@ -25,6 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/keyboard.dart';
+import 'support/update_release.dart';
 import 'support/widget_screenshots.dart';
 
 Map<String, Object> release(
@@ -467,7 +468,7 @@ void main() {
       )?.asset;
       expect(windowsAsset?.id, 43);
       expect(windowsAsset?.requiresManualLaunch, isTrue);
-      final updates = ClientUpdates(fetch: () async => source);
+      final updates = fixtureClientUpdates(fetch: () async => source);
       addTearDown(updates.dispose);
       const installed = ClientBuildInfo(
         version: '0.1.1',
@@ -492,7 +493,7 @@ void main() {
   test('checks keep bounded states, reject overlap and preserve available hint on failure', () async {
     var source = jsonEncode([release('v0.2.0')]);
     var fail = false;
-    final updates = ClientUpdates(
+    final updates = fixtureClientUpdates(
       fetch: () async {
         if (fail) throw StateError('offline');
         return source;
@@ -527,6 +528,34 @@ void main() {
     blocked.dispose();
     pending.complete('[]');
     await first;
+  });
+
+  test('updates require latest.json and its matching package digest', () async {
+    final source = jsonEncode([
+      {
+        ...release('v0.2.0'),
+        'assets': [
+          {
+            'name': 'ekdys-0.2.0-macos-arm64.dmg',
+            'id': 42,
+            'size': 100,
+            'state': 'uploaded',
+            'digest': 'sha256:${'4' * 64}',
+          },
+        ],
+      },
+    ]);
+    final missing = ClientUpdates(fetch: () async => source);
+    final mismatch = fixtureClientUpdates(
+      fetch: () async => source,
+      editManifest: (manifest) => manifest.replaceFirst('4' * 64, '5' * 64),
+    );
+    for (final updates in [missing, mismatch]) {
+      addTearDown(updates.dispose);
+      await updates.check(info);
+      expect(updates.status, UpdateStatus.failed);
+      expect(updates.release, isNull);
+    }
   });
 
   testWidgets(
@@ -599,7 +628,7 @@ void main() {
       ],
     };
     var source = jsonEncode([withBundle('0.2.0')]);
-    final updates = ClientUpdates(fetch: () async => source);
+    final updates = fixtureClientUpdates(fetch: () async => source);
     addTearDown(updates.dispose);
     final preferences = PresentationPreferences();
     addTearDown(preferences.dispose);
@@ -742,7 +771,7 @@ void main() {
   testWidgets(
     'bundled CLI only displays its version and client updates require matching assets',
     (tester) async {
-      final updates = ClientUpdates(
+      final updates = fixtureClientUpdates(
         fetch: () async =>
             jsonEncode([release('v0.2.0'), release('server-v9.0.0')]),
       );

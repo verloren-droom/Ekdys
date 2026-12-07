@@ -41,7 +41,7 @@
 
 ### macOS 与 iOS 当前发行
 
-macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应用及 CLI 和 worker。打开 DMG 后把 Ekdys 拖到「应用程序」。iOS 发布 `ekdys-<版本>-ios-arm64-unsigned.zip`，安装到真机前需 Apple 签名和设备配置。`macos-installer.json` 和 `ios.json` 记录签名状态。预览附件包含 `preview.N`。
+macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应用及 CLI 和 worker。打开 DMG 后把 Ekdys 拖到「应用程序」。iOS 发布 `ekdys-<版本>-ios-arm64-unsigned.zip`，安装到真机前需 Apple 签名和设备配置。`latest.json` 记录各平台下载项、源码提交、大小、SHA-256 和适用的签名信息。预览附件包含 `preview.N`。
 
 [客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将 Apple 安装文件暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
 
@@ -159,7 +159,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 | 发布位置 | 附件 |
 | --- | --- |
 | `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 和 `release.json`。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 在 WSL 2 中使用 Linux x64 归档和同一份校验清单。 |
-| `v<版本>` | `ekdys-cli-<版本>-<平台>-<架构>.tar.gz` 与 `cli.json`。归档包含 reference CLI 和匹配的 worker。 |
+| `v<版本>` | `ekdys-cli-<版本>-<平台>-<架构>.tar.gz`。归档包含 reference CLI 和匹配的 worker，校验信息并入客户端发行的 `latest.json`。 |
 
 服务端发行可独立公开，仓库 Latest 仍由客户端产品发行设置。安装按[服务端部署指南](../../apps/ekdys-server/README.md#快速部署)执行。
 
@@ -167,7 +167,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-已核验的客户端安装包及回执暂存到产品草稿。五个平台的安装包齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。macOS 使用 DMG，Windows 使用安装 EXE，Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，验证附件和 GitHub 摘要再公开发行。也可在 `main` 手动选择 `version` 重跑。
+已核验的客户端安装包及回执暂存到产品草稿。五个平台的安装包齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。macOS 使用 DMG，Windows 使用安装 EXE，Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，核对附件和 GitHub 摘要，将各平台回执并入 `latest.json` 后清除暂存回执。签发的 Linux 条目在 `signed_receipt` 保留精确的签名前文本，`signature` 为原始签名的十六进制值。预览 Release 使用同名清单。也可在 `main` 手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 

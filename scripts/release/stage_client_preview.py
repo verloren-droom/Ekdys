@@ -15,6 +15,7 @@ from scripts.ekdys_tools.client_artifacts import (
     FLUTTER_REVISION, PREVIEW_ASSETS, artifact_identity, preview_artifact_name, versioned_client_asset,
 )
 from scripts.ekdys_tools.validation import unique_fields
+from scripts.release.client_manifest import NAME, metadata
 from scripts.release.version import product_version, validate_tag
 
 
@@ -71,12 +72,10 @@ def stage(downloads, output, source_revision, *, sdk=None, tag=None):
         assets.append((artifact, receipt))
 
     checksums = ''.join(f'{receipt["sha256"]}  {receipt["artifact"]}\n' for _, receipt in assets)
-    provenance = {
-        'source_revision': source_revision,
-        'flutter_revision': FLUTTER_REVISION,
-        'assets': [{field: receipt[field] for field in ('platform', 'artifact', 'bytes', 'sha256')}
-                   for _, receipt in assets],
-    }
+    manifest = metadata(tag or f'v{product_version()}', (
+        {field: receipt[field] for field in ('platform', 'artifact', 'bytes', 'sha256', 'source_revision')}
+        for _, receipt in assets
+    ))
     output.mkdir()
     with ExitStack() as cleanup:
         cleanup.callback(output.rmdir)
@@ -87,10 +86,9 @@ def stage(downloads, output, source_revision, *, sdk=None, tag=None):
                 shutil.copyfileobj(source, destination)
             if candidate.stat().st_size != receipt['bytes'] or file_sha256(candidate) != receipt['sha256']:
                 raise ValueError(f'Preview asset changed while staging {artifact.name}')
-        for name, content in (('SHA256SUMS', checksums),
-                              ('build-provenance.json', json.dumps(provenance, indent=2) + '\n')):
+        for name, content in (('SHA256SUMS', checksums.encode()), (NAME, manifest)):
             path = output / name
-            with path.open('x', encoding='utf-8') as stream:
+            with path.open('xb') as stream:
                 cleanup.callback(path.unlink)
                 stream.write(content)
         cleanup.pop_all()

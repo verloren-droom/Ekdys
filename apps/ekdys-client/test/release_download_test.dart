@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/keyboard.dart';
+import 'support/update_release.dart';
 import 'support/widget_screenshots.dart';
 
 class _Headers extends Fake implements HttpHeaders {
@@ -135,7 +136,7 @@ void main() {
           return true;
         },
       );
-      final updates = ClientUpdates(
+      final updates = fixtureClientUpdates(
         transfer: transfer,
         fetch: () async => jsonEncode([
           {
@@ -395,7 +396,7 @@ void main() {
           return UpdateInstallResult.cancelled;
         },
       );
-      final updates = ClientUpdates(
+      final updates = fixtureClientUpdates(
         transfer: transfer,
         fetch: () async => jsonEncode([
           {

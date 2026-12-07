@@ -28,7 +28,7 @@ jobs:
       group: native-archives-${{ github.event.workflow_run.id || inputs.source_run }}
       cancel-in-progress: false
     permissions:
-      actions: read
+      actions: write
       contents: write
     env:
       NATIVE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}

@@ -93,7 +93,7 @@ class ClientPreviewTests(unittest.TestCase):
         self.assertCountEqual([call.args[0] for call in digest.call_args_list],
                               [self.output / path.name for path in self.artifacts.values()])
         self.assertEqual({path.name for path in self.output.iterdir()},
-                         {*PREVIEW_ASSETS.values(), 'SHA256SUMS', 'build-provenance.json'})
+                         {*PREVIEW_ASSETS.values(), 'SHA256SUMS', 'latest.json'})
         for original in self.artifacts.values():
             self.assertEqual((self.output / original.name).read_bytes(), original.read_bytes())
         with self.assertRaisesRegex(ValueError, 'already exists'):
@@ -137,10 +137,15 @@ class ClientPreviewTests(unittest.TestCase):
         tag = f'v{product_version()}-preview.7'
         stage(self.downloads, self.output, self.revision, tag=tag)
         checksums = (self.output / 'SHA256SUMS').read_text()
+        manifest = json.loads((self.output / 'latest.json').read_text())
+        self.assertEqual(manifest['version'], tag[1:])
+        entries = {entry['artifact']: entry for entry in manifest['assets']}
         for original in self.artifacts.values():
             name = versioned_client_asset(original.name, tag)
             self.assertEqual(file_sha256(original), file_sha256(self.output / name))
             self.assertIn(f'{file_sha256(original)}  {name}\n', checksums)
+            self.assertEqual(entries[name]['sha256'], file_sha256(original))
+            self.assertEqual(entries[name]['source_revision'], self.revision)
 
     def test_refuses_different_checkout_or_changed_bytes(self):
         with self.assertRaisesRegex(ValueError, 'receipt mismatch'):
@@ -171,4 +176,4 @@ class ClientPreviewTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertEqual(unrelated.read_text(), 'untouched')
         stage(self.downloads, self.output, self.revision)
-        self.assertTrue((self.output / 'build-provenance.json').is_file())
+        self.assertTrue((self.output / 'latest.json').is_file())

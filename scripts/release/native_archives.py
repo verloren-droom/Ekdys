@@ -13,6 +13,7 @@ import tempfile
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
+from scripts.release.client_manifest import CLI_RECEIPT
 from scripts.release.native import NAMES, read
 from scripts.release.server import publish_archives
 from scripts.release.stable import gh, tagged_commit, upload_assets
@@ -105,7 +106,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         output = Path(temporary)
         archives = pack(args.downloads, output, tag, commit, args.application)
-        metadata = output / f'{args.application.lower()}.json'
+        metadata = output / ('server.json' if args.application == 'Server' else CLI_RECEIPT)
         metadata.write_text(json.dumps({
             'version': tag[1:],
             'sourceRevision': commit,
@@ -117,7 +118,7 @@ def main():
         if args.application == 'Server':
             publish_archives(tag, commit, paths)
         else:
-            upload_assets(tag, paths, allow_published=True)
+            upload_assets(tag, paths, schedule=True, allow_published=True)
 
 
 if __name__ == '__main__':

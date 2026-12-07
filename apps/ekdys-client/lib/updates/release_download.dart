@@ -74,6 +74,44 @@ Uri githubAssetRedirect(String location) {
   return uri;
 }
 
+Future<HttpClientResponse> requestReleaseAsset(
+  HttpClient client,
+  ReleaseAsset asset,
+  void Function() checkActive,
+) async {
+  Future<HttpClientResponse> get(Uri uri) async {
+    checkActive();
+    final request = await client.getUrl(uri);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
+    request.headers.set(HttpHeaders.userAgentHeader, 'Ekdys-client');
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    return request.close();
+  }
+
+  var response = await get(
+    Uri.https(
+      'api.github.com',
+      '/repos/$clientRepository/releases/assets/${asset.id}',
+    ),
+  );
+  if (const [301, 302, 303, 307, 308].contains(response.statusCode)) {
+    final redirect = response.headers.value(HttpHeaders.locationHeader);
+    if (redirect == null) {
+      throw const FormatException('client_download_redirect');
+    }
+    await response.listen((_) {}).cancel();
+    response = await get(githubAssetRedirect(redirect));
+  }
+  final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+  if (response.statusCode != 200 ||
+      (encoding != null && encoding != 'identity') ||
+      (response.contentLength >= 0 && response.contentLength != asset.bytes)) {
+    throw const FormatException('client_download_response');
+  }
+  return response;
+}
+
 /// A bounded download from the selected repository's asset API, with one
 /// provider-specific redirect. The GitHub digest checks transport integrity;
 /// it is not an independent publisher signature or permission to execute.
@@ -156,42 +194,7 @@ class ReleaseDownload {
       _interrupt();
     });
     try {
-      Future<HttpClientResponse> get(Uri uri) async {
-        _checkActive();
-        final request = await client.getUrl(uri);
-        request.followRedirects = false;
-        request.headers.set(
-          HttpHeaders.acceptHeader,
-          'application/octet-stream',
-        );
-        request.headers.set(HttpHeaders.userAgentHeader, 'Ekdys-client');
-        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        return request.close();
-      }
-
-      var response = await get(
-        Uri.https(
-          'api.github.com',
-          '/repos/$clientRepository/releases/assets/${asset.id}',
-        ),
-      );
-      if (const [301, 302, 303, 307, 308].contains(response.statusCode)) {
-        final redirect = response.headers.value(HttpHeaders.locationHeader);
-        if (redirect == null) {
-          throw const FormatException('client_download_redirect');
-        }
-        // Close the first body without buffering or allowing a second redirect.
-        await response.listen((_) {}).cancel();
-        response = await get(githubAssetRedirect(redirect));
-      }
-      if (response.statusCode != 200 ||
-          (response.headers.value(HttpHeaders.contentEncodingHeader) != null &&
-              response.headers.value(HttpHeaders.contentEncodingHeader) !=
-                  'identity') ||
-          (response.contentLength >= 0 &&
-              response.contentLength != asset.bytes)) {
-        throw const FormatException('client_download_response');
-      }
+      final response = await requestReleaseAsset(client, asset, _checkActive);
       await writeVerifiedDownload(_chunks(response), candidate, asset, (bytes) {
         _checkActive();
         progress(bytes);
