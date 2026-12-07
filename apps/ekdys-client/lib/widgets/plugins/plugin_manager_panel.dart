@@ -23,6 +23,7 @@ import '../../strings.dart';
 import '../../theme/theme.dart';
 import 'plugin_list_card.dart';
 import 'plugin_about_dialog.dart';
+import 'plugin_archive_picker.dart';
 
 enum _PluginAction {
   settings,
@@ -121,11 +122,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final s = strings;
     try {
       final path = archive
-          ? (await openFile(
-              acceptedTypeGroups: const [
-                XTypeGroup(label: 'TAR.GZ', extensions: ['gz', 'tgz']),
-              ],
-            ))?.path
+          ? (await pickPluginArchive())?.path
           : await getDirectoryPath();
       if (path == null || !mounted) return;
       final report = await inspectWindowsPlugin(path, archive: archive);

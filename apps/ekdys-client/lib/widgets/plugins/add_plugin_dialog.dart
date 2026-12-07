@@ -11,6 +11,7 @@ import '../../selected_file.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import 'plugin_archive_picker.dart';
 import 'plugin_progress_indicator.dart';
 
 enum _PluginSource { directory, archive, github }
@@ -21,11 +22,7 @@ Future<Uint8List?> _selectArchive() async {
   if (Platform.isMacOS || Platform.isAndroid) {
     return _platform.invokeMethod<Uint8List>('selectPluginArchive');
   }
-  final file = await openFile(
-    acceptedTypeGroups: const [
-      XTypeGroup(label: 'TAR.GZ', extensions: ['gz', 'tgz']),
-    ],
-  );
+  final file = await pickPluginArchive();
   if (file == null) return null;
   return readSelectedFile(
     file,

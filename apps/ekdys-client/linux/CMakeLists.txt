@@ -60,25 +60,6 @@ add_subdirectory("runner")
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
-# The Flutter client opens its sibling CLI, which locates the worker beside itself.
-find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
-if(FLUTTER_TARGET_PLATFORM STREQUAL "linux-arm64")
-  set(RUST_TARGET "aarch64-unknown-linux-gnu")
-elseif(FLUTTER_TARGET_PLATFORM STREQUAL "linux-x64")
-  set(RUST_TARGET "x86_64-unknown-linux-gnu")
-else()
-  message(FATAL_ERROR "Unsupported Flutter Linux target: ${FLUTTER_TARGET_PLATFORM}")
-endif()
-set(RUNTIME_TARGET_DIR "${CMAKE_BINARY_DIR}/rust")
-set(RUNTIME_OUTPUT "${RUNTIME_TARGET_DIR}/${RUST_TARGET}/release")
-add_custom_target(ekdys_client_runtime
-  COMMAND "${Python3_EXECUTABLE}" -m scripts.build.desktop_client_runtime
-          --target "${RUST_TARGET}" --target-dir "${RUNTIME_TARGET_DIR}"
-  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../.."
-  BYPRODUCTS "${RUNTIME_OUTPUT}/ekdys-cli" "${RUNTIME_OUTPUT}/ekdys-worker" "${RUNTIME_OUTPUT}/build-info.json"
-  VERBATIM)
-add_dependencies(${BINARY_NAME} ekdys_client_runtime)
-
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid
 # people trying to run the unbundled copy, put it in a subdirectory instead of
@@ -131,23 +112,10 @@ install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
 
-# Fully re-copy the assets directory on each build to avoid having stale files
-# from a previous install.
-set(FLUTTER_ASSET_DIR_NAME "flutter_assets")
-install(CODE "
-  file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")
-  " COMPONENT Runtime)
-install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime
-  REGEX "/${FLUTTER_ASSET_DIR_NAME}/assets/build-info[.]json$" EXCLUDE)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/desktop_bundle.cmake")
 
 # Install the AOT library on non-Debug builds only.
 if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
-
-install(PROGRAMS "${RUNTIME_OUTPUT}/ekdys-cli" "${RUNTIME_OUTPUT}/ekdys-worker"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-install(FILES "${RUNTIME_OUTPUT}/build-info.json"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}/assets" COMPONENT Runtime)
