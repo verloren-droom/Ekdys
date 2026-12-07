@@ -53,14 +53,14 @@ macOS已有CLI授权→匿名通道→NSPasteboard原生适配；Android已有�
 
 ## 服务端部署矩阵
 
-服务端以 Linux、macOS、Windows 及适用 NAS 为兼容设计目标，客户端保持上述五个安装平台目标。服务端部署与客户端可用平台分别取证；Android、iOS 客户端不要求常驻运行服务端。共享核心保持平台无关，文件权限、目录锁、控制输入、进程管理和密钥保管的 OS 差异集中到窄适配，不能通过移除授权或保护检查宣称兼容。
+服务端部署面向 Linux、macOS 及适用 NAS。Windows 通过 WSL 2 使用 Linux 归档。客户端保持上述五个安装平台目标。服务端部署与客户端可用平台分别取证；Android、iOS 客户端不要求常驻运行服务端。共享核心保持平台无关，文件权限、目录锁、控制输入、进程管理和密钥保管的 OS 差异集中到窄适配，不能通过移除授权或保护检查宣称兼容。
 
 | 环境 | 定位 | 必须确认的事项 | 当前状态 |
 | --- | --- | --- | --- |
 | Linux | 兼容设计目标及已选自托管参考，见 [ADR-0010](../decisions/0010-m1-reference-environment.md) | 发行版、内核、实际抢占模式、CPU 架构、进程与资源隔离、持久化卷、网络与服务管理、升级恢复 | aarch64-unknown-linux-musl Release已在Linux6.18.63-0-virt、512MiB参考VM完成server库／认证TLS／SQLCipher／worker组合、强隔离与内存压力恢复；pidfd退出通知要求Linux5.3+；25ms最高值、内核模式候选及剩余状态统一见[当前进度](../development/progress.md#当前结论与下一步)，正式服务部署仍待验 |
 | NAS 自托管 | 适用设备的兼容设计目标及自托管参考 | 设备/系统与 CPU 架构、容器或进程运行方式、网络、持久化卷与秘密保管、服务更新和恢复 | 低内存目标为 512 MB 至 1 GB 的 Linux／NAS。512MiB Linux参考VM已有组合证据，实体设备、常驻服务开销及部署组合待验 |
 | macOS | 兼容设计目标及当前本机实现／验证环境 | 工具链、依赖、文件／控制适配和密钥生命周期的实际范围，见 [进度](../development/progress.md) | M1／M2本机第一方参考范围有限验收，M3的显式依赖、失效回收、事件订阅与SDK分发已有本机证据；正式部署、完整OS沙箱及安装客户端资格分别待验 |
-| Windows | WSL 2 x64 提供 Linux Reference 部署包，原生适配为兼容设计目标 | 原生文件权限／锁、进程与控制输入、加密依赖、安全供钥和部署管理 | WSL 2 实机部署与原生适配待验。[WSL 2 部署步骤](../../apps/ekdys-server/deploy/windows/README.md) |
+| Windows（WSL 2） | 复用 Linux x64 Reference 归档 | Ubuntu 文件系统、网络与服务管理 | WSL 2 实机部署待验。 [WSL 2 部署步骤](../../apps/ekdys-server/deploy/windows/README.md) |
 
 当前SQLCipher及服务文件／控制适配限定Unix；实际证据包含本机macOS及Linux参考VM内的server库／TLS／SQLCipher／worker完整参考旅程。强隔离优先在 Linux／NAS 验收。macOS 当前限于第一方插件的参考范围。Linux测试可执行文件内的组合不等于独立服务正式部署、系统秘密保管或实体NAS验收。缺少所需安全能力的目标明确拒绝受影响功能，不降级加密、私有文件或授权要求。容器、虚拟机或裸机部署均未选定；服务端不依赖客户端GUI。不同环境的 OS 隔离与资源限制分别验收，开发机证据不外推为 Linux、Windows 或 NAS 支持。
 

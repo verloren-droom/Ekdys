@@ -6,7 +6,6 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
@@ -62,16 +61,19 @@ class StableReleaseTests(unittest.TestCase):
                     for name in programs:
                         self.assertEqual(archive.getmember(name).mode, 0o755)
                         self.assertEqual(archive.extractfile(name).read(), name.encode())
-            windows, receipt = native_archives.pack_windows_wsl(paths, destination, tag, commit)
-            linux = paths[native_archives.WSL_TARGET]
-            with ZipFile(windows) as package:
-                self.assertEqual(package.namelist(), ['README.md', 'SHA256SUMS', linux.name])
-                self.assertEqual(package.read(linux.name), linux.read_bytes())
-                self.assertEqual(package.read('SHA256SUMS').decode(), f'{file_sha256(linux)}  {linux.name}\n')
-                self.assertTrue(all(entry.date_time == (1980, 1, 1, 0, 0, 0) for entry in package.infolist()))
-            record = json.loads(receipt.read_text())
-            self.assertEqual((record['runtime'], record['sourceRevision']), ('wsl2', commit))
-            self.assertEqual((record['artifact'], record['sha256']), (windows.name, file_sha256(windows)))
+            with (patch.dict('os.environ', {'GITHUB_ACTIONS': 'true', 'NATIVE_RUN': '1'}),
+                  patch('sys.argv', ['native_archives', 'Server', str(source)]),
+                  patch.object(native_archives, 'select_run', return_value=(tag, commit)),
+                  patch.object(native_archives, 'publish_archives') as publish):
+                native_archives.main()
+                publish.assert_called_once()
+                published_tag, revision, files = publish.call_args.args
+                self.assertEqual((published_tag, revision), (tag, commit))
+                self.assertCountEqual([path.name for path in files], [
+                    'ekdys-server-0.2.0-linux-x64.tar.gz',
+                    'ekdys-server-0.2.0-macos-arm64.tar.gz',
+                    'server.json',
+                ])
             publisher = next(entry for entry in targets['include'] if 'Server' in entry.get('archives', []))
             package = source / f"native-candidate-{publisher['target']}-{publisher['flavor']}"
             (package / 'ekdys-server').write_bytes(b'x' * len('ekdys-server'))

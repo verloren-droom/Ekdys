@@ -27,7 +27,7 @@ macOS 和 Linux 从 `server-v<版本>` 发行下载对应的归档和 `server.js
 openssl dgst -sha256 "$archive"
 ```
 
-Windows x64 使用 `ekdys-server-<版本>-windows-x64-wsl.zip` 和 `windows-wsl.json`。[WSL 2 部署步骤](deploy/windows/README.md)
+Windows x64 在 WSL 2 中使用同一个 Linux x64 归档和 `server.json`。 [WSL 2 部署步骤](deploy/windows/README.md)
 
 ### 2. 解压并配置
 

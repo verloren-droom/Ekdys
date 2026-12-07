@@ -30,6 +30,8 @@ macOS 从构建 ZIP 的同一个应用生成 DMG。已用公开的 0.1.1 ARM64 �
 
 客户端 0.1.1 补发同标签构建的未签名 x64 界面预览。服务端 WSL 2 x64 ZIP 封装同标签的 Linux x64 Reference 归档及部署步骤，原生适配与 WSL 2 实机部署待验。后续正式客户端发行在公开前核对 Android、iOS、macOS、Linux 和 Windows 附件。发行定向测试覆盖各平台附件齐备检查、Windows 附件摘要和 WSL 归档内容。 [客户端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740885181) · [服务端补发](https://github.com/verloren-droom/Ekdys/actions/runs/47740895129)
 
+服务端发行已移除重复的 WSL ZIP 封装。发布入口回归核对两个平台的归档及 `server.json`，Windows x64 的 WSL 2 步骤直接使用同一份 Linux x64 归档。 [服务端部署](../../apps/ekdys-server/README.md#快速部署)
+
 ### `v0.1.1` 公开发行（2026-12-06）
 
 Ubuntu、macOS 产品检查、原生存储、五个平台客户端构建和文档检查均通过标签源码 `ab72d54` 的主分支复验。Android 候选复跑和独立签名通过后，`v0.1.1` 以正式签名 APK、macOS ad-hoc ZIP、iOS 未签名 ZIP、三份短名回执和 SDK 公开。旧草稿附件已移除。对三份公开应用附件原位增加版本号，并核对改名前后的 GitHub 资产 ID、大小及 SHA-256。后续正式和预览附件从标签生成文件名，客户端在 18 项定向回归中验证版本化及历史附件的识别和下载。Linux 与原生 CLI／服务端按各自签发流程追加。 [正式 Release](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1) · [公开发布运行](https://github.com/verloren-droom/Ekdys/actions/runs/47628606210)

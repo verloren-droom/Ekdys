@@ -158,7 +158,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 | 发布位置 | 附件 |
 | --- | --- |
-| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 和 `release.json`。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 另提供含同版本 Linux x64 归档的 WSL 2 ZIP 和 `windows-wsl.json`。 |
+| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 和 `release.json`。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 在 WSL 2 中使用 Linux x64 归档和同一份校验清单。 |
 | `v<版本>` | `ekdys-cli-<版本>-<平台>-<架构>.tar.gz` 与 `cli.json`。归档包含 reference CLI 和匹配的 worker。 |
 
 服务端发行可独立公开，仓库 Latest 仍由客户端产品发行设置。安装按[服务端部署指南](../../apps/ekdys-server/README.md#快速部署)执行。

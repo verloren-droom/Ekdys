@@ -7,12 +7,9 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import tarfile
 import tempfile
-from zipfile import ZipFile, ZipInfo
 
-from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
@@ -23,7 +20,6 @@ from scripts.release.version import VERSION
 
 
 PROGRAMS = {'Server': NAMES, 'CLI': RUNTIME_PROGRAMS}
-WSL_TARGET = ('Server', 'x86_64-unknown-linux-gnu', 'reference')
 
 
 def select_run(run_id):
@@ -98,26 +94,6 @@ def write_archive(path, candidate, entries, programs, receipt):
             tar.addfile(member, io.BytesIO(receipt))
 
 
-def pack_windows_wsl(archives, output, tag, commit):
-    application, target, flavor = WSL_TARGET
-    linux = archives[WSL_TARGET]
-    archive = output / f'ekdys-server-{tag[1:]}-windows-x64-wsl.zip'
-    guide = ROOT / 'apps/ekdys-server/deploy/windows/README.md'
-    # Keep the compressed Linux archive intact and use fixed ZIP timestamps.
-    with ZipFile(archive, 'x') as package:
-        package.writestr(ZipInfo('README.md'), guide.read_bytes())
-        package.writestr(ZipInfo('SHA256SUMS'), f'{file_sha256(linux)}  {linux.name}\n')
-        with linux.open('rb') as source, package.open(ZipInfo(linux.name), 'w') as destination:
-            shutil.copyfileobj(source, destination)
-    receipt = output / 'windows-wsl.json'
-    receipt.write_text(json.dumps(dict(
-        version=tag[1:], sourceRevision=commit, application=application, runtime='wsl2',
-        target=target, flavor=flavor, artifact=archive.name, bytes=archive.stat().st_size,
-        sha256=file_sha256(archive),
-    ), indent=2) + '\n')
-    return archive, receipt
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('application', choices=PROGRAMS)
@@ -139,7 +115,7 @@ def main():
         }, indent=2) + '\n')
         paths = [*archives.values(), metadata]
         if args.application == 'Server':
-            publish_archives(tag, commit, [*paths, *pack_windows_wsl(archives, output, tag, commit)])
+            publish_archives(tag, commit, paths)
         else:
             upload_assets(tag, paths, allow_published=True)
 
