@@ -6,6 +6,7 @@ import '../client_notice.dart';
 import '../../bridge/plugin_progress.dart';
 import 'plugin_progress_indicator.dart';
 import '../search_input.dart';
+import '../settings/settings_row.dart';
 import 'plugin_package_dialogs.dart';
 
 import '../client_menu_item.dart';
@@ -260,10 +261,9 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                     Text(s.pluginSettingsUnavailable),
                   if (view != null)
                     for (final setting in view.settings)
-                      SwitchListTile.adaptive(
-                        key: ValueKey('plugin-setting-${setting.id}'),
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(setting.label),
+                      SettingsSwitchRow(
+                        switchKey: ValueKey('plugin-setting-${setting.id}'),
+                        label: setting.label,
                         value: setting.enabled,
                         onChanged: bridge.busy
                             ? null

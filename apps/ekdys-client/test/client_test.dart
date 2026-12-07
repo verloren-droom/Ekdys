@@ -2507,10 +2507,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('plugin-setting-compact'));
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      await tester.tap(find.text('Compact layout'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isFalse);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
       await bridge.stop();
       await tester.pumpAndSettle();
       expect(toggle, findsNothing);
@@ -3383,6 +3386,11 @@ void main() {
       if (ScreenPrivacy.supported) {
         expect(toggle.hitTestable(), findsOneWidget);
         expect(tester.widget<Switch>(toggle).value, isFalse);
+        final title = ClientStrings.resolve(const Locale('en')).screenPrivacy;
+        await tester.tap(find.text(title));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        expect(privacyChanges, isEmpty);
         await tester.tap(toggle);
         await tester.pumpAndSettle();
         expect(tester.widget<Switch>(toggle).value, isTrue);
@@ -6335,7 +6343,9 @@ void main() {
       await tester.pumpAndSettle();
       final mute = find.byKey(const ValueKey('plugin-dialog-setting-mute'));
       expect(find.text('Chat settings'), findsOneWidget);
-      expect(tester.widget<SwitchListTile>(mute).value, isTrue);
+      expect(tester.widget<Switch>(mute).value, isTrue);
+      await tester.tap(find.text('Mute notifications'));
+      expect(bridge.settingChange, isNull);
       await tester.tap(mute);
       expect(bridge.settingChange, ('mute', false));
       final menu = find.byKey(const ValueKey('plugin-dialog'));

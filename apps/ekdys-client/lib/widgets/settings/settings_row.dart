@@ -91,6 +91,7 @@ class SettingsSwitchRow extends StatelessWidget {
     this.icon,
     this.leading,
     required this.label,
+    this.title,
     this.detail,
     this.help,
     this.helpDetail,
@@ -103,6 +104,7 @@ class SettingsSwitchRow extends StatelessWidget {
   final IconData? icon;
   final Widget? leading;
   final String label;
+  final Widget? title;
   final Widget? detail;
   final String? help;
   final String? helpDetail;
@@ -112,8 +114,6 @@ class SettingsSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final update = onChanged;
-    final colors = Theme.of(context).colorScheme;
     return SettingsRow(
       icon: icon,
       leading: leading,
@@ -121,28 +121,19 @@ class SettingsSwitchRow extends StatelessWidget {
       label: Row(
         children: [
           Flexible(
-            child: InkWell(
-              canRequestFocus: false,
-              excludeFromSemantics: true,
-              borderRadius: BorderRadius.circular(8),
-              hoverColor: colors.onSurface.withValues(alpha: 0.06),
-              highlightColor: colors.onSurface.withValues(alpha: 0.10),
-              splashFactory: NoSplash.splashFactory,
-              onTap: update == null ? null : () => update(!value),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 11),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label),
-                    if (detail case final status?)
-                      DefaultTextStyle.merge(
-                        style: Theme.of(context).textTheme.bodySmall,
-                        child: status,
-                      ),
-                  ],
-                ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  title ?? Text(label),
+                  if (detail case final status?)
+                    DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.bodySmall,
+                      child: status,
+                    ),
+                ],
               ),
             ),
           ),
@@ -157,7 +148,7 @@ class SettingsSwitchRow extends StatelessWidget {
       ),
       control: Semantics(
         label: label,
-        child: Switch(key: switchKey, value: value, onChanged: update),
+        child: Switch(key: switchKey, value: value, onChanged: onChanged),
       ),
     );
   }

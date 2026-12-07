@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_view.dart';
 import '../overflow_label.dart';
+import '../settings/settings_row.dart';
 import 'plugin_avatar.dart';
 import 'plugin_input_formatter.dart';
 
@@ -360,6 +361,22 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
     final note = widget.localization?.text ?? view.text;
     String title(PluginAction action) =>
         _label('action.${action.id}', action.label);
+    Widget settingRow(PluginSetting setting) {
+      final label = _label('setting.${setting.id}', setting.label);
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SettingsSwitchRow(
+          switchKey: ValueKey('plugin-dialog-setting-${setting.id}'),
+          label: label,
+          title: OverflowLabel(label),
+          value: setting.enabled,
+          onChanged: widget.busy
+              ? null
+              : (value) => widget.onSetting(setting, value),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -392,16 +409,7 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
                 for (final (index, setting) in view.settings.indexed) ...[
                   if (index > 0)
                     const Divider(height: 1, indent: 16, endIndent: 16),
-                  SwitchListTile(
-                    key: ValueKey('plugin-dialog-setting-${setting.id}'),
-                    title: OverflowLabel(
-                      _label('setting.${setting.id}', setting.label),
-                    ),
-                    value: setting.enabled,
-                    onChanged: widget.busy
-                        ? null
-                        : (value) => widget.onSetting(setting, value),
-                  ),
+                  settingRow(setting),
                 ],
               ],
             ),

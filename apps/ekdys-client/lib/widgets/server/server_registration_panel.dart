@@ -9,6 +9,7 @@ import '../../bridge/account_connection.dart';
 import '../../strings.dart';
 import '../../navigation/client_page.dart';
 import '../page_layout.dart';
+import '../settings/settings_row.dart';
 import 'registration_mail_editor.dart';
 import 'registration_mail_sender.dart';
 
@@ -261,14 +262,18 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         if (_loading) const LinearProgressIndicator(),
         Card(
           margin: EdgeInsets.zero,
-          child: SwitchListTile(
-            key: const ValueKey('registration-approval-switch'),
-            secondary: const Icon(Icons.fact_check_outlined),
-            title: Text(s.registrationApprovals),
-            value: _required ?? false,
-            onChanged: busy || _required == null
-                ? null
-                : (value) => _run({'operation': 'require', 'required': value}),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SettingsSwitchRow(
+              switchKey: const ValueKey('registration-approval-switch'),
+              icon: Icons.fact_check_outlined,
+              label: s.registrationApprovals,
+              value: _required ?? false,
+              onChanged: busy || _required == null
+                  ? null
+                  : (value) =>
+                        _run({'operation': 'require', 'required': value}),
+            ),
           ),
         ),
         if (_required == null && !_loading)

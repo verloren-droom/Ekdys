@@ -87,6 +87,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(control).onChanged, isNotNull);
     await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(control).value, isFalse);
+    expect(tester.widget<Switch>(control).onChanged, isNotNull);
+    await tester.tap(control);
     await tester.pump();
     expect(tester.widget<Switch>(control).value, isFalse);
     expect(tester.widget<Switch>(control).onChanged, isNull);

@@ -19,6 +19,7 @@ import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/shortcuts.dart';
 import 'package:ekdys_client/widgets/account/account_entry.dart';
 import 'package:ekdys_client/widgets/server/server_announcements.dart';
+import 'package:ekdys_client/widgets/settings/settings_row.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1160,11 +1161,22 @@ void main() {
       await goBack(ClientPage.serverRegistration);
       expect(registrationListReads, 1);
       final policy = find.byKey(const ValueKey('registration-approval-switch'));
-      expect(tester.widget<SwitchListTile>(policy).value, isTrue);
+      expect(tester.widget<Switch>(policy).value, isTrue);
       await tester.ensureVisible(policy);
+      await tester.tap(
+        find.descendant(
+          of: find.ancestor(
+            of: policy,
+            matching: find.byType(SettingsSwitchRow),
+          ),
+          matching: find.text(strings.registrationApprovals),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(policy).value, isTrue);
       await tester.tap(policy);
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(policy).value, isFalse);
+      expect(tester.widget<Switch>(policy).value, isFalse);
 
       await tap(find.byKey(const ValueKey('registration-mail-sender')));
       final senderEmail = find.widgetWithText(
@@ -1223,7 +1235,7 @@ void main() {
       expect(customMail?['subject'], 'Welcome aboard');
       expect(find.text(strings.registrationMailSaved), findsOneWidget);
       await goBack(ClientPage.serverRegistration);
-      expect(tester.widget<SwitchListTile>(policy).value, isFalse);
+      expect(tester.widget<Switch>(policy).value, isFalse);
       await openPage(ClientPage.registrationMailTemplate);
       expect(
         tester.widget<TextField>(subject).controller?.text,
