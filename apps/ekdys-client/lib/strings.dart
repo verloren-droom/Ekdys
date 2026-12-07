@@ -411,6 +411,9 @@ final class ClientStrings {
   String get localPlugin => _text('localPlugin');
   String get inspectLocalPlugin => _text('inspectLocalPlugin');
   String get pluginInspectionFailed => _text('pluginInspectionFailed');
+  String get pluginExecutionUnavailable => _text('pluginExecutionUnavailable');
+  String get pluginContentSha256 => _text('pluginContentSha256');
+  String get pluginArchiveSha256 => _text('pluginArchiveSha256');
   String get localPluginArchive => _text('localPluginArchive');
   String get choosePluginArchive => _text('choosePluginArchive');
   String get githubPlugin => _text('githubPlugin');

@@ -16,6 +16,8 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 Windows 本地插件检查接入随包 CLI。Windows 和 Linux 共用桌面运行时构建入口，Windows 安装包要求 CLI 和 worker 的 x64 程序与回执摘要一致。已安装的 CLI 用于验证包检查和版本，已安装的 worker 用于验证隔离不可用时拒绝执行。 [Windows 客户端预览](updates.md#linux-与-windows-客户端预览)
 
+Windows 本地检查复用归档解析器读取 `.tar.gz`／`.tgz`，校验压缩及包内结构并展示两个摘要。安装检查增加中文路径、损坏归档拒绝及目录与归档的包摘要一致性。Windows 的 macOS 功能对照见[平台矩阵](../clients/platforms.md#客户端目标矩阵)。
+
 Windows x64 安装 EXE 随包提供 Visual C++ 运行库，签名输入在构建制品中单独归档。Windows 2025 构建机通过静默安装、逐文件摘要比对、从其他工作目录启动窗口和卸载。安装检查增加首次安装、自启动项的覆盖安装保留和卸载清理。受信签名身份、CLI 桥接和 worker 隔离待适配。 [Windows 验证](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225/job/146391249787) · [安装器构建](updates.md#linux-与-windows-客户端预览)
 
 提交 `46aa02b` 通过 Windows x64 原生 CLI 检查和 worker 拒绝验证，以及安装器首次安装、启动、覆盖安装保留自启动和卸载清理。同期 SQLCipher 检查发现聊天存储测试仍引用已迁移的账号 ID 解析函数。测试改用共享解析函数后，本机已重新编译 SQLCipher 服务端测试。 [Windows 复验](https://github.com/verloren-droom/Ekdys/actions/runs/47772800336/job/146473107968) · [原生存储失败记录](https://github.com/verloren-droom/Ekdys/actions/runs/47772800331/job/146473070682)

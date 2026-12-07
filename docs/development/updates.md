@@ -47,7 +47,7 @@ macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应
 
 ### Linux 与 Windows 客户端预览
 
-同一工作流自动暂存 Linux x64 预览归档和 Windows 预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装。Windows 随包提供 Visual C++ 运行库、CLI 和 worker，支持从「插件 → 检查本地插件」读取包信息。worker 在隔离可用前拒绝执行。CI 复核安装文件摘要、已安装 CLI、worker 的拒绝状态及安装器生命周期。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
+同一工作流自动暂存 Linux x64 预览归档和 Windows 预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装。Windows 随包提供 Visual C++ 运行库、CLI 和 worker。「插件」页可检查 `.tar.gz`、`.tgz` 或插件目录，显示包内容摘要和适用的归档摘要。worker 在隔离可用前拒绝执行。CI 使用带空格及中文的路径复核安装、归档检查、覆盖安装和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
 
 ### Windows 签名归档
 

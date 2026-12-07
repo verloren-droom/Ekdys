@@ -18,14 +18,14 @@ pub(super) struct Directory {
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 #[cfg(windows)]
-const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+pub(super) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 #[cfg(windows)]
 const FILE_SHARE_READ_WRITE: u32 = 0x0000_0001 | 0x0000_0002;
 
 #[cfg(windows)]
-fn is_reparse_point(metadata: &Metadata) -> bool {
+pub(super) fn is_reparse_point(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }

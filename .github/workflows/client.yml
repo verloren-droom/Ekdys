@@ -161,7 +161,7 @@ jobs:
         shell: pwsh
         run: |
           $installer = (Resolve-Path 'client-artifact/Ekdys-windows-x64-preview-setup.exe').Path
-          $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys installer check'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys 安装检查'
           $executable = Join-Path $installDir 'Ekdys.exe'
           $startupKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
           $startupName = 'app.ekdys.client'
@@ -205,6 +205,22 @@ jobs:
               $report.sha256 -cnotmatch '^[0-9a-f]{64}$') {
             throw 'Installed Windows CLI could not inspect the shared plugin fixture.'
           }
+          $archive = Join-Path $env:RUNNER_TEMP 'Ekdys 插件检查.tar.gz'
+          python -c 'from pathlib import Path; import sys; from scripts.ekdys_tools.plugin_archive import write_archive; fixture = Path(sys.argv[1]); write_archive(Path(sys.argv[2]), {name: (fixture / name).read_bytes() for name in ("plugin.json", "plugin.js")})' $fixture $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archivedReport = & $cli inspect --json --archive $archive | ConvertFrom-Json
+          $archiveSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $archivedReport.id -cne $report.id -or
+              $archivedReport.version -cne $report.version -or $archivedReport.sha256 -cne $report.sha256 -or
+              $archivedReport.archiveSha256 -cne $archiveSha256) {
+            throw 'The installed Windows CLI reported an incorrect archive identity.'
+          }
+          $invalidArchive = Join-Path $env:RUNNER_TEMP 'Ekdys damaged archive.tar.gz'
+          [System.IO.File]::WriteAllBytes($invalidArchive, [byte[]](0x1f, 0x8b, 8, 0))
+          $output = & $cli inspect --json --archive $invalidArchive 2>$null
+          if ($LASTEXITCODE -eq 0 -or $null -ne $output) {
+            throw 'The installed Windows CLI accepted a damaged archive or printed an inspection result.'
+          }
           $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
           New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
           try {
@@ -228,18 +244,14 @@ jobs:
               Start-Sleep -Milliseconds 250
             } while ($deadline.Elapsed.TotalSeconds -lt 30)
             if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Installed Ekdys did not show a window.' }
-          } finally {
-            if (!$app.HasExited) {
-              $app.Kill()
-              if (!$app.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
-            }
-          }
-          try {
             # Seed the same current-user value the app writes when startup is enabled.
             [Microsoft.Win32.Registry]::SetValue($startupKey, $startupName, $startupCommand, 'String')
             $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
             if ($process.ExitCode -ne 0 -or (Get-EkdysStartupCommand) -cne $startupCommand) {
               throw 'Ekdys reinstall failed or changed the existing startup entry.'
+            }
+            if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+              throw 'The Windows installer did not close the running Ekdys app cleanly.'
             }
             $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
             $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(
@@ -254,6 +266,10 @@ jobs:
           } finally {
             if ((Get-EkdysStartupCommand) -ceq $startupCommand) {
               Remove-ItemProperty -LiteralPath "Registry::$startupKey" -Name $startupName
+            }
+            if (!$app.HasExited) {
+              $app.Kill()
+              if (!$app.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
             }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

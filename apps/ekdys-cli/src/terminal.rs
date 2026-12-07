@@ -15,7 +15,7 @@ use std::{
     fmt,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_CONFIRMATION_BYTES: usize = 128;
@@ -237,6 +237,19 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     .map_err(CallError::from)
 }
 
+fn inspect_json(package: Package, archive_digest: Option<[u8; 32]>) -> Result<(), CallError> {
+    let manifest = package.manifest();
+    let mut report = serde_json::json!({
+        "id": manifest.id,
+        "version": manifest.version,
+        "sha256": encode_hex(package.sha256()),
+    });
+    if let Some(digest) = archive_digest {
+        report["archiveSha256"] = Value::String(encode_hex(&digest));
+    }
+    write_stdout(format_args!("{report}\n")).map_err(CallError::from)
+}
+
 /// Dispatch package acquisition or local host commands; no login state is created.
 pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
     #[cfg(unix)]
@@ -298,23 +311,20 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
                 ))
             }).map_err(CallError::from)
         }
-        [command, option, path] if command == "inspect" && option == "--json" => {
-            let package = Package::read(Path::new(path))?;
-            let manifest = package.manifest();
-            write_stdout(format_args!(
-                "{}\n",
-                serde_json::json!({
-                    "id": manifest.id,
-                    "version": manifest.version,
-                    "sha256": encode_hex(package.sha256()),
-                })
-            ))
-            .map_err(CallError::from)
+        [command, json, path] if command == "inspect" && json == "--json" => {
+            inspect_json(Package::read(Path::new(path))?, None)
+        }
+        [command, json, archive, path] if command == "inspect" && json == "--json" && archive == "--archive" => {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let (package, digest) = Package::read_archive(Path::new(path), None, &|| {
+                (Instant::now() < deadline).then_some(()).ok_or("package_deadline_exceeded")
+            })?;
+            inspect_json(package, Some(digest))
         }
         [command, path] if command == "run" => run_probe(Path::new(path), false),
         [command, path] if command == "fixture" => run_probe(Path::new(path), true),
         [command, path] if command == "widget-fixture" => run_widget_fixture(Path::new(path)),
-        _ => Err("usage: ekdys-cli [inspect [--json] PACKAGE_DIR | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
+        _ => Err("usage: ekdys-cli [inspect [--json] PACKAGE_DIR | inspect --json --archive FILE | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
     }
 }
 

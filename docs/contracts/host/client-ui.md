@@ -14,7 +14,9 @@
 
 ## 交互与失效
 
-Windows 本地插件检查由用户选择待检查目录。客户端从自身安装目录启动通过随包摘要核对的 `ekdys-cli.exe inspect --json DIRECTORY`，启动专属子进程，不经 shell。CLI 复用包解析与摘要校验，仅通过 stdout 返回插件标识、版本和包摘要。客户端限制读取时长和输出大小，回收子进程并展示检查结果。此操作不调用 worker，不写入插件库、账号或权限状态。
+Windows 本地插件检查由用户选择目录或 `.tar.gz`／`.tgz` 归档。客户端从自身安装目录启动通过随包摘要核对的 `ekdys-cli.exe inspect --json PATH`，选择归档时增加 `--archive` 参数。CLI 从所选路径有界读取，拒绝末级重解析点。归档沿共用解析器验证，输出插件标识、版本、包内容 SHA-256 及可选的归档文件 SHA-256。客户端限制读取时长和输出大小，回收子进程并展示检查结果。检查在内存中完成，无需解包到磁盘。此操作不调用 worker，不写入插件库、账号或权限状态。
+
+Windows 安装器通过系统 Restart Manager 关闭占用安装文件的 Ekdys 实例。收到系统确认的应用关闭通知后，主窗口进入原应用退出流程；托盘隐藏只用于普通关窗。系统撤销关闭时继续当前会话。
 
 应用级操作为`open`（绝对插件目录）、`open_selected`（系统选择器提供的原始文件）、`shutdown`；插件级操作为`consent`（`widgetId`、selected 为能力名称列表或取消时的 null，remember 为可选布尔值）、`action`（`widgetId`、revision、action）、`revoke`（`widgetId`）、`close`（`widgetId`）。`close`释放控件及其运行授权，保留应用连接和已有的会话或长期决定；`shutdown`清除进程内状态并正常退出。原`gui PACKAGE_DIR`入口删除，不保留别名。同一时刻最多一个请求，无请求队列、自动重试、重连或重放。
 

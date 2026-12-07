@@ -13,7 +13,7 @@ class DesktopTray {
  public:
   DesktopTray(HWND window, flutter::BinaryMessenger* messenger);
   ~DesktopTray();
-  bool HandleMessage(UINT message, LPARAM parameter);
+  bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
  private:
   void RemoveIcon();

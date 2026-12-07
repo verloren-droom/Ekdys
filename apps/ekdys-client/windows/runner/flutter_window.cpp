@@ -132,7 +132,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     ApplyMinimumSize(hwnd, *reinterpret_cast<MINMAXINFO*>(lparam));
     return result;
   }
-  if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
+  if (tray_ && tray_->HandleMessage(message, wparam, lparam)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

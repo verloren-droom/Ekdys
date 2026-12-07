@@ -115,14 +115,20 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     await showClientError(context, s, s.pluginLibraryError(code), title: title);
   }
 
-  Future<void> _inspectLocalPlugin() async {
+  Future<void> _inspectLocalPlugin({required bool archive}) async {
     if (_inspecting) return;
     setState(() => _inspecting = true);
     final s = strings;
     try {
-      final directory = await getDirectoryPath();
-      if (directory == null || !mounted) return;
-      final report = await inspectWindowsPlugin(directory);
+      final path = archive
+          ? (await openFile(
+              acceptedTypeGroups: const [
+                XTypeGroup(label: 'TAR.GZ', extensions: ['gz', 'tgz']),
+              ],
+            ))?.path
+          : await getDirectoryPath();
+      if (path == null || !mounted) return;
+      final report = await inspectWindowsPlugin(path, archive: archive);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -137,8 +143,13 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
               const SizedBox(height: 4),
               Text('${s.pluginVersion} ${report.version}'),
               const SizedBox(height: 16),
-              const Text('SHA-256'),
+              Text(s.pluginContentSha256),
               SelectableText(report.sha256),
+              if (report.archiveSha256 case final digest?) ...[
+                const SizedBox(height: 12),
+                Text(s.pluginArchiveSha256),
+                SelectableText(digest),
+              ],
             ],
           ),
           actions: [
@@ -643,6 +654,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final busy = bridge.busy || library.busy;
     final runtimeUnavailable =
         bridge.runtime.status == RuntimeStatus.unavailable;
+    final canInspect = runtimeUnavailable && Platform.isWindows;
     final add = FilledButton.icon(
       key: const ValueKey('add-plugin'),
       onPressed: busy ? null : widget.onAdd,
@@ -679,19 +691,43 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
               ),
               const SizedBox(height: 16),
               Text(
-                runtimeUnavailable
+                canInspect
+                    ? s.inspectLocalPlugin
+                    : runtimeUnavailable
                     ? s.runtimeStatus(RuntimeStatus.unavailable)
                     : s.emptyTitle,
                 style: theme.textTheme.titleLarge,
                 textAlign: TextAlign.center,
               ),
               if (!runtimeUnavailable) ...[const SizedBox(height: 20), add],
-              if (runtimeUnavailable && Platform.isWindows) ...[
+              if (canInspect) ...[
+                const SizedBox(height: 6),
+                Text(
+                  s.pluginExecutionUnavailable,
+                  style: theme.textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: 20),
-                OutlinedButton.icon(
-                  onPressed: _inspecting ? null : _inspectLocalPlugin,
-                  icon: const Icon(Icons.folder_open_outlined, size: 18),
-                  label: Text(s.inspectLocalPlugin),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _inspecting
+                          ? null
+                          : () => _inspectLocalPlugin(archive: true),
+                      icon: const Icon(Icons.archive_outlined, size: 18),
+                      label: Text(s.localPluginArchive),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _inspecting
+                          ? null
+                          : () => _inspectLocalPlugin(archive: false),
+                      icon: const Icon(Icons.folder_open_outlined, size: 18),
+                      label: Text(s.localPlugin),
+                    ),
+                  ],
                 ),
               ],
             ],

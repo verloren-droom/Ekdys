@@ -9,7 +9,12 @@ import '../bounded_json.dart';
 import '../build_info.dart';
 import '../sha256.dart';
 
-typedef PluginInspection = ({String id, String version, String sha256});
+typedef PluginInspection = ({
+  String id,
+  String version,
+  String sha256,
+  String? archiveSha256,
+});
 
 const _timeout = Duration(seconds: 5);
 const _maxOutputBytes = 1024;
@@ -17,8 +22,11 @@ const _maxExecutableBytes = 32 * 1024 * 1024;
 final _pluginId = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
 final _version = RegExp(r'^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$');
 
-Future<PluginInspection> inspectWindowsPlugin(String path) async {
-  if (!Platform.isWindows || !Directory(path).isAbsolute) {
+Future<PluginInspection> inspectWindowsPlugin(
+  String path, {
+  required bool archive,
+}) async {
+  if (!Platform.isWindows || !File(path).isAbsolute) {
     throw const FormatException('plugin_inspection_unavailable');
   }
   final info = await ClientBuildInfo.load();
@@ -39,7 +47,7 @@ Future<PluginInspection> inspectWindowsPlugin(String path) async {
 
   final child = await Process.start(
     executable.path,
-    ['inspect', '--json', path],
+    ['inspect', '--json', if (archive) '--archive', path],
     workingDirectory: directory,
     includeParentEnvironment: false,
   );
@@ -58,18 +66,29 @@ Future<PluginInspection> inspectWindowsPlugin(String path) async {
       maxBytes: _maxOutputBytes,
       maxDepth: 1,
     );
+    final archiveDigest = report['archiveSha256'];
+    if (archive
+        ? archiveDigest is! String || !isSha256Hex(archiveDigest)
+        : report.containsKey('archiveSha256')) {
+      throw const FormatException('plugin_inspection_failed');
+    }
     if (report
         case {
           'id': final String id,
           'version': final String version,
           'sha256': final String digest,
         }
-        when report.length == 3 &&
+        when report.length == (archive ? 4 : 3) &&
             id.length <= 96 &&
             _pluginId.hasMatch(id) &&
             _version.hasMatch(version) &&
             isSha256Hex(digest)) {
-      return (id: id, version: version, sha256: digest);
+      return (
+        id: id,
+        version: version,
+        sha256: digest,
+        archiveSha256: archiveDigest as String?,
+      );
     }
     throw const FormatException('plugin_inspection_failed');
   } on ParallelWaitError {

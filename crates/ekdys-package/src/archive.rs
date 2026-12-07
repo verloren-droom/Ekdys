@@ -21,10 +21,19 @@ impl Package {
         expected: &str,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Self, &'static str> {
-        let expected = parse_hex::<32>(expected).ok_or("package_archive_reference_invalid")?;
+        Self::read_archive(path, Some(expected), check).map(|(package, _)| package)
+    }
+
+    /// Validate a local archive and return the package and compressed file digest.
+    pub fn read_archive(
+        path: &Path,
+        expected: Option<&str>,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<(Self, [u8; 32]), &'static str> {
+        let expected = archive_digest(expected)?;
         check()?;
         let bytes = read_file(path, check)?;
-        Self::decode_archive(bytes, Some(expected), check).map(|(package, _)| package)
+        Self::decode_archive(bytes, expected, check)
     }
 
     pub fn load_archive_bytes(
@@ -32,10 +41,7 @@ impl Package {
         expected: Option<&str>,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(Self, [u8; 32]), &'static str> {
-        let expected = expected
-            .map(|value| parse_hex::<32>(value).ok_or("package_archive_reference_invalid"))
-            .transpose()?;
-        Self::decode_archive(bytes, expected, check)
+        Self::decode_archive(bytes, archive_digest(expected)?, check)
     }
 
     fn decode_archive(
@@ -65,6 +71,12 @@ impl Package {
     }
 }
 
+fn archive_digest(expected: Option<&str>) -> Result<Option<[u8; 32]>, &'static str> {
+    expected
+        .map(|value| parse_hex(value).ok_or("package_archive_reference_invalid"))
+        .transpose()
+}
+
 fn read_file(
     path: &Path,
     check: &dyn Fn() -> Result<(), &'static str>,
@@ -76,13 +88,21 @@ fn read_file(
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_CLOEXEC);
     }
-    // Reject links on other targets too; only Unix has qualified no-follow open.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(crate::files::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let before = std::fs::symlink_metadata(path).map_err(|_| "package_archive_rejected")?;
     if !before.is_file() {
         return Err("package_archive_rejected");
     }
     let mut file = options.open(path).map_err(|_| "package_archive_rejected")?;
     let metadata = file.metadata().map_err(|_| "package_archive_rejected")?;
+    #[cfg(windows)]
+    if crate::files::is_reparse_point(&metadata) {
+        return Err("package_archive_rejected");
+    }
     if !metadata.is_file() {
         return Err("package_archive_rejected");
     }
