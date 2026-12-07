@@ -263,6 +263,9 @@ void main() {
       expect(find.text(strings.hiddenDeviceDetail), findsNothing);
       await tester.tap(find.text(strings.hideThisDevice));
       await tester.pumpAndSettle();
+      expect(directory.hidden, isFalse);
+      await tester.tap(visibilitySwitch);
+      await tester.pumpAndSettle();
       expect(directory.hidden, isTrue);
       expect(tester.widget<Switch>(visibilitySwitch).value, isTrue);
       expect(platforms.last, isNull);

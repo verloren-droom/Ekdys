@@ -45,41 +45,43 @@ class SettingsRow extends StatelessWidget {
         Expanded(child: title),
       ],
     );
+    final inline = Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(child: heading),
+        const SizedBox(width: 12),
+        if (compactControl)
+          control
+        else
+          Flexible(flex: wideControl ? 2 : 1, child: control),
+      ],
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          if (wideControl &&
-              stackOnNarrow &&
-              bounds.maxWidth < MediaQuery.textScalerOf(context).scale(440)) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  heading,
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: control,
+      child: wideControl && stackOnNarrow
+          ? LayoutBuilder(
+              builder: (context, bounds) {
+                if (bounds.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(440)) {
+                  return inline;
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      heading,
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: control,
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          }
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(child: heading),
-              const SizedBox(width: 12),
-              if (compactControl)
-                control
-              else
-                Flexible(flex: wideControl ? 2 : 1, child: control),
-            ],
-          );
-        },
-      ),
+                );
+              },
+            )
+          : inline,
     );
   }
 }
