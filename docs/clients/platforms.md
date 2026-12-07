@@ -22,7 +22,7 @@ server本地CLI已有管理员记录／会话／恢复权威轮换、普通目�
 
 | 平台 | 共享GUI与原生适配 | 最低系统版本 | CPU架构 | 分发方式 | 当前状态 |
 | --- | --- | --- | --- | --- | --- |
-| Windows | Flutter 共享页面及 Windows runner | 界面预览 | x64，ARM64 待验证 | 安装 EXE 已通过 CI 安装、启动和卸载，正式签名待验 | CLI 支持只读构建信息及本地包检查。图形账号连接、受控插件执行、系统凭据和 worker 隔离待适配。[构建与检查记录](../development/progress.md#桌面安装包2026-12-07) |
+| Windows | Flutter 共享页面及随包 CLI／worker | 支持检查本地插件目录 | x64，ARM64 待验证 | 安装 EXE，正式签名待验 | 图形客户端通过随包 CLI 读取本地插件标识、版本和摘要。图形账号连接、系统凭据和 worker 隔离待适配。[构建与检查记录](../development/progress.md#桌面安装包2026-12-07) |
 | macOS | Flutter 原生渲染、受控目录选择及 CLI 子进程 | 产品最低版本待定 | arm64 参考，Intel 未验 | 本地临时签名，正式签名与公证待验 | 普通账号登录、邮箱注册、原生资料读写及回环管理员操作已验证。本地签名环境的登录恢复凭据保管仍待验。[进度](../development/progress.md) |
 | Linux | Flutter共享页面＋Linux runner＋CLI子进程适配 | 发行版、桌面、驱动待定 | 分别评估 | 软件包／渠道待验 | runner与桥接实现已有，本轮无Linux图形运行证据 |
 | Android | Flutter 共享页面、Activity 和随包 CLI／worker | 最低／目标 API 待冻结 | arm64 参考包 | 开发签名，正式渠道待验 | 参考真机已验证插件安装、持久授权和原生登录三页切换。随包 CLI 已通过合成邮箱注册、找回密码及聊天收发。原生表单的完整注册与找回、登录恢复、资料编辑、公告交付和管理操作待真机验收。[验证细节](../development/history/clients.md#共享客户端与聊天的后续批次) |

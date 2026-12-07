@@ -99,12 +99,18 @@ class ClientPreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already exists'):
             stage(self.downloads, self.output, self.revision)
 
-    def test_windows_archive_requires_redistributables_and_x64_binaries(self):
+    def test_windows_archive_requires_redistributables_and_matching_x64_runtime(self):
         windows = self.output.with_name('windows-signing-input.zip')
         windows_archive(windows)
         verify_windows_archive(windows)
         windows_archive(windows, missing={'vcruntime140_1.dll'})
         with self.assertRaisesRegex(ValueError, 'missing: vcruntime140_1.dll'):
+            verify_windows_archive(windows)
+        windows_archive(windows, missing={'ekdys-worker.exe'})
+        with self.assertRaisesRegex(ValueError, 'missing: ekdys-worker.exe'):
+            verify_windows_archive(windows)
+        windows_archive(windows, replacements={'ekdys-cli.exe': b'MZ' + bytes(58) + b'\x40\x00\x00\x00PE\x00\x00\x64\x86changed'})
+        with self.assertRaisesRegex(ValueError, 'differs from its build metadata'):
             verify_windows_archive(windows)
         x86_header = b'MZ' + bytes(58) + b'\x40\x00\x00\x00PE\x00\x00\x4c\x01'
         windows_archive(windows, replacements={'vcruntime140.dll': x86_header})

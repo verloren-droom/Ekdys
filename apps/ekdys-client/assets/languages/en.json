@@ -653,6 +653,8 @@
     "serverCheckFailed": "Couldn’t connect securely. Check the credential and whether the server is running.",
     "addPlugin": "Add plugin",
     "localPlugin": "Local folder",
+    "inspectLocalPlugin": "Inspect local plugin",
+    "pluginInspectionFailed": "Could not inspect this plugin. Select the folder containing plugin.json.",
     "localPluginArchive": "Local archive",
     "choosePluginArchive": "Choose archive and add",
     "githubPlugin": "GitHub repository",

@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check Windows CLI and worker admission
+      - name: Prepare the pinned Windows Rust toolchain
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -123,37 +123,6 @@ jobs:
           $target = 'x86_64-pc-windows-msvc'
           rustup target add --toolchain $channel $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:RUSTC = rustup which --toolchain $channel rustc
-          rustup run $channel cargo build --locked --target $target -p ekdys-cli -p ekdys-worker --bins
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $cli = "target/$target/debug/ekdys-cli.exe"
-          $worker = "target/$target/debug/ekdys-worker.exe"
-          $version = python -c 'from scripts.release.version import product_version; print(product_version())'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $info = & $cli update build-info | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $info.target -ne $target -or $info.version -ne $version -or
-              $info.flavor -ne 'reference') {
-            throw "Expected Windows CLI $version ($target, reference), got $($info | ConvertTo-Json -Compress)."
-          }
-          $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
-          $report = (& $cli inspect $fixture) -join "`n"
-          if ($LASTEXITCODE -ne 0 -or $report -cnotmatch '^Allowed M1 package: dev\.ekdys\.widget ') {
-            throw 'Windows CLI could not inspect the shared plugin fixture.'
-          }
-          $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
-          New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
-          try {
-            $diagnostic = (& $cli inspect $junction 2>&1) -join "`n"
-            if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'package_directory_rejected') {
-              throw 'Windows CLI did not reject a package directory junction.'
-            }
-          } finally {
-            [System.IO.Directory]::Delete($junction)
-          }
-          $output = (& $worker 2>&1) -join "`n"
-          if ($LASTEXITCODE -ne 78 -or $output) { throw 'Windows worker did not refuse execution without isolation.' }
-          exit 0
       - name: Prepare Linux dependencies
         if: matrix.platform == 'linux'
         shell: bash
@@ -221,6 +190,34 @@ jobs:
           } finally {
             Pop-Location
           }
+          $cli = Join-Path $installDir 'ekdys-cli.exe'
+          $worker = Join-Path $installDir 'ekdys-worker.exe'
+          $package = Get-Content -LiteralPath (Join-Path $installDir 'data/flutter_assets/assets/build-info.json') -Raw | ConvertFrom-Json
+          $info = & $cli update build-info | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.target -cne 'x86_64-pc-windows-msvc' -or
+              $info.version -cne $package.client.version -or $info.flavor -cne 'reference') {
+            throw 'Installed Windows CLI build information differs from the client.'
+          }
+          $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
+          $manifest = Get-Content -LiteralPath (Join-Path $fixture 'plugin.json') -Raw | ConvertFrom-Json
+          $report = & $cli inspect --json $fixture | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $report.id -cne $manifest.id -or $report.version -cne $manifest.version -or
+              $report.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Installed Windows CLI could not inspect the shared plugin fixture.'
+          }
+          $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
+          New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
+          try {
+            $diagnostic = (& $cli inspect --json $junction 2>&1) -join "`n"
+            if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'package_directory_rejected') {
+              throw 'Installed Windows CLI did not reject a package directory junction.'
+            }
+          } finally {
+            [System.IO.Directory]::Delete($junction)
+          }
+          $output = (& $worker 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 78 -or $output) { throw 'Installed Windows worker did not refuse execution without isolation.' }
+          $global:LASTEXITCODE = 0
           $app = Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
           try {
             $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -247,7 +244,8 @@ jobs:
             $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
             $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
-            if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $executable)) {
+            if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $executable) -or
+                (Test-Path -LiteralPath $cli) -or (Test-Path -LiteralPath $worker)) {
               throw 'Ekdys uninstall test failed.'
             }
             if ($null -ne (Get-EkdysStartupCommand)) {

@@ -409,6 +409,8 @@ final class ClientStrings {
   String get system => _text('system');
   String get addPlugin => _text('addPlugin');
   String get localPlugin => _text('localPlugin');
+  String get inspectLocalPlugin => _text('inspectLocalPlugin');
+  String get pluginInspectionFailed => _text('pluginInspectionFailed');
   String get localPluginArchive => _text('localPluginArchive');
   String get choosePluginArchive => _text('choosePluginArchive');
   String get githubPlugin => _text('githubPlugin');

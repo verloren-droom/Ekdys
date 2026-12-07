@@ -52,6 +52,22 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# Build the sibling CLI and worker with the same workspace and version as the app.
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+if(NOT FLUTTER_TARGET_PLATFORM STREQUAL "windows-x64")
+  message(FATAL_ERROR "Unsupported Flutter Windows target: ${FLUTTER_TARGET_PLATFORM}")
+endif()
+set(RUST_TARGET "x86_64-pc-windows-msvc")
+set(RUNTIME_TARGET_DIR "${CMAKE_BINARY_DIR}/rust")
+set(RUNTIME_OUTPUT "${RUNTIME_TARGET_DIR}/${RUST_TARGET}/release")
+add_custom_target(ekdys_client_runtime
+  COMMAND "${Python3_EXECUTABLE}" -m scripts.build.desktop_client_runtime
+          --target "${RUST_TARGET}" --target-dir "${RUNTIME_TARGET_DIR}"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../.."
+  BYPRODUCTS "${RUNTIME_OUTPUT}/ekdys-cli.exe" "${RUNTIME_OUTPUT}/ekdys-worker.exe" "${RUNTIME_OUTPUT}/build-info.json"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} ekdys_client_runtime)
+
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -107,7 +123,13 @@ install(CODE "
   file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime
+  REGEX "/${FLUTTER_ASSET_DIR_NAME}/assets/build-info[.]json$" EXCLUDE)
+
+install(PROGRAMS "${RUNTIME_OUTPUT}/ekdys-cli.exe" "${RUNTIME_OUTPUT}/ekdys-worker.exe"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(FILES "${RUNTIME_OUTPUT}/build-info.json"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}/assets" COMPONENT Runtime)
 
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

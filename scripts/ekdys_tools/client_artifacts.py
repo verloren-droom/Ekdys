@@ -1,10 +1,12 @@
 """Build identity and receipts shared by client CI and preview staging."""
 import json
+from hashlib import file_digest
 from pathlib import Path, PurePosixPath
 from struct import unpack_from
 from zipfile import ZipFile
 
 from scripts.ekdys_tools.checksums import file_sha256
+from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
 
 
@@ -21,6 +23,7 @@ WINDOWS_TARGET = 'x86_64-pc-windows-msvc'
 WINDOWS_BUILD_INFO = 'data/flutter_assets/assets/build-info.json'
 WINDOWS_REQUIRED_FILES = frozenset({
     'Ekdys.exe',
+    *(name + '.exe' for name in RUNTIME_PROGRAMS),
     'flutter_windows.dll',
     'msvcp140.dll',
     'vcruntime140.dll',
@@ -61,8 +64,18 @@ def verify_windows_archive(path):
             raise ValueError('Windows build metadata is too large.')
         metadata = json.loads(data, object_pairs_hook=unique_fields)
         client = metadata.get('client') if isinstance(metadata, dict) else None
-        if not isinstance(client, dict) or client.get('target') != WINDOWS_TARGET:
+        cli = metadata.get('cli') if isinstance(metadata, dict) else None
+        if (not isinstance(client, dict) or client.get('target') != WINDOWS_TARGET
+                or not isinstance(cli, dict) or cli.get('target') != WINDOWS_TARGET
+                or cli.get('flavor') != 'reference' or not isinstance(client.get('version'), str)
+                or cli.get('version') != client['version']):
             raise ValueError('Windows archive has incorrect build metadata.')
+        digests = {}
+        for name in RUNTIME_PROGRAMS:
+            with archive.open(windows_names[name + '.exe']) as binary:
+                digests[name] = file_digest(binary, 'sha256').hexdigest()
+        if cli.get('sha256') != digests:
+            raise ValueError('Windows archive CLI or worker differs from its build metadata.')
 
 
 def versioned_client_asset(name, tag):

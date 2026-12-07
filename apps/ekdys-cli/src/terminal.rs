@@ -298,10 +298,23 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
                 ))
             }).map_err(CallError::from)
         }
+        [command, option, path] if command == "inspect" && option == "--json" => {
+            let package = Package::read(Path::new(path))?;
+            let manifest = package.manifest();
+            write_stdout(format_args!(
+                "{}\n",
+                serde_json::json!({
+                    "id": manifest.id,
+                    "version": manifest.version,
+                    "sha256": encode_hex(package.sha256()),
+                })
+            ))
+            .map_err(CallError::from)
+        }
         [command, path] if command == "run" => run_probe(Path::new(path), false),
         [command, path] if command == "fixture" => run_probe(Path::new(path), true),
         [command, path] if command == "widget-fixture" => run_widget_fixture(Path::new(path)),
-        _ => Err("usage: ekdys-cli [inspect PACKAGE_DIR | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
+        _ => Err("usage: ekdys-cli [inspect [--json] PACKAGE_DIR | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
     }
 }
 

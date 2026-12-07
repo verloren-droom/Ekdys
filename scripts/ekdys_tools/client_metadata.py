@@ -10,8 +10,8 @@ from scripts.ekdys_tools.checksums import file_sha256
 RUNTIME_PROGRAMS = ('ekdys-cli', 'ekdys-worker')
 
 
-def runtime_digests(directory: Path):
-    return {name: file_sha256(directory / name) for name in RUNTIME_PROGRAMS}
+def runtime_digests(directory: Path, suffix=''):
+    return {name: file_sha256(directory / (name + suffix)) for name in RUNTIME_PROGRAMS}
 
 
 def write_client_metadata(app: Path, cli_info=None, *, client_target=None, runtime=None, destination=None):

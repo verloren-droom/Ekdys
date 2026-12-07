@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../client_notice.dart';
@@ -13,6 +15,7 @@ import '../../bridge/client_bridge.dart';
 import '../../bridge/cli_connection.dart';
 import '../navigation/navigation_entry.dart';
 import '../../bridge/plugin_library.dart';
+import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_metadata.dart';
 import '../../bridge/plugin_view.dart';
 import '../../display_text.dart';
@@ -79,6 +82,7 @@ class PluginManagerPanel extends StatefulWidget {
 
 class _PluginManagerPanelState extends State<PluginManagerPanel> {
   String _query = '';
+  bool _inspecting = false;
   String? _updating;
   final _enableTarget = GlobalKey();
   bool _targetLocated = false;
@@ -109,6 +113,54 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     if (!mounted || code == null) return;
     final s = strings;
     await showClientError(context, s, s.pluginLibraryError(code), title: title);
+  }
+
+  Future<void> _inspectLocalPlugin() async {
+    if (_inspecting) return;
+    setState(() => _inspecting = true);
+    final s = strings;
+    try {
+      final directory = await getDirectoryPath();
+      if (directory == null || !mounted) return;
+      final report = await inspectWindowsPlugin(directory);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(s.inspectLocalPlugin),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(report.id),
+              const SizedBox(height: 4),
+              Text('${s.pluginVersion} ${report.version}'),
+              const SizedBox(height: 16),
+              const Text('SHA-256'),
+              SelectableText(report.sha256),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(s.close),
+            ),
+          ],
+        ),
+      );
+    } on Exception {
+      if (mounted) {
+        await showClientError(
+          context,
+          s,
+          s.pluginInspectionFailed,
+          title: s.inspectLocalPlugin,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _inspecting = false);
+    }
   }
 
   Future<void> _enable(InstalledPlugin plugin, {bool review = false}) async {
@@ -634,6 +686,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                 textAlign: TextAlign.center,
               ),
               if (!runtimeUnavailable) ...[const SizedBox(height: 20), add],
+              if (runtimeUnavailable && Platform.isWindows) ...[
+                const SizedBox(height: 20),
+                OutlinedButton.icon(
+                  onPressed: _inspecting ? null : _inspectLocalPlugin,
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: Text(s.inspectLocalPlugin),
+                ),
+              ],
             ],
           ),
         ),

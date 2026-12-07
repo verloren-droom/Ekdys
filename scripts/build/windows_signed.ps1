@@ -65,17 +65,27 @@ try {
         !(Test-Path -LiteralPath (Join-Path $bundle 'flutter_windows.dll') -PathType Leaf)) {
         throw 'The ZIP is missing the Ekdys Windows client or its Flutter engine.'
     }
-    Invoke-EkdysCodeSigning $program
-
     $result = Join-Path $work 'result'
     [System.IO.Directory]::CreateDirectory($result) | Out-Null
     $metadataPath = Join-Path $bundle 'data/flutter_assets/assets/build-info.json'
-    $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+    $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json -AsHashtable
     $version = $metadata.client.version
     if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
-        $metadata.client.target -ne 'x86_64-pc-windows-msvc') {
+        $metadata.client.target -ne 'x86_64-pc-windows-msvc' -or
+        $metadata.cli.target -ne $metadata.client.target -or $metadata.cli.version -ne $version -or
+        $metadata.cli.flavor -ne 'reference' -or $metadata.cli.sha256.Count -ne 2) {
         throw 'Invalid Windows build metadata.'
     }
+    foreach ($name in @('ekdys-cli', 'ekdys-worker')) {
+        $binary = Join-Path $bundle "$name.exe"
+        if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $metadata.cli.sha256[$name]) {
+            throw "Unexpected build digest for $name.exe."
+        }
+        Invoke-EkdysCodeSigning $binary
+        $metadata.cli.sha256[$name] = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $metadata | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+    Invoke-EkdysCodeSigning $program
     $installerScript = Join-Path $PSScriptRoot '../../apps/ekdys-client/windows/installer.iss'
     $setupName = 'Ekdys-windows-x64-signed-setup'
     $setup = Join-Path $result ($setupName + '.exe')

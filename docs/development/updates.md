@@ -47,7 +47,7 @@ macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应
 
 ### Linux 与 Windows 客户端预览
 
-同一工作流自动暂存 Linux x64 预览归档和 Windows 界面预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装，随包提供 Visual C++ 运行库。Windows CI 用固定摘要的 Inno Setup 编译安装器，逐项核对安装文件并测试启动和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
+同一工作流自动暂存 Linux x64 预览归档和 Windows 预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装。Windows 随包提供 Visual C++ 运行库、CLI 和 worker，支持从「插件 → 检查本地插件」读取包信息。worker 在隔离可用前拒绝执行。CI 复核安装文件摘要、已安装 CLI、worker 的拒绝状态及安装器生命周期。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
 
 ### Windows 签名归档
 
@@ -57,7 +57,7 @@ macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应
 pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateSha256 $archiveSha256 -CertificateSha256 $certSha256 -Output signed-windows
 ```
 
-脚本为客户端和最终安装 EXE 写入 Authenticode 签名及 RFC 3161 时间戳，验签后输出安装 EXE、公开证书和 `SHA256SUMS`。可用 `-InstallerCompiler` 指定 `ISCC.exe`。 [签名入口](../../scripts/build/windows_signed.ps1)
+脚本为客户端、CLI、worker 和最终安装 EXE 写入 Authenticode 签名及 RFC 3161 时间戳，更新随包 CLI 和 worker 的签后摘要，验签后输出安装 EXE、公开证书和 `SHA256SUMS`。可用 `-InstallerCompiler` 指定 `ISCC.exe`。 [签名入口](../../scripts/build/windows_signed.ps1)
 
 ### macOS 正式构建自动化
 

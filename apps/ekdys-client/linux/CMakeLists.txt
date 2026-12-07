@@ -72,7 +72,7 @@ endif()
 set(RUNTIME_TARGET_DIR "${CMAKE_BINARY_DIR}/rust")
 set(RUNTIME_OUTPUT "${RUNTIME_TARGET_DIR}/${RUST_TARGET}/release")
 add_custom_target(ekdys_client_runtime
-  COMMAND "${Python3_EXECUTABLE}" -m scripts.build.linux_client_runtime
+  COMMAND "${Python3_EXECUTABLE}" -m scripts.build.desktop_client_runtime
           --target "${RUST_TARGET}" --target-dir "${RUNTIME_TARGET_DIR}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../.."
   BYPRODUCTS "${RUNTIME_OUTPUT}/ekdys-cli" "${RUNTIME_OUTPUT}/ekdys-worker" "${RUNTIME_OUTPUT}/build-info.json"
