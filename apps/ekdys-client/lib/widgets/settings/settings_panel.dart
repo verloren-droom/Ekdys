@@ -281,7 +281,12 @@ class _SettingsSection extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 4),
               child: Semantics(
                 header: true,
-                child: Text(title, style: theme.textTheme.titleMedium),
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
             ...children,

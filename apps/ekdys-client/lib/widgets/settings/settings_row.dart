@@ -26,7 +26,7 @@ class SettingsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final title = DefaultTextStyle.merge(
-      style: theme.textTheme.titleSmall,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w400),
       child: label,
     );
     final leadingWidgets = [

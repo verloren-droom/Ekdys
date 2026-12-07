@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme_config.dart';
@@ -64,6 +65,9 @@ ThemeData clientTheme(
     brightness: brightness,
     colorScheme: colors,
     fontFamily: config.fontFamily,
+    fontFamilyFallback: defaultTargetPlatform == TargetPlatform.windows
+        ? const ['Microsoft YaHei UI', 'Microsoft YaHei']
+        : null,
   );
   return applyControlThemes(
     base.copyWith(

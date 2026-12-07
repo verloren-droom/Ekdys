@@ -140,7 +140,7 @@ class _VersionPanelState extends State<VersionPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name, style: theme.textTheme.titleSmall),
+              Text(name),
               Text(
                 displayVersion(version),
                 key: ValueKey('$id-value'),

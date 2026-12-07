@@ -18,6 +18,27 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
   testWidgets(
+    'Windows text roles share the Chinese fallback and preserve custom fonts',
+    (_) async {
+      final theme = clientTheme(
+        Brightness.light,
+        const ClientThemeConfig(fontFamily: 'Custom UI'),
+      ).textTheme;
+      for (final style in [
+        theme.titleMedium!,
+        theme.titleSmall!,
+        theme.bodyMedium!,
+      ]) {
+        expect(style.fontFamily, 'Custom UI');
+        expect(style.fontFamilyFallback, [
+          'Microsoft YaHei UI',
+          'Microsoft YaHei',
+        ]);
+      }
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+  testWidgets(
     'navigation uses the supplied package logo or the localized initial',
     (tester) async {
       final png = base64Decode(

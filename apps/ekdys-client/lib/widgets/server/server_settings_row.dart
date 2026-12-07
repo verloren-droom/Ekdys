@@ -44,7 +44,7 @@ class ServerSettingsRow extends StatelessWidget {
         key: const ValueKey('server-origin'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(strings.server, style: Theme.of(context).textTheme.titleSmall),
+          Text(strings.server),
           const SizedBox(height: 4),
           Text(
             origin ?? strings.serverNotConfigured,
