@@ -204,6 +204,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     final s = widget.strings;
     final source = widget.inspectionSource;
     final archive = source?.archive ?? _usesLocalArchive;
+    PluginInspection? inspected;
     try {
       final path =
           source?.path ??
@@ -211,45 +212,48 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
               ? (await pickPluginArchive())?.path
               : await getDirectoryPath());
       if (path == null || !mounted) return;
-      final report = await inspect(path, archive: archive);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(s.inspectLocalPlugin),
-          scrollable: true,
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(report.id),
-              const SizedBox(height: 4),
-              Text('${s.pluginVersion} ${report.version}'),
-              const SizedBox(height: 16),
-              Text(s.pluginContentSha256),
-              SelectableText(report.sha256),
-              if (report.archiveSha256 case final digest?) ...[
-                const SizedBox(height: 12),
-                Text(s.pluginArchiveSha256),
-                SelectableText(digest),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.close),
-            ),
-          ],
-        ),
-      );
+      inspected = await inspect(path, archive: archive);
     } on Exception {
-      if (mounted) {
-        await _notice(s.inspectLocalPlugin, s.pluginInspectionFailed);
-      }
+      // Report picker and CLI failures after dismissing the progress indicator.
     } finally {
       if (mounted) setState(() => _working = false);
     }
+    if (!mounted) return;
+    final report = inspected;
+    if (report == null) {
+      await _notice(s.inspectLocalPlugin, s.pluginInspectionFailed);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(s.inspectLocalPlugin),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SelectableText(report.id),
+            const SizedBox(height: 4),
+            Text('${s.pluginVersion} ${report.version}'),
+            const SizedBox(height: 16),
+            Text(s.pluginContentSha256),
+            SelectableText(report.sha256),
+            if (report.archiveSha256 case final digest?) ...[
+              const SizedBox(height: 12),
+              Text(s.pluginArchiveSha256),
+              SelectableText(digest),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(s.close),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<bool?> _notice(
