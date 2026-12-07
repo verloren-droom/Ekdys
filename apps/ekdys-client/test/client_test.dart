@@ -10,6 +10,7 @@ import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
+import 'package:ekdys_client/bridge/plugin_inspection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
@@ -590,6 +591,17 @@ class _InstallConnection extends CliConnection {
   }
 }
 
+class _InspectionConnection extends CliConnection {
+  _InspectionConnection() {
+    status = RuntimeStatus.unavailable;
+  }
+
+  @override
+  LocalPluginInspector get localPluginInspector => (path, {required archive}) {
+    throw StateError('The test does not open a system picker.');
+  };
+}
+
 void main() {
   if (screenshotDirectory.isEmpty) {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -879,6 +891,67 @@ void main() {
       bridge.dispose();
     },
   );
+
+  testWidgets('plugin manager shares the empty page and source selection', (
+    tester,
+  ) async {
+    mockKeyboardPresence(false);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1120, 680);
+    final strings = ClientStrings.resolve(const Locale('en'));
+    const action = ValueKey('add-plugin');
+    late Rect headingBounds;
+    late double actionTop;
+    for (final inspectOnly in [false, true]) {
+      final runtime = inspectOnly
+          ? _InspectionConnection()
+          : (_InstallConnection()..status = RuntimeStatus.ready);
+      await tester.pumpWidget(
+        EkdysClient(bridge: ClientBridge(connection: runtime)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(strings.emptyTitle), findsOneWidget);
+      expect(find.byKey(action), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      if (inspectOnly) {
+        expect(tester.getRect(find.text(strings.emptyTitle)), headingBounds);
+        expect(tester.getTopLeft(find.byKey(action)).dy, actionTop);
+        expect(find.text(strings.inspectLocalPlugin), findsOneWidget);
+      } else {
+        headingBounds = tester.getRect(find.text(strings.emptyTitle));
+        actionTop = tester.getTopLeft(find.byKey(action)).dy;
+        expect(find.text(strings.addPlugin), findsOneWidget);
+      }
+      await tester.tap(find.byKey(action));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddPluginDialog), findsOneWidget);
+      expect(find.text(strings.localPlugin), findsOneWidget);
+      expect(find.text(strings.localPluginArchive), findsOneWidget);
+      expect(
+        find.text(strings.githubPlugin),
+        inspectOnly ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byType(TextFormField),
+        inspectOnly ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text(strings.localPluginArchive));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          inspectOnly ? strings.chooseArchive : strings.choosePluginArchive,
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(strings.cancel));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddPluginDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
 
   for (final stored in [false, true]) {
     testWidgets(

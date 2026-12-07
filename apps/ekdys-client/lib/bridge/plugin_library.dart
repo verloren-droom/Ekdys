@@ -5,6 +5,7 @@ import '../display_text.dart';
 import '../navigation/navigation_badge.dart';
 import '../sha256.dart';
 import 'cli_connection.dart';
+import 'plugin_inspection.dart';
 import 'plugin_logo.dart';
 import 'plugin_metadata.dart';
 import 'plugin_progress.dart';
@@ -104,6 +105,8 @@ class PluginLibrary extends ChangeNotifier {
   }
 
   bool get available => runtime.capabilities.contains('plugin.library');
+  LocalPluginInspector? get localInspector =>
+      available ? null : runtime.localPluginInspector;
   List<InstalledPlugin> items = const [];
   final _logos = <String, Uint8List?>{};
   Uint8List? logo(InstalledPlugin plugin) => _logos[plugin.sha256];

@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../client_notice.dart';
@@ -15,7 +13,6 @@ import '../../bridge/client_bridge.dart';
 import '../../bridge/cli_connection.dart';
 import '../navigation/navigation_entry.dart';
 import '../../bridge/plugin_library.dart';
-import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_metadata.dart';
 import '../../bridge/plugin_view.dart';
 import '../../display_text.dart';
@@ -23,7 +20,6 @@ import '../../strings.dart';
 import '../../theme/theme.dart';
 import 'plugin_list_card.dart';
 import 'plugin_about_dialog.dart';
-import 'plugin_archive_picker.dart';
 
 enum _PluginAction {
   settings,
@@ -83,7 +79,6 @@ class PluginManagerPanel extends StatefulWidget {
 
 class _PluginManagerPanelState extends State<PluginManagerPanel> {
   String _query = '';
-  bool _inspecting = false;
   String? _updating;
   final _enableTarget = GlobalKey();
   bool _targetLocated = false;
@@ -114,61 +109,6 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     if (!mounted || code == null) return;
     final s = strings;
     await showClientError(context, s, s.pluginLibraryError(code), title: title);
-  }
-
-  Future<void> _inspectLocalPlugin({required bool archive}) async {
-    if (_inspecting) return;
-    setState(() => _inspecting = true);
-    final s = strings;
-    try {
-      final path = archive
-          ? (await pickPluginArchive())?.path
-          : await getDirectoryPath();
-      if (path == null || !mounted) return;
-      final report = await inspectWindowsPlugin(path, archive: archive);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(s.inspectLocalPlugin),
-          scrollable: true,
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(report.id),
-              const SizedBox(height: 4),
-              Text('${s.pluginVersion} ${report.version}'),
-              const SizedBox(height: 16),
-              Text(s.pluginContentSha256),
-              SelectableText(report.sha256),
-              if (report.archiveSha256 case final digest?) ...[
-                const SizedBox(height: 12),
-                Text(s.pluginArchiveSha256),
-                SelectableText(digest),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.close),
-            ),
-          ],
-        ),
-      );
-    } on Exception {
-      if (mounted) {
-        await showClientError(
-          context,
-          s,
-          s.pluginInspectionFailed,
-          title: s.inspectLocalPlugin,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _inspecting = false);
-    }
   }
 
   Future<void> _enable(InstalledPlugin plugin, {bool review = false}) async {
@@ -651,12 +591,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final busy = bridge.busy || library.busy;
     final runtimeUnavailable =
         bridge.runtime.status == RuntimeStatus.unavailable;
-    final canInspect = runtimeUnavailable && Platform.isWindows;
+    final canInspect = library.localInspector != null;
+    final addLabel = canInspect ? s.inspectLocalPlugin : s.addPlugin;
+    final addIcon = canInspect ? Icons.search : Icons.add;
     final add = FilledButton.icon(
       key: const ValueKey('add-plugin'),
       onPressed: busy ? null : widget.onAdd,
-      icon: const Icon(Icons.add, size: 18),
-      label: Text(s.addPlugin),
+      icon: Icon(addIcon, size: 18),
+      label: Text(addLabel),
     );
     if (library.catalogReadFailed) {
       return Center(
@@ -688,43 +630,19 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
               ),
               const SizedBox(height: 16),
               Text(
-                canInspect
-                    ? s.inspectLocalPlugin
-                    : runtimeUnavailable
-                    ? s.runtimeStatus(RuntimeStatus.unavailable)
-                    : s.emptyTitle,
+                s.emptyTitle,
                 style: theme.textTheme.titleLarge,
                 textAlign: TextAlign.center,
               ),
-              if (!runtimeUnavailable) ...[const SizedBox(height: 20), add],
-              if (canInspect) ...[
+              if (!runtimeUnavailable || canInspect) ...[
+                const SizedBox(height: 20),
+                add,
+              ] else ...[
                 const SizedBox(height: 6),
                 Text(
-                  s.pluginExecutionUnavailable,
+                  s.runtimeStatus(RuntimeStatus.unavailable),
                   style: theme.textTheme.bodySmall,
                   textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _inspecting
-                          ? null
-                          : () => _inspectLocalPlugin(archive: true),
-                      icon: const Icon(Icons.archive_outlined, size: 18),
-                      label: Text(s.localPluginArchive),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _inspecting
-                          ? null
-                          : () => _inspectLocalPlugin(archive: false),
-                      icon: const Icon(Icons.folder_open_outlined, size: 18),
-                      label: Text(s.localPlugin),
-                    ),
-                  ],
                 ),
               ],
             ],
@@ -777,8 +695,8 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                                 IconButton.filled(
                                   key: const ValueKey('add-plugin'),
                                   onPressed: busy ? null : widget.onAdd,
-                                  icon: const Icon(Icons.add),
-                                  tooltip: s.addPlugin,
+                                  icon: Icon(addIcon),
+                                  tooltip: addLabel,
                                 )
                               else
                                 add,

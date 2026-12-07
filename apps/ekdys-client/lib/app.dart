@@ -1348,12 +1348,14 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   Future<void> _addPlugin(BuildContext context, ClientStrings s) async {
-    if (CliConnection.supported &&
+    if (bridge.library.localInspector == null &&
+        CliConnection.supported &&
         bridge.runtime.status != RuntimeStatus.ready) {
       await bridge.start();
     }
     if (!context.mounted) return;
-    if (!bridge.library.available) {
+    final inspector = bridge.library.localInspector;
+    if (!bridge.library.available && inspector == null) {
       await showClientError(
         context,
         s,
@@ -1367,7 +1369,11 @@ class _EkdysClientState extends State<EkdysClient> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AddPluginDialog(library: bridge.library, strings: s),
+      builder: (_) => AddPluginDialog(
+        library: bridge.library,
+        strings: s,
+        inspector: inspector,
+      ),
     );
   }
 
@@ -2117,13 +2123,11 @@ class _EkdysClientState extends State<EkdysClient> {
                           ),
                     onShowWorkspace: _focusWorkspace,
                   );
-                  return Platform.isMacOS
-                      ? PluginDropTarget(
-                          library: bridge.library,
-                          strings: s,
-                          child: panel,
-                        )
-                      : panel;
+                  return PluginDropTarget(
+                    library: bridge.library,
+                    strings: s,
+                    child: panel,
+                  );
                 }
 
                 final main = ClientShortcuts(

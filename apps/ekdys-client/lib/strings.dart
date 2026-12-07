@@ -414,6 +414,8 @@ final class ClientStrings {
   String get pluginExecutionUnavailable => _text('pluginExecutionUnavailable');
   String get pluginContentSha256 => _text('pluginContentSha256');
   String get pluginArchiveSha256 => _text('pluginArchiveSha256');
+  String get chooseFolder => _text('chooseFolder');
+  String get chooseArchive => _text('chooseArchive');
   String get localPluginArchive => _text('localPluginArchive');
   String get choosePluginArchive => _text('choosePluginArchive');
   String get githubPlugin => _text('githubPlugin');

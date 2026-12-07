@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bounded_json.dart';
+import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
 import '../../selected_file.dart';
@@ -36,12 +37,14 @@ class AddPluginDialog extends StatefulWidget {
     super.key,
     required this.library,
     required this.strings,
+    this.inspector,
     this.droppedPluginId,
     this.droppedFiles,
-  });
+  }) : assert(inspector == null || droppedFiles == null);
 
   final PluginLibrary library;
   final ClientStrings strings;
+  final LocalPluginInspector? inspector;
   final String? droppedPluginId;
   final Map<String, Uint8List>? droppedFiles;
 
@@ -192,6 +195,56 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     }
   }
 
+  Future<void> _inspect(LocalPluginInspector inspect) async {
+    if (_working) return;
+    setState(() => _working = true);
+    final s = widget.strings;
+    final archive = _usesLocalArchive;
+    try {
+      final path = archive
+          ? (await pickPluginArchive())?.path
+          : await getDirectoryPath();
+      if (path == null || !mounted) return;
+      final report = await inspect(path, archive: archive);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(s.inspectLocalPlugin),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(report.id),
+              const SizedBox(height: 4),
+              Text('${s.pluginVersion} ${report.version}'),
+              const SizedBox(height: 16),
+              Text(s.pluginContentSha256),
+              SelectableText(report.sha256),
+              if (report.archiveSha256 case final digest?) ...[
+                const SizedBox(height: 12),
+                Text(s.pluginArchiveSha256),
+                SelectableText(digest),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(s.close),
+            ),
+          ],
+        ),
+      );
+    } on Exception {
+      if (mounted)
+        await _notice(s.inspectLocalPlugin, s.pluginInspectionFailed);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
   Future<bool?> _notice(
     String title,
     String message, {
@@ -212,15 +265,23 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final dropped = widget.droppedFiles;
+    final inspect = widget.inspector;
+    final title = inspect == null ? s.addPlugin : s.inspectLocalPlugin;
     final cancel = TextButton(
       onPressed: _working ? null : () => Navigator.of(context).pop(),
       child: Text(s.cancel),
     );
     final submit = FilledButton(
       key: const ValueKey('submit-add-plugin'),
-      onPressed: _working ? null : _install,
+      onPressed: _working
+          ? null
+          : inspect == null
+          ? _install
+          : () => _inspect(inspect),
       child: Text(
-        _usesLocalArchive
+        inspect != null
+            ? (_usesLocalArchive ? s.chooseArchive : s.chooseFolder)
+            : _usesLocalArchive
             ? s.choosePluginArchive
             : dropped == null && !_github
             ? s.chooseLocalPlugin
@@ -252,7 +313,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     return PopScope(
       canPop: !_working,
       child: AlertDialog(
-        title: Text(s.addPlugin),
+        title: Text(title),
         scrollable: true,
         content: SizedBox(
           width: 420,
@@ -272,7 +333,8 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                         if (!Platform.isAndroid)
                           (_PluginSource.directory, s.localPlugin),
                         (_PluginSource.archive, s.localPluginArchive),
-                        (_PluginSource.github, s.githubPlugin),
+                        if (inspect == null)
+                          (_PluginSource.github, s.githubPlugin),
                       ])
                         ChoiceChip(
                           label: Text(label),
@@ -291,14 +353,15 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                     ],
                   ),
                 const SizedBox(height: 12),
-                if (_github)
+                if (inspect != null) Text(s.pluginExecutionUnavailable),
+                if (inspect == null && _github)
                   field(
                     'url',
                     s.githubRepository,
                     1024,
                     keyboardType: TextInputType.url,
                   ),
-                if (_usesArchive)
+                if (inspect == null && _usesArchive)
                   TextFormField(
                     key: const ValueKey('plugin-input-archiveReference'),
                     enabled: !_working,
@@ -317,16 +380,26 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                     onSaved: (value) =>
                         _values['archiveReference'] = value!.trim(),
                   )
-                else
+                else if (inspect == null)
                   field('sha256', s.pluginPackageDigest, 64),
                 if (_working)
-                  PluginProgressIndicator(
-                    progress: widget.library.progress,
-                    initial: _github
-                        ? PluginStage.checking
-                        : PluginStage.reading,
-                    strings: s,
-                  ),
+                  if (inspect == null)
+                    PluginProgressIndicator(
+                      progress: widget.library.progress,
+                      initial: _github
+                          ? PluginStage.checking
+                          : PluginStage.reading,
+                      strings: s,
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: LinearProgressIndicator(
+                        semanticsLabel: s.pluginProgressLabel(
+                          PluginStage.reading,
+                        ),
+                      ),
+                    ),
               ],
             ),
           ),

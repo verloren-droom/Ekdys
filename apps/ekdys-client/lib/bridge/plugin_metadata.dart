@@ -4,7 +4,9 @@ import '../sha256.dart';
 const maxPluginStorageBytes = 9007199254740991;
 
 final _pluginId = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
-final _pluginVersion = RegExp(r'^\d{1,6}\.\d{1,6}\.\d{1,6}$');
+final _pluginVersion = RegExp(
+  r'^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$',
+);
 
 bool isPluginId(Object? value) =>
     value is String && value.length <= 96 && _pluginId.hasMatch(value);

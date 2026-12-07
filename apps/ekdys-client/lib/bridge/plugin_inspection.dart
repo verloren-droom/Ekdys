@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import '../bounded_json.dart';
 import '../build_info.dart';
 import '../sha256.dart';
+import 'plugin_metadata.dart';
 
 typedef PluginInspection = ({
   String id,
@@ -15,18 +16,20 @@ typedef PluginInspection = ({
   String sha256,
   String? archiveSha256,
 });
+typedef LocalPluginInspector = Future<PluginInspection> Function(
+  String path, {
+  required bool archive,
+});
 
 const _timeout = Duration(seconds: 5);
 const _maxOutputBytes = 1024;
 const _maxExecutableBytes = 32 * 1024 * 1024;
-final _pluginId = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
-final _version = RegExp(r'^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$');
 
 Future<PluginInspection> inspectWindowsPlugin(
   String path, {
   required bool archive,
 }) async {
-  if (!Platform.isWindows || !File(path).isAbsolute) {
+  if (!File(path).isAbsolute) {
     throw const FormatException('plugin_inspection_unavailable');
   }
   final info = await ClientBuildInfo.load();
@@ -79,9 +82,8 @@ Future<PluginInspection> inspectWindowsPlugin(
           'sha256': final String digest,
         }
         when report.length == (archive ? 4 : 3) &&
-            id.length <= 96 &&
-            _pluginId.hasMatch(id) &&
-            _version.hasMatch(version) &&
+            isPluginId(id) &&
+            isPluginVersion(version) &&
             isSha256Hex(digest)) {
       return (
         id: id,

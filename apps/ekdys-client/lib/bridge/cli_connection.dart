@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import '../bounded_json.dart';
 import 'bundled_cli_process.dart';
 import 'frames.dart';
+import 'plugin_inspection.dart';
 import 'plugin_progress.dart';
 
 enum RuntimeStatus { disconnected, connecting, ready, unavailable, failed }
@@ -60,6 +61,10 @@ class CliConnection extends ChangeNotifier {
   Completer<void>? _waitingForIdle;
   bool busy = false;
   RuntimeStatus status = RuntimeStatus.disconnected;
+  LocalPluginInspector? get localPluginInspector =>
+      status == RuntimeStatus.unavailable && Platform.isWindows
+      ? inspectWindowsPlugin
+      : null;
   String? version;
   Set<String> capabilities = const {};
   String? error;
