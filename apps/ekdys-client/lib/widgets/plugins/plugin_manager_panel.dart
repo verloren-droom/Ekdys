@@ -592,13 +592,11 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final runtimeUnavailable =
         bridge.runtime.status == RuntimeStatus.unavailable;
     final canInspect = library.localInspector != null;
-    final addLabel = canInspect ? s.inspectLocalPlugin : s.addPlugin;
-    final addIcon = canInspect ? Icons.search : Icons.add;
     final add = FilledButton.icon(
       key: const ValueKey('add-plugin'),
       onPressed: busy ? null : widget.onAdd,
-      icon: Icon(addIcon, size: 18),
-      label: Text(addLabel),
+      icon: const Icon(Icons.add, size: 18),
+      label: Text(s.addPlugin),
     );
     if (library.catalogReadFailed) {
       return Center(
@@ -695,8 +693,8 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                                 IconButton.filled(
                                   key: const ValueKey('add-plugin'),
                                   onPressed: busy ? null : widget.onAdd,
-                                  icon: Icon(addIcon),
-                                  tooltip: addLabel,
+                                  icon: const Icon(Icons.add),
+                                  tooltip: s.addPlugin,
                                 )
                               else
                                 add,

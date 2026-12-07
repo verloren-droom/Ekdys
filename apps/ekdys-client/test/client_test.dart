@@ -912,7 +912,7 @@ void main() {
     final strings = ClientStrings.resolve(const Locale('en'));
     const action = ValueKey('add-plugin');
     late Rect headingBounds;
-    late double actionTop;
+    late Rect actionBounds;
     for (final inspectOnly in [false, true]) {
       final runtime = inspectOnly
           ? _InspectionConnection()
@@ -923,21 +923,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(strings.emptyTitle), findsOneWidget);
       expect(find.byKey(action), findsOneWidget);
+      expect(find.text(strings.addPlugin), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(action),
+          matching: find.byIcon(Icons.add),
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(ChoiceChip), findsNothing);
       if (inspectOnly) {
         expect(tester.getRect(find.text(strings.emptyTitle)), headingBounds);
-        expect(tester.getTopLeft(find.byKey(action)).dy, actionTop);
-        expect(find.text(strings.inspectLocalPlugin), findsOneWidget);
+        expect(tester.getRect(find.byKey(action)), actionBounds);
       } else {
         headingBounds = tester.getRect(find.text(strings.emptyTitle));
-        actionTop = tester.getTopLeft(find.byKey(action)).dy;
-        expect(find.text(strings.addPlugin), findsOneWidget);
+        actionBounds = tester.getRect(find.byKey(action));
       }
       await tester.tap(find.byKey(action));
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsOneWidget);
       expect(find.text(strings.localPlugin), findsOneWidget);
       expect(find.text(strings.localPluginArchive), findsOneWidget);
+      expect(
+        find.text(strings.pluginExecutionUnavailable),
+        inspectOnly ? findsOneWidget : findsNothing,
+      );
       expect(
         find.text(strings.githubPlugin),
         inspectOnly ? findsNothing : findsOneWidget,
