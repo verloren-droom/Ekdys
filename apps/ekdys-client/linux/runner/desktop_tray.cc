@@ -18,8 +18,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* kActions[] = {"plugins", "settings", "account", "show",
-                                    "quit"};
+constexpr const char* kActions[] = {"plugins", "settings", "account", "quit"};
 constexpr size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
 }  // namespace
 
@@ -90,6 +89,12 @@ struct DesktopTray::Impl {
       menu = nullptr;
     }
 #endif
+  }
+
+  void Action(const char* action) {
+    g_autoptr(FlValue) value = fl_value_new_string(action);
+    fl_method_channel_invoke_method(channel, "action", value,
+                                    nullptr, nullptr, nullptr);
   }
 
   void Handle(FlMethodCall* call) {
@@ -224,6 +229,14 @@ struct DesktopTray::Impl {
             app_indicator_new(APPLICATION_ID, logo.c_str(),
                               APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
         app_indicator_set_title(indicator, "Ekdys");
+        if (g_signal_lookup("activate", G_OBJECT_TYPE(indicator)) != 0) {
+          g_signal_connect(
+              indicator, "activate",
+              G_CALLBACK(+[](AppIndicator*, gint, gint, gpointer data) {
+                static_cast<Impl*>(data)->Action("show");
+              }),
+              this);
+        }
         g_signal_connect(
             indicator, "connection-changed",
             G_CALLBACK(+[](AppIndicator*, gboolean connected, gpointer data) {
@@ -251,9 +264,7 @@ struct DesktopTray::Impl {
               auto* self = static_cast<Impl*>(data);
               const auto* action = static_cast<const char*>(
                   g_object_get_data(G_OBJECT(item), "ekdys-action"));
-              g_autoptr(FlValue) value = fl_value_new_string(action);
-              fl_method_channel_invoke_method(self->channel, "action", value,
-                                              nullptr, nullptr, nullptr);
+              self->Action(action);
             }),
             this);
         if (const auto hint = hints.find(shortcut); hint != hints.end()) {
@@ -275,7 +286,7 @@ struct DesktopTray::Impl {
                               gtk_separator_menu_item_new());
       }
       for (size_t i = 0; i < kActionCount; ++i) {
-        if (i == 3 || i == 4)
+        if (i == kActionCount - 1)
           gtk_menu_shell_append(GTK_MENU_SHELL(next),
                                 gtk_separator_menu_item_new());
         if (i == 2) {

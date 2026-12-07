@@ -1645,6 +1645,7 @@ void main() {
     expect(getMenu()['settings'], 'Settings');
     expect(getMenu()['account'], 'User');
     expect(getMenu()['accountAction'], 'Sign in');
+    expect(getMenu().containsKey('show'), isFalse);
     expect(getHints(), {
       'plugins': ['1', primaryMask, '$primary+1'],
       'settings': [',', primaryMask, '$primary+,'],
@@ -1664,6 +1665,7 @@ void main() {
 
     await action('show');
     expect(calls.last.method, 'show');
+    expect(pages, isEmpty);
     for (final page in ['plugins', 'settings']) {
       await action(page);
       expect(calls.last.method, 'show');

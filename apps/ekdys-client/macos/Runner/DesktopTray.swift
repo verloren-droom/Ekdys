@@ -2,7 +2,7 @@ import Cocoa
 import FlutterMacOS
 
 final class DesktopTray: NSObject {
-  private static let actions = ["plugins", "settings", "account", "show", "quit"]
+  private static let actions = ["plugins", "settings", "account", "quit"]
   private static let shortcutKeys = Set(["plugins", "settings", "accountAction", "workspace"])
 
   private struct Shortcut {
@@ -39,9 +39,9 @@ final class DesktopTray: NSObject {
   private var reopening = false
   private var suspending = false
   private var item: NSStatusItem?
+  private var menu: NSMenu?
   var isAvailable: Bool { item?.button != nil && item?.isVisible == true }
   var hasInterface: Bool { configured }
-  var menu: NSMenu? { item?.menu }
 
   init(window: NSWindow) {
     self.window = window
@@ -128,7 +128,7 @@ final class DesktopTray: NSObject {
         let owner: Any = accountOwner.map { $0 as Any } ?? NSNull()
         pendingAction = nil
         accountOwner = nil
-        if let action, action != "show" {
+        if let action {
           channel?.invokeMethod("restoreAction", arguments: [action, owner])
         }
       }
@@ -167,8 +167,13 @@ final class DesktopTray: NSObject {
       let image = NSImage(named: "TrayIcon")
       image?.size = NSSize(width: 18, height: 18)
       image?.isTemplate = true
-      item?.button?.image = image
-      item?.button?.toolTip = "Ekdys"
+      if let button = item?.button {
+        button.image = image
+        button.toolTip = "Ekdys"
+        button.target = self
+        button.action = #selector(selectIcon(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+      }
     }
     let menu = NSMenu()
     if !entries.isEmpty {
@@ -182,7 +187,7 @@ final class DesktopTray: NSObject {
       menu.addItem(.separator())
     }
     for action in Self.actions {
-      if action == "show" || action == "quit" { menu.addItem(.separator()) }
+      if action == "quit" { menu.addItem(.separator()) }
       if action == "account" {
         let group = NSMenuItem(title: labels[action]!, action: nil, keyEquivalent: "")
         let submenu = NSMenu()
@@ -196,7 +201,22 @@ final class DesktopTray: NSObject {
       }
       menu.addItem(menuItem(labels[action]!, action: action, shortcut: action))
     }
-    item?.menu = menu
+    self.menu = menu
+  }
+
+  @objc private func selectIcon(_ button: NSStatusBarButton) {
+    if let event = NSApp.currentEvent,
+       event.type == .rightMouseUp ||
+         (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
+      button.highlight(true)
+      defer { button.highlight(false) }
+      let bounds = button.bounds
+      menu?.popUp(positioning: nil,
+                  at: NSPoint(x: bounds.minX, y: button.isFlipped ? bounds.maxY : bounds.minY),
+                  in: button)
+    } else {
+      (window as? MainFlutterWindow)?.showFromTray()
+    }
   }
 
   @objc private func selectItem(_ sender: NSMenuItem) {
@@ -217,6 +237,7 @@ final class DesktopTray: NSObject {
   private func removeItem() {
     if let item { NSStatusBar.system.removeStatusItem(item) }
     item = nil
+    menu = nil
   }
 
   deinit {

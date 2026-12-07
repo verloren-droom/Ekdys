@@ -13,8 +13,7 @@
 namespace {
 constexpr UINT kTrayMessage = WM_APP + 44;
 constexpr UINT kTrayId = 1;
-constexpr const char* kActions[] = {"plugins", "settings", "account", "show",
-                                    "quit"};
+constexpr const char* kActions[] = {"plugins", "settings", "account", "quit"};
 constexpr size_t kActionCount = std::size(kActions);
 constexpr UINT kSwitchAccountCommand = kActionCount + 1;
 constexpr UINT kFirstPluginCommand = kSwitchAccountCommand + 1;
@@ -235,7 +234,7 @@ void DesktopTray::OpenMenu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
   for (size_t i = 0; i < kActionCount; ++i) {
-    if (i == 3 || i == 4) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (i == kActionCount - 1) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (i == 2) {
       HMENU account = CreatePopupMenu();
       if (!account) {

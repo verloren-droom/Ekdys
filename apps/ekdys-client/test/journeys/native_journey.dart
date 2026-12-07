@@ -370,7 +370,6 @@ Future<void> main() async {
       'pluginEntries': 'Plugin entries',
       'shortcuts': trayShortcuts,
       'entries': <Map<String, String>>[],
-      'show': 'Show window',
       'quit': 'Quit',
     };
     if (await desktop.invokeMethod<bool>('configure', trayMenu) != true) {

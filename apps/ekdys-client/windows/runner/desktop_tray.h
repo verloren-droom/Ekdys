@@ -25,7 +25,7 @@ class DesktopTray {
   UINT taskbar_created_;
   bool visible_ = false;
   bool quit_requested_ = false;
-  std::wstring labels_[5];
+  std::wstring labels_[4];
   std::wstring entries_label_;
   std::wstring account_label_;
   std::wstring switch_account_label_;

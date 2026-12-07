@@ -117,7 +117,6 @@ final class DesktopTray {
       'accountAction': accountAction.label(strings),
       'accountActionId': accountAction.name,
       'switchAccount': strings.switchAccount,
-      'show': strings.showWindow,
       'quit': strings.quit,
       'pluginEntries': strings.pluginEntries,
       'shortcuts': {

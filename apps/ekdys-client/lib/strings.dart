@@ -137,7 +137,6 @@ final class ClientStrings {
   String get open => _text('open');
   String get cancel => _text('cancel');
   String get close => _text('close');
-  String get showWindow => _text('showWindow');
   String get quit => _text('quit');
   String get emptyTitle => _text('emptyTitle');
   String get permission => _text('permission');
