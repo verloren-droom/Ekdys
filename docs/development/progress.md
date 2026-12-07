@@ -12,7 +12,7 @@
 
 Windows x64 构建随包提供 Visual C++ 运行库，并用同一 Flutter 构建目录生成安装 EXE 和便携 ZIP。发布检查验证 ZIP 的程序架构、启动依赖和构建信息。Windows 2025 构建机通过静默安装、逐文件摘要比对、从其他工作目录启动窗口和卸载。受信签名身份、CLI 桥接和 worker 隔离待适配。 [Windows 验证](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225/job/146391249787) · [安装器构建](updates.md#linux-与-windows-客户端预览)
 
-macOS 从构建 ZIP 的同一个应用生成 DMG。已用公开的 0.1.1 ARM64 归档在本机创建并挂载磁盘映像，复核 `Applications` 快捷方式和挂载后的应用签名。 [macOS 发行](updates.md#macos-与-ios-当前发行)
+macOS 从构建 ZIP 的同一个应用生成 DMG。已用公开的 0.1.1 ARM64 归档在本机创建并挂载磁盘映像，复核 `Applications` 快捷方式和挂载后的应用签名。提交 `da6abcc` 的客户端五端构建通过，Windows EXE 与 macOS DMG 下载摘要与构建回执一致。同期原生存储验收在第八阶段达到原总时限。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/47747085225) · [存储记录](https://github.com/verloren-droom/Ekdys/actions/runs/47747085299/job/146391249415)
 
 ### Windows 发行附件（2026-12-07）
 
