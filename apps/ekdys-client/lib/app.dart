@@ -1018,9 +1018,8 @@ class _EkdysClientState extends State<EkdysClient> {
             );
           }
           if (!widget.startRuntime || _suspending) return;
-          if (Platform.isMacOS &&
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed) {
+          if (WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed) {
             _notifications.requestAtStartup();
           }
           await bridge.start();
@@ -1056,8 +1055,7 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   void _windowLifecycleChanged(AppLifecycleState state) {
-    if (Platform.isMacOS &&
-        widget.startRuntime &&
+    if (widget.startRuntime &&
         state == AppLifecycleState.resumed &&
         !_endingSession &&
         !_suspending) {

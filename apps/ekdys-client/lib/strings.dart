@@ -410,6 +410,7 @@ final class ClientStrings {
   String get addPlugin => _text('addPlugin');
   String get localPlugin => _text('localPlugin');
   String get inspectLocalPlugin => _text('inspectLocalPlugin');
+  String get pluginInspectDropHint => _text('pluginInspectDropHint');
   String get pluginInspectionFailed => _text('pluginInspectionFailed');
   String get pluginExecutionUnavailable => _text('pluginExecutionUnavailable');
   String get pluginContentSha256 => _text('pluginContentSha256');

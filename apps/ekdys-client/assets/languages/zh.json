@@ -654,6 +654,7 @@
     "addPlugin": "添加插件",
     "localPlugin": "本地目录",
     "inspectLocalPlugin": "检查本地插件",
+    "pluginInspectDropHint": "松开以检查插件",
     "pluginInspectionFailed": "无法检查此插件。请选择 .tar.gz 或 .tgz 插件包，或包含 plugin.json 的目录。",
     "pluginExecutionUnavailable": "此设备暂不支持安装插件。",
     "pluginContentSha256": "插件内容 SHA-256",

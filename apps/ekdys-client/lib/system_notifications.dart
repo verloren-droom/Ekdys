@@ -14,7 +14,7 @@ final class SystemNotifications {
   Future<bool>? _permissionRequest;
 
   void requestAtStartup() {
-    if (!_requested) unawaited(requestPermission());
+    if (Platform.isMacOS && !_requested) unawaited(requestPermission());
   }
 
   Future<bool> requestPermission() async {

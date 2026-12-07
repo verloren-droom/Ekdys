@@ -44,6 +44,9 @@ Future<List<ThemePackage>> readThemeFiles(List<XFile> files) async {
   return sources;
 }
 
+Future<List<ThemePackage>> readThemePaths(List<String> paths) =>
+    readThemeFiles([for (final path in paths) XFile(path)]);
+
 Future<ThemePackage> readThemeBytes(String name, Uint8List bytes) =>
     _ThemeFileType.fromName(name).parse(bytes);
 

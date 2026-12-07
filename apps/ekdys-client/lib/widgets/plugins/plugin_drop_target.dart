@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_metadata.dart';
 import '../../bridge/plugin_progress.dart';
@@ -36,12 +37,12 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
 
   bool get _accepting =>
       !_installing &&
-      widget.library.available &&
+      (widget.library.available || widget.library.localInspector != null) &&
       !widget.library.busy &&
       !widget.library.runtime.busy;
 
   Future<void> _handle(Object? files, String? _) async {
-    if (!_accepting) return;
+    if (!_accepting || !widget.library.available) return;
     final resourceBytes = files is Map ? files['resources'] : null;
     final selected = switch (files) {
       {'archive': final Uint8List archive}
@@ -77,7 +78,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       );
       return;
     }
-    await _confirm(pluginId, selected);
+    await _showDialog(droppedPluginId: pluginId, droppedFiles: selected);
   }
 
   String? _manifestId(Uint8List bytes) {
@@ -93,7 +94,21 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     }
   }
 
-  Future<void> _confirm(String? pluginId, Map<String, Uint8List> files) async {
+  Future<void> _inspect(String path, bool directory) async {
+    final inspector = widget.library.localInspector;
+    if (!_accepting || inspector == null) return;
+    await _showDialog(
+      inspector: inspector,
+      inspectionSource: (path: path, archive: !directory),
+    );
+  }
+
+  Future<void> _showDialog({
+    String? droppedPluginId,
+    Map<String, Uint8List>? droppedFiles,
+    LocalPluginInspector? inspector,
+    ({String path, bool archive})? inspectionSource,
+  }) async {
     setState(() => _installing = true);
     try {
       await showDialog<void>(
@@ -102,8 +117,10 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
         builder: (_) => AddPluginDialog(
           library: widget.library,
           strings: widget.strings,
-          droppedPluginId: pluginId,
-          droppedFiles: files,
+          droppedPluginId: droppedPluginId,
+          droppedFiles: droppedFiles,
+          inspector: inspector,
+          inspectionSource: inspectionSource,
         ),
       );
     } finally {
@@ -116,6 +133,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     kind: FileDropKind.plugin,
     enabled: _accepting,
     onDropped: _handle,
+    onPathDropped: widget.library.localInspector == null ? null : _inspect,
     highlight: DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(
@@ -127,7 +145,11 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
         child: Card(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            child: Text(widget.strings.pluginDropHint),
+            child: Text(
+              widget.library.localInspector == null
+                  ? widget.strings.pluginDropHint
+                  : widget.strings.pluginInspectDropHint,
+            ),
           ),
         ),
       ),

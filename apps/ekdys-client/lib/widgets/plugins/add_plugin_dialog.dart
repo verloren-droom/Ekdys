@@ -38,13 +38,16 @@ class AddPluginDialog extends StatefulWidget {
     required this.library,
     required this.strings,
     this.inspector,
+    this.inspectionSource,
     this.droppedPluginId,
     this.droppedFiles,
-  }) : assert(inspector == null || droppedFiles == null);
+  }) : assert(inspector == null || droppedFiles == null),
+       assert(inspectionSource == null || inspector != null);
 
   final PluginLibrary library;
   final ClientStrings strings;
   final LocalPluginInspector? inspector;
+  final ({String path, bool archive})? inspectionSource;
   final String? droppedPluginId;
   final Map<String, Uint8List>? droppedFiles;
 
@@ -199,11 +202,14 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     if (_working) return;
     setState(() => _working = true);
     final s = widget.strings;
-    final archive = _usesLocalArchive;
+    final source = widget.inspectionSource;
+    final archive = source?.archive ?? _usesLocalArchive;
     try {
-      final path = archive
-          ? (await pickPluginArchive())?.path
-          : await getDirectoryPath();
+      final path =
+          source?.path ??
+          (archive
+              ? (await pickPluginArchive())?.path
+              : await getDirectoryPath());
       if (path == null || !mounted) return;
       final report = await inspect(path, archive: archive);
       if (!mounted) return;
@@ -280,7 +286,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           ? _install
           : () => _inspect(inspect),
       child: Text(
-        inspect != null
+        widget.inspectionSource != null
+            ? s.inspectLocalPlugin
+            : inspect != null
             ? (_usesLocalArchive ? s.chooseArchive : s.chooseFolder)
             : _usesLocalArchive
             ? s.choosePluginArchive
@@ -326,7 +334,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
               children: [
                 if (widget.droppedPluginId case final id?)
                   Text(id, maxLines: 2, overflow: TextOverflow.ellipsis)
-                else if (dropped == null)
+                else if (dropped == null && widget.inspectionSource == null)
                   Wrap(
                     spacing: 8,
                     children: [

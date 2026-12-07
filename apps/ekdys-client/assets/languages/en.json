@@ -654,6 +654,7 @@
     "addPlugin": "Add plugin",
     "localPlugin": "Local folder",
     "inspectLocalPlugin": "Inspect local plugin",
+    "pluginInspectDropHint": "Drop to inspect plugin",
     "pluginInspectionFailed": "Could not inspect this plugin. Select a .tar.gz or .tgz plugin archive, or the folder containing plugin.json.",
     "pluginExecutionUnavailable": "Plugin installation is unavailable on this device.",
     "pluginContentSha256": "Plugin content SHA-256",

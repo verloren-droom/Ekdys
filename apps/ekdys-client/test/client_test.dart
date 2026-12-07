@@ -596,10 +596,19 @@ class _InspectionConnection extends CliConnection {
     status = RuntimeStatus.unavailable;
   }
 
+  (String, bool)? selected;
+
   @override
-  LocalPluginInspector get localPluginInspector => (path, {required archive}) {
-    throw StateError('The test does not open a system picker.');
-  };
+  LocalPluginInspector get localPluginInspector =>
+      (path, {required archive}) async {
+        selected = (path, archive);
+        return (
+          id: 'dev.ekdys.fixture',
+          version: '1.0.0',
+          sha256: 'a' * 64,
+          archiveSha256: archive ? 'b' * 64 : null,
+        );
+      };
 }
 
 void main() {
@@ -951,6 +960,59 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('file drops use the shared plugin inspection dialog', (
+    tester,
+  ) async {
+    if (!Platform.isMacOS && !Platform.isWindows) return;
+    mockKeyboardPresence(false);
+    const channel = MethodChannel('app.ekdys/file-drop');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    int? destination;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final values = call.arguments as List;
+      if (call.method == 'region' &&
+          values.length == 7 &&
+          values[1] == 'plugin') {
+        destination = values.first as int;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final runtime = _InspectionConnection();
+    await tester.pumpWidget(
+      EkdysClient(bridge: ClientBridge(connection: runtime)),
+    );
+    await tester.pumpAndSettle();
+    expect(destination, isNotNull);
+    final path =
+        '${Directory.systemTemp.path}${Platform.pathSeparator}插件包.tar.gz';
+    final reply = messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('drop', {
+          'id': destination,
+          'path': path,
+          'directory': false,
+        }),
+      ),
+      null,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AddPluginDialog), findsOneWidget);
+    expect(runtime.selected, isNull);
+    await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
+    await tester.pumpAndSettle();
+    expect(runtime.selected, (path, true));
+    expect(find.text('dev.ekdys.fixture'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await reply;
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final stored in [false, true]) {

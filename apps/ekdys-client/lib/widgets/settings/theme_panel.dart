@@ -219,6 +219,8 @@ class _ThemePanelState extends State<ThemePanel> {
                   final importButton = FileDropTarget(
                     kind: FileDropKind.theme,
                     enabled: !busy,
+                    onPathDropped: (path, _) =>
+                        importThemes(() => readThemePaths([path])),
                     onDropped: (files, name) => importThemes(() async {
                       if (files case {'file': final Uint8List bytes}
                           when name != null && files.length == 1) {

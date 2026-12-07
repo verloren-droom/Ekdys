@@ -15,11 +15,13 @@ class FileDropTarget extends StatefulWidget {
     required this.onDropped,
     required this.child,
     this.highlight,
+    this.onPathDropped,
   });
 
   final FileDropKind kind;
   final bool enabled;
   final FutureOr<void> Function(Object?, String?) onDropped;
+  final FutureOr<void> Function(String path, bool directory)? onPathDropped;
   final Widget child;
   final Widget? highlight;
 
@@ -32,18 +34,21 @@ class _FileDropTargetState extends State<FileDropTarget> {
   static final _targets = <int, _FileDropTargetState>{};
   static int _nextId = 0;
 
-  late final int _id;
+  int? _id;
   ModalRoute<dynamic>? _route;
   ScrollableState? _scrollable;
   Rect? _region;
   bool _highlighted = false;
 
-  bool get _accepting => widget.enabled && (_route?.isCurrent ?? true);
+  bool get _accepting =>
+      widget.enabled &&
+      (_route?.isCurrent ?? true) &&
+      (!Platform.isWindows || widget.onPathDropped != null);
 
   @override
   void initState() {
     super.initState();
-    if (!Platform.isMacOS) return;
+    if (!Platform.isMacOS && !Platform.isWindows) return;
     if (_nextId == 0) {
       _platform.setMethodCallHandler(_handle);
       WidgetsBinding.instance.addPersistentFrameCallback((_) {
@@ -52,14 +57,14 @@ class _FileDropTargetState extends State<FileDropTarget> {
         }
       });
     }
-    _id = ++_nextId;
-    _targets[_id] = this;
+    final id = _id = ++_nextId;
+    _targets[id] = this;
   }
 
   @override
   void dispose() {
-    if (Platform.isMacOS) {
-      _targets.remove(_id);
+    if (_id case final id?) {
+      _targets.remove(id);
       _register(null);
     }
     super.dispose();
@@ -87,6 +92,18 @@ class _FileDropTargetState extends State<FileDropTarget> {
     switch (call.method) {
       case 'drop':
         if (target._accepting && target._region != null) {
+          if (arguments
+              case {
+                'path': final String path,
+                'directory': final bool directory,
+              }
+              when arguments.length == 3 &&
+                  path.isNotEmpty &&
+                  path.length < 32768 &&
+                  File(path).isAbsolute) {
+            await target.widget.onPathDropped?.call(path, directory);
+            return;
+          }
           final name = arguments['name'];
           await target.widget.onDropped(
             arguments['files'],
@@ -140,7 +157,7 @@ class _FileDropTargetState extends State<FileDropTarget> {
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isMacOS) return widget.child;
+    if (_id == null) return widget.child;
     _route = ModalRoute.of(context);
     _scrollable = Scrollable.maybeOf(context);
     return Stack(

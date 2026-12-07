@@ -99,6 +99,8 @@ bool FlutterWindow::OnCreate() {
     result->Success();
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  file_drop_ = FileDrop::Register(flutter_controller_->view()->GetNativeWindow(),
+                                  flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -113,6 +115,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (file_drop_) {
+    file_drop_->Unregister();
+    file_drop_ = nullptr;
+  }
   if (client_channel_) client_channel_->SetMethodCallHandler(nullptr);
   client_channel_.reset();
   tray_.reset();

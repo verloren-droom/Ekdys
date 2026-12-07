@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "launch_at_login.cpp"
   "desktop_tray.cpp"
+  "file_drop.cpp"
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
