@@ -194,16 +194,19 @@ jobs:
           $installer = (Resolve-Path 'client-artifact/Ekdys-windows-x64-preview-setup.exe').Path
           $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys installer check'
           $executable = Join-Path $installDir 'Ekdys.exe'
-          $startupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $startupKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
           $startupName = 'app.ekdys.client'
           $startupCommand = '"' + $executable + '"'
           $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"")
-          if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+          function Get-EkdysStartupCommand {
+            [Microsoft.Win32.Registry]::GetValue($startupKey, $startupName, $null)
+          }
+          if ($null -ne (Get-EkdysStartupCommand)) {
             throw 'The Windows runner already has an Ekdys startup entry.'
           }
           $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
           if ($process.ExitCode -ne 0) { throw 'Ekdys install test failed.' }
-          if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+          if ($null -ne (Get-EkdysStartupCommand)) {
             throw 'Installation enabled startup without user action.'
           }
           Push-Location 'apps/ekdys-client/build/windows/x64/runner/Release'
@@ -236,10 +239,9 @@ jobs:
           }
           try {
             # Seed the same current-user value the app writes when startup is enabled.
-            if (!(Test-Path -LiteralPath $startupKey)) { New-Item -Path $startupKey | Out-Null }
-            New-ItemProperty -Path $startupKey -Name $startupName -Value $startupCommand -PropertyType String | Out-Null
+            [Microsoft.Win32.Registry]::SetValue($startupKey, $startupName, $startupCommand, 'String')
             $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
-            if ($process.ExitCode -ne 0 -or (Get-ItemPropertyValue -Path $startupKey -Name $startupName) -cne $startupCommand) {
+            if ($process.ExitCode -ne 0 -or (Get-EkdysStartupCommand) -cne $startupCommand) {
               throw 'Ekdys reinstall failed or changed the existing startup entry.'
             }
             $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
@@ -248,12 +250,12 @@ jobs:
             if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $executable)) {
               throw 'Ekdys uninstall test failed.'
             }
-            if ($null -ne (Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue)) {
+            if ($null -ne (Get-EkdysStartupCommand)) {
               throw 'Uninstall left the startup entry for the removed executable.'
             }
           } finally {
-            if ((Get-ItemPropertyValue -Path $startupKey -Name $startupName -ErrorAction SilentlyContinue) -ceq $startupCommand) {
-              Remove-ItemProperty -Path $startupKey -Name $startupName
+            if ((Get-EkdysStartupCommand) -ceq $startupCommand) {
+              Remove-ItemProperty -LiteralPath "Registry::$startupKey" -Name $startupName
             }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
