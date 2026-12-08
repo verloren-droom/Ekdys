@@ -1,6 +1,8 @@
 #include "keyboard_presence.h"
 
 #include <setupapi.h>
+// Instantiate the SDK interface identifier in this translation unit.
+#include <initguid.h>
 #include <ntddkbd.h>
 #include <flutter/event_stream_handler_functions.h>
 #include <flutter/standard_method_codec.h>
