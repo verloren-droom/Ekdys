@@ -99,13 +99,10 @@ jobs:
         include:
           - platform: linux
             runner: ubuntu-24.04
-            artifact: Ekdys-linux-x64
           - platform: windows
             runner: windows-2025
-            artifact: Ekdys-windows-x64-preview-setup
           - platform: ios
             runner: macos-15
-            artifact: Ekdys-ios-arm64-unsigned
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '1'
@@ -118,9 +115,11 @@ jobs:
         shell: pwsh
         run: |
           $channel = python -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup toolchain install $channel --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $target = 'x86_64-pc-windows-msvc'
+          $target = python -c 'from scripts.ekdys_tools.client_artifacts import WINDOWS_TARGET; print(WINDOWS_TARGET)'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup target add --toolchain $channel $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare Linux dependencies
@@ -152,15 +151,31 @@ jobs:
           }
           "INNO_SETUP_COMPILER=$compiler" >> $env:GITHUB_ENV
       - name: Build platform bundle
+        id: bundle
         env:
           CLIENT_PLATFORM: ${{ matrix.platform }}
         shell: bash
-        run: python -u -m scripts.build.client_ci "$CLIENT_PLATFORM" 2>&1 | tee -a client-build.log
+        run: |
+          python_executable=python
+          if ! command -v "$python_executable" >/dev/null; then
+            python_executable=python3
+          fi
+          "$python_executable" -u -m scripts.build.client_ci "$CLIENT_PLATFORM" 2>&1 | tee -a client-build.log
+          "$python_executable" - "$CLIENT_PLATFORM" >> "$GITHUB_OUTPUT" <<'PY'
+          import sys
+          from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, preview_artifact_name
+
+          platform = sys.argv[1]
+          print(f"file={PREVIEW_ASSETS[platform]}")
+          print(f"artifact={preview_artifact_name(platform)}")
+          PY
       - name: Verify Windows install, launch, and uninstall
         if: matrix.platform == 'windows'
+        env:
+          INSTALLER_FILE: ${{ steps.bundle.outputs.file }}
         shell: pwsh
         run: |
-          $installer = (Resolve-Path 'client-artifact/Ekdys-windows-x64-preview-setup.exe').Path
+          $installer = (Resolve-Path -LiteralPath (Join-Path 'client-artifact' $env:INSTALLER_FILE)).Path
           $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys 安装检查'
           $executable = Join-Path $installDir 'Ekdys.exe'
           $startupKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -194,9 +209,42 @@ jobs:
           $worker = Join-Path $installDir 'ekdys-worker.exe'
           $package = Get-Content -LiteralPath (Join-Path $installDir 'data/flutter_assets/assets/build-info.json') -Raw | ConvertFrom-Json
           $info = & $cli update build-info | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $info.target -cne 'x86_64-pc-windows-msvc' -or
+          if ($LASTEXITCODE -ne 0 -or $info.target -cne $package.client.target -or
               $info.version -cne $package.client.version -or $info.flavor -cne 'reference') {
             throw 'Installed Windows CLI build information differs from the client.'
+          }
+          $channel = python -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gitTools = git --exec-path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $openssl = @('openssl.exe', (Join-Path $gitTools '../../bin/openssl.exe'),
+              (Join-Path $gitTools '../../../usr/bin/openssl.exe')) |
+            ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } |
+            Select-Object -First 1
+          if (!$openssl) {
+            throw 'OpenSSL is required to generate disposable TLS fixtures.'
+          }
+          $env:EKDYS_TEST_INSTALLED_CLI = $cli
+          $env:EKDYS_TEST_OPENSSL = $openssl.Source
+          try {
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --test server_profile --test package_release --test package_updates
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
+            if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
+          } finally {
+            Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
+          }
+          $flutter = Join-Path $env:GITHUB_WORKSPACE '.cache/client-ci/flutter/bin/flutter.bat'
+          $env:EKDYS_TEST_INSTALLED_CLI = $cli
+          Push-Location 'apps/ekdys-client'
+          try {
+            & $flutter --suppress-analytics test --no-pub --plain-name 'public CLI' test/runtime_panel_test.dart
+            if ($LASTEXITCODE -ne 0) { throw 'Windows public CLI bridge tests failed.' }
+            & $flutter --suppress-analytics test --no-pub --plain-name 'a checked plugin folder can query updates and cancel' test/client_test.dart
+            if ($LASTEXITCODE -ne 0) { throw 'Windows plugin update dialog test failed.' }
+          } finally {
+            Pop-Location
+            Remove-Item Env:EKDYS_TEST_INSTALLED_CLI
           }
           $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
           $manifest = Get-Content -LiteralPath (Join-Path $fixture 'plugin.json') -Raw | ConvertFrom-Json
@@ -215,12 +263,45 @@ jobs:
               $archivedReport.archiveSha256 -cne $archiveSha256) {
             throw 'The installed Windows CLI reported an incorrect archive identity.'
           }
+          $verifiedFolder = & $cli inspect --json --sha256 $report.sha256 $fixture | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $verifiedFolder.sha256 -cne $report.sha256) {
+            throw 'The installed Windows CLI did not verify the package folder.'
+          }
+          $verifiedArchive = & $cli inspect --json --archive --sha256 $report.sha256 --archive-sha256 $archiveSha256 $archive | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $verifiedArchive.sha256 -cne $report.sha256 -or
+              $verifiedArchive.archiveSha256 -cne $archiveSha256) {
+            throw 'The installed Windows CLI did not verify the plugin archive.'
+          }
+          $fingerprint = & $cli package fingerprint $fixture
+          if ($LASTEXITCODE -ne 0 -or $fingerprint -cne $report.sha256) {
+            throw 'The installed Windows CLI reported an incorrect package fingerprint.'
+          }
+          $output = & $cli package verify $fixture $fingerprint
+          if ($LASTEXITCODE -ne 0 -or $output -cne 'package_verified') {
+            throw 'The installed Windows CLI could not verify a package directory.'
+          }
+          $output = & $cli package verify $archive $fingerprint --archive $archiveSha256
+          if ($LASTEXITCODE -ne 0 -or $output -cne 'package_verified') {
+            throw 'The installed Windows CLI could not verify a package archive.'
+          }
+          $diagnosticFile = Join-Path $env:RUNNER_TEMP 'Ekdys CLI stderr.txt'
+          function Assert-EkdysCliRejected($expectedDiagnostic, $cliArguments) {
+            $output = & $cli @cliArguments 2> $diagnosticFile
+            if ($LASTEXITCODE -eq 0 -or $null -ne $output -or
+                (Get-Content -LiteralPath $diagnosticFile -Raw).Trim() -cne $expectedDiagnostic) {
+              throw "The installed Windows CLI did not report $expectedDiagnostic."
+            }
+          }
+          $wrongSha256 = '0' * 64
+          Assert-EkdysCliRejected 'package_reference_mismatch' @('inspect', '--json', '--sha256', $wrongSha256, $fixture)
+          Assert-EkdysCliRejected 'package_reference_mismatch' @('inspect', '--json', '--archive', '--sha256', $wrongSha256, '--archive-sha256', $archiveSha256, $archive)
+          Assert-EkdysCliRejected 'package_reference_mismatch' @('package', 'verify', $fixture, $wrongSha256)
+          Assert-EkdysCliRejected 'package_operation_unavailable' @('package', 'install', '--help')
           $invalidArchive = Join-Path $env:RUNNER_TEMP 'Ekdys damaged archive.tar.gz'
           [System.IO.File]::WriteAllBytes($invalidArchive, [byte[]](0x1f, 0x8b, 8, 0))
-          $output = & $cli inspect --json --archive $invalidArchive 2>$null
-          if ($LASTEXITCODE -eq 0 -or $null -ne $output) {
-            throw 'The installed Windows CLI accepted a damaged archive or printed an inspection result.'
-          }
+          Assert-EkdysCliRejected 'package_archive_invalid' @('inspect', '--json', '--archive', $invalidArchive)
+          Assert-EkdysCliRejected 'package_archive_reference_mismatch' @('inspect', '--json', '--archive', '--sha256', $report.sha256, '--archive-sha256', $archiveSha256, $invalidArchive)
+          Assert-EkdysCliRejected 'package_archive_reference_mismatch' @('package', 'verify', $invalidArchive, $fingerprint, '--archive', $archiveSha256)
           $junction = Join-Path $env:RUNNER_TEMP 'Ekdys plugin junction'
           New-Item -ItemType Junction -Path $junction -Target $fixture | Out-Null
           try {
@@ -234,16 +315,104 @@ jobs:
           $output = (& $worker 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 78 -or $output) { throw 'Installed Windows worker did not refuse execution without isolation.' }
           $global:LASTEXITCODE = 0
-          $app = Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
-          try {
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class EkdysWindow {
+            [StructLayout(LayoutKind.Sequential)]
+            private struct Rect {
+              public int Left, Top, Right, Bottom;
+            }
+            [StructLayout(LayoutKind.Sequential)]
+            private struct MonitorInfo {
+              public int Size;
+              public Rect Monitor, Work;
+              public int Flags;
+            }
+            [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+            [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+            [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+            [DllImport("user32.dll", ExactSpelling = true)]
+            private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
+            [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+            [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+            public static bool FitsMonitorWorkArea(IntPtr window) {
+              var previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor V2.
+              if (previous == IntPtr.Zero) return false;
+              try {
+                var monitor = MonitorFromWindow(window, 2);
+                var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+                return monitor != IntPtr.Zero && GetMonitorInfoW(monitor, ref info) &&
+                  GetWindowRect(window, out var bounds) &&
+                  bounds.Left >= info.Work.Left && bounds.Top >= info.Work.Top &&
+                  bounds.Right <= info.Work.Right && bounds.Bottom <= info.Work.Bottom;
+              } finally {
+                SetThreadDpiAwarenessContext(previous);
+              }
+            }
+          }
+          '@
+          function Wait-EkdysWindowState($condition, $failure) {
             $deadline = [Diagnostics.Stopwatch]::StartNew()
             do {
-              $app.Refresh()
-              if ($app.HasExited) { throw "Installed Ekdys exited before showing a window ($($app.ExitCode))." }
-              if ($app.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              if (& $condition) { return }
+              Start-Sleep -Milliseconds 50
+            } while ($deadline.Elapsed.TotalSeconds -lt 10)
+            throw $failure
+          }
+          $launches = @()
+          try {
+            # Hold the same lock as a starting instance that has yet to create its window.
+            $created = $false
+            $startupLock = [Threading.Mutex]::new($true, 'Local\app.ekdys.client', [ref]$created)
+            try {
+              if (!$created) { throw 'The Windows runner already has an Ekdys instance.' }
+              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
+              if ($launches[0].WaitForExit(750)) {
+                throw 'Ekdys exited before the starting instance released the lock or created a window.'
+              }
+              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
+            } finally {
+              if ($created) { $startupLock.ReleaseMutex() }
+              $startupLock.Dispose()
+            }
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              foreach ($launch in $launches) { $launch.Refresh() }
+              $running = @($launches | Where-Object { !$_.HasExited })
+              if ($running.Count -eq 0) { throw 'Both Ekdys launches exited without showing a window.' }
+              if ($running.Count -eq 1 -and $running[0].MainWindowHandle -ne [IntPtr]::Zero) { break }
               Start-Sleep -Milliseconds 250
             } while ($deadline.Elapsed.TotalSeconds -lt 30)
-            if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Installed Ekdys did not show a window.' }
+            if ($running.Count -ne 1 -or $running[0].MainWindowHandle -eq [IntPtr]::Zero) {
+              throw 'Concurrent Ekdys launches did not leave exactly one main window.'
+            }
+            $app = $running[0]
+            $other = $launches | Where-Object { $_.Id -ne $app.Id }
+            if ($other.ExitCode -ne 0) { throw 'The second Ekdys launch did not exit successfully.' }
+            $window = $app.MainWindowHandle
+            if (![EkdysWindow]::FitsMonitorWorkArea($window)) {
+              throw 'The initial Ekdys window extends outside its monitor work area.'
+            }
+            # Exercise the native minimized state and the hidden state used by the tray.
+            foreach ($command in 6, 0) {
+              if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
+                throw 'Could not change the Ekdys main window state.'
+              }
+              Wait-EkdysWindowState {
+                if ($command -eq 6) { [EkdysWindow]::IsIconic($window) }
+                else { ![EkdysWindow]::IsWindowVisible($window) }
+              } 'Ekdys did not enter the requested window state.'
+              $reopen = Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
+              $launches += $reopen
+              if (!$reopen.WaitForExit(10000) -or $reopen.ExitCode -ne 0 -or $app.HasExited) {
+                throw 'Reopening Ekdys did not reuse the existing instance.'
+              }
+              Wait-EkdysWindowState {
+                [EkdysWindow]::IsWindowVisible($window) -and ![EkdysWindow]::IsIconic($window)
+              } 'Reopening Ekdys did not restore the existing window.'
+            }
             # Seed the same current-user value the app writes when startup is enabled.
             [Microsoft.Win32.Registry]::SetValue($startupKey, $startupName, $startupCommand, 'String')
             $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
@@ -267,14 +436,16 @@ jobs:
             if ((Get-EkdysStartupCommand) -ceq $startupCommand) {
               Remove-ItemProperty -LiteralPath "Registry::$startupKey" -Name $startupName
             }
-            if (!$app.HasExited) {
-              $app.Kill()
-              if (!$app.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
+            foreach ($launch in $launches) {
+              if (!$launch.HasExited) {
+                $launch.Kill()
+                if (!$launch.WaitForExit(5000)) { throw 'Could not stop the installed app.' }
+              }
             }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ steps.bundle.outputs.artifact }}
           path: client-artifact/
           if-no-files-found: error
           retention-days: 7
