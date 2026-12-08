@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# The CLI checks exact package bytes before authorizing fixture execution.
+tests/fixtures/plugins/** text=auto eol=lf
