@@ -77,12 +77,12 @@ fn query_token<T>(token: &Token, class: TOKEN_INFORMATION_CLASS, value: &mut T) 
     }
 }
 
-fn is_worker_token(expected: &ContainerSid) -> bool {
+fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     let mut raw = null_mut();
     // GetCurrentProcess returns a pseudo handle. OpenProcessToken creates
     // the query-only token handle owned below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
-        return false;
+        return Err("worker_open_token");
     }
     let token = Token(raw);
     let mut container = 0u32;
@@ -100,18 +100,31 @@ fn is_worker_token(expected: &ContainerSid) -> bool {
         info: TOKEN_APPCONTAINER_INFORMATION::default(),
         sid: [0; 17],
     };
-    query_token(&token, TokenIsAppContainer, &mut container)
-        && container == 1
-        && query_token(&token, TokenIsLessPrivilegedAppContainer, &mut low_privilege)
-        && low_privilege == 1
-        && query_token(&token, TokenElevation, &mut elevated)
-        && elevated.TokenIsElevated == 0
-        && query_token(&token, TokenCapabilities, &mut capabilities)
-        && capabilities.GroupCount == 0
-        && query_token(&token, TokenAppContainerSid, &mut identity)
-        && !identity.info.TokenAppContainer.is_null()
+    if !query_token(&token, TokenIsAppContainer, &mut container) || container != 1 {
+        return Err("worker_app_container");
+    }
+    if !query_token(
+        &token,
+        TokenIsLessPrivilegedAppContainer,
+        &mut low_privilege,
+    ) || low_privilege != 1
+    {
+        return Err("worker_low_privilege_container");
+    }
+    if !query_token(&token, TokenElevation, &mut elevated) || elevated.TokenIsElevated != 0 {
+        return Err("worker_elevated_token");
+    }
+    if !query_token(&token, TokenCapabilities, &mut capabilities) || capabilities.GroupCount != 0 {
+        return Err("worker_token_capabilities");
+    }
+    if !query_token(&token, TokenAppContainerSid, &mut identity)
+        || identity.info.TokenAppContainer.is_null()
         // Both SIDs come from the OS. The token SID is owned by identity.
-        && unsafe { EqualSid(identity.info.TokenAppContainer, expected.0) } != 0
+        || unsafe { EqualSid(identity.info.TokenAppContainer, expected.0) } == 0
+    {
+        return Err("worker_token_identity");
+    }
+    Ok(())
 }
 
 fn has_worker_limits() -> bool {
@@ -156,20 +169,32 @@ fn blocks_dynamic_code() -> bool {
 
 /// Validate the actual inherited execution boundary before reading a request.
 /// A command-line switch or an unconfined worker process cannot satisfy it.
-pub fn admit_current_worker() -> bool {
-    let Some(expected) = ContainerSid::worker() else {
-        return false;
-    };
-    is_worker_token(&expected)
-        && has_worker_limits()
-        && blocks_dynamic_code()
-        // The native supervisor owns crash events. The process must not run
-        // with an unobserved second-chance exception path into error reporting.
-        && unsafe { IsDebuggerPresent() } != 0
-        // The process owns these inherited standard handles and does not close
-        // them through the inspection call.
-        && [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE].into_iter().all(|slot| unsafe {
+pub fn admit_current_worker() -> Result<(), &'static str> {
+    let expected = ContainerSid::worker().ok_or("worker_container_identity")?;
+    check_worker_token(&expected)?;
+    if !has_worker_limits() {
+        return Err("worker_job_limits");
+    }
+    if !blocks_dynamic_code() {
+        return Err("worker_dynamic_code_policy");
+    }
+    // The native supervisor owns crash events. The process must not run
+    // with an unobserved second-chance exception path into error reporting.
+    if unsafe { IsDebuggerPresent() } == 0 {
+        return Err("worker_crash_supervisor");
+    }
+    // The process owns these inherited standard handles and does not close
+    // them through the inspection call.
+    if ![STD_INPUT_HANDLE, STD_OUTPUT_HANDLE]
+        .into_iter()
+        .all(|slot| unsafe {
             let handle = GetStdHandle(slot);
-            !handle.is_null() && handle != INVALID_HANDLE_VALUE && GetFileType(handle) == FILE_TYPE_PIPE
+            !handle.is_null()
+                && handle != INVALID_HANDLE_VALUE
+                && GetFileType(handle) == FILE_TYPE_PIPE
         })
+    {
+        return Err("worker_standard_pipes");
+    }
+    Ok(())
 }

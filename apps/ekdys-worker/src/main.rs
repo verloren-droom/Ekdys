@@ -22,9 +22,7 @@ fn run() -> Result<(), &'static str> {
 
 #[cfg(windows)]
 fn run() -> Result<(), &'static str> {
-    if !ekdys_windows_worker::admit_current_worker() {
-        return Err("worker_limits_unavailable");
-    }
+    ekdys_windows_worker::admit_current_worker().map_err(|_| "worker_limits_unavailable")?;
     if std::env::args_os().nth(1).is_some() {
         return Err("worker_arguments_invalid");
     }

@@ -20,11 +20,13 @@ mod native {
     pub fn run() {
         let executable = std::env::current_exe().unwrap();
         if executable.file_name().unwrap() == "ekdys-worker.exe" {
-            assert!(admit_current_worker(), "OS isolation admission failed");
-            probe();
+            if let Err(stage) = admit_current_worker().and_then(|()| probe()) {
+                let _ = writeln!(io::stdout().lock(), "{stage}");
+                std::process::exit(101);
+            }
             return;
         }
-        assert!(!admit_current_worker());
+        assert!(admit_current_worker().is_err());
         let directory = FixtureDirectory::new();
         let worker = directory.0.join("ekdys-worker.exe");
         fs::copy(executable, &worker).unwrap();
@@ -69,7 +71,7 @@ mod native {
                 match response.read(&mut chunk) {
                     Ok(0) => eof = true,
                     Ok(count) => {
-                        assert!(bytes.len() + count <= 8);
+                        assert!(bytes.len() + count <= 128);
                         bytes.extend_from_slice(&chunk[..count]);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
@@ -82,38 +84,47 @@ mod native {
         }
         assert!(
             exit == Some(0),
-            "isolation probe failed with Windows exit status {exit:08x?}",
+            "isolation probe failed with Windows exit status {exit:08x?}: {}",
+            String::from_utf8_lossy(&bytes),
         );
         child.finish().unwrap();
         bytes
     }
 
-    fn probe() {
-        assert!(std::env::var_os("SystemRoot").is_some());
-        assert!(std::env::var_os("GITHUB_WORKSPACE").is_none());
+    fn probe() -> Result<(), &'static str> {
+        if std::env::var_os("SystemRoot").is_none()
+            || std::env::var_os("GITHUB_WORKSPACE").is_some()
+        {
+            return Err("worker_environment");
+        }
         let mut input = io::stdin().lock();
         let mut operation = [0];
-        input.read_exact(&mut operation).unwrap();
+        input
+            .read_exact(&mut operation)
+            .map_err(|_| "probe_operation")?;
         if operation == [2] {
             std::process::abort();
         }
         let mut port = [0; 2];
-        input.read_exact(&mut port).unwrap();
-        let image = std::env::current_exe().unwrap();
-        let directory = image.parent().unwrap();
-        assert_eq!(
-            fs::read(directory.join("private.txt")).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied,
-        );
-        assert_eq!(
-            fs::write(directory.join("new.txt"), b"probe")
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::PermissionDenied,
-        );
+        input.read_exact(&mut port).map_err(|_| "probe_port")?;
+        let image = std::env::current_exe().map_err(|_| "probe_image")?;
+        let directory = image.parent().ok_or("probe_directory")?;
+        if !matches!(fs::read(directory.join("private.txt")), Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+        {
+            return Err("probe_private_read");
+        }
+        if !matches!(fs::write(directory.join("new.txt"), b"probe"), Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+        {
+            return Err("probe_private_write");
+        }
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, u16::from_be_bytes(port));
-        assert!(TcpStream::connect_timeout(&address.into(), Duration::from_millis(200)).is_err());
-        io::stdout().lock().write_all(b"pass").unwrap();
+        if TcpStream::connect_timeout(&address.into(), Duration::from_millis(200)).is_ok() {
+            return Err("probe_network");
+        }
+        io::stdout()
+            .lock()
+            .write_all(b"pass")
+            .map_err(|_| "probe_output")
     }
 
     struct FixtureDirectory(PathBuf);
