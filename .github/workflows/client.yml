@@ -111,6 +111,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare the pinned Windows Rust toolchain
+        id: windows-rust
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -122,6 +123,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup target add --toolchain $channel $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "channel=$channel" >> $env:GITHUB_OUTPUT
+          "target=$target" >> $env:GITHUB_OUTPUT
+      - name: Verify Windows worker process isolation
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
+          RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
+        run: |
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --test boundary
+          if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
       - name: Prepare Linux dependencies
         if: matrix.platform == 'linux'
         shell: bash
@@ -252,8 +264,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
-            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-windows-worker --test boundary
-            if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
           } finally {
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
           }

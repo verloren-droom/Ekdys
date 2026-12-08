@@ -80,7 +80,10 @@ mod native {
                 exit = child.service(1).unwrap();
             }
         }
-        assert_eq!(exit, Some(0), "isolation probe failed");
+        assert!(
+            exit == Some(0),
+            "isolation probe failed with Windows exit status {exit:08x?}",
+        );
         child.finish().unwrap();
         bytes
     }
