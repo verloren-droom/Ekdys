@@ -1,17 +1,52 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter_windows.h>
 #include <windows.h>
 #include <ole2.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <io.h>
 
+#include <cstdio>
+#include <iostream>
 #include <memory>
 
 #include "flutter_window.h"
-#include "utils.h"
+#include "utf8.h"
 
 namespace {
 enum class InstanceResult { acquired, activated, failed };
+
+void AttachDiagnosticConsole() {
+  if (AttachConsole(ATTACH_PARENT_PROCESS) || !IsDebuggerPresent() ||
+      !AllocConsole()) {
+    return;
+  }
+  FILE* console_stream = nullptr;
+  if (freopen_s(&console_stream, "CONOUT$", "w", stdout) == 0) {
+    _dup2(_fileno(console_stream), 1);
+  }
+  if (freopen_s(&console_stream, "CONOUT$", "w", stderr) == 0) {
+    _dup2(_fileno(console_stream), 2);
+  }
+  std::ios::sync_with_stdio();
+  FlutterDesktopResyncOutputStreams();
+}
+
+std::vector<std::string> ReadFlutterEntrypointArguments() {
+  int count = 0;
+  const std::unique_ptr<wchar_t*, decltype(&LocalFree)> arguments(
+      CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
+  std::vector<std::string> result;
+  if (arguments && count > 1) {
+    result.reserve(count - 1);
+    for (int index = 1; index < count; ++index) {
+      result.push_back(Utf8FromUtf16(arguments.get()[index]));
+    }
+  }
+  return result;
+}
 
 InstanceResult AcquireInstance(HANDLE mutex) {
   const ULONGLONG deadline = GetTickCount64() + 5000;
@@ -62,11 +97,7 @@ bool AdoptPreviousSettings() {
 }
 
 int RunClient() {
-  // Attach to console when present (e.g., 'flutter run') or create a
-  // new console when running with a debugger.
-  if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
-    CreateAndAttachConsole();
-  }
+  AttachDiagnosticConsole();
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
@@ -83,10 +114,7 @@ int RunClient() {
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
-
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+  project.set_dart_entrypoint_arguments(ReadFlutterEntrypointArguments());
 
   FlutterWindow window(project);
   if (!window.Create(L"Ekdys", {1280, 720})) {

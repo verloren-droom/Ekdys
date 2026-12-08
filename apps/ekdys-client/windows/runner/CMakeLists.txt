@@ -14,7 +14,7 @@ add_executable(${BINARY_NAME} WIN32
   "file_drop.cpp"
   "keyboard_presence.cpp"
   "main.cpp"
-  "utils.cpp"
+  "utf8.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"

@@ -8,7 +8,7 @@
 
 #include <flutter/standard_method_codec.h>
 
-#include "utils.h"
+#include "utf8.h"
 
 namespace {
 
