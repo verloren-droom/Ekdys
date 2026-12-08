@@ -190,7 +190,7 @@ jobs:
           export EKDYS_TEST_INSTALLED_CLI="$linux_build/bundle/ekdys-cli"
           export EKDYS_TEST_OPENSSL
           EKDYS_TEST_OPENSSL=$(command -v openssl)
-          "$EKDYS_TEST_INSTALLED_CLI" widget-fixture "$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js"
+          "$EKDYS_TEST_INSTALLED_CLI" widget-fixture "$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" 9</dev/null
           toolchain=$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')
           rustup run "$toolchain" cargo test --release --locked --target x86_64-unknown-linux-gnu \
             --target-dir "$linux_build/rust" -p ekdys-cli --test server_profile

@@ -4,16 +4,19 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LUID},
     Security::{
         AccessCheck,
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorA, SDDL_REVISION_1},
-        DuplicateTokenEx, EqualSid, FreeSid, GENERIC_MAPPING, GetTokenInformation,
+        CreateWellKnownSid, DuplicateTokenEx, EqualSid, FreeSid, GENERIC_MAPPING,
+        GetTokenInformation,
         Isolation::DeriveAppContainerSidFromAppContainerName,
-        PRIVILEGE_SET, PSID, SecurityIdentification, TOKEN_APPCONTAINER_INFORMATION,
-        TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
-        TokenAppContainerSid, TokenCapabilities, TokenElevation, TokenImpersonation,
-        TokenIsAppContainer,
+        LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, PRIVILEGE_SET, PSID, SE_CHANGE_NOTIFY_NAME,
+        SE_PRIVILEGE_ENABLED, SECURITY_MAX_SID_SIZE, SecurityIdentification,
+        TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
+        TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities,
+        TokenImpersonation, TokenIntegrityLevel, TokenIsAppContainer, TokenPrivileges,
+        WinLowLabelSid,
     },
     Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
     System::{
@@ -149,6 +152,65 @@ fn query_token<T>(token: &Token, class: TOKEN_INFORMATION_CLASS, value: &mut T) 
     }
 }
 
+fn check_low_integrity(token: &Token) -> Result<(), &'static str> {
+    const SID_WORDS: usize = SECURITY_MAX_SID_SIZE as usize / size_of::<u32>();
+    #[repr(C)]
+    struct Integrity {
+        label: TOKEN_MANDATORY_LABEL,
+        sid: [u32; SID_WORDS],
+    }
+    let mut integrity = Integrity {
+        label: TOKEN_MANDATORY_LABEL::default(),
+        sid: [0; SID_WORDS],
+    };
+    let mut low = [0u32; SID_WORDS];
+    let mut size = size_of::<[u32; SID_WORDS]>() as u32;
+    let low = low.as_mut_ptr().cast();
+    // The SID APIs read or write only these live, appropriately aligned buffers.
+    if unsafe { CreateWellKnownSid(WinLowLabelSid, null_mut(), low, &mut size) } == 0
+        || !query_token(token, TokenIntegrityLevel, &mut integrity)
+        || integrity.label.Label.Sid.is_null()
+    {
+        return Err("worker_integrity_query");
+    }
+    if unsafe { EqualSid(integrity.label.Label.Sid, low) } == 0 {
+        return Err("worker_integrity_level");
+    }
+    Ok(())
+}
+
+fn check_privileges(token: &Token) -> Result<(), &'static str> {
+    // The kernel returns the count followed by a variable-length LUID array.
+    #[repr(C)]
+    struct Privileges {
+        count: u32,
+        entries: [LUID_AND_ATTRIBUTES; 32],
+    }
+    let mut privileges = Privileges {
+        count: 0,
+        entries: [LUID_AND_ATTRIBUTES::default(); 32],
+    };
+    if !query_token(token, TokenPrivileges, &mut privileges) {
+        return Err("worker_privilege_query");
+    }
+    let entries = privileges
+        .entries
+        .get(..privileges.count as usize)
+        .ok_or("worker_privilege_query")?;
+    let mut traverse = LUID::default();
+    // The name is a static, NUL-terminated Win32 constant.
+    if unsafe { LookupPrivilegeValueW(null(), SE_CHANGE_NOTIFY_NAME, &mut traverse) } == 0 {
+        return Err("worker_privilege_query");
+    }
+    if entries.iter().any(|entry| {
+        entry.Attributes & SE_PRIVILEGE_ENABLED != 0
+            && (entry.Luid.LowPart != traverse.LowPart || entry.Luid.HighPart != traverse.HighPart)
+    }) {
+        return Err("worker_token_privileges");
+    }
+    Ok(())
+}
+
 fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     let mut raw = null_mut();
     // GetCurrentProcess returns a pseudo handle. OpenProcessToken creates
@@ -160,7 +222,6 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     }
     let token = Token(raw);
     let mut container = 0u32;
-    let mut elevated = TOKEN_ELEVATION::default();
     let mut capabilities = TOKEN_GROUPS::default();
     // TokenAppContainerSid packs the structure and SID into the caller's
     // buffer. A SID contains a header and at most 15 32-bit subauthorities.
@@ -176,9 +237,6 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     if !query_token(&token, TokenIsAppContainer, &mut container) || container != 1 {
         return Err("worker_app_container");
     }
-    if !query_token(&token, TokenElevation, &mut elevated) || elevated.TokenIsElevated != 0 {
-        return Err("worker_elevated_token");
-    }
     if !query_token(&token, TokenCapabilities, &mut capabilities) || capabilities.GroupCount != 0 {
         return Err("worker_token_capabilities");
     }
@@ -189,7 +247,9 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     {
         return Err("worker_token_identity");
     }
-    check_package_access(&token)
+    check_package_access(&token)?;
+    check_low_integrity(&token)?;
+    check_privileges(&token)
 }
 
 fn has_worker_limits() -> bool {

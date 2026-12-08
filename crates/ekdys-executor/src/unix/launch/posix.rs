@@ -103,14 +103,20 @@ pub(in super::super) fn start(
     actions
         .add_dup2(null.as_raw_fd(), 2)
         .map_err(|_| ExecutorError::Spawn)?;
-    // File-action sources are explicitly manipulated descriptors too. Close
-    // them after duplication so only the intended 0/1/2 survive into the worker.
-    actions
-        .add_close(peer.as_raw_fd())
-        .map_err(|_| ExecutorError::Spawn)?;
-    actions
-        .add_close(null.as_raw_fd())
-        .map_err(|_| ExecutorError::Spawn)?;
+    // Apply the allowlist after the dup2 actions and before exec. This also
+    // excludes unrelated handles inherited from the desktop launcher.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    actions.add_closefrom(3).map_err(|_| ExecutorError::Spawn)?;
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        // Explicitly release file-action sources on launchers without closefrom.
+        actions
+            .add_close(peer.as_raw_fd())
+            .map_err(|_| ExecutorError::Spawn)?;
+        actions
+            .add_close(null.as_raw_fd())
+            .map_err(|_| ExecutorError::Spawn)?;
+    }
 
     let before_spawn = *report;
     #[cfg(target_os = "linux")]

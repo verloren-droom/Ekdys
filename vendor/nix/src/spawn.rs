@@ -333,6 +333,15 @@ impl PosixSpawnFileActions {
         Ok(())
     }
 
+    /// Close every child descriptor at or above `first`, after earlier actions.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[doc(alias("posix_spawn_file_actions_addclosefrom_np"))]
+    pub fn add_closefrom(&mut self, first: RawFd) -> Result<()> {
+        // The call copies the descriptor number into the live file-action list.
+        let result = unsafe { libc::posix_spawn_file_actions_addclosefrom_np(&mut self.fa, first) };
+        posix_spawn_result(result)
+    }
+
     /// Change the child's working directory before executing its program.
     /// The parent directory is unchanged. Supported libc implementations report action failures as
     /// positive errno values, like the other POSIX spawn setup operations.
