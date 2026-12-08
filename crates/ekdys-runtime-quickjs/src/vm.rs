@@ -19,7 +19,7 @@ struct EvaluationState {
 pub fn evaluate(call: Invocation<'_>) -> Result<JsonText, RuntimeError> {
     let deadline = call.deadline();
     check_deadline(deadline)?;
-    let runtime = Runtime::new().map_err(|_| RuntimeError::Initialization)?;
+    let runtime = Runtime::new().map_err(|_| initialization_error(deadline))?;
     evaluate_in_runtime(
         &runtime,
         call.source(),
@@ -43,6 +43,7 @@ fn evaluate_in_runtime(
     state: Rc<EvaluationState>,
     (exchange, resources): (Option<PeerExchange>, Option<ResourceBundle>),
 ) -> Result<JsonText, RuntimeError> {
+    check_deadline(deadline)?;
     runtime.set_memory_limit(limits.memory_bytes);
     runtime.set_max_stack_size(limits.stack_bytes);
     let interrupt_state = Rc::clone(&state);
@@ -53,11 +54,12 @@ fn evaluate_in_runtime(
         }
         expired
     })));
-    let context = Context::full(runtime).map_err(|_| RuntimeError::Initialization)?;
+    let context = Context::full(runtime).map_err(|_| initialization_error(deadline))?;
 
     let replacer = context.with(|ctx| {
+        check_deadline(deadline)?;
         if let Some(resources) = resources {
-            resources::install(resources, &ctx).map_err(|_| RuntimeError::Initialization)?;
+            resources::install(resources, &ctx).map_err(|_| initialization_error(deadline))?;
         }
         let create_replacer: Function = ctx
             .eval(include_str!("output.js"))
@@ -94,6 +96,9 @@ fn evaluate_in_runtime(
         let replacer: Function = create_replacer
             .call((validate,))
             .map_err(|_| classify_error(deadline, &state, RuntimeError::Initialization))?;
+        // A successful native operation may have returned after preemption or
+        // a long internal step without reaching QuickJS's interrupt callback.
+        check_deadline(deadline)?;
         ctx.eval::<(), _>(source)
             .map_err(|_| classify_error(deadline, &state, RuntimeError::Script))?;
         // This local handle belongs to this invocation and is consumed below.
@@ -114,6 +119,7 @@ fn evaluate_in_runtime(
         let input = ctx
             .json_parse(input_json)
             .map_err(|_| classify_error(deadline, &state, RuntimeError::InvalidInput))?;
+        check_deadline(current_deadline(deadline, &state))?;
         let interactive = exchange.is_some();
         let mut value: Value = if interactive {
             let callback_state = Rc::clone(&state);
@@ -156,6 +162,7 @@ fn evaluate_in_runtime(
                 .finish::<Value>()
                 .map_err(|_| classify_error(deadline, &state, RuntimeError::Script))?;
         }
+        check_deadline(current_deadline(deadline, &state))?;
         // Validate each value as the engine serializes it, so an accessor is
         // not read once by a validator and again with different data by JSON.
         // This callback has no host authority and is never exposed globally.
@@ -171,6 +178,7 @@ fn evaluate_in_runtime(
         let serialized = serialized
             .to_cstring()
             .map_err(|_| classify_error(deadline, &state, RuntimeError::InvalidOutput))?;
+        check_deadline(current_deadline(deadline, &state))?;
         if serialized.len() > limits.max_output_bytes {
             return Err(RuntimeError::OutputTooLarge);
         }
@@ -217,6 +225,12 @@ fn check_deadline(deadline: Instant) -> Result<(), RuntimeError> {
     } else {
         Ok(())
     }
+}
+
+fn initialization_error(deadline: Instant) -> RuntimeError {
+    check_deadline(deadline)
+        .err()
+        .unwrap_or(RuntimeError::Initialization)
 }
 
 fn current_deadline(original: Instant, state: &EvaluationState) -> Instant {

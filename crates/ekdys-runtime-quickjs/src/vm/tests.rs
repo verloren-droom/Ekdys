@@ -373,6 +373,31 @@ fn runtime_and_interrupt_capture_are_released_on_every_exit_path() {
 }
 
 #[test]
+fn expired_invocation_retires_before_setting_up_the_context() {
+    let runtime = Runtime::new().unwrap();
+    let interrupt = Rc::new(EvaluationState::default());
+    let budget = Limits {
+        memory_bytes: 1,
+        ..limits()
+    };
+    let result = evaluate_in_runtime(
+        &runtime,
+        "globalThis.handle = () => null;",
+        "null",
+        budget,
+        Instant::now(),
+        Rc::clone(&interrupt),
+        (None, None),
+    );
+    assert_eq!(result.unwrap_err(), RuntimeError::DeadlineExceeded);
+    assert_eq!(Rc::strong_count(&interrupt), 1);
+    assert_eq!(
+        evaluate("globalThis.handle = () => 7;", "null", limits()).unwrap(),
+        "7"
+    );
+}
+
+#[test]
 fn source_handler_and_serialization_loops_are_interrupted() {
     for source in [
         "while (true) {}",
