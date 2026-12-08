@@ -1,5 +1,6 @@
 #include "client_notifications.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -10,8 +11,9 @@ constexpr char kService[] = "org.freedesktop.Notifications";
 constexpr char kPath[] = "/org/freedesktop/Notifications";
 constexpr char kOwner[] = "ekdys-client-notifications";
 constexpr int kTimeoutMs = 1500;
-constexpr const char *kKinds[] = {"announcement", "registration",
-                                  "avatarReview"};
+constexpr const char *kClientKinds[] = {"announcement", "registration",
+                                       "avatarReview"};
+constexpr size_t kPluginNotification = G_N_ELEMENTS(kClientKinds);
 
 struct Notification {
   guint32 id = 0;
@@ -47,11 +49,17 @@ struct Notifications : std::enable_shared_from_this<Notifications> {
   bool ready = false;
   bool body_markup = false;
   bool actions = false;
-  std::array<Notification, G_N_ELEMENTS(kKinds)> entries{};
+  std::array<Notification, kPluginNotification + 1> entries{};
+  std::string plugin_request;
 };
 
 using Owner = std::shared_ptr<Notifications>;
 using Observer = std::weak_ptr<Notifications>;
+
+const Owner *notifications_for(GApplication *app) {
+  return app ? static_cast<Owner *>(g_object_get_data(G_OBJECT(app), kOwner))
+             : nullptr;
+}
 
 struct CapabilitiesRequest {
   Observer observer;
@@ -154,11 +162,11 @@ const gchar *string_value(FlValue *value) {
              : nullptr;
 }
 
-size_t kind(FlValue *value) {
+size_t client_kind(FlValue *value) {
   const auto *text = string_value(value);
-  for (size_t index = 0; text && index < G_N_ELEMENTS(kKinds); ++index)
-    if (g_str_equal(text, kKinds[index])) return index;
-  return G_N_ELEMENTS(kKinds);
+  for (size_t index = 0; text && index < G_N_ELEMENTS(kClientKinds); ++index)
+    if (g_str_equal(text, kClientKinds[index])) return index;
+  return G_N_ELEMENTS(kClientKinds);
 }
 
 bool prompt(const gchar *text) {
@@ -166,14 +174,26 @@ bool prompt(const gchar *text) {
          g_utf8_validate(text, -1, nullptr);
 }
 
+bool can_notify(const Owner *state, size_t index) {
+  return state && (*state)->ready && !(*state)->entries[index].pending;
+}
+
 struct Pending {
   Observer observer;
   std::string owner;
+  guint64 owner_generation;
+  gint64 expires;
   size_t index;
   FlMethodCall *call;
 
   ~Pending() { g_object_unref(call); }
 };
+
+void reply_plugin(FlMethodCall *call, const char *status) {
+  g_autoptr(FlValue) reply = fl_value_new_map();
+  fl_value_set_string_take(reply, "status", fl_value_new_string(status));
+  fl_method_call_respond_success(call, reply, nullptr);
+}
 
 void notification_delivered(GObject *source, GAsyncResult *result,
                             gpointer data) {
@@ -185,25 +205,36 @@ void notification_delivered(GObject *source, GAsyncResult *result,
   if (reply) g_variant_get(reply, "(u)", &id);
   auto state = pending->observer.lock();
   bool accepted = false;
+  const bool plugin = pending->index == kPluginNotification;
   if (state) {
     auto &entry = state->entries[pending->index];
     entry.pending = false;
-    if (state->owner == pending->owner && !entry.clear_pending && id != 0) {
+    const bool same_owner =
+        state->owner_generation == pending->owner_generation;
+    if (plugin) state->plugin_request.clear();
+    if (same_owner && !entry.clear_pending && id != 0 &&
+        g_get_monotonic_time() < pending->expires) {
       entry.id = id;
       accepted = true;
+    } else if (same_owner && (plugin || entry.id == id)) {
+      // A timed-out replacement may have used the last confirmed ID.
+      if (entry.id != id)
+        close_notification(bus, pending->owner.c_str(), entry.id);
+      entry.id = 0;
     }
   }
   if (!accepted) close_notification(bus, pending->owner.c_str(), id);
-  respond(pending->call, accepted);
+  if (plugin)
+    reply_plugin(pending->call, accepted ? "ok" : "unknown");
+  else
+    respond(pending->call, accepted);
 }
 
 void notify(const Owner &state, FlMethodCall *call, size_t index,
-            const gchar *title, const gchar *body) {
+            const gchar *title, const gchar *body, int timeout_ms = kTimeoutMs) {
+  const gint64 expires =
+      g_get_monotonic_time() + static_cast<gint64>(timeout_ms) * 1000;
   auto &entry = state->entries[index];
-  if (!state->ready || entry.pending || !prompt(title) || !prompt(body)) {
-    respond(call, false);
-    return;
-  }
   entry.pending = true;
   entry.clear_pending = false;
   const gchar *actions[] = {"default", "", nullptr};
@@ -221,9 +252,9 @@ void notify(const Owner &state, FlMethodCall *call, size_t index,
       g_variant_new("(susss^asa{sv}i)", "Ekdys", entry.id, "dialog-information",
                     title, escaped ? escaped : body,
                     state->actions ? actions : no_actions, &hints, -1),
-      G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, kTimeoutMs,
+      G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, timeout_ms,
       nullptr, notification_delivered,
-      new Pending{state, state->owner, index,
+      new Pending{state, state->owner, state->owner_generation, expires, index,
                   FL_METHOD_CALL(g_object_ref(call))});
 }
 }  // namespace
@@ -245,18 +276,16 @@ void start_client_notifications(GApplication *application) {
 bool handle_client_notification(GApplication *app, FlMethodCall *call) {
   const auto *method = fl_method_call_get_name(call);
   auto *args = fl_method_call_get_args(call);
-  auto *state =
-      app ? static_cast<Owner *>(g_object_get_data(G_OBJECT(app), kOwner))
-          : nullptr;
+  const auto *state = notifications_for(app);
   if (g_str_equal(method, "notificationPermission")) {
     respond(call, args && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL &&
                       state && (*state)->ready);
   } else if (g_str_equal(method, "canPostClientNotification")) {
-    respond(call,
-            kind(args) < G_N_ELEMENTS(kKinds) && state && (*state)->ready);
+    respond(call, client_kind(args) < G_N_ELEMENTS(kClientKinds) &&
+                      state && (*state)->ready);
   } else if (g_str_equal(method, "clearClientNotification")) {
-    const auto index = kind(args);
-    if (state && index < G_N_ELEMENTS(kKinds)) {
+    const auto index = client_kind(args);
+    if (state && index < G_N_ELEMENTS(kClientKinds)) {
       auto &entry = (*state)->entries[index];
       entry.clear_pending = true;
       if ((*state)->proxy)
@@ -271,16 +300,54 @@ bool handle_client_notification(GApplication *app, FlMethodCall *call) {
       respond(call, false);
       return true;
     }
-    const auto index = kind(fl_value_get_list_value(args, 0));
-    if (index == G_N_ELEMENTS(kKinds)) {
+    const auto index = client_kind(fl_value_get_list_value(args, 0));
+    const auto *title = string_value(fl_value_get_list_value(args, 1));
+    const auto *body = string_value(fl_value_get_list_value(args, 2));
+    if (index == G_N_ELEMENTS(kClientKinds) || !can_notify(state, index) ||
+        !prompt(title) || !prompt(body)) {
       respond(call, false);
     } else {
-      notify(*state, call, index,
-             string_value(fl_value_get_list_value(args, 1)),
-             string_value(fl_value_get_list_value(args, 2)));
+      notify(*state, call, index, title, body);
     }
   } else {
     return false;
   }
   return true;
+}
+
+bool plugin_notification_available(GApplication *app) {
+  const auto *state = notifications_for(app);
+  return state && (*state)->ready;
+}
+
+void show_plugin_notification(GApplication *app, FlMethodCall *call,
+                              FlValue *labels, const char *request,
+                              int remaining_ms) {
+  const auto *state = notifications_for(app);
+  if (!can_notify(state, kPluginNotification)) {
+    reply_plugin(call, "unavailable");
+    return;
+  }
+  if (!labels || fl_value_get_type(labels) != FL_VALUE_TYPE_LIST ||
+      fl_value_get_length(labels) != 2) {
+    reply_plugin(call, "failed");
+    return;
+  }
+  const auto *title = string_value(fl_value_get_list_value(labels, 0));
+  const auto *body = string_value(fl_value_get_list_value(labels, 1));
+  if (!prompt(title) || !prompt(body)) {
+    reply_plugin(call, "failed");
+    return;
+  }
+  (*state)->plugin_request = request;
+  notify(*state, call, kPluginNotification, title, body,
+         std::min(remaining_ms, kTimeoutMs));
+}
+
+void cancel_plugin_notification(GApplication *app, const char *request) {
+  const auto *state = notifications_for(app);
+  if (!state || (*state)->plugin_request.empty() ||
+      (request && (*state)->plugin_request != request))
+    return;
+  (*state)->entries[kPluginNotification].clear_pending = true;
 }

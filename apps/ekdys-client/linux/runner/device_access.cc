@@ -1,10 +1,19 @@
 #include "device_access.h"
 
+#include "client_notifications.h"
+
 #include <cstring>
 #include <memory>
 #include <string>
 
 namespace {
+constexpr char kNotificationOperation[] = "client.notification.show";
+
+GApplication* window_application(GtkWindow* window) {
+  auto* app = window ? gtk_window_get_application(window) : nullptr;
+  return app ? G_APPLICATION(app) : nullptr;
+}
+
 struct Read;
 
 struct Clipboard {
@@ -66,9 +75,12 @@ gboolean expired(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-void focus_changed(GObject*, GParamSpec*, gpointer data) {
+void focus_changed(GtkWindow* window, GParamSpec*, gpointer data) {
   auto& state = **static_cast<Owner*>(data);
-  if (!state.foreground()) finish(state, "cancelled");
+  if (!state.foreground()) {
+    finish(state, "cancelled");
+    cancel_plugin_notification(window_application(window), nullptr);
+  }
 }
 
 void received(GtkClipboard*, GtkSelectionData* selection, gpointer data) {
@@ -102,10 +114,16 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto& state = *owner;
   auto* args = fl_method_call_get_args(call);
   const char* method = fl_method_call_get_name(call);
+  g_autoptr(GtkWindow) window = GTK_WINDOW(g_weak_ref_get(&state.window));
+  auto* app = window_application(window);
   if (strcmp(method, "available") == 0) {
     const char* op = string_value(args);
-    g_autoptr(FlValue) available = fl_value_new_bool(op && (!strcmp(op, "client.clipboard.read") || !strcmp(op, "client.clipboard.write")));
-    fl_method_call_respond_success(call, available, nullptr);
+    const bool available = op &&
+        (!strcmp(op, "client.clipboard.read") ||
+         !strcmp(op, "client.clipboard.write") ||
+         (!strcmp(op, kNotificationOperation) && plugin_notification_available(app)));
+    g_autoptr(FlValue) reply = fl_value_new_bool(available);
+    fl_method_call_respond_success(call, reply, nullptr);
     return;
   }
   if (strcmp(method, "cancel") == 0) {
@@ -113,6 +131,7 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     if (id && state.request == id && state.pending) {
       finish(state, "cancelled");
     }
+    if (id) cancel_plugin_notification(app, id);
     fl_method_call_respond_success(call, nullptr, nullptr);
     return;
   }
@@ -126,7 +145,20 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     respond(call, "failed");
     return;
   }
-  if (!strcmp(method, "authorize")) {
+  const bool authorizing = !strcmp(method, "authorize");
+  if (!strcmp(op, kNotificationOperation)) {
+    if (strlen(id) != 32 || strspn(id, "0123456789abcdef") != 32 ||
+        fl_value_get_length(args) != (authorizing ? 3u : 4u)) {
+      respond(call, "failed");
+    } else if (authorizing) {
+      respond(call, plugin_notification_available(app) ? "authorized" : "unavailable");
+    } else {
+      show_plugin_notification(app, call, fl_value_lookup_string(args, "notification"),
+                               id, static_cast<int>(fl_value_get_int(limit)));
+    }
+    return;
+  }
+  if (authorizing) {
     respond(call, !strcmp(op, "client.clipboard.read") || !strcmp(op, "client.clipboard.write") ? "authorized" : "unavailable");
     return;
   }

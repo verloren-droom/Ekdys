@@ -120,7 +120,7 @@ worker 从原按钮的 `event.deviceResult` 读取结果。成功时 `status` �
 | `client.microphone.record` | `pcm` 为标准 Base64。一秒单声道音频，8000 Hz、无符号 8 位 PCM，解码后恰好 8000 字节。 |
 | `client.clipboard.read` | `text` 返回最多 512 字节的纯文本。能区分空剪贴板的平台可返回 null。 |
 | `client.clipboard.write` | 写入当前视图的 `view.text`，最多 512 字节，确认框预览实际文字。 |
-| `client.notification.show` | 在 macOS 和 Android 上显示一次宿主生成的系统提示。点击恢复应用。插件只收到状态，可在 `actions` 中以 `device` 声明该能力。 |
+| `client.notification.show` | 在 macOS、Android 和提供 Freedesktop 通知服务的 Linux 桌面上显示宿主生成的系统提示。系统支持通知动作时可点击恢复应用。插件只收到状态，可在 `actions` 中以 `device` 声明该能力。Linux 当前接入前台按钮。 |
 
 采集、触感和系统通知能力必须为可选权限。`client.notification.show` 仅接受 `scope: "self"` 与 `required: false`，首次授权默认不选。按钮只使用固定的系统操作，无任意方法、文件路径、设备句柄或系统授权令牌。普通 GUI 请求上限为 4096 字节；已复核且等待相机、麦克风或 HTTPS 结果时可接收最多 16384 字节的操作回复。各系统的适配及验证范围见[平台矩阵](../../clients/platforms.md#插件设备操作)。
 

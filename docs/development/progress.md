@@ -1,12 +1,14 @@
 # 实施进度与证据台账
 
-更新于 2026-12-08。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-09。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
 
-防窥设置已改为在启动时查询原生窗口能力，并在首帧前恢复选择。Windows 检查桌面合成，iOS 报告场景遮挡。原生恢复失败时客户端仍能启动，保留用户选择并显示未确认状态。Flutter 客户端全套通过 208 项，按条件跳过的聊天插件用例补齐夹具后单独通过。macOS 与 iOS 模拟器目标 Swift 类型检查、Android 应用 Kotlin 类型检查和 Windows x64 Runner C++ 交叉语法检查通过。各系统的实际捕获效果另验。 [防窥设置](../contracts/host/client-ui.md#应用设置)
+Linux 桌面插件的前台通知按钮已接入现有 Freedesktop 通知服务。通知仍由受信 CLI 按当前插件权限、动作和期限复核，并使用客户端生成的通用文案。512 MiB ARM64 Linux 虚拟机使用实际 D-Bus 与合成通知服务验证了服务发现、投递、点击、应用提醒与插件类别隔离、同类替换、在途上限、取消范围、超时清理和服务重新出现后的恢复。Linux Runner 通过交叉语法检查。Flutter 全套 209 项通过，包含真实 CLI 和 worker 的设备回归。桌面呈现及窗口交互待验。 [插件设备操作](../clients/platforms.md#插件设备操作) · [通知契约](../contracts/host/client-ui.md#服务器配置与登录)
+
+防窥设置已改为在启动时查询原生窗口能力，并在首帧前恢复选择。Windows 检查桌面合成，iOS 报告场景遮挡。原生恢复失败时客户端仍能启动，保留用户选择并显示未确认状态。Flutter 客户端全套通过 208 项，按条件跳过的聊天插件用例补齐夹具后单独通过。macOS 与 iOS 模拟器目标 Swift 类型检查、Android 应用 Kotlin 类型检查和 Windows x64 Runner C++ 交叉语法检查通过。GitHub 五端客户端构建通过。各系统的实际捕获效果另验。 [防窥设置](../contracts/host/client-ui.md#应用设置) · [GitHub 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48097909044)
 
 GitHub 原生构建的 macOS 格式失败已用固定 Dart 工具链修正，复验成功生成安装包。同轮 Windows 已完成 MSVC 链接及安装器构建，随包 CLI 的七项原生定向测试通过。安装后 Flutter 测试此前从源码目录读取占位回执，现改为在执行测试时加载已安装包的原始回执并在测试后恢复源码资产。匹配实际 CLI 摘要的八项 Flutter 回归在本机通过，Windows 安装后全流程另验。 [macOS 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573449) · [Windows 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573377)
 

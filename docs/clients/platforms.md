@@ -177,7 +177,7 @@ Linux aarch64-musl的Release计算worker／executor已在无网络、无宿主�
 | --- | --- |
 | Android | 系统 BLE 扫描（Android 12 及以上）、NFC Reader Mode、Vibrator、网络粗略定位、Camera2、AudioRecord、前台文字剪贴板及系统通知。硬件特性均为可选，相机和麦克风分权。位置使用前台粗略许可，蓝牙使用扫描许可。 |
 | macOS | CoreBluetooth、CoreLocation、AppKit 触感与文字剪贴板、AVFoundation 单帧拍照与短时录音、系统通知。触感由系统设备决定，NFC 返回不可用。 |
-| Linux 桌面 | GTK 前台文字剪贴板读写；设备采集没有原生提供者，返回不可用。GTK 适配器已用 Ubuntu ARM64 头文件编译。Linux 构建会在 Flutter 同目录安装 CLI 和 worker。GNU ARM64 双程序已在 512 MiB Linux VM 用四个合成插件验证，X11／Wayland 图形剪贴板另验。 |
+| Linux 桌面 | 支持 GTK 前台文字剪贴板读写和可用时的 Freedesktop 插件通知。设备采集返回不可用。Linux 构建会在 Flutter 同目录安装 CLI 和 worker。GNU ARM64 双程序已在 512 MiB Linux VM 用四个合成插件验证。X11／Wayland 图形剪贴板、通知呈现及交互另验。 |
 | iOS | CoreLocation 前台粗略位置、UIKit 本机纯文本剪贴板、CoreBluetooth、Core NFC、触感、AVFoundation 相机与短时音频。模拟器通过合成定位、取消／拒绝、私有剪贴板和格式测试；相机、麦克风、BLE、NFC 及触感在模拟器报告不可用。真机待验。产品缺少可安全运行本地第三方插件的 CLI 宿主，当前只提供受限界面。 |
 | Windows | 尚缺与受信 CLI 对接的设备执行宿主。 |
 

@@ -32,6 +32,7 @@ void main() {
       var systemRequests = 0;
       var allow = true;
       var systemAllows = true;
+      var deviceStatus = 'ok';
       Completer<void>? waiting;
       Completer<void>? release;
       bridge.confirmDevice = (plugin, capability, text, remaining) async {
@@ -75,7 +76,7 @@ void main() {
           expect(call.arguments['text'], 'Synthetic');
         }
         calls++;
-        return {'status': 'ok', ...expected};
+        return {'status': deviceStatus, if (deviceStatus == 'ok') ...expected};
       });
       final manifest = {
         'formatVersion': 1,
@@ -135,6 +136,19 @@ globalThis.handle = ({event}) => {
       expect(bridge.view?.text, 'cancelled');
       expect(systemRequests, 2);
       expect(calls, 1);
+      if (operation == notificationOperation) {
+        allow = true;
+        systemAllows = true;
+        deviceStatus = 'unknown';
+        await bridge.dispatch(bridge.view!.actions.single);
+        expect(bridge.view?.text, 'unknown');
+        expect(bridge.error, 'device_notification_unknown');
+        expect(calls, 2);
+        deviceStatus = 'ok';
+        await bridge.dispatch(bridge.view!.actions.single);
+        expect(bridge.view?.text, 'delivered');
+        expect(calls, 3);
+      }
       if (operation == 'client.camera.capture') {
         allow = true;
         systemAllows = true;
