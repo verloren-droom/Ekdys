@@ -35,6 +35,39 @@ void main() {
 
   if (Platform.environment['EKDYS_TEST_INSTALLED_CLI'] case final String path) {
     test(
+      'public CLI remains available after a library startup failure',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('Ekdys 安装 ');
+        addTearDown(() => directory.delete(recursive: true));
+        final blocked = File(
+          '${directory.path}${Platform.pathSeparator}library',
+        );
+        await blocked.writeAsString('a file cannot be a plugin library');
+        final runtime = CliConnection(
+          executable: path,
+          pluginDirectory: blocked.path,
+        );
+        addTearDown(runtime.dispose);
+        await runtime.connect(path);
+        addTearDown(runtime.close);
+        expect(runtime.capabilities, isEmpty);
+        expect(runtime.serverProfileAvailable, isTrue);
+        await expectLater(
+          runtime.requestServerProfile(
+            utf8.encode('{}'),
+            discoverServices: false,
+          ),
+          throwsA(
+            isA<CliOperationError>().having(
+              (error) => error.code,
+              'code',
+              'server_request_invalid',
+            ),
+          ),
+        );
+      },
+    );
+    test(
       'public CLI sends profile bytes through the installed executable',
       () async {
         final cli = await BundledCliCommand.locate(path);

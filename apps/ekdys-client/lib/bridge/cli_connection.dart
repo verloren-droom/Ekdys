@@ -124,8 +124,9 @@ class CliConnection extends ChangeNotifier {
     }
     if (!supported || executable == null || !File(executable).isAbsolute) {
       final available = supported && executable != null;
-      final bundled = !supported && executable == bundledExecutable
-          ? await BundledCliCommand.locate(bundledExecutable)
+      final bundled =
+          !supported && executable != null && executable == this.executable
+          ? await BundledCliCommand.locate(executable)
           : null;
       if (intent != _generation || _disposed) {
         _opening = false;
@@ -226,7 +227,19 @@ class CliConnection extends ChangeNotifier {
             'gui_permission_state_unavailable',
           _ => 'gui_connection_failed',
         });
-        await close(preserveFailure: true);
+        final cleanup = close(preserveFailure: true);
+        final closedGeneration = _generation;
+        await cleanup;
+        if (closedGeneration == _generation &&
+            !_disposed &&
+            !_cleanupFailed &&
+            !systemCustody &&
+            executable == this.executable) {
+          final bundled = await BundledCliCommand.locate(executable);
+          if (closedGeneration == _generation && !_disposed) {
+            _bundledCommands = bundled;
+          }
+        }
       }
     } finally {
       _opening = false;

@@ -169,6 +169,26 @@ jobs:
           print(f"file={PREVIEW_ASSETS[platform]}")
           print(f"artifact={preview_artifact_name(platform)}")
           PY
+      - name: Verify the bundled Linux CLI, worker, and server transport
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          linux_build="$GITHUB_WORKSPACE/apps/ekdys-client/build/linux/x64/release"
+          export EKDYS_TEST_INSTALLED_CLI="$linux_build/bundle/ekdys-cli"
+          export EKDYS_TEST_OPENSSL
+          EKDYS_TEST_OPENSSL=$(command -v openssl)
+          "$EKDYS_TEST_INSTALLED_CLI" widget-fixture "$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js"
+          toolchain=$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')
+          rustup run "$toolchain" cargo test --release --locked --target x86_64-unknown-linux-gnu \
+            --target-dir "$linux_build/rust" -p ekdys-cli --test server_profile
+          cd "$GITHUB_WORKSPACE/apps/ekdys-client"
+          receipt=$(mktemp)
+          cp assets/build-info.json "$receipt"
+          trap 'mv "$receipt" assets/build-info.json' EXIT
+          cp "$linux_build/bundle/data/flutter_assets/assets/build-info.json" assets/build-info.json
+          "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
+            --plain-name 'public CLI' test/runtime_panel_test.dart
       - name: Verify Windows install, launch, and uninstall
         if: matrix.platform == 'windows'
         env:
