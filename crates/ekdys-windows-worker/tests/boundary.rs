@@ -86,6 +86,8 @@ mod native {
     }
 
     fn probe() {
+        assert!(std::env::var_os("SystemRoot").is_some());
+        assert!(std::env::var_os("GITHUB_WORKSPACE").is_none());
         let mut input = io::stdin().lock();
         let mut operation = [0];
         input.read_exact(&mut operation).unwrap();

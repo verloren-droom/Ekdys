@@ -4,6 +4,8 @@
 // The Win32 bindings are unsafe. Keep them inside the OS adapter so the
 // executor and worker entry point can continue to forbid unsafe Rust.
 #[allow(unsafe_code)]
+mod environment;
+#[allow(unsafe_code)]
 mod isolation;
 #[allow(unsafe_code)]
 mod process;

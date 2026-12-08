@@ -169,12 +169,13 @@ pub struct WorkerProcess {
 
 impl WorkerProcess {
     /// Start the absolute, trusted worker with only this call's three standard
-    /// handles, an empty environment and an unnamed one-process job.
+    /// handles, a system-only environment and an unnamed one-process job.
     pub fn spawn(path: &Path) -> io::Result<(Self, PipeWriter, ResponsePipe)> {
         if !path.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let image = wide(path.as_os_str())?;
+        let environment = super::environment::worker_environment()?;
         let mut directory = [0u16; 260];
         // The operating system fills this fixed buffer with the system directory.
         let size = unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) };
@@ -227,7 +228,6 @@ impl WorkerProcess {
             startup.StartupInfo.hStdOutput,
             startup.StartupInfo.hStdError,
         ] = child_handles;
-        let environment = [0u16; 2];
         let mut command = Vec::with_capacity(image.len() + 2);
         command.push(u16::from(b'"'));
         command.extend_from_slice(&image[..image.len() - 1]);
