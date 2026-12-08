@@ -196,7 +196,7 @@ impl<'a> From<&'a Active> for Profiles<'a> {
     }
 }
 
-fn policy_lock(parent: &File, name: &str, shared: bool) -> Result<File, &'static str> {
+pub(super) fn policy_lock(parent: &File, name: &str, shared: bool) -> Result<File, &'static str> {
     match mkdirat(parent, name, Mode::S_IRWXU) {
         Ok(()) | Err(Errno::EEXIST) => (),
         _ => return Err("account_unavailable"),
@@ -241,6 +241,7 @@ impl<'a> Profiles<'a> {
         let (prefix, role) = match field {
             Field::Avatar => ("avatar", Role::UserAvatar),
             Field::Nickname => ("nickname", Role::UserNickname),
+            Field::Network => ("network-policy", Role::NetworkPolicy),
             Field::FileTransfer => ("file-transfer-policy", Role::FileTransferPolicy),
             Field::Policy => ("profile-policy", Role::ProfilePolicy),
         };

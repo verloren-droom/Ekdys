@@ -538,7 +538,7 @@ fn run_arguments(
     arguments: Vec<std::ffi::OsString>,
     account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
 ) -> Result<(), ServerError> {
-    let (arguments, bind) = if arguments
+    let (arguments, bind, network_rules) = if arguments
         .first()
         .is_some_and(|mode| mode == "--serve-config")
     {
@@ -547,7 +547,7 @@ fn run_arguments(
         }
         startup_config::load(&arguments[1..])?
     } else {
-        (arguments, std::net::Ipv4Addr::LOCALHOST)
+        (arguments, std::net::Ipv4Addr::LOCALHOST, None)
     };
     #[cfg(feature = "media")]
     let (arguments, mut media) = if arguments
@@ -575,6 +575,7 @@ fn run_arguments(
     let result = run_configured(
         arguments,
         bind,
+        network_rules,
         account_plugins,
         #[cfg(feature = "media")]
         &mut media,
@@ -598,6 +599,7 @@ fn run_arguments(
 fn run_configured(
     mut arguments: Vec<std::ffi::OsString>,
     bind: std::net::Ipv4Addr,
+    network_rules: Option<ekdys_peer::admission::Rules>,
     account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
     #[cfg(feature = "media")] media: &mut Option<
         ekdys_server::accounts::users::PluginMediaEndpoint,
@@ -849,7 +851,18 @@ fn run_configured(
     let (control, commands) = actor::control_channel(8, &input);
     let participant_action = account_plugins.as_ref().map(|endpoint| endpoint.action());
     let account_bus = account_plugins.is_some().then(|| bus.clone());
-    let net = Net::bind(config, bus, shutdown.clone())?;
+    let managed_admission = account_plugins
+        .as_ref()
+        .map(|endpoint| endpoint.admission.clone());
+    #[cfg(feature = "media")]
+    let managed_admission =
+        managed_admission.or_else(|| media.as_ref().map(|endpoint| endpoint.admission.clone()));
+    let admission = match (managed_admission, network_rules) {
+        (Some(owner), None) => owner,
+        (Some(_), Some(_)) => return Err("network_policy_ambiguous".into()),
+        (None, rules) => ekdys_peer::admission::Admission::fixed(rules.unwrap_or_default())?,
+    };
+    let net = Net::bind(config, bus, shutdown.clone(), admission)?;
     let address = net.local_addr();
     let outbound_metrics = net.outbound_metrics();
     let network_metrics = net.metrics();
@@ -942,6 +955,9 @@ fn run_configured(
             return Err("network_spawn_failed".into());
         }
     };
+    let connections = account_plugins
+        .as_ref()
+        .map(|endpoint| endpoint.connections.clone());
     let account = if let Some((endpoint, (bus, ((exit, lifetime, ready), deadline)))) =
         account_plugins
             .take()
@@ -984,6 +1000,7 @@ fn run_configured(
         control,
         &Net::configured_authority(address),
         ManagementState {
+            connections,
             participant_action,
             authorization: persistent_authorization,
             #[cfg(all(feature = "sqlcipher", unix))]
@@ -1137,6 +1154,7 @@ struct BackgroundThreads {
 
 #[derive(Default)]
 struct ManagementState<'a> {
+    connections: Option<ekdys_server::accounts::users::Connections>,
     #[allow(dead_code)]
     participant_action: Option<Arc<str>>,
     authorization: Option<PersistentAuthorization<'a>>,
@@ -1191,6 +1209,21 @@ impl BackgroundThreads {
                 } else {
                     command
                 };
+                if let Some(user) = command.strip_prefix("account-connections ") {
+                    let id = ekdys_core::encoding::parse_user_id(user).ok_or("invalid_subject")?;
+                    ekdys_server::current::files::check()?;
+                    let ips = state
+                        .connections
+                        .as_ref()
+                        .map(|connections| connections.snapshot(id))
+                        .transpose()?;
+                    ekdys_server::current::files::check()?;
+                    write_stdout(format_args!(
+                        "{}\n",
+                        serde_json::json!({"user":user,"connections":ips})
+                    ))?;
+                    continue;
+                }
                 if command == "quit" {
                     break;
                 }

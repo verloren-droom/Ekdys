@@ -23,6 +23,7 @@ struct Config {
     extension: Option<String>,
     storage: Option<Storage>,
     bind_address: Option<Ipv4Addr>,
+    network_policy: Option<ekdys_peer::admission::Rules>,
 }
 
 #[derive(Deserialize)]
@@ -32,7 +33,13 @@ struct Storage {
     sha256: String,
 }
 
-pub(super) fn load(arguments: &[OsString]) -> Result<(Vec<OsString>, Ipv4Addr), &'static str> {
+type Resolved = (
+    Vec<OsString>,
+    Ipv4Addr,
+    Option<ekdys_peer::admission::Rules>,
+);
+
+pub(super) fn load(arguments: &[OsString]) -> Result<Resolved, &'static str> {
     let [path, expected] = arguments else {
         return Err(INVALID);
     };
@@ -48,10 +55,13 @@ pub(super) fn load(arguments: &[OsString]) -> Result<(Vec<OsString>, Ipv4Addr), 
     resolve(&bytes, path.parent().ok_or(INVALID)?)
 }
 
-fn resolve(bytes: &[u8], directory: &Path) -> Result<(Vec<OsString>, Ipv4Addr), &'static str> {
+fn resolve(bytes: &[u8], directory: &Path) -> Result<Resolved, &'static str> {
     let value =
         parse_json(std::str::from_utf8(bytes).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
     if !value.is_object()
+        || value
+            .get("networkPolicy")
+            .is_some_and(|policy| !policy.is_object())
         || value
             .get("storage")
             .is_some_and(|storage| !storage.is_object())
@@ -98,7 +108,10 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<(Vec<OsString>, Ipv4Addr), 
     if let Some(extension) = config.extension {
         arguments.push(path(&extension)?);
     }
-    Ok((arguments, bind))
+    if let Some(rules) = &config.network_policy {
+        rules.validate()?;
+    }
+    Ok((arguments, bind, config.network_policy))
 }
 
 #[cfg(test)]
@@ -113,14 +126,24 @@ mod tests {
                   "configurationSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                   "worker":"/bin/worker","application":"plugins/example/dist/server"}"#;
         let directory = Path::new("/test");
-        let (args, bind) = resolve(raw, directory).unwrap();
+        let (args, bind, _) = resolve(raw, directory).unwrap();
         assert_eq!(bind, Ipv4Addr::LOCALHOST);
         assert_eq!(args[0], "--serve");
         assert_eq!(args[1], "/test/tls/cert.pem");
         assert_eq!(args[7], "/bin/worker");
         assert_eq!(args[8], "/test/plugins/example/dist/server");
         let text = std::str::from_utf8(raw).unwrap();
+        let configured = format!(
+            r#"{{"networkPolicy":{{"allow":[],"deny":[],"maxConnections":null,"maxPerIp":2}},{}"#,
+            &text[1..]
+        );
+        let (_, _, rules) = resolve(configured.as_bytes(), directory).unwrap();
+        let rules = rules.unwrap();
+        assert_eq!(rules.max_connections, None);
+        assert_eq!(rules.max_per_ip, 2);
         for field in [
+            r#""networkPolicy":null"#,
+            r#""networkPolicy":{"allow":[],"deny":[],"maxPerIp":2}"#,
             r#""worker":"/other""#,
             r#""privateKey":"secret""#,
             r#""storage":[]""#,

@@ -387,6 +387,8 @@ impl Supervisor {
         let poll = matches!(
             action,
             Action::Status
+                | Action::UserDetails { .. }
+                | Action::NetworkPolicy(ekdys_peer::admission::Change::Read)
                 | Action::ProfileModeration(
                     ekdys_peer::account::management::ProfileModeration::Preview { .. }
                         | ekdys_peer::account::management::ProfileModeration::Pending
@@ -650,6 +652,17 @@ impl Supervisor {
                     result => result,
                 }
             }
+            Action::NetworkPolicy(change) => {
+                let Some(directory) = self.directory() else {
+                    return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
+                };
+                match directory.network_policy(&change, check) {
+                    Err(code @ ("network_policy_changed" | "account_busy")) => {
+                        Ok(json!({"state":"rejected","code":code}))
+                    }
+                    result => result,
+                }
+            }
             Action::FileTransferPolicy(action) => {
                 let Some(directory) = self.directory() else {
                     return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
@@ -673,6 +686,45 @@ impl Supervisor {
                     ) => Ok(json!({"state":"rejected","code":code})),
                     result => result,
                 }
+            }
+            Action::UserDetails { user } => {
+                let Some(directory) = self.directory() else {
+                    return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
+                };
+                let mut details = directory.user_details(&user, check)?;
+                // Only the managed child shares this independently selected directory instance.
+                if self.managed_directory
+                    && let Some(child) = self.process.as_mut()
+                {
+                    child.write(
+                        format!("account-connections {user}\n").as_bytes(),
+                        deadline,
+                        check,
+                    )?;
+                    let line = child
+                        .line(deadline, check)?
+                        .ok_or("management_service_failed")?;
+                    #[derive(serde::Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Snapshot {
+                        user: String,
+                        connections: ekdys_server::accounts::users::ConnectionSnapshot,
+                    }
+                    let snapshot: Snapshot =
+                        serde_json::from_str(&line).map_err(|_| "management_output_invalid")?;
+                    if snapshot.user != user
+                        || snapshot.connections.addresses.len()
+                            != snapshot
+                                .connections
+                                .count
+                                .min(ekdys_server::accounts::users::Connections::MAX_REPORTED)
+                    {
+                        return Err("management_output_invalid");
+                    }
+                    details["connections"] = json!(snapshot.connections);
+                }
+                check()?;
+                Ok(details)
             }
             Action::Users(page) => {
                 let result = self

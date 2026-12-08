@@ -159,6 +159,14 @@ macOS 和 Android 使用同一个服务器设置。从头像菜单点击「登�
 
 配置中的 CA、证书指纹和吊销信息用于验证服务器。客户端证书准入部署使用下文的 CLI 入口。普通账号的初始认证最多 15 秒，会话最长 900 秒。显式退出发送 `logout`，服务端断开或到期后界面恢复未登录。
 
+Windows 客户端可在「设置 → 连接」中导入部署方提供的公开 JSON，经「配置 → 验证连接」检查服务器。同一份文件也可在安装目录中通过 PowerShell 检查。
+
+```text
+.\ekdys-cli.exe server check-public "C:\path\server-profile.json"
+```
+
+输出 `"transport":"ready"` 表示配置所选的 HTTPS、普通账号或管理员端点已通过连接核验。该命令无需账号凭据。
+
 本机回环验证使用 `python3 -m scripts.checks.client account --flutter /absolute/path/to/flutter`。验证创建合成账号、TLS 证书及密文配置，使用 macOS 原生通道连接实际 CLI 与回环服务。实际插件的账号长连接和业务终端由各插件提供验收入口。 [插件目录](../../plugins/README.md)
 
 ## 客户端证书开关与审批

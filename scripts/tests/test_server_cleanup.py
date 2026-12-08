@@ -376,7 +376,7 @@ class ServerCleanupTests(unittest.TestCase):
 
 
 NETWORK_COUNTERS = (
-    "tcp_accepted", "connection_limit_rejected", "accept_rate_rejected", "spawn_failed", "connection_failed",
+    "tcp_accepted", "connection_limit_rejected", "network_policy_rejected", "accept_rate_rejected", "spawn_failed", "connection_failed",
     "tls_failed", "http_rejected", "login_rate_rejected", "websocket_opened",
     "message_rate_rejected", "inbound_byte_rate_rejected", "input_received", "input_enqueued", "input_queue_full",
     "input_queue_disconnected", "input_backpressure", "connect_queue_full", "connect_queue_disconnected", "data_write_failed",

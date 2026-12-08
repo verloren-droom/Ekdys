@@ -1,6 +1,7 @@
 //! The retained directory owns authenticated, private display fields per subject.
 use super::*;
 mod moderation;
+mod network;
 use ekdys_peer::{
     Conversation,
     account::{avatar, profile},
@@ -22,11 +23,13 @@ enum Field {
     Nickname,
     Policy,
     FileTransfer,
+    Network,
 }
 
 impl Field {
     fn domain(self) -> &'static [u8] {
         match self {
+            Self::Network => b"Ekdys server network policy\0\x01",
             Self::FileTransfer => b"Ekdys server file transfer policy\0\x01",
             Self::Avatar => b"Ekdys account avatar\0\x01",
             Self::Policy => b"Ekdys account profile moderation\0\x01",
@@ -37,6 +40,7 @@ impl Field {
     fn validate(self, data: &[u8]) -> Result<(), &'static str> {
         match self {
             Self::Avatar => moderation::Portrait::parse(data).map(|_| ()),
+            Self::Network => network::decode(data).map(|_| ()),
             Self::FileTransfer => moderation::TransferSettings::decode(data).map(|_| ()),
             Self::Policy => moderation::Policy::decode(data).map(|_| ()),
             Self::Nickname if stored_nickname(data).is_some() => Ok(()),
@@ -58,17 +62,24 @@ impl Record {
     }
 
     fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
-        if !self.target.exists()? {
-            return Ok(None);
-        }
-        let (_, ciphertext) = self.target.read()?;
+        self.target
+            .read_optional()?
+            .map(|(_, ciphertext)| {
+                let plaintext = self.decrypt(&ciphertext)?;
+                self.field.validate(&plaintext)?;
+                Ok(plaintext)
+            })
+            .transpose()
+    }
+
+    fn decrypt(&self, ciphertext: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         let invalid = "account_profile_invalid";
         let encrypted_len = ciphertext.len() / 2;
         if encrypted_len < ENVELOPE_OVERHEAD {
             return Err(invalid);
         }
         let mut encrypted = vec![0; encrypted_len];
-        ekdys_core::encoding::decode_hex(&ciphertext, &mut encrypted).ok_or(invalid)?;
+        ekdys_core::encoding::decode_hex(ciphertext, &mut encrypted).ok_or(invalid)?;
         let mut plaintext = Zeroizing::new(vec![0; encrypted_len - 32]);
         let length = self
             .key
@@ -81,8 +92,7 @@ impl Record {
             .map_err(|_| invalid)?
             .len();
         plaintext.truncate(length);
-        self.field.validate(&plaintext)?;
-        Ok(Some(plaintext))
+        Ok(plaintext)
     }
 
     fn write(
@@ -380,7 +390,7 @@ impl UserDirectory {
             self.with_active_session(session, control, &|_| Ok(()), |active, subject, current| {
                 let mut incoming = match field {
                     Field::Avatar => avatar::receive(conversation)?,
-                    Field::Policy | Field::FileTransfer => unreachable!(),
+                    Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
                     Field::Nickname => {
                         let request = conversation.receive()?;
                         let valid = request.split_first().is_some_and(|(len, bytes)| {
@@ -420,7 +430,7 @@ impl UserDirectory {
                             moderation::now()?,
                             &check,
                         ),
-                        Field::Policy | Field::FileTransfer => unreachable!(),
+                        Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
                     }
                 })?;
                 committed.set(changed);
@@ -438,7 +448,7 @@ impl UserDirectory {
             result.map_err(|_| match field {
                 Field::Avatar => "account_avatar_unknown",
                 Field::Nickname => "account_nickname_unknown",
-                Field::Policy | Field::FileTransfer => unreachable!(),
+                Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
             })
         } else {
             result

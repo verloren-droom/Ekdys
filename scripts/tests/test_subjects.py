@@ -253,7 +253,7 @@ class SubjectFlowTests(unittest.TestCase):
 
         with tempfile.TemporaryFile() as diagnostic:
             def capture(*arguments, **options):
-                if arguments[0][0] != str(SERVER):
+                if arguments[0][0] != str(SERVER.resolve()):
                     return create(*arguments, **options)
                 self.assertEqual(arguments[0][1], "--serve")
                 self.assertEqual(arguments[0][6:8], [current.trusted_key, current.administrator.configuration_hash])

@@ -1,5 +1,6 @@
 use super::*;
-use crate::net::{MAX_CONNECTIONS, Snapshot};
+use crate::net::Snapshot;
+use ekdys_peer::admission::MAX_FINITE_LIMIT;
 
 fn observe(fixture: &Fixture, condition: impl Fn(Snapshot) -> bool, budget: Duration) -> Snapshot {
     let deadline = Instant::now() + budget;
@@ -14,6 +15,35 @@ fn observe(fixture: &Fixture, condition: impl Fn(Snapshot) -> bool, budget: Dura
         );
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn abandoned_upgrade_releases_the_session_without_an_actor_disconnect() {
+    let fixture = Fixture::new();
+    let cookie = fixture.login();
+    let mut tls = fixture.tls_with(fixture.client.clone(), "localhost");
+    write!(
+        tls,
+        "GET /ws HTTP/1.1\r\nHost: localhost:{}\r\nCookie: {cookie}\r\n\r\n",
+        fixture.address.port()
+    )
+    .unwrap();
+    tls.flush().unwrap();
+    observe(
+        &fixture,
+        |metrics| metrics.connection_failed == 1,
+        Duration::from_secs(2),
+    );
+    assert!(matches!(
+        fixture.commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert!(
+        fixture.shared.sessions.lock().unwrap().slots[0]
+            .active
+            .is_none()
+    );
+    fixture.exchange_and_close(&cookie);
 }
 
 #[test]
@@ -37,7 +67,7 @@ fn saturated_listener_rejects_all_excess_silent_connections_and_existing_client_
     // part of a latency measurement and never moves a planned business sample.
     thread::sleep(Duration::from_millis(1050));
     let before = fixture.shared.metrics.snapshot();
-    let silent: Vec<_> = (0..MAX_CONNECTIONS - 1)
+    let silent: Vec<_> = (0..MAX_FINITE_LIMIT - 1)
         .map(|_| TcpStream::connect(fixture.address).unwrap())
         .collect();
     observe(
@@ -121,4 +151,32 @@ fn saturated_listener_rejects_all_excess_silent_connections_and_existing_client_
         })
     );
     // Fixture explicitly joins Net and every registered owner on normal exit.
+}
+
+#[test]
+fn network_policy_applies_at_accept_before_tls_and_recovers_on_update() {
+    use ekdys_peer::admission::{Admission, Rules};
+    let rules = Arc::new(Mutex::new(Arc::new(Rules::default())));
+    let source = rules.clone();
+    let gate = Admission::new(move || Ok(source.lock().unwrap().clone()));
+    let fixture = Fixture::with_admission(from_tokens([&"1".repeat(64), &"2".repeat(64)]), gate);
+    let saved = fixture.login();
+    *rules.lock().unwrap() = Arc::new(Rules {
+        deny: vec!["127.0.0.1".to_owned().try_into().unwrap()],
+        ..Default::default()
+    });
+    let before = fixture.shared.metrics.snapshot();
+    let mut refused = TcpStream::connect(fixture.address).unwrap();
+    refused
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(refused.read(&mut [0]).unwrap(), 0);
+    let observed = observe(
+        &fixture,
+        |s| s.network_policy_rejected == 1,
+        Duration::from_secs(1),
+    );
+    assert_eq!(observed.tls_handshake.count, before.tls_handshake.count);
+    *rules.lock().unwrap() = Arc::new(Rules::default());
+    fixture.exchange_and_close(&saved);
 }

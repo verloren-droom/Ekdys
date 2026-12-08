@@ -53,6 +53,15 @@ impl Fixture {
     }
 
     fn with_credentials(credentials: BootstrapCredentials) -> Self {
+        Self::with_admission(
+            credentials,
+            ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
+        )
+    }
+    fn with_admission(
+        credentials: BootstrapCredentials,
+        admission: ekdys_peer::admission::Admission,
+    ) -> Self {
         // Generate a synthetic key only in subprocess memory/anonymous stdout.
         let generated = std::process::Command::new("openssl")
             .args([
@@ -116,6 +125,7 @@ impl Fixture {
         let actor_metrics = QueueMetrics::default();
         let (bus, commands) = bounded(32, actor_metrics.clone());
         let net = Net {
+            admission,
             listener,
             address,
             shared: Arc::new(Shared {

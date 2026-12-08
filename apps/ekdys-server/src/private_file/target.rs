@@ -48,6 +48,19 @@ impl Target {
     pub fn read(&self) -> Result<(File, String), &'static str> {
         self.verify(self.inner.read())
     }
+    pub fn read_optional(&self) -> Result<Option<(File, String)>, &'static str> {
+        if self.inner.exists().inspect_err(|_| {
+            if let Some(current) = &self.current {
+                current.retire();
+            }
+        })? {
+            return self.read().map(Some);
+        }
+        if let Some(current) = &self.current {
+            current.verify(None)?;
+        }
+        Ok(None)
+    }
     pub fn read_for_loading(&self) -> Result<(File, String), &'static str> {
         self.verify(self.inner.read_for_loading())
     }

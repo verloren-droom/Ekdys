@@ -14,6 +14,7 @@ pub struct Metrics(
 pub struct Snapshot {
     pub tcp_accepted: u64,
     pub connection_limit_rejected: u64,
+    pub network_policy_rejected: u64,
     pub accept_rate_rejected: u64,
     pub spawn_failed: u64,
     pub connection_failed: u64,

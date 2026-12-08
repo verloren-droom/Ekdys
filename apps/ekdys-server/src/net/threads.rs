@@ -18,6 +18,7 @@ impl<'a> ConnectionThreads<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.threads.len()
     }

@@ -45,8 +45,6 @@ use tls::{secret_file, tls_config};
 pub use metrics::{Metrics, Snapshot};
 pub use session::SessionControl;
 
-const MAX_CONNECTIONS: usize = 8;
-
 pub struct Config {
     bind: std::net::Ipv4Addr,
     port: u16,
@@ -79,6 +77,7 @@ impl Config {
 }
 
 pub struct Net {
+    admission: ekdys_peer::admission::Admission,
     listener: TcpListener,
     address: SocketAddr,
     shared: Arc<Shared>,
@@ -151,6 +150,7 @@ impl Net {
         config: Config,
         bus: Sender<Command>,
         shutdown: Arc<AtomicBool>,
+        admission: ekdys_peer::admission::Admission,
     ) -> Result<Self, &'static str> {
         #[cfg(unix)]
         let listener = ekdys_executor::with_descriptor_setup(
@@ -175,6 +175,7 @@ impl Net {
             .local_addr()
             .map_err(|_| "listener_configuration_failed")?;
         Ok(Self {
+            admission,
             listener,
             address,
             shared: Arc::new(Shared {
@@ -236,18 +237,28 @@ impl Net {
             #[cfg(not(unix))]
             let accepted = self.listener.accept();
             match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, address)) => {
                     self.shared.metrics.update(|m| {
                         m.tcp_accepted = m.tcp_accepted.saturating_add(1);
                     });
-                    if owners.len() >= MAX_CONNECTIONS {
-                        self.shared.metrics.update(|m| {
-                            m.connection_limit_rejected =
-                                m.connection_limit_rejected.saturating_add(1);
-                        });
-                        drop(stream);
+                    let SocketAddr::V4(remote) = address else {
                         continue;
-                    }
+                    };
+                    let permit = match self.admission.acquire(*remote.ip()) {
+                        Ok(permit) => permit,
+                        Err(reason) => {
+                            self.shared.metrics.update(|m| {
+                                let counter =
+                                    if reason == ekdys_peer::admission::Rejection::Capacity {
+                                        &mut m.connection_limit_rejected
+                                    } else {
+                                        &mut m.network_policy_rejected
+                                    };
+                                *counter = counter.saturating_add(1);
+                            });
+                            continue;
+                        }
+                    };
                     if !accept_rate_limit.allow(Instant::now()) {
                         self.shared.metrics.update(|m| {
                             m.accept_rate_rejected = m.accept_rate_rejected.saturating_add(1);
@@ -259,6 +270,7 @@ impl Net {
                     if let Ok(owner) = thread::Builder::new()
                         .name("server-connection".into())
                         .spawn(move || {
+                            let _permit = permit;
                             let metrics = shared.metrics.clone();
                             if connection(stream, shared).is_err() {
                                 metrics.update(|m| {

@@ -3,6 +3,7 @@
 use super::{
     RateLimit, Shared,
     http::{Head, cookie_token, reject},
+    session::{BindError, ConnectionBinding},
     tls::{POLL, Tls, WRITE_TIME},
 };
 #[cfg(not(unix))]
@@ -157,9 +158,8 @@ impl Write for Prefixed {
 
 struct Lease {
     shared: Arc<Shared>,
-    subject: u8,
-    connection: u64,
-    token: Zeroizing<String>,
+    binding: ConnectionBinding,
+    registered: bool,
     close: Arc<AtomicBool>,
 }
 impl Drop for Lease {
@@ -174,24 +174,19 @@ impl Drop for Lease {
                 .sessions
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let slot = &mut sessions.slots[usize::from(self.subject - 1)];
-            if slot
-                .active
-                .as_ref()
-                .is_some_and(|(id, _)| *id == self.connection)
-            {
-                slot.active = None;
-            }
+            sessions.release_connection(&self.binding);
         }
-        let _ = self.shared.bus.try_send(Command::Disconnected {
-            subject: self.subject,
-            connection: self.connection,
-        });
+        if self.registered {
+            let _ = self.shared.bus.try_send(Command::Disconnected {
+                subject: self.binding.subject(),
+                connection: self.binding.connection,
+            });
+        }
     }
 }
 
 pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result<(), &'static str> {
-    let Some(token) = cookie_token(&head).map(|token| Zeroizing::new(token.to_string())) else {
+    let Some(token) = cookie_token(&head) else {
         return reject(&mut tls, "401 Unauthorized", &shared.metrics);
     };
     let connection = NEXT_CONNECTION
@@ -199,31 +194,31 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         .map_err(|_| "connection_exhausted")?;
     let close = Arc::new(AtomicBool::new(false));
     let until = Instant::now() + WRITE_TIME;
-    let (subject, expires) = loop {
-        let mut sessions = shared.sessions.lock().map_err(|_| "session_lock_failed")?;
-        let Some(subject_index) = sessions.subject_index(&token, Instant::now()) else {
-            drop(sessions);
-            return reject(&mut tls, "401 Unauthorized", &shared.metrics);
-        };
-        let slot = &mut sessions.slots[subject_index];
-        if let Some((_, old_close)) = &slot.active {
-            if old_close.load(Ordering::Acquire) && Instant::now() < until {
-                drop(sessions);
-                thread::sleep(Duration::from_millis(5));
-                continue;
+    let binding = loop {
+        let result = shared
+            .sessions
+            .lock()
+            .map_err(|_| "session_lock_failed")?
+            .bind_connection(token, connection, &close, Instant::now());
+        match result {
+            Ok(binding) => break binding,
+            Err(BindError::Unauthorized) => {
+                return reject(&mut tls, "401 Unauthorized", &shared.metrics);
             }
-            drop(sessions);
-            return reject(&mut tls, "409 Conflict", &shared.metrics);
+            Err(BindError::Closing) if Instant::now() < until => {
+                thread::sleep(Duration::from_millis(5))
+            }
+            Err(BindError::Active | BindError::Closing) => {
+                return reject(&mut tls, "409 Conflict", &shared.metrics);
+            }
         }
-        let expires = slot.session.as_ref().ok_or("unauthorized")?.expires;
-        slot.active = Some((connection, close.clone()));
-        break ((subject_index + 1) as u8, expires);
     };
-    let lease = Lease {
+    let subject = binding.subject();
+    let expires = binding.expires;
+    let mut lease = Lease {
         shared: shared.clone(),
-        subject,
-        connection,
-        token,
+        binding,
+        registered: false,
         close: close.clone(),
     };
     tls.sock.close = Some(close.clone());
@@ -293,14 +288,14 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         });
         return Err("actor_busy");
     }
+    lease.registered = true;
     let mut rate_limit = RateLimit::new(32);
     while !shared.shutdown.load(Ordering::Acquire) && !close.load(Ordering::Acquire) {
         let valid = shared
             .sessions
             .lock()
             .map_err(|_| "session_lock_failed")?
-            .subject_index(&lease.token, Instant::now())
-            == Some(usize::from(subject - 1));
+            .is_current(&lease.binding, Instant::now());
         if !valid {
             break;
         }

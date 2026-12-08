@@ -77,7 +77,82 @@ pub(super) struct Session {
     pub(super) expires: Instant,
 }
 
+/// Issued after Cookie authentication, for one connection in this process.
+pub(super) struct ConnectionBinding {
+    index: usize,
+    pub(super) connection: u64,
+    pub(super) expires: Instant,
+}
+
+impl ConnectionBinding {
+    // The actor's local slot number refers to its independently configured subject.
+    pub(super) fn subject(&self) -> u8 {
+        (self.index + 1) as u8
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum BindError {
+    Unauthorized,
+    Active,
+    Closing,
+}
+
 impl Sessions {
+    pub(super) fn bind_connection(
+        &mut self,
+        token: &str,
+        connection: u64,
+        close: &Arc<AtomicBool>,
+        now: Instant,
+    ) -> Result<ConnectionBinding, BindError> {
+        let index = self
+            .subject_index(token, now)
+            .ok_or(BindError::Unauthorized)?;
+        let slot = &mut self.slots[index];
+        if let Some((_, current)) = &slot.active {
+            return Err(if current.load(Ordering::Acquire) {
+                BindError::Closing
+            } else {
+                BindError::Active
+            });
+        }
+        let expires = slot
+            .session
+            .as_ref()
+            .ok_or(BindError::Unauthorized)?
+            .expires;
+        slot.active = Some((connection, Arc::clone(close)));
+        Ok(ConnectionBinding {
+            index,
+            connection,
+            expires,
+        })
+    }
+
+    pub(super) fn is_current(&self, binding: &ConnectionBinding, now: Instant) -> bool {
+        let slot = &self.slots[binding.index];
+        now < binding.expires
+            && slot
+                .session
+                .as_ref()
+                .is_some_and(|session| now < session.expires)
+            && slot.active.as_ref().is_some_and(|(id, closed)| {
+                *id == binding.connection && !closed.load(Ordering::Acquire)
+            })
+    }
+
+    pub(super) fn release_connection(&mut self, binding: &ConnectionBinding) {
+        let slot = &mut self.slots[binding.index];
+        if slot
+            .active
+            .as_ref()
+            .is_some_and(|(id, _)| *id == binding.connection)
+        {
+            slot.active = None;
+        }
+    }
+
     pub(super) fn subject_index(&self, token: &str, now: Instant) -> Option<usize> {
         self.slots.iter().position(|slot| {
             slot.session.as_ref().is_some_and(|s| {

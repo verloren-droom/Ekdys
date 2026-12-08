@@ -58,7 +58,9 @@ pub enum Action {
     Participant(Participant),
     Registration(registration::Change),
     Users(UserPage),
+    UserDetails { user: String },
     FileTransferPolicy(FileTransferPolicy),
+    NetworkPolicy(crate::admission::Change),
     ProfileModeration(ProfileModeration),
     Plugin(PluginCommand),
     PluginLogo(PluginTarget),
@@ -343,6 +345,8 @@ impl Action {
                         | registration::Change::GetMailSender
                 )
                 | Self::Users(_)
+                | Self::UserDetails { .. }
+                | Self::NetworkPolicy(crate::admission::Change::Read)
                 | Self::FileTransferPolicy(FileTransferPolicy::Read)
                 | Self::ProfileModeration(
                     ProfileModeration::Policy
@@ -403,6 +407,8 @@ impl Action {
             | Self::Participant(_)
             | Self::Registration(_)
             | Self::Users(_)
+            | Self::UserDetails { .. }
+            | Self::NetworkPolicy(_)
             | Self::FileTransferPolicy(_)
             | Self::ProfileModeration(_)
             | Self::PluginLogo(_)
@@ -500,10 +506,17 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
             _ => Err("maintenance_invalid"),
         },
         Action::Registration(change) => change.validate(),
+        Action::NetworkPolicy(crate::admission::Change::Set { scope, rules, .. }) => {
+            ekdys_core::encoding::parse_hex::<32>(scope).ok_or("network_policy_invalid")?;
+            rules.validate()
+        }
         Action::FileTransferPolicy(FileTransferPolicy::Set { max_bytes, .. }) => {
             file_transfer_bytes(max_bytes)
                 .map(|_| ())
                 .ok_or("file_transfer_limit_invalid")
+        }
+        Action::UserDetails { user } if parse_user_id(user).is_none() => {
+            Err("account_management_user_invalid")
         }
         Action::ProfileModeration(change) => change.validate(),
         Action::Users(page)

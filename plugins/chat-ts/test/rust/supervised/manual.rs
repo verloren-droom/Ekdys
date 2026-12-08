@@ -442,6 +442,57 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     };
     launch(false, &mut channel, &mut deployment, &mut supply);
     if chat.borrow().is_some() {
+        if seconds < 120 {
+            use ekdys_peer::admission::{Change, Rules};
+            let read = Action::NetworkPolicy(Change::Read);
+            let original = operator(&read);
+            let scope = original["scope"].as_str().unwrap();
+            let change = |revision, rules| {
+                Action::NetworkPolicy(Change::Set {
+                    scope: scope.to_owned(),
+                    revision,
+                    rules,
+                })
+            };
+            let block = change(
+                0,
+                Rules {
+                    deny: vec![local.to_string().try_into().unwrap()],
+                    max_connections: None,
+                    max_per_ip: 2,
+                    ..Default::default()
+                },
+            );
+            let receipt = operator(&block);
+            assert_eq!(receipt["revision"], 1);
+            assert!(receipt["rules"]["maxConnections"].is_null());
+            let profile: Value =
+                serde_json::from_slice(&fs::read(parent.join("chat-login.json")).unwrap()).unwrap();
+            let port: u16 = profile["origin"]
+                .as_str()
+                .unwrap()
+                .rsplit_once(':')
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            let mut refused = std::net::TcpStream::connect(SocketAddrV4::new(local, port)).unwrap();
+            refused
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            assert_eq!(refused.read(&mut [0]).unwrap(), 0);
+            assert_eq!(operator(&block)["code"], "network_policy_changed");
+            assert_eq!(operator(&read), receipt);
+            assert_eq!(operator(&change(1, Rules::default()))["revision"], 2);
+            let chat = chat.borrow();
+            let user = chat.as_ref().unwrap().users()[0];
+            let details = operator(&Action::UserDetails {
+                user: user.to_owned(),
+            });
+            assert_eq!(details["id"], user);
+            assert_eq!(details["email"], manual_chat::MAILBOXES[0]);
+            assert_eq!(details["connections"], json!({"count":0,"addresses":[]}));
+        }
         use ekdys_peer::account::management::FileTransferPolicy;
         let read = Action::FileTransferPolicy(FileTransferPolicy::Read);
         let initial = operator(&read);

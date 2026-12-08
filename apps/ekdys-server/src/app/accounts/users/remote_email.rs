@@ -342,14 +342,19 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         let failed = AtomicBool::new(false);
         let stopped = || failed.load(Ordering::Acquire) || !idle();
         let network = Control::new(channel.started, &stopped).with_deadline(channel.deadline);
-        let listener = Listener::bind(registration_address, &network)?;
+        let admission = owner.connection_admission()?;
+        let listener =
+            Listener::bind(registration_address, &network)?.with_admission(admission.clone());
         let address = listener.local_addr()?;
         let login_endpoint = login_address
             .map(|address| {
                 let transport = registration_tls
                     .as_ref()
                     .ok_or("account_admission_required")?;
-                Ok::<_, &'static str>((Listener::bind(address, &network)?, transport.clone()))
+                Ok::<_, &'static str>((
+                    Listener::bind(address, &network)?.with_admission(admission),
+                    transport.clone(),
+                ))
             })
             .transpose()?;
         let deadline = channel.started + lifetime;

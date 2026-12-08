@@ -223,3 +223,87 @@ fn bound_directory_commits_through_original_owner_and_rejects_old_activation() {
     assert_eq!(owner.selection().err(), Some("user_directory_retired"));
     owner.close().unwrap();
 }
+
+#[test]
+fn administrator_inspection_changes_live_admission_and_only_releases_selected_user_details() {
+    use ekdys_peer::admission::{Change, Rejection, Rules};
+    let pki = Pki::new();
+    let directory = Directory::new();
+    let state = Directory::new();
+    let cancelled = AtomicBool::new(false);
+    let control = control(&cancelled);
+    let mut owner = directory.init(&control);
+    let (id, _) = activate(
+        &mut owner,
+        &mut Mail::new(),
+        "network@example.test",
+        &control,
+    );
+    let selection = owner.current_selection(&control).unwrap();
+    let admission = owner.connection_admission().unwrap();
+    let mut authority = Authority::initialize(
+        &state.path(),
+        selection,
+        Zeroizing::new([0x37; 32]),
+        &|| Ok(()),
+    )
+    .unwrap();
+    serve_mailbox(&mut authority, &pki, |client| {
+        let inspection = UserInspection::new(
+            directory.path(),
+            selection.deployment,
+            selection.instance,
+            key(),
+            client,
+        )
+        .unwrap();
+        let details = inspection.user_details(&id, &|| Ok(())).unwrap();
+        assert_eq!(details["email"], "network@example.test");
+        assert!(details["connections"].is_null());
+        let scope = inspection
+            .network_policy(&Change::Read, &|| Ok(()))
+            .unwrap()["scope"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let change = Change::Set {
+            scope: scope.clone(),
+            revision: 0,
+            rules: Rules {
+                deny: vec!["127.0.0.1".to_owned().try_into().unwrap()],
+                ..Default::default()
+            },
+        };
+        assert!(
+            inspection
+                .network_policy(&change, &|| Err("account_unauthorized"))
+                .is_err()
+        );
+        let held = admission.acquire(Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(
+            inspection.network_policy(&change, &|| Ok(())).unwrap()["revision"],
+            1
+        );
+        assert!(matches!(
+            admission.acquire(Ipv4Addr::LOCALHOST),
+            Err(Rejection::Address)
+        ));
+        assert_eq!(
+            inspection.network_policy(&change, &|| Ok(())),
+            Err("network_policy_changed")
+        );
+        drop(held);
+        inspection
+            .network_policy(
+                &Change::Set {
+                    scope,
+                    revision: 1,
+                    rules: Rules::default(),
+                },
+                &|| Ok(()),
+            )
+            .unwrap();
+        assert!(admission.acquire(Ipv4Addr::LOCALHOST).is_ok());
+    });
+    authority.close().unwrap();
+}

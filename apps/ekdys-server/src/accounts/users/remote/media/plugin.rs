@@ -11,6 +11,7 @@ pub struct PluginMediaAccess<'a> {
 /// A locally selected, single-use listener. The original actor lends its Engine;
 /// this endpoint never creates a second Host, grant table or Store.
 pub struct PluginMediaEndpoint {
+    pub admission: ekdys_peer::admission::Admission,
     pub directory: UserDirectory,
     pub selected: password::UserSelection,
     pub listener: Listener,

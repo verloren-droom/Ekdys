@@ -24,6 +24,7 @@ pub enum Role {
     UserNickname,
     ProfilePolicy,
     FileTransferPolicy,
+    NetworkPolicy,
     Announcements,
     RegistrationApprovals,
     MailConfiguration,
@@ -50,6 +51,7 @@ impl Policy for Role {
             | Self::UserAvatar
             | Self::ProfilePolicy
             | Self::FileTransferPolicy
+            | Self::NetworkPolicy
             | Self::UserNickname
             | Self::Announcements
             | Self::RegistrationApprovals
@@ -77,6 +79,7 @@ impl Policy for Role {
             | Self::UserAvatar
             | Self::ProfilePolicy
             | Self::FileTransferPolicy
+            | Self::NetworkPolicy
             | Self::UserNickname
             | Self::Announcements
             | Self::RegistrationApprovals
@@ -104,6 +107,7 @@ impl Policy for Role {
             | Self::UserAvatar
             | Self::ProfilePolicy
             | Self::FileTransferPolicy
+            | Self::NetworkPolicy
             | Self::UserNickname
             | Self::Announcements
             | Self::RegistrationApprovals
@@ -135,6 +139,7 @@ impl Policy for Role {
                 | Self::UserAvatar
                 | Self::ProfilePolicy
                 | Self::FileTransferPolicy
+                | Self::NetworkPolicy
                 | Self::UserNickname
                 | Self::Announcements
                 | Self::RegistrationApprovals
@@ -150,6 +155,7 @@ impl Policy for Role {
                 | Self::UserAvatar
                 | Self::ProfilePolicy
                 | Self::FileTransferPolicy
+                | Self::NetworkPolicy
                 | Self::UserNickname
                 | Self::Announcements
                 | Self::RegistrationApprovals
@@ -165,6 +171,7 @@ impl Policy for Role {
                 | Self::UserAvatar
                 | Self::ProfilePolicy
                 | Self::FileTransferPolicy
+                | Self::NetworkPolicy
                 | Self::UserNickname
                 | Self::Announcements
                 | Self::RegistrationApprovals
@@ -180,6 +187,7 @@ impl Policy for Role {
                 | Self::UserAvatar
                 | Self::ProfilePolicy
                 | Self::FileTransferPolicy
+                | Self::NetworkPolicy
                 | Self::UserNickname
                 | Self::Announcements
                 | Self::RegistrationApprovals
@@ -237,6 +245,7 @@ impl Policy for Role {
             | Self::UserAvatar
             | Self::ProfilePolicy
             | Self::FileTransferPolicy
+            | Self::NetworkPolicy
             | Self::UserNickname
             | Self::Announcements
             | Self::RegistrationApprovals
@@ -334,6 +343,7 @@ impl Policy for Role {
                 | Role::UserAvatar
                 | Role::ProfilePolicy
                 | Role::FileTransferPolicy
+                | Role::NetworkPolicy
                 | Role::UserNickname
                 | Role::Announcements
                 | Role::RegistrationApprovals
@@ -348,6 +358,7 @@ impl Policy for Role {
                 | Role::UserAvatar
                 | Role::ProfilePolicy
                 | Role::FileTransferPolicy
+                | Role::NetworkPolicy
                 | Role::UserNickname
                 | Role::Announcements
                 | Role::RegistrationApprovals
@@ -362,6 +373,7 @@ impl Policy for Role {
                 | Role::UserAvatar
                 | Role::ProfilePolicy
                 | Role::FileTransferPolicy
+                | Role::NetworkPolicy
                 | Role::UserNickname
                 | Role::Announcements
                 | Role::RegistrationApprovals
@@ -383,6 +395,7 @@ impl Policy for Role {
             Role::RegistrationApprovals => crate::accounts::registration::CIPHERTEXT_CHARS,
             Role::UserAvatar => crate::accounts::users::profile::AVATAR_CIPHERTEXT_CHARS,
             Role::FileTransferPolicy => (128 + 48) * 2,
+            Role::NetworkPolicy => (2048 + 48) * 2,
             Role::ProfilePolicy => (4096 + 48) * 2,
             Role::UserNickname => crate::accounts::users::profile::NICKNAME_CIPHERTEXT_CHARS,
             Role::UserAttempts => crate::accounts::users::budget::CIPHERTEXT_CHARS,

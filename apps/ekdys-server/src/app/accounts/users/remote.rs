@@ -283,7 +283,7 @@ fn listen(
     address: std::net::SocketAddrV4,
     network: &Control<'_>,
 ) -> Result<Listener, &'static str> {
-    let listener = Listener::bind(address, network)?;
+    let listener = Listener::bind(address, network)?.with_admission(owner.connection_admission()?);
     send(
         channel,
         &serde_json::json!({"address":listener.local_addr()?.to_string(),"instance":owner.authority_instance()?}),

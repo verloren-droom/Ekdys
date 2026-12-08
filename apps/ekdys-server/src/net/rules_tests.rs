@@ -104,6 +104,39 @@ fn strict_cookie_and_random_token_encoding() {
     assert!(!token_shape(&"a".repeat(63)));
 }
 #[test]
+fn connection_binding_cannot_survive_relogin_or_release_its_replacement() {
+    use super::session::BindError;
+    let credential = "1".repeat(64);
+    let mut sessions = Sessions {
+        credentials: from_tokens([&credential, &"2".repeat(64)]),
+        slots: Default::default(),
+    };
+    let now = Instant::now();
+    let token = sessions.login(&credential, now).unwrap();
+    let closing = Arc::new(AtomicBool::new(false));
+    let old = sessions.bind_connection(&token, 1, &closing, now).unwrap();
+    let open = Arc::new(AtomicBool::new(false));
+    assert_eq!(
+        sessions.bind_connection(&token, 2, &open, now).err(),
+        Some(BindError::Active)
+    );
+    let token = sessions.login(&credential, now).unwrap();
+    assert!(!sessions.is_current(&old, now));
+    assert_eq!(
+        sessions.bind_connection(&token, 2, &open, now).err(),
+        Some(BindError::Closing)
+    );
+    sessions.release_connection(&old);
+    let new = sessions.bind_connection(&token, 2, &open, now).unwrap();
+    sessions.release_connection(&old);
+    assert!(!sessions.is_current(&old, now));
+    assert!(sessions.is_current(&new, now));
+    assert!(!sessions.is_current(&new, now + SESSION_TTL));
+    assert!(sessions.logout(&token, now));
+    assert!(!sessions.is_current(&new, now));
+}
+
+#[test]
 fn two_subjects_preserve_failed_login_then_replace_logout_expire_and_recover() {
     let mut sessions = Sessions {
         credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),

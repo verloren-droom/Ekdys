@@ -23,6 +23,8 @@ use std::{
 };
 
 pub(in crate::app) struct Endpoint {
+    pub(in crate::app) connections: ekdys_server::accounts::users::Connections,
+    pub(in crate::app) admission: ekdys_peer::admission::Admission,
     directory: Arc<Mutex<UserDirectory>>,
     listener: Listener,
     password_server: PasswordServer,
@@ -188,10 +190,12 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
             password_server = password_server.with_additional_source(source)?;
         }
         let network = Control::new(channel.started, &|| false).with_deadline(channel.deadline);
+        let admission = directory.connection_admission()?;
         let listener = Listener::bind(
             SocketAddrV4::new(bind, u16::from_be_bytes([address[4], address[5]])),
             &network,
-        )?;
+        )?
+        .with_admission(admission.clone());
         let registration = options
             .registration
             .map(|config| {
@@ -202,7 +206,8 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
                     listener: Listener::bind(
                         SocketAddrV4::new(bind, u16::from_be_bytes(port)),
                         &network,
-                    )?,
+                    )?
+                    .with_admission(admission.clone()),
                     approvals,
                     mailer,
                     challenges: EmailChallenges::new(deployment)
@@ -253,10 +258,12 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
                 &control,
             )?;
         }
-        Ok((listener, password_server, policy, registration))
+        Ok((admission, listener, password_server, policy, registration))
     })();
     match configured {
-        Ok((listener, password_server, policy, registration)) => Ok(Endpoint {
+        Ok((admission, listener, password_server, policy, registration)) => Ok(Endpoint {
+            connections: directory.connections()?,
+            admission,
             directory: Arc::new(Mutex::new(directory)),
             listener,
             password_server,

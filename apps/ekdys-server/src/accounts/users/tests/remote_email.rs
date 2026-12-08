@@ -1356,10 +1356,14 @@ fn same_account_live_devices_confirm_and_clear_connections() {
     .unwrap();
     current::serve_mailbox(&mut authority, &pki, |current| {
         owner.bind_current_authority(current, &control).unwrap();
+        let observed = owner.connections().unwrap();
+        let admission = owner.connection_admission().unwrap();
         let directory = Mutex::new(owner);
         let life = live::Lifetime::new(Instant::now());
         let network = Control::for_live(&life, &|| false);
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &network).unwrap();
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &network)
+            .unwrap()
+            .with_admission(admission);
         let address = listener.local_addr().unwrap();
         let endpoint = || {
             PasswordClient::new(
@@ -1397,6 +1401,10 @@ fn same_account_live_devices_confirm_and_clear_connections() {
                                 None
                             );
                             assert!(desktop.device_presence(Some(Platform::Macos))?.visible);
+                            assert_eq!(
+                                observed.snapshot(selected.user)?.addresses,
+                                vec![std::net::Ipv4Addr::LOCALHOST]
+                            );
                             endpoint().converse(
                                 address,
                                 "peer.ekdys.test",
@@ -1412,6 +1420,10 @@ fn same_account_live_devices_confirm_and_clear_connections() {
                                         |phone| {
                                             let list =
                                                 phone.device_presence(Some(Platform::Android))?;
+                                            assert_eq!(
+                                                observed.snapshot(selected.user)?.addresses,
+                                                vec![std::net::Ipv4Addr::LOCALHOST; 2]
+                                            );
                                             assert_eq!(list.devices.len(), 1);
                                             assert_eq!(list.devices[0].platform, Platform::Macos);
                                             let invite = ConnectionRequest::Invite {
@@ -1523,6 +1535,13 @@ fn same_account_live_devices_confirm_and_clear_connections() {
                 .unwrap();
             first.join().unwrap();
             second.join().unwrap();
+            assert!(
+                observed
+                    .snapshot(selected.user)
+                    .unwrap()
+                    .addresses
+                    .is_empty()
+            );
         });
     });
 }

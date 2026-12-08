@@ -195,6 +195,16 @@ impl UserInspection {
         Ok(result)
     }
 
+    pub fn network_policy(
+        &self,
+        change: &ekdys_peer::admission::Change,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.with_profiles(check, |_, profiles, current| {
+            profiles.manage_network(change, current)
+        })
+    }
+
     pub fn transfer_policy(
         &self,
         action: &management::FileTransferPolicy,
@@ -212,6 +222,19 @@ impl UserInspection {
     ) -> Result<Value, &'static str> {
         self.with_profiles(check, |directory, profiles, current| {
             profiles.manage(action, &directory.users, current)
+        })
+    }
+
+    pub fn user_details(
+        &self,
+        id: &str,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        let key =
+            ekdys_core::encoding::parse_user_id(id).ok_or("account_management_user_invalid")?;
+        self.with_profiles(check, |directory, _, _| {
+            let user = directory.users.iter().find(|u| u.id == key).ok_or("account_management_user_unavailable")?;
+            Ok(json!({"id":id, "email":user.email.as_str(), "enabled":user.enabled, "registeredDevices":user.devices.len(), "connections":null}))
         })
     }
 

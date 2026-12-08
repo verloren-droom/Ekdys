@@ -27,7 +27,9 @@ mod admin_devices;
 pub mod authority;
 pub(crate) mod budget;
 mod client_approval;
+mod connections;
 mod current;
+pub use connections::{ConnectionSnapshot, Connections};
 mod devices;
 pub use admin_devices::PreparedUserDeviceChange;
 pub use client_approval::ClientCertificateStatus;
@@ -231,6 +233,7 @@ struct Active {
     current_authority: Option<current::Binding>,
     announcements: Option<super::announcements::Announcements>,
     services: Option<remote::PublishedServices>,
+    connections: Connections,
     presence: std::cell::RefCell<super::presence::Directory>,
     avatar_previews: std::cell::RefCell<profile::AvatarPreviews>,
     login_tickets: Vec<session::LoginTicket>,
@@ -401,6 +404,7 @@ impl UserDirectory {
             current_authority: None,
             announcements: None,
             services: None,
+            connections: Connections::default(),
             presence: Default::default(),
             avatar_previews: Default::default(),
             login_tickets: Vec::new(),
@@ -690,6 +694,7 @@ impl PreparedDirectory<'_> {
             current_authority: None,
             announcements: None,
             services: None,
+            connections: Connections::default(),
             presence: Default::default(),
             avatar_previews: Default::default(),
             login_tickets: Vec::new(),

@@ -12,9 +12,14 @@ fn server_rejects_plugin_ids_from_other_packages_or_connections() {
     let identity = fixture(&directory);
     let foreground = [17; 32];
     let background = [18; 32];
-    let mut policy = vec![2];
+    let siblings: [[u8; 32]; plugins::MAX_SESSIONS - 2] =
+        std::array::from_fn(|index| [32 + index as u8; 32]);
+    let mut policy = vec![plugins::MAX_SESSIONS as u8];
     policy.extend(plugins::open_payload(&foreground, false));
     policy.extend(plugins::open_payload(&background, true));
+    for sibling in &siblings {
+        policy.extend(plugins::open_payload(sibling, true));
+    }
 
     let mut old: Option<Zeroizing<plugins::SessionId>> = None;
     for policy in [Some(policy.as_slice()), Some(policy.as_slice()), None] {
@@ -53,6 +58,14 @@ fn server_rejects_plugin_ids_from_other_packages_or_connections() {
                             .open_plugin(&background, true)?
                             .lease()
                             .expect("background admitted");
+                        let mut leases = Vec::new();
+                        for sibling in &siblings {
+                            let lease = session.open_plugin(sibling, true)?.lease().unwrap();
+                            leases.push((sibling, lease));
+                        }
+                        for &(package, ref lease) in &leases {
+                            assert!(session.check_plugin(package, lease)?);
+                        }
                         if let Some(previous) = &old {
                             assert!(!session.check_plugin(&foreground, previous)?);
                         }
@@ -61,6 +74,11 @@ fn server_rejects_plugin_ids_from_other_packages_or_connections() {
                         session.set_plugin_foreground(false)?;
                         assert!(!session.check_plugin(&foreground, &fg)?);
                         assert!(session.check_plugin(&background, &bg)?);
+                        for (package, lease) in leases {
+                            assert!(session.close_plugin(package, &lease)?);
+                            assert!(!session.check_plugin(package, &lease)?);
+                            assert!(session.check_plugin(&background, &bg)?);
+                        }
                         session.set_plugin_foreground(true)?;
                         old = session.open_plugin(&foreground, false)?.lease();
                         session.logout()

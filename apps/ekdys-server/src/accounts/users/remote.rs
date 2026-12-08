@@ -712,8 +712,17 @@ impl DirectoryAccess<'_> {
             let session_expires = session.expires();
             conversation.cap_live(session_expires);
             let operation = control.until(conversation.deadline());
-            self.with(&operation, |owner| {
-                owner.remote_identity(&mut session, user, identity, conversation, &operation, &[])
+            let _connection = self.with(&operation, |owner| {
+                let ip = conversation.peer_ipv4()?;
+                owner.remote_identity(
+                    &mut session,
+                    user,
+                    identity,
+                    conversation,
+                    &operation,
+                    &[],
+                )?;
+                owner.active()?.connections.open(user, ip, session_expires)
             })?;
             let limit = conversation.command_limit();
             let mut sequence = 1;

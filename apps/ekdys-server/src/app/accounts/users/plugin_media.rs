@@ -51,18 +51,21 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<PluginMediaEndpoint, 
             u16::from_be_bytes([header[4], header[5]]),
         );
         let pairing = read_pairing(&mut channel, &header[6..], PLUGIN_SCOPE)?;
+        let admission = directory.connection_admission()?;
         let listener = Listener::bind(
             address,
             &Control::new(channel.started, &|| false).with_deadline(channel.deadline),
-        )?;
+        )?
+        .with_admission(admission.clone());
         send(
             &mut channel,
             &serde_json::json!({"state":"media-ready", "address":listener.local_addr()?.to_string(), "instance":directory.authority_instance()?}),
         )?;
-        Ok((selected, pairing, listener))
+        Ok((selected, pairing, listener, admission))
     })();
     match prepared {
-        Ok((selected, pairing, listener)) => Ok(PluginMediaEndpoint {
+        Ok((selected, pairing, listener, admission)) => Ok(PluginMediaEndpoint {
+            admission,
             directory,
             selected,
             pairing,
