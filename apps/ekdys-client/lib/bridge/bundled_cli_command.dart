@@ -10,6 +10,10 @@ import '../sha256.dart';
 
 typedef CliCommandResult = (int, Uint8List, Uint8List);
 
+// Dart's Windows launcher needs a nonempty environment to build a
+// double-NUL-terminated block. Give direct CLI launches an explicit locale.
+const bundledCliEnvironment = {'LANG': 'en_US.UTF-8'};
+
 final class CliCommandCancellation {
   Process? _child;
   bool _cancelled = false;
@@ -109,10 +113,13 @@ Future<CliCommandResult> _runCliCommand(
     arguments,
     workingDirectory: executable.parent.path,
     includeParentEnvironment: false,
+    environment: bundledCliEnvironment,
   );
   final Process child;
   try {
     child = await launch.timeout(const Duration(seconds: 3));
+  } on ProcessException {
+    throw FormatException(failed);
   } on TimeoutException {
     // A start that returns after its deadline still belongs to this caller.
     unawaited(

@@ -154,7 +154,7 @@ class CliConnection extends ChangeNotifier {
               executable,
               ['gui', ?pluginDirectory],
               includeParentEnvironment: false,
-              environment: const {'LANG': 'en_US.UTF-8'},
+              environment: bundledCliEnvironment,
             );
       final child = await _launch!.timeout(_timeout);
       if (generation != _generation || _disposed) return;
