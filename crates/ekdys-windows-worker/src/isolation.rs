@@ -2,10 +2,10 @@ use std::{mem::size_of, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     Security::{
-        EqualSid, FreeSid, GetTokenInformation,
-        Isolation::DeriveAppContainerSidFromAppContainerName, PSID, TOKEN_APPCONTAINER_INFORMATION,
-        TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenAppContainerSid,
-        TokenCapabilities, TokenElevation, TokenIsAppContainer, TokenIsLessPrivilegedAppContainer,
+        AllocateAndInitializeSid, CheckTokenMembershipEx, EqualSid, FreeSid, GetTokenInformation,
+        Isolation::DeriveAppContainerSidFromAppContainerName, PSID, SID_IDENTIFIER_AUTHORITY,
+        TOKEN_APPCONTAINER_INFORMATION, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
+        TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities, TokenElevation, TokenIsAppContainer,
     },
     Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
     System::{
@@ -62,6 +62,38 @@ impl Drop for ContainerSid {
     }
 }
 
+fn check_package_groups() -> Result<(), &'static str> {
+    // See WinNT.h's SECURITY_APP_PACKAGE_AUTHORITY and SECURITY_BUILTIN_PACKAGE_*.
+    // An LPAC token is excluded from ALL APPLICATION PACKAGES (S-1-15-2-1)
+    // and is a member of ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-2).
+    const INCLUDE_APP_CONTAINER: u32 = 1;
+    let authority = SID_IDENTIFIER_AUTHORITY {
+        Value: [0, 0, 0, 0, 0, 15],
+    };
+    for (rid, expected) in [(1, 0), (2, 1)] {
+        let mut raw = null_mut();
+        // The API copies the authority and two RIDs and returns a FreeSid-owned SID.
+        if unsafe { AllocateAndInitializeSid(&authority, 2, 2, rid, 0, 0, 0, 0, 0, 0, &mut raw) }
+            == 0
+        {
+            return Err("worker_package_group_identity");
+        }
+        let sid = ContainerSid(raw);
+        let mut member = 0;
+        // A null handle checks this thread's effective token. Include the
+        // AppContainer groups when asking the OS for effective membership.
+        if unsafe { CheckTokenMembershipEx(null_mut(), sid.0, INCLUDE_APP_CONTAINER, &mut member) }
+            == 0
+        {
+            return Err("worker_package_group_query");
+        }
+        if member != expected {
+            return Err("worker_low_privilege_container");
+        }
+    }
+    Ok(())
+}
+
 fn query_token<T>(token: &Token, class: TOKEN_INFORMATION_CLASS, value: &mut T) -> bool {
     let mut bytes = 0;
     // Each call pairs its information class with the matching Win32 type.
@@ -86,7 +118,6 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     }
     let token = Token(raw);
     let mut container = 0u32;
-    let mut low_privilege = 0u32;
     let mut elevated = TOKEN_ELEVATION::default();
     let mut capabilities = TOKEN_GROUPS::default();
     // TokenAppContainerSid packs the structure and SID into the caller's
@@ -103,14 +134,7 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     if !query_token(&token, TokenIsAppContainer, &mut container) || container != 1 {
         return Err("worker_app_container");
     }
-    if !query_token(
-        &token,
-        TokenIsLessPrivilegedAppContainer,
-        &mut low_privilege,
-    ) || low_privilege != 1
-    {
-        return Err("worker_low_privilege_container");
-    }
+    check_package_groups()?;
     if !query_token(&token, TokenElevation, &mut elevated) || elevated.TokenIsElevated != 0 {
         return Err("worker_elevated_token");
     }
