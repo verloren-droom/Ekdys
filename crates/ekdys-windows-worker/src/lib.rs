@@ -15,3 +15,13 @@ mod setup;
 pub use isolation::admit_current_worker;
 pub use process::WorkerProcess;
 pub use setup::prepare_worker_image;
+
+struct LocalMemory(*mut std::ffi::c_void);
+
+impl Drop for LocalMemory {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // The Win32 adapter wraps only LocalAlloc-owned results.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
+    }
+}

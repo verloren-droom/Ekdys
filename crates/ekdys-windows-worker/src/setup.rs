@@ -1,5 +1,8 @@
 //! Provision only the worker's public executable during a per-user installation.
-use super::isolation::{ContainerSid, WORKER_PROFILE};
+use super::{
+    LocalMemory,
+    isolation::{ContainerSid, WORKER_PROFILE},
+};
 use std::{
     fs::OpenOptions,
     io,
@@ -8,7 +11,7 @@ use std::{
     ptr::null_mut,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, LocalFree},
+    Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS},
     Security::{
         Authorization::{
             EXPLICIT_ACCESS_W, GetSecurityInfo, SE_FILE_OBJECT, SET_ACCESS, SetEntriesInAclW,
@@ -24,15 +27,6 @@ use windows_sys::Win32::{
         FILE_READ_ATTRIBUTES, FILE_SHARE_READ, GetFileInformationByHandle, READ_CONTROL, WRITE_DAC,
     },
 };
-
-struct LocalMemory(*mut std::ffi::c_void);
-
-impl Drop for LocalMemory {
-    fn drop(&mut self) {
-        // The security descriptor and replacement ACL are LocalAlloc results.
-        unsafe { LocalFree(self.0) };
-    }
-}
 
 fn register_profile() -> io::Result<()> {
     let name: Vec<_> = WORKER_PROFILE.encode_utf16().chain([0]).collect();

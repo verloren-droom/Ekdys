@@ -1,11 +1,19 @@
-use std::{mem::size_of, ptr::null_mut};
+use super::LocalMemory;
+use std::{
+    mem::size_of,
+    ptr::{null, null_mut},
+};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     Security::{
-        AllocateAndInitializeSid, CheckTokenMembershipEx, EqualSid, FreeSid, GetTokenInformation,
-        Isolation::DeriveAppContainerSidFromAppContainerName, PSID, SID_IDENTIFIER_AUTHORITY,
-        TOKEN_APPCONTAINER_INFORMATION, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
-        TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities, TokenElevation, TokenIsAppContainer,
+        AccessCheck,
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorA, SDDL_REVISION_1},
+        DuplicateTokenEx, EqualSid, FreeSid, GENERIC_MAPPING, GetTokenInformation,
+        Isolation::DeriveAppContainerSidFromAppContainerName,
+        PRIVILEGE_SET, PSID, SecurityIdentification, TOKEN_APPCONTAINER_INFORMATION,
+        TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+        TokenAppContainerSid, TokenCapabilities, TokenElevation, TokenImpersonation,
+        TokenIsAppContainer,
     },
     Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
     System::{
@@ -18,7 +26,7 @@ use windows_sys::Win32::{
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             QueryInformationJobObject,
         },
-        SystemServices::PROCESS_MITIGATION_DYNAMIC_CODE_POLICY,
+        SystemServices::{MAXIMUM_ALLOWED, PROCESS_MITIGATION_DYNAMIC_CODE_POLICY},
         Threading::{
             GetCurrentProcess, GetProcessMitigationPolicy, OpenProcessToken,
             ProcessDynamicCodePolicy,
@@ -62,34 +70,66 @@ impl Drop for ContainerSid {
     }
 }
 
-fn check_package_groups() -> Result<(), &'static str> {
-    // See WinNT.h's SECURITY_APP_PACKAGE_AUTHORITY and SECURITY_BUILTIN_PACKAGE_*.
-    // An LPAC token is excluded from ALL APPLICATION PACKAGES (S-1-15-2-1)
-    // and is a member of ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-2).
-    const INCLUDE_APP_CONTAINER: u32 = 1;
-    let authority = SID_IDENTIFIER_AUTHORITY {
-        Value: [0, 0, 0, 0, 0, 15],
-    };
-    for (rid, expected) in [(1, 0), (2, 1)] {
-        let mut raw = null_mut();
-        // The API copies the authority and two RIDs and returns a FreeSid-owned SID.
-        if unsafe { AllocateAndInitializeSid(&authority, 2, 2, rid, 0, 0, 0, 0, 0, 0, &mut raw) }
-            == 0
-        {
-            return Err("worker_package_group_identity");
-        }
-        let sid = ContainerSid(raw);
-        let mut member = 0;
-        // A null handle checks this thread's effective token. Include the
-        // AppContainer groups when asking the OS for effective membership.
-        if unsafe { CheckTokenMembershipEx(null_mut(), sid.0, INCLUDE_APP_CONTAINER, &mut member) }
-            == 0
-        {
-            return Err("worker_package_group_query");
-        }
-        if member != expected {
-            return Err("worker_low_privilege_container");
-        }
+fn check_package_access(token: &Token) -> Result<(), &'static str> {
+    // As in Chromium's CheckLpacToken, exercise both passes of the Windows
+    // access check. Everyone receives both test bits in the user pass. The
+    // package pass grants bit 1 to ordinary packages and bit 2 to restricted
+    // packages. The check operates only on this in-memory security descriptor.
+    const POLICY: &std::ffi::CStr =
+        c"O:SYG:SYD:(A;;0x3;;;WD)(A;;0x1;;;S-1-15-2-1)(A;;0x2;;;S-1-15-2-2)";
+    let mut descriptor = null_mut();
+    // Conversion allocates a self-relative descriptor for LocalFree.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorA(
+            POLICY.as_ptr().cast(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err("worker_package_access_descriptor");
+    }
+    let descriptor = LocalMemory(descriptor);
+    let mut raw = null_mut();
+    // AccessCheck accepts an identification token. The duplicate is query-only
+    // and is never installed as the thread token.
+    if unsafe {
+        DuplicateTokenEx(
+            token.0,
+            TOKEN_QUERY,
+            null(),
+            SecurityIdentification,
+            TokenImpersonation,
+            &mut raw,
+        )
+    } == 0
+    {
+        return Err("worker_package_access_token");
+    }
+    let access_token = Token(raw);
+    let mut privileges = PRIVILEGE_SET::default();
+    let mut bytes = size_of::<PRIVILEGE_SET>() as u32;
+    let mut granted = 0;
+    let mut allowed = 0;
+    // The policy uses explicit bits and requests no privileged rights.
+    if unsafe {
+        AccessCheck(
+            descriptor.0,
+            access_token.0,
+            MAXIMUM_ALLOWED,
+            &GENERIC_MAPPING::default(),
+            &mut privileges,
+            &mut bytes,
+            &mut granted,
+            &mut allowed,
+        )
+    } == 0
+    {
+        return Err("worker_package_access_query");
+    }
+    if allowed == 0 || granted != 0x2 {
+        return Err("worker_low_privilege_container");
     }
     Ok(())
 }
@@ -112,8 +152,10 @@ fn query_token<T>(token: &Token, class: TOKEN_INFORMATION_CLASS, value: &mut T) 
 fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     let mut raw = null_mut();
     // GetCurrentProcess returns a pseudo handle. OpenProcessToken creates
-    // the query-only token handle owned below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
+    // the handle owned below with only the rights used for admission.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut raw) }
+        == 0
+    {
         return Err("worker_open_token");
     }
     let token = Token(raw);
@@ -134,7 +176,6 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     if !query_token(&token, TokenIsAppContainer, &mut container) || container != 1 {
         return Err("worker_app_container");
     }
-    check_package_groups()?;
     if !query_token(&token, TokenElevation, &mut elevated) || elevated.TokenIsElevated != 0 {
         return Err("worker_elevated_token");
     }
@@ -148,7 +189,7 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     {
         return Err("worker_token_identity");
     }
-    Ok(())
+    check_package_access(&token)
 }
 
 fn has_worker_limits() -> bool {
