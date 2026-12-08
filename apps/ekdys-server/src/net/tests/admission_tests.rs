@@ -80,12 +80,11 @@ fn saturated_listener_rejects_all_excess_silent_connections_and_existing_client_
         .collect();
     let saturated = observe(
         &fixture,
-        |s| s.tcp_accepted == before.tcp_accepted + 39,
+        |s| {
+            s.tcp_accepted == before.tcp_accepted + 39
+                && s.connection_limit_rejected == before.connection_limit_rejected + 32
+        },
         Duration::from_secs(1),
-    );
-    assert_eq!(
-        saturated.connection_limit_rejected - before.connection_limit_rejected,
-        32
     );
     assert_eq!(saturated.accept_rate_rejected, before.accept_rate_rejected);
     assert_eq!(saturated.spawn_failed, 0);
