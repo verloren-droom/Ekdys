@@ -1,8 +1,122 @@
-use super::{Control, hash, identifier};
+//! Public deployment selection and verified transport diagnostics.
 use crate::https;
+use ekdys_core::JsonObject;
 use ekdys_core::encoding::{encode_hex, parse_hex};
+use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
-use std::net::Ipv4Addr;
+use std::{
+    net::Ipv4Addr,
+    time::{Duration, Instant},
+};
+
+/// A caller-owned absolute deadline and local cancellation observation.
+pub struct Control<'a> {
+    pub(crate) deadline: Instant,
+    pub(crate) cancelled: &'a dyn Fn() -> bool,
+    pub(crate) traffic: Option<&'a ekdys_peer::Traffic>,
+    pub(crate) live: Option<&'a ekdys_peer::account::live::Lifetime>,
+}
+impl<'a> Control<'a> {
+    pub fn new(deadline: Instant, cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            deadline,
+            cancelled,
+            traffic: None,
+            live: None,
+        }
+    }
+    pub fn with_traffic(mut self, traffic: &'a ekdys_peer::Traffic) -> Self {
+        self.traffic = Some(traffic);
+        self
+    }
+    pub fn for_live(
+        lifetime: &'a ekdys_peer::account::live::Lifetime,
+        cancelled: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            live: Some(lifetime),
+            ..Self::new(lifetime.end(), cancelled)
+        }
+    }
+    pub(crate) fn deadline(&self) -> Instant {
+        self.live
+            .map_or(self.deadline, |lifetime| lifetime.deadline())
+    }
+    pub fn check(&self) -> Result<(), &'static str> {
+        if (self.cancelled)() {
+            Err("server_cancelled")
+        } else if Instant::now() >= self.deadline() {
+            Err("server_deadline_exceeded")
+        } else {
+            Ok(())
+        }
+    }
+}
+impl https::Control for Control<'_> {
+    fn deadline(&self) -> Instant {
+        self.deadline()
+    }
+    fn check(&self) -> Result<(), &'static str> {
+        self.check()
+    }
+    fn traffic(&self) -> Option<&ekdys_peer::Traffic> {
+        self.traffic
+    }
+}
+pub(crate) fn hash(bytes: &[u8]) -> [u8; 32] {
+    digest(&SHA256, bytes).as_ref().try_into().expect("SHA256")
+}
+pub(crate) fn identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+}
+
+pub const MAX_PROFILE_BYTES: usize = 128 * 1024;
+pub const INSPECTION_TIMEOUT: Duration = Duration::from_secs(3);
+pub const PROBE_TIMEOUT: Duration = ekdys_peer::EXCHANGE_TIMEOUT;
+
+/// One public profile request, independent of the GUI's local transport.
+pub fn public_profile_response(
+    bytes: &[u8],
+    expected_origin: Option<&str>,
+    discover_services: bool,
+    control: &Control<'_>,
+) -> Result<serde_json::Value, &'static str> {
+    if !(1..=MAX_PROFILE_BYTES).contains(&bytes.len())
+        || (discover_services && expected_origin.is_none())
+    {
+        return Err("server_request_invalid");
+    }
+    control.check()?;
+    let selection = ServerProfile::parse_public(bytes)?;
+    if expected_origin.is_some_and(|origin| origin != selection.origin()) {
+        return Err("server_origin_mismatch");
+    }
+    control.check()?;
+    let mut response = selection.connection_reference();
+    if selection.password_selection()?.is_some() {
+        response["passwordOnly"] = true.into();
+    }
+    if selection.administrator_profile() {
+        response["administrator"] = true.into();
+    }
+    if selection.registration_selection()?.is_some() {
+        response["registration"] = true.into();
+    }
+    if discover_services {
+        response["services"] = serde_json::to_value(selection.discover_account_services(control)?)
+            .map_err(|_| "account_services_invalid")?;
+    } else if expected_origin.is_some() {
+        selection.check_public_connection(control)?;
+    }
+    control.check()?;
+    response["status"] = "server_profile".into();
+    Ok(response)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerProfile {
@@ -39,36 +153,86 @@ impl Drop for ServerProfile {
 }
 impl ServerProfile {
     pub fn parse_public(bytes: &[u8]) -> Result<Self, &'static str> {
-        let ekdys_core::JsonObject(mut profile) =
-            serde_json::from_slice::<ekdys_core::JsonObject<Self>>(bytes)
-                .map_err(|_| "server_request_invalid")?;
+        let JsonObject(profile) = serde_json::from_slice::<JsonObject<Self>>(bytes)
+            .map_err(|_| "server_request_invalid")?;
+        profile.validate_public()
+    }
+
+    pub fn parse_export(bytes: &[u8]) -> Result<Self, &'static str> {
+        if !(1..=MAX_PROFILE_BYTES).contains(&bytes.len()) {
+            return Err("server_profile_size");
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct SharedProfile {
+            format_version: u32,
+            account: JsonObject<ServerProfile>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Export {
+            Shared(JsonObject<SharedProfile>),
+            Profile(JsonObject<ServerProfile>),
+        }
+        let profile = match serde_json::from_slice(bytes).map_err(|_| "server_request_invalid")? {
+            Export::Shared(JsonObject(SharedProfile {
+                format_version: 1,
+                account: JsonObject(profile),
+            })) => {
+                // The typed decode above has already rejected duplicate and
+                // unknown fields. Match the shared file's presence rules even
+                // for a route explicitly set to null.
+                let source: serde_json::Value =
+                    serde_json::from_slice(bytes).map_err(|_| "server_request_invalid")?;
+                let account = &source["account"];
+                if [
+                    "account_role",
+                    "registration_authority",
+                    "registration_port",
+                ]
+                .iter()
+                .any(|key| account.get(key).is_some())
+                    || profile.password_selection()?.is_none()
+                {
+                    return Err("server_profile_invalid");
+                }
+                profile
+            }
+            Export::Shared(_) => return Err("server_profile_invalid"),
+            Export::Profile(JsonObject(profile)) => profile,
+        };
+        profile.validate_public()
+    }
+
+    fn validate_public(mut self) -> Result<Self, &'static str> {
         if !public_pem(
-            &profile.roots,
+            &self.roots,
             "-----BEGIN CERTIFICATE-----",
             "-----END CERTIFICATE-----",
         ) {
             return Err("server_roots_invalid");
         }
         if !public_pem(
-            &profile.crls,
+            &self.crls,
             "-----BEGIN X509 CRL-----",
             "-----END X509 CRL-----",
         ) {
             return Err("server_revocation_invalid");
         }
-        if profile.address.is_none() {
-            let (host, _) = profile.endpoint()?;
-            profile.address = Some(if host == "localhost" {
+        if self.address.is_none() {
+            let (host, _) = self.endpoint()?;
+            self.address = Some(if host == "localhost" {
                 Ipv4Addr::LOCALHOST
             } else {
                 host.parse().map_err(|_| "server_address_invalid")?
             });
         }
-        profile.validate()?;
-        Ok(profile)
+        self.validate()?;
+        Ok(self)
     }
 
-    pub(super) fn account_pairing(
+    #[cfg(unix)]
+    pub(crate) fn account_pairing(
         &self,
         chain: &[u8],
         key: zeroize::Zeroizing<Vec<u8>>,
@@ -90,7 +254,7 @@ impl ServerProfile {
         ))
     }
 
-    pub(super) fn password_client(
+    pub(crate) fn password_client(
         &self,
         live: bool,
     ) -> Result<(ekdys_peer::PasswordClient, std::net::SocketAddrV4, &str), &'static str> {
@@ -220,7 +384,7 @@ impl ServerProfile {
         }
     }
 
-    pub(super) fn management_password_client(
+    pub(crate) fn management_password_client(
         &self,
     ) -> Result<ekdys_peer::PasswordClient, &'static str> {
         ekdys_peer::PasswordClient::management(
@@ -230,7 +394,8 @@ impl ServerProfile {
         )
     }
 
-    pub(super) fn registration_client(&self) -> Result<ekdys_peer::PasswordClient, &'static str> {
+    #[cfg(unix)]
+    pub(crate) fn registration_client(&self) -> Result<ekdys_peer::PasswordClient, &'static str> {
         ekdys_peer::PasswordClient::registration(
             &self.certificate,
             self.roots.as_bytes(),
@@ -238,7 +403,7 @@ impl ServerProfile {
         )
     }
 
-    pub(super) fn endpoint(&self) -> Result<(&str, u16), &'static str> {
+    pub(crate) fn endpoint(&self) -> Result<(&str, u16), &'static str> {
         let authority = self
             .origin
             .strip_prefix("https://")
@@ -271,11 +436,11 @@ impl ServerProfile {
         rustls::pki_types::ServerName::try_from(host).map_err(|_| "server_origin_invalid")?;
         Ok((host, port))
     }
-    pub(super) fn address(&self) -> Result<Ipv4Addr, &'static str> {
+    pub(crate) fn address(&self) -> Result<Ipv4Addr, &'static str> {
         self.address.ok_or("server_address_invalid")
     }
 
-    pub(super) fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         self.password_selection()?;
         self.registration_selection()?;
         if !identifier(&self.id) || matches!(self.id.as_str(), "default" | "local") {
@@ -303,7 +468,8 @@ impl ServerProfile {
         https::configuration(self.roots.as_bytes(), Some(self.crls.as_bytes())).map_err(error)?;
         Ok(())
     }
-    pub(super) fn details(&self) -> serde_json::Value {
+    #[cfg(unix)]
+    pub(crate) fn details(&self) -> serde_json::Value {
         serde_json::json!({"id":self.id,"origin":self.origin,"address":self.address,"certificateSha256":self.certificate,"crlSha256":self.crl_sha256,"rootsSha256":encode_hex(&hash(self.roots.as_bytes()))})
     }
     pub fn check_connection(&self, control: &dyn https::Control) -> Result<(), &'static str> {

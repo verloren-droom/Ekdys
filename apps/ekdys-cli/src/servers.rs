@@ -4,7 +4,6 @@ mod management;
 pub use management::{AdministratorLogin, ManagementClient};
 pub mod local;
 mod policy;
-mod profile;
 mod session;
 use crate::https;
 use ekdys_core::{
@@ -18,9 +17,9 @@ pub struct ServerAccess<'a> {
     pub chain: &'a [u8],
     pub key: Zeroizing<Vec<u8>>,
 }
+pub use crate::server_profile::{Control, ServerProfile};
+use crate::server_profile::{hash, identifier};
 use policy::RegistryPolicy;
-pub use profile::ServerProfile;
-use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 pub use session::{DeviceLogin, HostPasswordLogin, PasswordLogin, PluginAccountTarget};
 use std::{
@@ -43,73 +42,9 @@ impl RegistryKey {
         Ok(Self(key))
     }
 }
-/// A caller-owned absolute deadline and local cancellation observation.
-pub struct Control<'a> {
-    deadline: Instant,
-    cancelled: &'a dyn Fn() -> bool,
-    traffic: Option<&'a ekdys_peer::Traffic>,
-    live: Option<&'a ekdys_peer::account::live::Lifetime>,
-}
-impl<'a> Control<'a> {
-    pub fn new(deadline: Instant, cancelled: &'a dyn Fn() -> bool) -> Self {
-        Self {
-            deadline,
-            cancelled,
-            traffic: None,
-            live: None,
-        }
-    }
-    pub fn with_traffic(mut self, traffic: &'a ekdys_peer::Traffic) -> Self {
-        self.traffic = Some(traffic);
-        self
-    }
-    pub fn for_live(
-        lifetime: &'a ekdys_peer::account::live::Lifetime,
-        cancelled: &'a dyn Fn() -> bool,
-    ) -> Self {
-        Self {
-            live: Some(lifetime),
-            ..Self::new(lifetime.end(), cancelled)
-        }
-    }
-    fn deadline(&self) -> Instant {
-        self.live
-            .map_or(self.deadline, |lifetime| lifetime.deadline())
-    }
-    pub fn check(&self) -> Result<(), &'static str> {
-        if (self.cancelled)() {
-            Err("server_cancelled")
-        } else if Instant::now() >= self.deadline() {
-            Err("server_deadline_exceeded")
-        } else {
-            Ok(())
-        }
-    }
-}
-impl https::Control for Control<'_> {
-    fn deadline(&self) -> Instant {
-        self.deadline()
-    }
-    fn check(&self) -> Result<(), &'static str> {
-        self.check()
-    }
-    fn traffic(&self) -> Option<&ekdys_peer::Traffic> {
-        self.traffic
-    }
-}
-fn hash(bytes: &[u8]) -> [u8; 32] {
-    digest(&SHA256, bytes).as_ref().try_into().expect("SHA256")
-}
 fn stamp(file: &File) -> Result<(u64, u64), &'static str> {
     let m = file.metadata().map_err(|_| "server_registry_unavailable")?;
     Ok((m.dev(), m.ino()))
-}
-fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

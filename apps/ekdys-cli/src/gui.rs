@@ -33,6 +33,29 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WidgetConsent {
+    widget_id: u64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    selected: Option<Vec<Capability>>,
+    #[serde(default)]
+    remember: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WidgetAction {
+    widget_id: u64,
+    revision: u64,
+    action: String,
+    #[serde(default, deserialize_with = "optional_string")]
+    value: Option<String>,
+    #[serde(default, deserialize_with = "present_object")]
+    quote: Option<QuoteSelection>,
+    #[serde(default, deserialize_with = "present_object")]
+    device: Option<device::Reply>,
+}
+
+#[derive(Deserialize)]
 #[serde(
     tag = "operation",
     rename_all = "snake_case",
@@ -123,24 +146,8 @@ enum Operation {
     PluginRevoke {
         sha256: String,
     },
-    Consent {
-        widget_id: u64,
-        #[serde(deserialize_with = "Option::deserialize")]
-        selected: Option<Vec<Capability>>,
-        #[serde(default)]
-        remember: bool,
-    },
-    Action {
-        widget_id: u64,
-        revision: u64,
-        action: String,
-        #[serde(default, deserialize_with = "optional_string")]
-        value: Option<String>,
-        #[serde(default, deserialize_with = "present_object")]
-        quote: Option<QuoteSelection>,
-        #[serde(default, deserialize_with = "present_object")]
-        device: Option<device::Reply>,
-    },
+    Consent(WidgetConsent),
+    Action(WidgetAction),
     Revoke {
         widget_id: u64,
     },
@@ -173,10 +180,10 @@ fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool)
     if text.len() > 4096
         && !matches!(
             operation,
-            Operation::Action {
+            Operation::Action(WidgetAction {
                 device: Some(_),
                 ..
-            }
+            })
         )
     {
         return Err("gui_frame_too_large");
@@ -845,8 +852,8 @@ impl Connection<'_> {
 
     fn perform(&mut self, operation: Operation, sequence: u64) -> Result<Value, CallError> {
         let selected = match &operation {
-            Operation::Consent { widget_id, .. }
-            | Operation::Action { widget_id, .. }
+            Operation::Consent(WidgetConsent { widget_id, .. })
+            | Operation::Action(WidgetAction { widget_id, .. })
             | Operation::Revoke { widget_id }
             | Operation::Close { widget_id } => Some(*widget_id),
             _ => None,
@@ -898,17 +905,17 @@ impl Connection<'_> {
                 }
                 Ok(json!({"status":"revoked","widgetId":selected}))
             }
-            Operation::Consent {
+            Operation::Consent(WidgetConsent {
                 selected, remember, ..
-            } => self.consent(selected, remember),
-            Operation::Action {
+            }) => self.consent(selected, remember),
+            Operation::Action(WidgetAction {
                 revision,
                 action,
                 value,
                 quote,
                 device,
                 ..
-            } => {
+            }) => {
                 let active = self.active.as_mut().ok_or("gui_widget_unavailable")?;
                 if active.remembered
                     && let Some(store) = &self.remembered
@@ -1122,13 +1129,13 @@ fn run_gui<'a>(
                     (|| {
                         connection.library()?;
                         let package =
-                            Package::from_parts_with_resources(&manifest, source, resources)?;
+                            Package::from_parts_with_resources(manifest, source, resources)?;
                         connection.install(package, &Origin::Local, sha256.as_deref(), &control)
                     })()
                     .map_err(CallError::from)
                 } else {
                     connection.open(sequence, OpenMode::Direct, || {
-                        Package::from_parts_with_resources(&manifest, source, resources)
+                        Package::from_parts_with_resources(manifest, source, resources)
                     })
                 }
             }
@@ -1213,50 +1220,23 @@ fn run_gui<'a>(
                 expected_origin,
                 discover_services,
             } => {
-                if !(1..=131_072).contains(&bytes) {
+                if !(1..=crate::server_profile::MAX_PROFILE_BYTES).contains(&bytes) {
                     return Err("server_request_invalid".into());
                 }
                 let body = channel.read_bytes(bytes, input_deadline)?;
-                (|| {
-                    let selection = crate::servers::ServerProfile::parse_public(&body)?;
-                    if expected_origin
-                        .as_deref()
-                        .is_some_and(|origin| origin != selection.origin())
-                    {
-                        return Err("server_origin_mismatch");
-                    }
-                    let end = if expected_origin.is_some() {
-                        started + packages::ACQUISITION_TIMEOUT
-                    } else {
-                        input_deadline
-                    };
-                    let cancelled = || !channel.input_is_idle();
-                    let control = crate::servers::Control::new(end, &cancelled);
-                    crate::https::Control::check(&control)?;
-                    let mut response = selection.connection_reference();
-                    if selection.password_selection()?.is_some() {
-                        response["passwordOnly"] = true.into();
-                    }
-                    if selection.administrator_profile() {
-                        response["administrator"] = true.into();
-                    }
-                    if selection.registration_selection()?.is_some() {
-                        response["registration"] = true.into();
-                    }
-                    if discover_services {
-                        if expected_origin.is_none() {
-                            return Err("server_request_invalid");
-                        }
-                        response["services"] =
-                            serde_json::to_value(selection.discover_account_services(&control)?)
-                                .map_err(|_| "account_services_invalid")?;
-                    } else if expected_origin.is_some() {
-                        selection.check_public_connection(&control)?;
-                    }
-                    crate::https::Control::check(&control)?;
-                    response["status"] = "server_profile".into();
-                    Ok(response)
-                })()
+                let end = if expected_origin.is_some() {
+                    started + crate::server_profile::PROBE_TIMEOUT
+                } else {
+                    input_deadline
+                };
+                let cancelled = || !channel.input_is_idle();
+                let control = crate::servers::Control::new(end, &cancelled);
+                crate::server_profile::public_profile_response(
+                    &body,
+                    expected_origin.as_deref(),
+                    discover_services,
+                    &control,
+                )
                 .map_err(CallError::from)
             }
             operation => connection.manage(operation, sequence),
@@ -1382,14 +1362,14 @@ mod tests {
         assert_eq!(
             connection
                 .perform(
-                    Operation::Action {
+                    Operation::Action(WidgetAction {
                         widget_id: 1,
                         revision: 1,
                         action: "increment".into(),
                         value: None,
                         quote: None,
                         device: None,
-                    },
+                    }),
                     2
                 )
                 .unwrap_err()
@@ -1405,11 +1385,11 @@ mod tests {
         assert_eq!(
             connection
                 .perform(
-                    Operation::Consent {
+                    Operation::Consent(WidgetConsent {
                         widget_id: 3,
                         selected: Some(vec![Capability::Echo]),
                         remember: false,
-                    },
+                    }),
                     4,
                 )
                 .unwrap_err()
@@ -1421,11 +1401,11 @@ mod tests {
         assert_eq!(
             connection
                 .perform(
-                    Operation::Consent {
+                    Operation::Consent(WidgetConsent {
                         widget_id: 5,
                         selected: None,
                         remember: false,
-                    },
+                    }),
                     6
                 )
                 .unwrap()["status"],

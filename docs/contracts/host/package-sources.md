@@ -61,7 +61,7 @@ CLI 目录的 `catalog.json` 按安装顺序保存最多 64 个精确包摘要�
 
 ## 发布、失败与对账
 
-Windows CLI 的 `inspect` 仅检查公开本地包。读取固定包文件时持有最终目录句柄，拒绝目录和文件的重解析点，并沿共享包解析核对字节上限和资源摘要。祖先路径由调用方选择。受保护的安装目录和发布事务使用下述 Unix 适配。
+Windows CLI 可用 `inspect`、`package fingerprint` 和 `package verify` 检查公开本地包。读取固定包文件时持有最终目录句柄，拒绝目录和文件的重解析点，并沿共享包解析核对字节上限和资源摘要。祖先路径由调用方选择。`inspect --json` 返回详细结果，`package verify` 核对独立提供的预期摘要。目录和归档共用校验入口，归档先核对压缩字节，再核对包摘要。任何拒绝均只输出固定诊断，并以失败状态退出。受保护的安装目录和发布事务使用下述 Unix 适配。
 
 目标必须是不存在的新目录，其既有父目录必须归当前有效用户所有且无组／其他用户权限；最终父目录链接拒绝。发布owner持有父目录句柄与协作独占lease，用相对系统调用创建 `0700` 私有目录。已安装的 `plugin.json` 创建为 `0400`，脚本和来源收据使用 `0600`。现有目录、空目录、文件或链接均不覆盖，也不采用既有失败候选。父目录祖先及相同OS身份的恶意修改不是完整安装安全边界。
 
@@ -83,7 +83,9 @@ Windows CLI 的 `inspect` 仅检查公开本地包。读取固定包文件时持
 
 认证的活动记录拥有归档／插件包摘要及单调到期边界。读取归档、有界解压、包摘要及插件ID／版本匹配和新目录发布沿同一15秒Control，重要阶段及manifest可见前复核同一记录到期／控制。开始时以系统Unix时间核验签发与期限，随后单调时钟阻止墙钟回退延长本次有效期，墙钟前跳亦可令其提前失效；时钟及独立选择来源仍是部署信任边界。发布后到期／控制失效按`package_publication_unknown`处理，保留候选，不删除或重放。运行仍须经过依赖、扩权确认及 Host 授权检查。
 
-独立精确摘要与序号拒绝相对于**该次可信选择**的旧版本和撤销前元数据；调用方若继续使用旧可信选择，离线签名本身不能发现全局更新。当前没有自动最新目录、透明日志、阈值根轮换或独立防回滚保管，也不声称离线全局最新／所有旧副本撤销。`verify ... --release`重新认证独立提供的发布记录，并核对已安装包的ID／版本／精确摘要；不从`source.json`学习信任，也不删除已选撤销包的文件。已有server停机签名部署／恢复事务继续维护部署选择，不能由包来源适配器新增第二个配置writer。本节完成发布签名到原准入／新目录发布的消费，正式最新选择分发与客户端升级事务仍独立验收。
+独立精确摘要与序号拒绝相对于**该次可信选择**的旧版本和撤销前元数据；调用方若继续使用旧可信选择，离线签名本身不能发现全局更新。当前没有自动最新目录、透明日志、阈值根轮换或独立防回滚保管，也不声称离线全局最新／所有旧副本撤销。已有server停机签名部署／恢复事务继续维护部署选择，不能由包来源适配器新增第二个配置writer。
+
+`verify ... --release` 在 Unix 和 Windows 上以相同方式认证独立提供的发布记录，再核对插件 ID、版本和精确包摘要。使用 `--archive --release` 时先核对签名记录绑定的压缩字节摘要，再有界解码并核对包内容。两种核验均只读，沿单一 15 秒期限并在交付前复核记录仍有效。公开记录须为普通文件。Unix 拒绝末级符号链接，Windows 拒绝末级重解析点。信任输入始终来自操作者。
 
 ## 终端使用
 
@@ -94,12 +96,18 @@ ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST PACKAGE_SHA256 --archive
 ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE
 ekdys-cli package install github HTTPS_REPOSITORY COMMIT PACKAGE_PATH RAW_IPV4 ROOTS_PEM NEW_DEST PACKAGE_SHA256 [--archive ARCHIVE_SHA256]
 ekdys-cli package verify PACKAGE_DIR PACKAGE_SHA256
+ekdys-cli package verify ARCHIVE_TAR_GZ PACKAGE_SHA256 --archive ARCHIVE_SHA256
 ekdys-cli package verify PACKAGE_DIR --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE
+ekdys-cli package verify ARCHIVE_TAR_GZ --archive --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE
+ekdys-cli package fingerprint PACKAGE_DIR
+ekdys-cli package check-update PACKAGE_DIR [--sha256 PACKAGE_SHA256]
 ```
 
-`install`统一新目录发布，`local`／`github`明确来源；默认处理已构建的插件包，`--archive`明确选择tar.gz并提供独立归档摘要，`--release`明确选择本地签名tar.gz并沿独立发布选择取得双摘要。`--archive`与`--release`互斥，不检测扩展名、不自动切换或回退验证方式。`verify`统一已安装目录核验，可显式选择`--release`。`package --help`、`package install --help`和`package verify --help`均给出完整语法；非法／缺失／冲突参数返回静态`package_arguments_invalid`及帮助入口，不复述输入。
+`install`统一新目录发布，`local`／`github`明确来源。安装时 `--archive` 明确选择 tar.gz 与独立归档摘要，`--release` 明确选择签名 tar.gz 与独立发布记录，两项互斥。`verify` 可检查目录或显式标记为 `--archive` 的 tar.gz，`--release` 从已认证的独立发布记录取得预期摘要。命令按明确指定的格式处理。`package --help` 列出适用语法。非法／缺失／冲突参数返回静态 `package_arguments_invalid` 及帮助入口，Windows 上尚不可用的包操作返回 `package_operation_unavailable`。
 
-对声明 `repository` 的构建目录运行 `ekdys-cli package check-update PACKAGE_DIR` 可查询对应目标的制品；若目录含有安装收据，须同时核对收据和当前包。命令返回当前状态或候选提交、版本及包摘要。服务端部署仍通过管理员确认的签名计划发布。
+Unix 和 Windows 上均可对声明 GitHub `repository` 的构建目录运行 `ekdys-cli package check-update PACKAGE_DIR`。命令只读，返回当前状态或候选提交、版本及包摘要。Unix 对含 `source.json` 的目录同时核对私有安装收据和当前包。Windows 对存在收据路径的目录在联网前返回 `package_operation_unavailable`。服务端部署仍通过管理员确认的签名计划发布。
+
+调用方可用 `--sha256` 传入此前检查所得的精确包摘要。命令在联网前核对所读包字节，摘要不匹配时返回 `package_reference_mismatch`，由调用方重新检查目录。
 
 `COMMIT` 是精确 40 位小写十六进制提交，`PACKAGE_PATH` 是包含构建产物的仓库相对目录。构建文件模式读取该目录的清单、清单选定入口及可选资源。归档模式读取同目录的 `ekdys-plugin.tar.gz`。GitHub 安装须选中含构建产物的提交及目录，并验证独立摘要。
 

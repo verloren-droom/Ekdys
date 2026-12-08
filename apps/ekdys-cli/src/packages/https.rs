@@ -2,7 +2,9 @@
 use super::Control;
 use crate::https;
 use rustls::ClientConfig;
-use std::{net::Ipv4Addr, path::Path, sync::Arc};
+#[cfg(unix)]
+use std::path::Path;
+use std::{net::Ipv4Addr, sync::Arc};
 impl https::Control for Control<'_> {
     fn deadline(&self) -> std::time::Instant {
         self.deadline
@@ -31,6 +33,7 @@ pub(super) fn error(error: &'static str) -> &'static str {
         other => other,
     }
 }
+#[cfg(unix)]
 pub(super) fn configuration(path: &Path) -> Result<Arc<ClientConfig>, &'static str> {
     let bytes =
         ekdys_private::files::read(path, 65536, false).map_err(|_| "package_roots_invalid")?;
@@ -60,7 +63,7 @@ pub(super) fn get(
     )
     .map_err(error)
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn response_for_test(
     bytes: &[u8],
     max: usize,

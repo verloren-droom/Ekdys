@@ -4,14 +4,16 @@ pub mod gui;
 #[cfg(any(unix, test))]
 mod gui_frames;
 pub mod host;
-#[cfg(unix)]
+pub mod package_release;
 pub mod packages;
 #[cfg(unix)]
 pub mod peers;
 #[cfg(unix)]
 mod tcp;
 
-#[cfg(unix)]
 mod https;
+pub mod server_profile;
 #[cfg(unix)]
 pub mod servers;
+
+pub const PACKAGE_OPERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);

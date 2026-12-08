@@ -1,4 +1,5 @@
 //! Local plugin-host commands and trusted consent; no remote account state.
+mod server_profile;
 #[cfg(unix)]
 mod servers;
 
@@ -8,10 +9,15 @@ mod peers;
 
 use ekdys_cli::host::widget::WidgetSession;
 use ekdys_cli::host::{CallError, execute_authorized};
-use ekdys_core::{Capability, Consent, Host, Manifest, encoding::encode_hex, parse_json};
+use ekdys_core::{
+    Capability, Consent, Host, Manifest,
+    encoding::{encode_hex, parse_hex},
+    parse_json,
+};
 use ekdys_package::Package;
 use serde_json::Value;
 use std::{
+    ffi::{OsStr, OsString},
     fmt,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
@@ -237,7 +243,28 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     .map_err(CallError::from)
 }
 
-fn inspect_json(package: Package, archive_digest: Option<[u8; 32]>) -> Result<(), CallError> {
+const INSPECT_JSON_USAGE: &str = "usage: ekdys-cli inspect --json [--sha256 PACKAGE_SHA256] DIRECTORY | inspect --json --archive [--sha256 PACKAGE_SHA256 --archive-sha256 ARCHIVE_SHA256] FILE";
+
+fn inspect_json(args: &[OsString]) -> Result<(), CallError> {
+    let (path, archive, package_sha256, archive_sha256) = match args {
+        [path] => (path, false, None, None),
+        [archive, path] if archive == "--archive" => (path, true, None, None),
+        [sha256, expected, path] if sha256 == "--sha256" => (path, false, Some(expected), None),
+        [archive, sha256, package, archive_flag, compressed, path]
+            if archive == "--archive"
+                && sha256 == "--sha256"
+                && archive_flag == "--archive-sha256" =>
+        {
+            (path, true, Some(package), Some(compressed))
+        }
+        _ => return Err(INSPECT_JSON_USAGE.into()),
+    };
+    let (package, archive_digest) = read_inspected_package(
+        Path::new(path),
+        archive,
+        package_sha256.map(OsString::as_os_str),
+        archive_sha256.map(OsString::as_os_str),
+    )?;
     let manifest = package.manifest();
     let mut report = serde_json::json!({
         "id": manifest.id,
@@ -250,8 +277,42 @@ fn inspect_json(package: Package, archive_digest: Option<[u8; 32]>) -> Result<()
     write_stdout(format_args!("{report}\n")).map_err(CallError::from)
 }
 
+fn read_inspected_package(
+    path: &Path,
+    archive: bool,
+    package_sha256: Option<&OsStr>,
+    archive_sha256: Option<&OsStr>,
+) -> Result<(Package, Option<[u8; 32]>), &'static str> {
+    let package_sha256 = package_sha256
+        .map(|value| {
+            value
+                .to_str()
+                .filter(|value| parse_hex::<32>(value).is_some())
+                .ok_or("package_reference_invalid")
+        })
+        .transpose()?;
+    let (package, archive_digest) = if archive {
+        let archive_sha256 = archive_sha256
+            .map(|value| value.to_str().ok_or("package_archive_reference_invalid"))
+            .transpose()?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let (package, digest) = Package::read_archive(path, archive_sha256, &|| {
+            (Instant::now() < deadline)
+                .then_some(())
+                .ok_or("package_deadline_exceeded")
+        })?;
+        (package, Some(digest))
+    } else {
+        (Package::read(path)?, None)
+    };
+    if let Some(expected) = package_sha256 {
+        package.require_sha256(expected)?;
+    }
+    Ok((package, archive_digest))
+}
+
 /// Dispatch package acquisition or local host commands; no login state is created.
-pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
+pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
     #[cfg(unix)]
     if matches!(args, [command, help] if command == "gui" && help == "--help") {
         return write_stdout(format_args!("ekdys-cli gui [PRIVATE_LIBRARY_DIRECTORY [--protected-approvals]]\nIn protected mode stderr is a verified same-UID anonymous socketpair.\n")).map_err(CallError::from);
@@ -280,15 +341,13 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
     if matches!(args, [command] if command == "request") {
         return ekdys_cli::gui::request::run().map_err(CallError::from);
     }
-    #[cfg(unix)]
     if args.first().is_some_and(|arg| arg == "server") {
-        return servers::run(&args[1..]).map_err(CallError::from);
+        return server_profile::run(&args[1..]).map_err(CallError::from);
     }
     #[cfg(unix)]
     if args.first().is_some_and(|arg| arg == "p2p") {
         return peers::run(&args[1..]).map_err(CallError::from);
     }
-    #[cfg(unix)]
     if args.first().is_some_and(|arg| arg == "package") {
         return package_command(&args[1..]).map_err(CallError::from);
     }
@@ -302,6 +361,9 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
                 ))
             })
             .map_err(CallError::from),
+        [command, json, rest @ ..] if command == "inspect" && json == "--json" => {
+            inspect_json(rest)
+        }
         [command, path] if command == "inspect" => {
             Package::read(Path::new(path)).and_then(|package| {
                 let manifest = package.manifest();
@@ -311,60 +373,152 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Result<(), CallError> {
                 ))
             }).map_err(CallError::from)
         }
-        [command, json, path] if command == "inspect" && json == "--json" => {
-            inspect_json(Package::read(Path::new(path))?, None)
-        }
-        [command, json, archive, path] if command == "inspect" && json == "--json" && archive == "--archive" => {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            let (package, digest) = Package::read_archive(Path::new(path), None, &|| {
-                (Instant::now() < deadline).then_some(()).ok_or("package_deadline_exceeded")
-            })?;
-            inspect_json(package, Some(digest))
-        }
         [command, path] if command == "run" => run_probe(Path::new(path), false),
         [command, path] if command == "fixture" => run_probe(Path::new(path), true),
         [command, path] if command == "widget-fixture" => run_widget_fixture(Path::new(path)),
-        _ => Err("usage: ekdys-cli [inspect [--json] PACKAGE_DIR | inspect --json --archive FILE | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
+        _ => Err("usage: ekdys-cli [inspect PACKAGE_DIR | inspect --json ... | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
     }
 }
 
-#[cfg(unix)]
-fn package_command(args: &[std::ffi::OsString]) -> Result<(), &'static str> {
-    use ekdys_cli::packages::{self, Control};
-    use ekdys_package::source::Github;
-    fn text(s: &std::ffi::OsString) -> Result<&str, &'static str> {
-        s.to_str().ok_or("package_arguments_invalid")
-    }
+const PACKAGE_INSPECTION_HELP: &str = "ekdys-cli package fingerprint PACKAGE_DIR\n\
+     ekdys-cli package check-update PACKAGE_DIR [--sha256 PACKAGE_SHA256]\n\
+     ekdys-cli package verify PACKAGE_DIR PACKAGE_SHA256\n\
+     ekdys-cli package verify ARCHIVE_TAR_GZ PACKAGE_SHA256 --archive ARCHIVE_SHA256\n\
+     ekdys-cli package verify PACKAGE_DIR --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n\
+     ekdys-cli package verify ARCHIVE_TAR_GZ --archive --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n";
+const PACKAGE_DIGEST_HELP: &str = "PACKAGE_SHA256 identifies the manifest and script; the manifest records each resource digest.\n\
+     ARCHIVE_SHA256 covers every byte of the .tar.gz file. Supply expected digests from a trusted source.\n";
+
+fn package_command(args: &[OsString]) -> Result<(), &'static str> {
     if matches!(args, [help] if help == "--help")
-        || matches!(args, [command, help] if (command == "install" || command == "verify" || command == "check-update") && help == "--help")
+        || matches!(args, [command, help] if help == "--help" && (command == "fingerprint" || command == "verify"
+            || command == "check-update" || (cfg!(unix) && command == "install")))
     {
-        return write_stdout(format_args!(
-            "ekdys-cli package install local SOURCE_DIR NEW_DEST PACKAGE_SHA256\n\
+        #[cfg(unix)]
+        const PLATFORM_HELP: &str = "ekdys-cli package install local SOURCE_DIR NEW_DEST PACKAGE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST PACKAGE_SHA256 --archive ARCHIVE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n\
              ekdys-cli package install github HTTPS_REPOSITORY COMMIT PACKAGE_PATH RAW_IPV4 ROOTS_PEM NEW_DEST PACKAGE_SHA256 [--archive ARCHIVE_SHA256]\n\
-             ekdys-cli package verify PACKAGE_DIR PACKAGE_SHA256\n\
-             ekdys-cli package verify PACKAGE_DIR --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n\
-             ekdys-cli package check-update PACKAGE_DIR\n\
-             ekdys-cli package fingerprint PACKAGE_DIR\n\
              PACKAGE_PATH selects a built package directory, e.g. dist/client; use an empty string for the repository root.\n\
              GitHub requires a full 40-character lowercase commit; no .git suffix or URL query.\n\
-             PACKAGE_SHA256 identifies the manifest and script; the manifest records each resource digest.\n\
-             ARCHIVE_SHA256 covers every byte of the .tar.gz file. Supply expected digests from a trusted source.\n\
              NEW_DEST must not exist; its parent must be private and owned by the current user.\n\
-             Install writes the verified files to NEW_DEST. Enabling a plugin and granting permissions are separate actions.\n"
+             Install writes the verified files to NEW_DEST. Enabling a plugin and granting permissions are separate actions.\n";
+        #[cfg(not(unix))]
+        const PLATFORM_HELP: &str = "";
+        return write_stdout(format_args!(
+            "{PACKAGE_INSPECTION_HELP}{PLATFORM_HELP}{PACKAGE_DIGEST_HELP}"
         ));
     }
-    let control = Control::new(&|| false);
+
     match args {
-        [command, directory] if command == "check-update" => {
-            let report = packages::check_directory_update(Path::new(directory), &control)?;
+        [command, directory, options @ ..] if command == "check-update" => {
+            use ekdys_cli::packages::{Control, check_directory_update};
+
+            let expected = match options {
+                [] => None,
+                [flag, expected] if flag == "--sha256" => Some(package_argument(expected)?),
+                _ => return Err(PACKAGE_ARGUMENTS_INVALID),
+            };
+            let report =
+                check_directory_update(Path::new(directory), expected, &Control::new(&|| false))?;
             return write_stdout(format_args!("{report}\n"));
         }
         [command, directory] if command == "fingerprint" => {
             let digest = ekdys_package::directory_sha256(Path::new(directory))?;
             return write_stdout(format_args!("{digest}\n"));
         }
+        [command, directory, expected]
+            if command == "verify" && expected != "--release" && expected != "--archive" =>
+        {
+            let expected = expected.to_str().ok_or("package_arguments_invalid")?;
+            Package::read(Path::new(directory))?.require_sha256(expected)?;
+        }
+        [command, path, package_sha256, format, archive_sha256]
+            if command == "verify"
+                && format == "--archive"
+                && package_sha256 != "--release"
+                && package_sha256 != "--archive" =>
+        {
+            read_inspected_package(
+                Path::new(path),
+                true,
+                Some(package_sha256),
+                Some(archive_sha256),
+            )?;
+        }
+        [command, path, options @ ..] if command == "verify" => {
+            verify_signed_package(Path::new(path), options)?;
+        }
+        #[cfg(unix)]
+        [command, ..] if command == "install" => return package_install_command(args),
+        #[cfg(not(unix))]
+        [command, ..] if command == "install" => {
+            return Err("package_operation_unavailable");
+        }
+        _ => return Err(PACKAGE_ARGUMENTS_INVALID),
+    }
+    write_stdout(format_args!("package_verified\n"))
+}
+
+const PACKAGE_ARGUMENTS_INVALID: &str = "package_arguments_invalid: use ekdys-cli package --help";
+
+fn verify_signed_package(path: &Path, options: &[OsString]) -> Result<(), &'static str> {
+    use ekdys_cli::package_release::read_release;
+    use ekdys_package::release::ReleaseSelection;
+
+    let deadline = Instant::now() + ekdys_cli::PACKAGE_OPERATION_TIMEOUT;
+    let check = || {
+        (Instant::now() < deadline)
+            .then_some(())
+            .ok_or("package_deadline_exceeded")
+    };
+    let archive = options.first().is_some_and(|option| option == "--archive");
+    let options = if archive { &options[1..] } else { options };
+    let [
+        format,
+        metadata,
+        signature,
+        public_key,
+        release_hash,
+        sequence,
+    ] = options
+    else {
+        return Err(PACKAGE_ARGUMENTS_INVALID);
+    };
+    if format != "--release" {
+        return Err(PACKAGE_ARGUMENTS_INVALID);
+    }
+    let selected = ReleaseSelection::new(
+        package_argument(public_key)?,
+        package_argument(release_hash)?,
+        package_argument(sequence)?,
+    )?;
+    let release = read_release(
+        Path::new(metadata),
+        package_argument(signature)?,
+        &selected,
+        &check,
+    )?;
+    if archive {
+        release.load_archive(path, &check)?;
+    } else {
+        release.verify_package(&Package::read(path)?)?;
+    }
+    release.require_current()?;
+    check()
+}
+
+fn package_argument(value: &OsStr) -> Result<&str, &'static str> {
+    value.to_str().ok_or("package_arguments_invalid")
+}
+
+#[cfg(unix)]
+fn package_install_command(args: &[OsString]) -> Result<(), &'static str> {
+    use ekdys_cli::packages::{self, Control};
+    use ekdys_package::source::Github;
+    use package_argument as text;
+    let control = Control::new(&|| false);
+    match args {
         [command, origin, source, destination, expected]
             if command == "install"
                 && origin == "local"
@@ -465,37 +619,7 @@ fn package_command(args: &[std::ffi::OsString]) -> Result<(), &'static str> {
                 )?;
             }
         }
-        [
-            command,
-            directory,
-            format,
-            metadata,
-            signature,
-            public_key,
-            release_hash,
-            sequence,
-        ] if command == "verify" && format == "--release" => {
-            let selected = ekdys_package::release::ReleaseSelection::new(
-                text(public_key)?,
-                text(release_hash)?,
-                text(sequence)?,
-            )?;
-            packages::verify_signed(
-                Path::new(directory),
-                Path::new(metadata),
-                text(signature)?,
-                &selected,
-                &control,
-            )?;
-            return write_stdout(format_args!("package_verified\n"));
-        }
-        [command, directory, expected]
-            if command == "verify" && expected != "--release" && expected != "--archive" =>
-        {
-            ekdys_package::Package::read(Path::new(directory))?.require_sha256(text(expected)?)?;
-            return write_stdout(format_args!("package_verified\n"));
-        }
-        _ => return Err("package_arguments_invalid: use ekdys-cli package --help"),
+        _ => return Err(PACKAGE_ARGUMENTS_INVALID),
     }
     // Output failure cannot roll back a publication or authorize a retry.
     write_stdout(format_args!("package_published\n")).map_err(|_| "package_publication_unknown")

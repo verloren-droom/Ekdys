@@ -1,7 +1,7 @@
 //! Runs a declarative workspace inside the owner of an authenticated account.
 use super::{
-    CallError, Capability, Package, QuoteSelection, Runtime, WIDGET_LIFETIME, library,
-    optional_string, present_object,
+    CallError, Capability, Package, Runtime, WIDGET_LIFETIME, WidgetAction, WidgetConsent, library,
+    optional_string,
 };
 use ekdys_core::parse_json;
 use ekdys_peer::account::{
@@ -42,24 +42,8 @@ pub enum Request {
         #[serde(default)]
         review: bool,
     },
-    Consent {
-        widget_id: u64,
-        #[serde(deserialize_with = "Option::deserialize")]
-        selected: Option<Vec<Capability>>,
-        #[serde(default)]
-        remember: bool,
-    },
-    Action {
-        widget_id: u64,
-        revision: u64,
-        action: String,
-        #[serde(default, deserialize_with = "optional_string")]
-        value: Option<String>,
-        #[serde(default, deserialize_with = "present_object")]
-        quote: Option<QuoteSelection>,
-        #[serde(default, deserialize_with = "present_object")]
-        device: Option<super::device::Reply>,
-    },
+    Consent(WidgetConsent),
+    Action(WidgetAction),
     RevokePermissions {
         sha256: String,
     },
@@ -320,12 +304,12 @@ impl<'a> Workspace<'a> {
     }
 
     pub fn is_attachment_request(&self, request: &Request) -> bool {
-        let Request::Action {
+        let Request::Action(WidgetAction {
             widget_id,
             revision,
             action,
             ..
-        } = request
+        }) = request
         else {
             return false;
         };
@@ -345,11 +329,11 @@ impl<'a> Workspace<'a> {
 
     pub fn reject_attachment(&self, request: &Request) -> Outcome {
         match request {
-            Request::Action {
+            Request::Action(WidgetAction {
                 widget_id,
                 revision,
                 ..
-            } => Outcome::View(json!({
+            }) => Outcome::View(json!({
                 "status":"action_rejected", "widgetId":widget_id, "revision":revision,
                 "code":"widget_action_declined",
             })),
@@ -367,9 +351,9 @@ impl<'a> Workspace<'a> {
     ) -> Result<Outcome, &'static str> {
         (account.current)()?;
         let target = match &request {
-            Request::Action { widget_id, .. }
+            Request::Action(WidgetAction { widget_id, .. })
             | Request::Close { widget_id }
-            | Request::Consent { widget_id, .. } => Some(*widget_id),
+            | Request::Consent(WidgetConsent { widget_id, .. }) => Some(*widget_id),
             Request::Open {
                 package: None,
                 sha256,
@@ -516,11 +500,11 @@ impl<'a> Workspace<'a> {
                 });
                 Ok(response)
             })(),
-            Request::Consent {
+            Request::Consent(WidgetConsent {
                 widget_id,
                 selected,
                 remember,
-            } => (|| {
+            }) => (|| {
                 let active = self.selected(widget_id)?;
                 if active.runtime.widget.is_some() {
                     return Err("gui_consent_already_resolved".into());
@@ -567,14 +551,14 @@ impl<'a> Workspace<'a> {
                 }
                 result
             })(),
-            Request::Action {
+            Request::Action(WidgetAction {
                 widget_id,
                 revision,
                 action,
                 value,
                 quote,
                 device,
-            } => (|| {
+            }) => (|| {
                 self.check_remembered()?;
                 let Active { runtime, lease, .. } = self
                     .active

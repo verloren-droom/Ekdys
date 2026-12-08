@@ -1,6 +1,7 @@
 //! The installed, digest-verified manifest declares the update channel.
-use super::{Control, Github, Origin, Package, acquire_tracked_update};
+use super::{Control, Github, Package, acquire_tracked_update};
 use ekdys_core::{GithubSource, Manifest, Repository, encoding::encode_hex};
+use ekdys_package::source::Origin;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -68,6 +69,7 @@ pub(crate) fn check_update(
     )
 }
 
+#[cfg(unix)]
 pub(crate) fn check_server_update(
     id: &str,
     publisher: &str,
@@ -117,15 +119,18 @@ fn find_update(
 /// Inspect a build directory and its declared source. Deployment is separate.
 pub fn check_directory_update(
     directory: &Path,
+    expected: Option<&str>,
     control: &Control<'_>,
 ) -> Result<Value, &'static str> {
-    let current = Package::read(directory)?;
-    let origin = match std::fs::symlink_metadata(directory.join("source.json")) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Origin::Local,
-        Err(_) => return Err("package_receipt_invalid"),
-        Ok(_) => Origin::read_installed(directory, &encode_hex(current.sha256()))?,
-    };
-    Ok(check_update(&current, &origin, control)?.0)
+    if expected.is_some_and(|digest| ekdys_core::encoding::parse_hex::<32>(digest).is_none()) {
+        return Err("package_reference_invalid");
+    }
+    control.check()?;
+    let (current, origin) = Package::read_for_update(directory, expected)?;
+    control.check()?;
+    let (report, _) = check_update(&current, &origin, control)?;
+    control.check()?;
+    Ok(report)
 }
 
 #[cfg(test)]

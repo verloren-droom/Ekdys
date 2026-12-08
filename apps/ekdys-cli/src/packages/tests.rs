@@ -1,9 +1,10 @@
-use super::*;
+use super::{install::acquire_archive, *};
+use ekdys_package::MAX_ARCHIVE_BYTES;
 use std::{
     cell::Cell,
     fs,
     os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -89,7 +90,7 @@ fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_instal
     ] {
         let target = root.0.join("rejected");
         assert_eq!(
-            super::acquire_archive(
+            acquire_archive(
                 &source,
                 &target,
                 ArchiveDigests { archive, package },
@@ -136,7 +137,7 @@ fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_instal
     let target = root.0.join("installed");
     let control = Control::new(&|| false);
     let install = |target: &Path| {
-        super::acquire_archive(&source, target, expected(), &control, |_, _| {
+        acquire_archive(&source, target, expected(), &control, |_, _| {
             Ok(bytes.clone())
         })
     };
@@ -147,7 +148,7 @@ fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_instal
     let stopped = Cell::new(false);
     let stop = || stopped.get();
     assert_eq!(
-        super::acquire_archive(
+        acquire_archive(
             &source,
             &root.0.join("cancelled-after-download"),
             expected(),
@@ -656,7 +657,7 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         ),
     ] {
         let target = root.0.join(label);
-        let result = super::acquire_archive(
+        let result = acquire_archive(
             &source,
             &target,
             ArchiveDigests {
@@ -689,7 +690,7 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         ("localhost", &client, true, "package_http_rejected"),
     ] {
         let target = root.0.join("tls-rejected-archive");
-        let result = super::acquire_archive(
+        let result = acquire_archive(
             &source,
             &target,
             ArchiveDigests {

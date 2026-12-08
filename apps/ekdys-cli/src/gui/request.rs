@@ -585,7 +585,6 @@ fn request_json(
             }
         }),
     }
-    .map(Zeroizing::new)
 }
 
 pub fn run() -> Result<(), &'static str> {
