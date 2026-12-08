@@ -64,7 +64,12 @@ impl Engine {
             guard_reads.push((key, revision));
             guard_bodies.push(body);
         }
-        let file_limit = use_policy.then(|| crate::engine::file_limit(self.file_limit_reader.as_deref()).map(|limit| limit.bytes)).transpose()?;
+        let file_limit = use_policy
+            .then(|| {
+                crate::engine::file_limit(self.file_limit_reader.as_deref())
+                    .map(|limit| limit.bytes)
+            })
+            .transpose()?;
         let pending = PendingTransform {
             file_limit,
             record,
@@ -184,7 +189,10 @@ impl Engine {
             return Err("invalid_storage_action");
         }
         let application = &self.app.manifest().id;
-        let limit = pending.file_limit.map(|_| crate::engine::file_limit(self.file_limit_reader.as_deref())).transpose()?;
+        let limit = pending
+            .file_limit
+            .map(|_| crate::engine::file_limit(self.file_limit_reader.as_deref()))
+            .transpose()?;
         if limit.as_ref().map(|current| current.bytes) != pending.file_limit {
             return Err("file_transfer_policy_changed");
         }

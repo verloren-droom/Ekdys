@@ -50,8 +50,26 @@ impl ParsedRequest {
     }
 
     #[cfg(all(feature = "sqlcipher", unix))]
-    pub fn is_selection(&self) -> bool {
-        self.is_data() || self.is_publication()
+    pub(super) fn is_upload(&self) -> bool {
+        self.parsed
+            .as_ref()
+            .is_ok_and(|value| value["kind"] == "upload")
+    }
+
+    #[cfg(all(feature = "sqlcipher", unix))]
+    pub fn may_prepare_selection(
+        &self,
+        engine: &super::Engine,
+        subject: &str,
+        connection: u64,
+    ) -> bool {
+        self.is_data()
+            || self.is_publication()
+            || self.is_upload()
+                && self.parsed.as_ref().is_ok_and(|value| {
+                    value["operation"] == "begin"
+                        || engine.is_final_append(subject, connection, value)
+                })
     }
 
     #[cfg(all(feature = "sqlcipher", unix))]
@@ -174,10 +192,17 @@ pub(super) fn validate_and_normalize_view(value: &mut Value) -> Result<(), &'sta
     }
     if !view["input"].is_null() {
         let input = if view["input"].get("attachmentPages").is_some() {
-            let input = fields(&view["input"], &["id", "label", "maxBytes", "attachmentPages"])?;
-            if !input["attachmentPages"].is_boolean() { return Err("invalid_view"); }
+            let input = fields(
+                &view["input"],
+                &["id", "label", "maxBytes", "attachmentPages"],
+            )?;
+            if !input["attachmentPages"].is_boolean() {
+                return Err("invalid_view");
+            }
             input
-        } else { fields(&view["input"], &["id", "label", "maxBytes"])? };
+        } else {
+            fields(&view["input"], &["id", "label", "maxBytes"])?
+        };
         let maximum = input["maxBytes"].as_f64().ok_or("invalid_view")?;
         if !input["id"].as_str().is_some_and(identifier)
             || !input["label"].as_str().is_some_and(|s| text(s, 128, true))

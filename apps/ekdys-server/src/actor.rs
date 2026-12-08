@@ -367,6 +367,7 @@ fn finish_selection_flight(
         match result {
             Ok(DispatchResult::Data(result)) => send(client, &result),
             Ok(DispatchResult::Publication(result)) => send(client, &result),
+            Ok(DispatchResult::Upload(result)) => send(client, &result),
             Err(code) => {
                 send(
                     client,
@@ -374,7 +375,9 @@ fn finish_selection_flight(
                 );
                 send(client, &snapshot(engine, subject, engine.view()));
             }
-            _ => unreachable!("selection cannot change application state or upload"),
+            Ok(DispatchResult::Event(_)) => {
+                unreachable!("selection cannot change application state")
+            }
         }
     }
     FinishedSelection {
@@ -848,15 +851,24 @@ pub fn run(
                     continue;
                 }
                 let defer = match &queued.command {
-                    Command::Input { subject, .. } if !selection_flights.is_empty() => {
+                    Command::Input {
+                        subject,
+                        connection,
+                        ..
+                    } if !selection_flights.is_empty() => {
                         selection_flights.len() == 2
                             || selection_flights
                                 .iter()
                                 .any(|flight| flight.subject == *subject)
-                            || !queued
-                                .parsed
-                                .as_ref()
-                                .is_some_and(ParsedRequest::is_selection)
+                            || !clients.get(subject).is_some_and(|client| {
+                                queued.parsed.as_ref().is_some_and(|parsed| {
+                                    parsed.may_prepare_selection(
+                                        &engine,
+                                        &client.subject_id,
+                                        *connection,
+                                    )
+                                })
+                            })
                     }
                     #[cfg(unix)]
                     Command::AccountData(_) => !selection_flights.is_empty(),
@@ -975,6 +987,7 @@ pub fn run(
                 #[cfg(all(feature = "sqlcipher", unix))]
                 let prepared = engine.prepare_selection_parsed(
                     &client.subject_id,
+                    connection,
                     parsed.expect("input owns one strict parse"),
                     &RequestControl::new(&client.close, client.expires, &shutdown, deadline)
                         .with_commit(&|| crate::check_current(deadline)),

@@ -189,7 +189,7 @@ Engine唯一拥有两个固定候选槽，每槽绑定已有连接代次、原Ap
 
 append的offset为当前已收字节数，value为RFC4648标准字母表及必要填充的规范base64；拒绝空白、非零padding bits及错误填充。解码后片长必须恰为`min(4096,totalBytes-offset)`；空记录使用begin后的唯一空append。64KiB需要一次begin加16次append，继续遵守原消息／字节速率及队列上限。错序、重复片、长度不符、非法编码或其他候选验证失败销毁该候选，不改变已有记录／用量。每片复核原票据与输入声明，撤权后重新批准不能复活旧上传。
 
-最后一片以原短元数据、受信source和当前应用state再运行一次处理器，要求record／expected／totalBytes与begin完全一致；正文仍不进入worker。完整正文随后只创建一次原`PendingWrite` CAS事务。在COMMIT准入前检查原AppHandle最终授权、父控制及本次请求控制，失败显式cancel并保留清理错误；原Store承担最终写授权、位置和COMMIT终态。中间片不写数据库、不产生持久回执；只有完整COMMIT才能确认committed。准入后的成功或提交未知不能被迟到取消或回执写失败改写。
+上传开始与末片共用[数据选择计算槽](events.md#数据选择的有界调度)。actor 继续独占候选、票据与请求顺序。最后一片以原短元数据、受信source和当前应用state再运行一次处理器，要求record／expected／totalBytes与begin完全一致；正文仍不进入worker。完整正文随后只创建一次原`PendingWrite` CAS事务。在COMMIT准入前检查原AppHandle最终授权、父控制及本次请求控制，失败显式cancel并保留清理错误；原Store承担最终写授权、位置和COMMIT终态。中间片不写数据库、不产生持久回执；只有完整COMMIT才能确认committed。准入后的成功或提交未知不能被迟到取消或回执写失败改写。
 
 回执只交请求连接，基础字段恰为六个：`version:1`、`kind:"upload_result"`、`id`、`uploadId`、`status`、`code`。成功请求号均为正安全整数；失败回执缺少对应关联时可用0，绑定消费者仍必须匹配发送前独立保留的期待。各状态只允许下表附加字段，修订仍是规范正i64字符串：
 

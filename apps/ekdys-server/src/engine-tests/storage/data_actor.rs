@@ -110,6 +110,13 @@ fn start(fixture: &Fixture) -> (StorageActor, Gates) {
         // Deliberately return valid output after cancellation. Final actor and
         // Engine checks, rather than a cooperative fixture, must protect Store.
         let command = parse_json(input["request"]["value"].as_str().unwrap()).unwrap();
+        if let Some(total) = command["totalBytes"].as_u64() {
+            return Ok(
+                json!({"dataVersion":1,"operation":"write_upload","record":RECORD,
+                "expected":command["expected"],"totalBytes":total})
+                .to_string(),
+            );
+        }
         Ok(json!({"dataVersion":1,"operation":"write","record":RECORD,
             "expected":command["expected"],"value":command["value"]})
         .to_string())
@@ -171,6 +178,15 @@ fn send(actor: &StorageActor, command: Command) {
     assert!(actor._input.try_send(command).is_ok());
 }
 
+fn upload(subject: u8, connection: u64, text: Value) -> Command {
+    Command::Input {
+        subject,
+        connection,
+        deadline: Instant::now() + crate::engine::REQUEST_TIMEOUT,
+        text: text.to_string().into(),
+    }
+}
+
 fn assert_committed(
     messages: &queue::Receiver<zeroize::Zeroizing<String>>,
     id: u64,
@@ -191,6 +207,65 @@ fn assert_recovered(fixture: &Fixture, revision: u64, value: &[u8]) {
     record(&mut recovered, revision, value);
     recovered.close_storage().unwrap();
     fixture.assert_encrypted();
+}
+
+#[test]
+fn upload_begin_and_final_selector_overlap_other_subject_but_keep_commit_order() {
+    let fixture = Fixture::new();
+    let (actor, gates) = start(&fixture);
+    let (first, _) = connect(&actor, 1, 1);
+    let (second, _) = connect(&actor, 2, 1);
+    let content = b"bounded upload";
+    send(
+        &actor,
+        upload(
+            2,
+            1,
+            json!({"version":1,"kind":"upload","operation":"begin","id":1,"revision":1,
+            "inputRevision":1,"action":"append","value":json!({
+                "totalBytes":content.len(),"expected":"2"
+            }).to_string()}),
+        ),
+    );
+    gates.entered(2, 1);
+    send(&actor, write(1, 1, 1, 1, "before the append"));
+    gates.entered(1, 1);
+    assert_eq!(gates.active.load(Ordering::SeqCst), 2);
+    gates.release(1, 1);
+    assert_eq!(first.try_recv(), Err(TryRecvError::Empty));
+    gates.release(2, 1);
+    assert_eq!(
+        receive(&second),
+        json!({"version":1,"kind":"upload_result","id":1,
+        "uploadId":1,"status":"staged","code":"upload_staged","nextOffset":0,"totalBytes":content.len()})
+    );
+    assert_committed(&first, 1, 2);
+
+    send(
+        &actor,
+        upload(
+            2,
+            1,
+            json!({"version":1,"kind":"upload","operation":"append","id":2,"uploadId":1,
+            "offset":0,"value":data_encoding::BASE64.encode(content)}),
+        ),
+    );
+    // The selector receives only the original begin metadata and request ID.
+    gates.entered(2, 1);
+    send(&actor, write(1, 1, 2, 3, "after the upload"));
+    gates.entered(1, 2);
+    assert_eq!(gates.active.load(Ordering::SeqCst), 2);
+    gates.release(1, 2);
+    assert_eq!(first.try_recv(), Err(TryRecvError::Empty));
+    gates.release(2, 1);
+    assert_eq!(
+        receive(&second),
+        json!({"version":1,"kind":"upload_result","id":2,
+        "uploadId":1,"status":"committed","code":"storage_committed","recordRevision":"3"})
+    );
+    assert_committed(&first, 2, 4);
+    actor.finish();
+    assert_recovered(&fixture, 4, b"after the upload");
 }
 
 #[test]

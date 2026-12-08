@@ -2,14 +2,14 @@
 
 use super::{
     Engine, RequestControl,
-    protocol::{safe_integer, one},
+    protocol::{one, safe_integer},
 };
 use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 
 #[cfg(all(feature = "sqlcipher", unix))]
 use {
-    super::data::StorageAction,
+    super::{EvaluatedSelection, SelectionJob, data::StorageAction},
     ekdys_core::{CallTicket, Capability},
     std::time::Instant,
     zeroize::Zeroizing,
@@ -136,6 +136,11 @@ enum Outcome {
 }
 
 impl UploadResult {
+    #[cfg(all(feature = "sqlcipher", unix))]
+    pub(super) fn request_id(&self) -> u64 {
+        self.id
+    }
+
     fn new(id: u64, upload_id: u64, outcome: Outcome) -> Self {
         Self {
             version: 1,
@@ -211,6 +216,62 @@ pub(super) struct Upload {
     received: usize,
 }
 
+pub(super) enum PreparedUpload {
+    Complete(UploadResult),
+    #[cfg(all(feature = "sqlcipher", unix))]
+    Evaluation {
+        pending: PendingUpload,
+        job: SelectionJob,
+    },
+}
+
+#[cfg(all(feature = "sqlcipher", unix))]
+enum UploadPhase {
+    Begin {
+        deadline: Instant,
+        selection: Selection,
+        app_ticket: CallTicket,
+        write_ticket: CallTicket,
+    },
+    Commit(Upload),
+}
+
+#[cfg(all(feature = "sqlcipher", unix))]
+pub struct PendingUpload {
+    id: u64,
+    upload_id: u64,
+    subject: String,
+    index: usize,
+    connection: u64,
+    phase: Box<UploadPhase>,
+}
+
+#[cfg(all(feature = "sqlcipher", unix))]
+impl PendingUpload {
+    pub(super) fn request_id(&self) -> u64 {
+        self.id
+    }
+
+    pub(super) fn deadline(&self) -> Instant {
+        match self.phase.as_ref() {
+            UploadPhase::Begin { deadline, .. } => *deadline,
+            UploadPhase::Commit(upload) => upload.deadline,
+        }
+    }
+}
+
+// The append decoder can either stage a chunk immediately or pass the entire
+// candidate to the actor's completion step. The job owns only selector input.
+enum UploadStep {
+    #[cfg(all(feature = "sqlcipher", unix))]
+    Complete(Outcome),
+    #[cfg(all(feature = "sqlcipher", unix))]
+    Evaluation {
+        phase: Box<UploadPhase>,
+        job: SelectionJob,
+    },
+}
+
 impl Engine {
     pub(super) fn dispatch_upload(
         &mut self,
@@ -220,6 +281,28 @@ impl Engine {
         parsed: Value,
         control: Option<&RequestControl<'_>>,
     ) -> Result<UploadResult, &'static str> {
+        Ok(
+            match self.prepare_upload(subject, subject_index, connection, parsed, control)? {
+                PreparedUpload::Complete(result) => result,
+                #[cfg(all(feature = "sqlcipher", unix))]
+                PreparedUpload::Evaluation { pending, job } => {
+                    let control = control.expect("upload preparation requires connection control");
+                    let request = control.until(pending.deadline());
+                    let evaluated = job.execute(&|| Self::check_request(Some(&request)).is_err());
+                    self.finish_prepared_upload(pending, evaluated, Some(&request))
+                }
+            },
+        )
+    }
+
+    pub(super) fn prepare_upload(
+        &mut self,
+        subject: &str,
+        subject_index: usize,
+        connection: Option<u64>,
+        parsed: Value,
+        control: Option<&RequestControl<'_>>,
+    ) -> Result<PreparedUpload, &'static str> {
         let request: Request = match serde_json::from_value(parsed) {
             Ok(request) => request,
             Err(_) => {
@@ -237,29 +320,50 @@ impl Engine {
             if let Some(connection) = connection {
                 self.discard_upload_index(subject_index, connection);
             }
-            return Ok(UploadResult::failure(id, upload_id, "request_repeated"));
+            return Ok(PreparedUpload::Complete(UploadResult::failure(
+                id,
+                upload_id,
+                "request_repeated",
+            )));
         }
         self.highest_request[subject_index] = id;
         let Some(connection) = connection.filter(|connection| *connection != 0) else {
-            return Ok(UploadResult::failure(
+            return Ok(PreparedUpload::Complete(UploadResult::failure(
                 id,
                 upload_id,
                 "upload_connection_required",
-            ));
+            )));
         };
         let Some(control) = control else {
-            return Ok(UploadResult::failure(
+            return Ok(PreparedUpload::Complete(UploadResult::failure(
                 id,
                 upload_id,
                 "upload_connection_required",
-            ));
+            )));
         };
         let result = self.apply_upload(subject, subject_index, connection, request, control);
         Ok(match result {
-            Ok(outcome) => UploadResult::new(id, upload_id, outcome),
+            #[cfg(all(feature = "sqlcipher", unix))]
+            Ok(UploadStep::Complete(outcome)) => {
+                PreparedUpload::Complete(UploadResult::new(id, upload_id, outcome))
+            }
+            #[cfg(all(feature = "sqlcipher", unix))]
+            Ok(UploadStep::Evaluation { phase, job }) => PreparedUpload::Evaluation {
+                pending: PendingUpload {
+                    id,
+                    upload_id,
+                    subject: subject.to_owned(),
+                    index: subject_index,
+                    connection,
+                    phase,
+                },
+                job,
+            },
+            #[cfg(not(all(feature = "sqlcipher", unix)))]
+            Ok(step) => match step {},
             Err(code) => {
                 self.discard_upload_index(subject_index, connection);
-                UploadResult::failure(id, upload_id, code)
+                PreparedUpload::Complete(UploadResult::failure(id, upload_id, code))
             }
         })
     }
@@ -272,7 +376,7 @@ impl Engine {
         _connection: u64,
         request: Request,
         _control: &RequestControl<'_>,
-    ) -> Result<Outcome, &'static str> {
+    ) -> Result<UploadStep, &'static str> {
         // Parsing remains strict on unsupported targets; no bytes are staged.
         match request {
             Request::Begin {
@@ -300,7 +404,7 @@ impl Engine {
         connection: u64,
         request: Request,
         control: &RequestControl<'_>,
-    ) -> Result<Outcome, &'static str> {
+    ) -> Result<UploadStep, &'static str> {
         match request {
             Request::Begin {
                 id,
@@ -329,46 +433,22 @@ impl Engine {
                     .host
                     .begin_call(&self.app.manifest().id, Capability::StorageWrite)
                     .map_err(|error| error.code())?;
-                let target = Target::from_action(self.select_storage_action(
-                    subject,
-                    id,
-                    &action,
-                    &value,
-                    Some(control),
-                )?)?;
-                self.host
-                    .validate_call(&self.app.manifest().id, &app_ticket, Capability::AppHandle)
-                    .map_err(|error| error.code())?;
-                self.host
-                    .validate_call(
-                        &self.app.manifest().id,
-                        &write_ticket,
-                        Capability::StorageWrite,
-                    )
-                    .map_err(|error| error.code())?;
                 Self::check_request(Some(control))?;
-                let total_bytes = target.total_bytes;
-                super::file_limit(self.file_limit_reader.as_deref())?.check(total_bytes)?;
-                self.uploads[index] = Some(Upload {
-                    connection,
-                    id,
-                    deadline: control.deadline(),
-                    selection: Selection {
-                        revision,
-                        input_revision,
-                        action,
-                        value,
-                    },
-                    target,
-                    app_ticket,
-                    write_ticket,
-                    value: Zeroizing::new(vec![0; total_bytes]),
-                    received: 0,
-                });
-                Ok(Outcome::Staged {
-                    code: "upload_staged",
-                    next_offset: 0,
-                    total_bytes,
+                let job = self
+                    .selection_job(self.serialize_storage_request(subject, id, &action, &value));
+                Ok(UploadStep::Evaluation {
+                    phase: Box::new(UploadPhase::Begin {
+                        deadline: control.deadline(),
+                        selection: Selection {
+                            revision,
+                            input_revision,
+                            action,
+                            value,
+                        },
+                        app_ticket,
+                        write_ticket,
+                    }),
+                    job,
                 })
             }
             Request::Append {
@@ -417,63 +497,26 @@ impl Engine {
                         total_bytes: upload.value.len(),
                     };
                     self.uploads[index] = Some(upload);
-                    return Ok(outcome);
+                    return Ok(UploadStep::Complete(outcome));
                 }
-                let final_target = Target::from_action(self.select_storage_action(
+                let job = self.selection_job(self.serialize_storage_request(
                     subject,
                     upload.id,
                     &upload.selection.action,
                     &upload.selection.value,
-                    Some(&control),
-                )?)?;
-                if final_target != upload.target {
-                    return Err("upload_selection_changed");
-                }
-                self.check_upload(&upload)?;
-                Self::check_request(Some(&control))?;
-                let limit = super::file_limit(self.file_limit_reader.as_deref())?;
-                limit.check(upload.target.total_bytes)?;
-                let store = self.storage.as_mut().ok_or("storage_unavailable")?;
-                let pending = store.begin_write(
-                    &self.host,
-                    &upload.target.record,
-                    upload.target.expected,
-                    &upload.value,
-                    ekdys_storage::Compression::Disabled,
-                )?;
-                let authorized = self
-                    .host
-                    .finish_call(
-                        &self.app.manifest().id,
-                        upload.app_ticket,
-                        Capability::AppHandle,
-                    )
-                    .and_then(|()| {
-                        self.host.finish_call(
-                            &self.app.manifest().id,
-                            upload.write_ticket,
-                            Capability::StorageWrite,
-                        )
-                    })
-                    .map_err(|error| error.code())
-                    .and_then(|()| Self::check_request(Some(&control)));
-                if let Err(error) = authorized {
-                    pending.cancel()?;
-                    return Err(error);
-                }
-                let revision = pending.commit(&self.host)?;
-                Ok(Outcome::Committed {
-                    code: "storage_committed",
-                    record_revision: revision.to_string(),
+                ));
+                Ok(UploadStep::Evaluation {
+                    phase: Box::new(UploadPhase::Commit(upload)),
+                    job,
                 })
             }
             Request::Cancel { upload_id, .. } => {
                 let upload = self.take_upload(index, connection, upload_id)?;
                 let control = control.until(upload.deadline);
                 Self::check_request(Some(&control))?;
-                Ok(Outcome::Cancelled {
+                Ok(UploadStep::Complete(Outcome::Cancelled {
                     code: "upload_cancelled",
-                })
+                }))
             }
         }
     }
@@ -493,8 +536,154 @@ impl Engine {
     }
 
     #[cfg(all(feature = "sqlcipher", unix))]
-    fn check_upload(&self, upload: &Upload) -> Result<(), &'static str> {
-        super::file_limit(self.file_limit_reader.as_deref())?.check(upload.target.total_bytes)?;
+    pub(super) fn finish_prepared_upload(
+        &mut self,
+        pending: PendingUpload,
+        evaluated: EvaluatedSelection,
+        control: Option<&RequestControl<'_>>,
+    ) -> UploadResult {
+        let PendingUpload {
+            id,
+            upload_id,
+            subject,
+            index,
+            connection,
+            phase,
+        } = pending;
+        let finish = (|| {
+            let control = control.ok_or("upload_connection_required")?;
+            let deadline = match phase.as_ref() {
+                UploadPhase::Begin { deadline, .. } => *deadline,
+                UploadPhase::Commit(upload) => upload.deadline,
+            };
+            let control = control.until(deadline);
+            let raw = self.finish_selection_evaluation(evaluated, &subject, id, Some(&control))?;
+            let target = Target::from_action(StorageAction::parse(&raw)?)?;
+            match *phase {
+                UploadPhase::Begin {
+                    deadline,
+                    selection,
+                    app_ticket,
+                    write_ticket,
+                } => {
+                    self.host
+                        .validate_call(&self.app.manifest().id, &app_ticket, Capability::AppHandle)
+                        .and_then(|()| {
+                            self.host.validate_call(
+                                &self.app.manifest().id,
+                                &write_ticket,
+                                Capability::StorageWrite,
+                            )
+                        })
+                        .map_err(|error| error.code())?;
+                    Self::check_request(Some(&control))?;
+                    if self.uploads[index].is_some() {
+                        return Err("upload_in_progress");
+                    }
+                    let view = self.view()?;
+                    self.validate_input_revisions(
+                        view,
+                        selection.revision,
+                        selection.input_revision,
+                    )?;
+                    Self::validate_public_input(view, &selection.action, &selection.value)?;
+                    self.storage
+                        .as_ref()
+                        .ok_or("storage_unavailable")?
+                        .check_write_ready(&self.host)?;
+                    let total_bytes = target.total_bytes;
+                    super::file_limit(self.file_limit_reader.as_deref())?.check(total_bytes)?;
+                    self.uploads[index] = Some(Upload {
+                        connection,
+                        id,
+                        deadline,
+                        selection,
+                        target,
+                        app_ticket,
+                        write_ticket,
+                        value: Zeroizing::new(vec![0; total_bytes]),
+                        received: 0,
+                    });
+                    Ok(Outcome::Staged {
+                        code: "upload_staged",
+                        next_offset: 0,
+                        total_bytes,
+                    })
+                }
+                UploadPhase::Commit(upload) => self.commit_upload(upload, target, &control),
+            }
+        })();
+        match finish {
+            Ok(outcome) => UploadResult::new(id, upload_id, outcome),
+            Err(code) => UploadResult::failure(id, upload_id, code),
+        }
+    }
+
+    #[cfg(all(feature = "sqlcipher", unix))]
+    fn commit_upload(
+        &mut self,
+        upload: Upload,
+        target: Target,
+        control: &RequestControl<'_>,
+    ) -> Result<Outcome, &'static str> {
+        if target != upload.target {
+            return Err("upload_selection_changed");
+        }
+        // Keep the deployment policy's shared lease through the Store commit.
+        let _limit = self.check_upload(&upload)?;
+        Self::check_request(Some(control))?;
+        let store = self.storage.as_mut().ok_or("storage_unavailable")?;
+        let pending = store.begin_write(
+            &self.host,
+            &upload.target.record,
+            upload.target.expected,
+            &upload.value,
+            ekdys_storage::Compression::Disabled,
+        )?;
+        let authorized = self
+            .host
+            .finish_call(
+                &self.app.manifest().id,
+                upload.app_ticket,
+                Capability::AppHandle,
+            )
+            .and_then(|()| {
+                self.host.finish_call(
+                    &self.app.manifest().id,
+                    upload.write_ticket,
+                    Capability::StorageWrite,
+                )
+            })
+            .map_err(|error| error.code())
+            .and_then(|()| control.check_commit());
+        if let Err(error) = authorized {
+            pending.cancel()?;
+            return Err(error);
+        }
+        let revision = pending.commit(&self.host)?;
+        Ok(Outcome::Committed {
+            code: "storage_committed",
+            record_revision: revision.to_string(),
+        })
+    }
+
+    #[cfg(all(feature = "sqlcipher", unix))]
+    pub(super) fn is_final_append(&self, subject: &str, connection: u64, request: &Value) -> bool {
+        request["operation"] == "append"
+            && self
+                .subject_index(subject)
+                .ok()
+                .and_then(|index| self.uploads[index].as_ref())
+                .is_some_and(|upload| {
+                    upload.connection == connection
+                        && upload.value.len() - upload.received <= CHUNK_BYTES
+                })
+    }
+
+    #[cfg(all(feature = "sqlcipher", unix))]
+    fn check_upload(&self, upload: &Upload) -> Result<super::FileTransferLimit, &'static str> {
+        let limit = super::file_limit(self.file_limit_reader.as_deref())?;
+        limit.check(upload.target.total_bytes)?;
         self.storage
             .as_ref()
             .ok_or("storage_unavailable")?
@@ -519,7 +708,8 @@ impl Engine {
                     Capability::StorageWrite,
                 )
             })
-            .map_err(|error| error.code())
+            .map_err(|error| error.code())?;
+        Ok(limit)
     }
 
     pub fn prune_uploads(&mut self) {

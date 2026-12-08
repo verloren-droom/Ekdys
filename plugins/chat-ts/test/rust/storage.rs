@@ -410,6 +410,7 @@ fn complete_after_evaluation(
     } = engine
         .prepare_selection_parsed(
             &subject,
+            1,
             crate::engine::ParsedRequest::parse(&raw.to_string()),
             control,
             true,
@@ -901,6 +902,7 @@ fn chat_moderation_survives_restart_and_blocks_stale_send() {
     } = engine
         .prepare_selection_parsed(
             &caller,
+            1,
             crate::engine::ParsedRequest::parse(&packet.to_string()),
             &control,
             true,

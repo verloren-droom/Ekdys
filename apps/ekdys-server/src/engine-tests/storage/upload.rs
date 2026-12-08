@@ -300,7 +300,7 @@ fn malformed_out_of_order_repeated_and_cancelled_uploads_release_the_candidate_w
 
 #[test]
 fn final_selector_changes_failures_and_closed_requests_cannot_modify_records() {
-    for mode in ["target", "expected", "size", "failure", "closed"] {
+    for mode in ["target", "expected", "size", "failure", "closed", "current"] {
         let fixture = Fixture::new();
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
@@ -320,6 +320,7 @@ fn final_selector_changes_failures_and_closed_requests_cannot_modify_records() {
                     "size" => target["totalBytes"] = json!(2),
                     "failure" => return Err("synthetic_selector_failure".into()),
                     "closed" => close_during.store(true, Ordering::Release),
+                    "current" => {}
                     _ => unreachable!(),
                 }
                 Ok(target.to_string())
@@ -336,18 +337,28 @@ fn final_selector_changes_failures_and_closed_requests_cannot_modify_records() {
         );
         let upload = begin(&mut engine, "subject:1", 7, 1, Some(1));
         let request = append_request(&engine, "subject:1", upload, 0, b"a");
-        let result = dispatch_with(
-            &mut engine,
-            "subject:1",
-            7,
-            &request,
-            &closed,
-            Instant::now() + REQUEST_TIMEOUT,
-        )
-        .unwrap();
+        let expires = Instant::now() + REQUEST_TIMEOUT;
+        let shutdown = AtomicBool::new(false);
+        let current = || {
+            if mode == "current" {
+                Err("current_unavailable")
+            } else {
+                Ok(())
+            }
+        };
+        let control =
+            RequestControl::new(&closed, expires, &shutdown, expires).with_commit(&current);
+        let DispatchResult::Upload(result) = engine
+            .dispatch_connection("subject:1", 7, &request.to_string(), &control)
+            .unwrap()
+        else {
+            panic!("expected upload result")
+        };
+        let result = serde_json::to_value(result).unwrap();
         let expected = match mode {
             "failure" => "synthetic_selector_failure",
             "closed" => "session_closed",
+            "current" => "current_unavailable",
             _ => "upload_selection_changed",
         };
         assert_eq!(result["code"], expected, "{mode}");

@@ -249,6 +249,9 @@ impl Flight {
         calculations: &mut Calculations,
     ) {
         debug_assert!(self.pending.is_none() && self.slot.is_none());
+        if let Some(deadline) = pending.deadline() {
+            self.deadline = self.deadline.min(deadline);
+        }
         self.pending = Some(pending);
         if let Some(job) = job {
             let (result, receiver) = mpsc::sync_channel(1);

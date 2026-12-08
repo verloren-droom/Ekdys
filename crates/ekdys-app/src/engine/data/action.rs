@@ -121,7 +121,9 @@ impl StorageAction {
         }
         let JsonObject(wire): JsonObject<WireAction> =
             serde_json::from_str(raw).map_err(|_| INVALID)?;
-        if wire.file_transfer_policy && !matches!(wire.operation, Operation::Transform) || wire.data_version != 1 || !ekdys_storage::valid_identifier(&wire.record)
+        if wire.file_transfer_policy && !matches!(wire.operation, Operation::Transform)
+            || wire.data_version != 1
+            || !ekdys_storage::valid_identifier(&wire.record)
             || wire.guards.iter().enumerate().any(|(index, guard)| {
                 !matches!(wire.operation, Operation::Transform)
                     || guard == &wire.record
