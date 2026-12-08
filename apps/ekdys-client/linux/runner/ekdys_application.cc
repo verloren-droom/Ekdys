@@ -1,4 +1,4 @@
-#include "my_application.h"
+#include "ekdys_application.h"
 
 #include <flutter_linux/flutter_linux.h>
 
@@ -10,14 +10,15 @@
 #include "device_access.h"
 #include "file_drop.h"
 #include "keyboard_presence.h"
+#include "launch_at_login.h"
 
-struct _MyApplication {
+struct _EkdysApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   DesktopTray* tray;
 };
 
-G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+G_DEFINE_TYPE(EkdysApplication, ekdys_application, GTK_TYPE_APPLICATION)
 
 static constexpr int kMinimumContentWidth = 800;
 static constexpr int kMinimumContentHeight = 520;
@@ -48,13 +49,13 @@ static gboolean update_minimum_size(GtkWidget* widget, GdkEventConfigure*,
 }
 
 // Called when first Flutter frame received.
-static void first_frame_cb(MyApplication* self, FlView* view) {
+static void on_first_frame(EkdysApplication*, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
 // Implements GApplication::activate.
-static void my_application_activate(GApplication* application) {
-  MyApplication* self = MY_APPLICATION(application);
+static void ekdys_application_activate(GApplication* application) {
+  EkdysApplication* self = EKDYS_APPLICATION(application);
 
   if (GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(application))) {
     gtk_window_present(existing);
@@ -66,12 +67,6 @@ static void my_application_activate(GApplication* application) {
   update_minimum_size(GTK_WIDGET(window), nullptr, nullptr);
   g_signal_connect(window, "configure-event", G_CALLBACK(update_minimum_size), nullptr);
 
-  // If you want to use a header bar, uncomment the following lines.
-  // Header bars are commonly used in GNOME based desktop environments and
-  // allow additional widgets to be added to the title bar.
-  // See https://docs.gtk.org/gtk3/class.HeaderBar.html
-  // GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-  // gtk_widget_show(GTK_WIDGET(header_bar));
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
@@ -98,7 +93,7 @@ static void my_application_activate(GApplication* application) {
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
-  g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
+  g_signal_connect_swapped(view, "first-frame", G_CALLBACK(on_first_frame),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
 
@@ -110,6 +105,20 @@ static void my_application_activate(GApplication* application) {
     if (g_str_equal(fl_method_call_get_name(call), "pluginDirectorySelection")) {
       g_autoptr(FlValue) mode = fl_value_new_string("path");
       fl_method_call_respond_success(call, mode, nullptr);
+    } else if (g_str_equal(fl_method_call_get_name(call), "getLaunchAtLogin") ||
+               g_str_equal(fl_method_call_get_name(call), "setLaunchAtLogin")) {
+      const bool setting = g_str_equal(fl_method_call_get_name(call), "setLaunchAtLogin");
+      FlValue* argument = fl_method_call_get_args(call);
+      if ((setting && (!argument || fl_value_get_type(argument) != FL_VALUE_TYPE_BOOL)) ||
+          (!setting && argument && fl_value_get_type(argument) != FL_VALUE_TYPE_NULL)) {
+        fl_method_call_respond_error(call, "launch_at_login_invalid", nullptr, nullptr, nullptr);
+        return;
+      }
+      const bool enabled = setting && fl_value_get_bool(argument);
+      g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+      g_autoptr(FlValue) status = fl_value_new_string(launch_at_login(
+          g_get_user_config_dir(), executable, setting ? &enabled : nullptr));
+      fl_method_call_respond_success(call, status, nullptr);
     } else {
       fl_method_call_respond_not_implemented(call, nullptr);
     }
@@ -124,10 +133,10 @@ static void my_application_activate(GApplication* application) {
 }
 
 // Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
-  MyApplication* self = MY_APPLICATION(application);
+static gboolean ekdys_application_local_command_line(GApplication* application,
+                                                     gchar*** arguments,
+                                                     int* exit_status) {
+  EkdysApplication* self = EKDYS_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
 
@@ -144,52 +153,32 @@ static gboolean my_application_local_command_line(GApplication* application,
   return TRUE;
 }
 
-// Implements GApplication::startup.
-static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
-  G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
-}
-
-// Implements GApplication::shutdown.
-static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
-
-  G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
-}
-
 // Implements GObject::dispose.
-static void my_application_dispose(GObject* object) {
-  MyApplication* self = MY_APPLICATION(object);
+static void ekdys_application_dispose(GObject* object) {
+  EkdysApplication* self = EKDYS_APPLICATION(object);
   delete self->tray;
   self->tray = nullptr;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
-  G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
+  G_OBJECT_CLASS(ekdys_application_parent_class)->dispose(object);
 }
 
-static void my_application_class_init(MyApplicationClass* klass) {
-  G_APPLICATION_CLASS(klass)->activate = my_application_activate;
+static void ekdys_application_class_init(EkdysApplicationClass* klass) {
+  G_APPLICATION_CLASS(klass)->activate = ekdys_application_activate;
   G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
-  G_APPLICATION_CLASS(klass)->startup = my_application_startup;
-  G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
-  G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
+      ekdys_application_local_command_line;
+  G_OBJECT_CLASS(klass)->dispose = ekdys_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void ekdys_application_init(EkdysApplication*) {}
 
-MyApplication* my_application_new() {
+EkdysApplication* ekdys_application_new() {
   // Set the program name to the application ID, which helps various systems
   // like GTK and desktop environments map this running application to its
   // corresponding .desktop file. This ensures better integration by allowing
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
+  return EKDYS_APPLICATION(g_object_new(ekdys_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
                                      static_cast<GApplicationFlags>(0), nullptr));
 }
