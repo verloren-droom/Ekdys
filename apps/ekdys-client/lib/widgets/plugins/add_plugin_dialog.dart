@@ -8,6 +8,7 @@ import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
 import '../../plugin_file_picker.dart';
+import '../../selected_file.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -24,16 +25,16 @@ class AddPluginDialog extends StatefulWidget {
     required this.library,
     required this.strings,
     this.inspector,
-    this.inspectionSource,
+    this.selectedPath,
     this.droppedPluginId,
     this.droppedFiles,
   }) : assert(inspector == null || droppedFiles == null),
-       assert(inspectionSource == null || inspector != null);
+       assert(selectedPath == null || droppedFiles == null);
 
   final PluginLibrary library;
   final ClientStrings strings;
   final LocalPluginInspector? inspector;
-  final ({String path, bool archive})? inspectionSource;
+  final ({String path, bool archive})? selectedPath;
   final String? droppedPluginId;
   final Map<String, Uint8List>? droppedFiles;
 
@@ -55,7 +56,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   @override
   void initState() {
     super.initState();
-    if (widget.droppedFiles == null && widget.inspectionSource == null) {
+    if (widget.droppedFiles == null && widget.selectedPath == null) {
       _loadDirectorySelection();
     }
   }
@@ -68,9 +69,11 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   bool _working = false;
   bool get _github => _source == _PluginSource.github;
   bool get _usesLocalArchive =>
-      _source == _PluginSource.archive && widget.droppedFiles == null;
+      _source == _PluginSource.archive &&
+      widget.droppedFiles == null &&
+      widget.selectedPath == null;
   bool get _usesArchive =>
-      widget.inspectionSource?.archive ??
+      widget.selectedPath?.archive ??
       (_usesLocalArchive ||
           widget.droppedFiles?.containsKey('archive') == true);
 
@@ -145,13 +148,22 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       var files = widget.droppedFiles;
       final sha256 = reference?.package;
       var archive = files?['archive'];
-      if (_usesLocalArchive) {
+      final selected = widget.selectedPath;
+      if (selected != null && selected.archive) {
+        archive = await readSelectedFile(
+          XFile(selected.path),
+          limit: maxPluginArchiveBytes,
+          error: 'package_unreadable',
+        );
+        if (!mounted) return;
+      } else if (_usesLocalArchive) {
         archive = await selectPluginArchive();
         if (archive == null || !mounted) return;
       }
       if (!_github &&
           archive == null &&
           files == null &&
+          selected == null &&
           _directory == PluginDirectorySelection.scoped) {
         files = await selectScopedPluginDirectory();
         if (files == null || !mounted) return;
@@ -177,7 +189,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           resources: files['resources'],
         );
       } else {
-        final directory = await getDirectoryPath();
+        final directory = selected?.path ?? await getDirectoryPath();
         if (directory == null || !mounted) return;
         await widget.library.installLocal(directory, sha256);
       }
@@ -205,7 +217,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     _PluginReference? reference,
   ) async {
     final s = widget.strings;
-    final source = widget.inspectionSource;
+    final source = widget.selectedPath;
     final archive = _usesArchive;
     PluginInspection? inspected;
     String? selectedPath;
@@ -356,8 +368,8 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       key: const ValueKey('submit-add-plugin'),
       onPressed: _working ? null : _submit,
       child: Text(
-        widget.inspectionSource != null
-            ? s.inspectLocalPlugin
+        widget.selectedPath != null
+            ? title
             : inspect != null
             ? (_usesLocalArchive ? s.chooseArchive : s.chooseFolder)
             : _usesLocalArchive
@@ -404,7 +416,16 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
               children: [
                 if (widget.droppedPluginId case final id?)
                   Text(id, maxLines: 2, overflow: TextOverflow.ellipsis)
-                else if (dropped == null && widget.inspectionSource == null)
+                else if (widget.selectedPath case (
+                  path: final path,
+                  archive: _,
+                ))
+                  Text(
+                    XFile(path).name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                else if (dropped == null)
                   Wrap(
                     spacing: 8,
                     children: [

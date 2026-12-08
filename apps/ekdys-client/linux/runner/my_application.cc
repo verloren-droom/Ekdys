@@ -8,6 +8,7 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_tray.h"
 #include "device_access.h"
+#include "file_drop.h"
 #include "keyboard_presence.h"
 
 struct _MyApplication {
@@ -114,6 +115,7 @@ static void my_application_activate(GApplication* application) {
     }
   });
   register_keyboard_presence(view);
+  register_file_drop(view);
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   delete self->tray;
   self->tray = new DesktopTray(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);

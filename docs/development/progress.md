@@ -6,6 +6,12 @@
 
 ## 当前结论与下一步
 
+GitHub 原生构建的 macOS 格式失败已用固定 Dart 工具链修正，复验成功生成安装包。同轮 Windows 已完成 MSVC 链接及安装器构建，随包 CLI 的七项原生定向测试通过。安装后 Flutter 测试此前从源码目录读取占位回执，现改为在执行测试时加载已安装包的原始回执并在测试后恢复源码资产。匹配实际 CLI 摘要的八项 Flutter 回归在本机通过，Windows 安装后全流程另验。 [macOS 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573449) · [Windows 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573377)
+
+Linux GTK 新增单件文件管理器拖放，复用主题、公开服务器配置和插件确认。Linux arm64 GTK Runner 与拖放适配交叉编译通过，Flutter 4 项专项通过，含目录路径进入现有安装确认及 CLI 验证入口。Wayland／X11 实际拖放行为待验。 [客户端契约](../contracts/host/client-ui.md)
+
+Android 的公告后台检查沿 Activity 及当前账号连接生命周期运行。账号恢复票据使用服务端原会话期限，默认 15 分钟。系统周期任务可能晚于该期限，开机任务因此不能作为冷启动后的账号恢复保证。重启、进程回收后的后台公告交付仍待接入具备独立限定授权的通知链路。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
+
 ### 桌面能力与进程退出复验（2026-12-08）
 
 Windows x64 与 Linux arm64 的附件剪贴板适配及各自 Runner 接入使用 Flutter 原生头文件交叉编译通过。ASan 与 UBSan 检查覆盖最大附件和文件名、截断、伪造长度以及 Windows 分配器尾部填充。Windows 和 Linux 均沿工作区已有的大小限制、预览和确认流程。共享 Flutter 的键盘、文件选择、网络策略、同步及界面专项 79 项通过。Windows 剪贴板的实机行为、Linux 的 Wayland／X11 图形运行，以及两端尚缺的受保护账号接入分别保留验收。 [平台矩阵](../clients/platforms.md#客户端目标矩阵) · [附件剪贴板契约](../contracts/host/client-ui.md#系统文件选择与审阅)
@@ -77,10 +83,6 @@ M1 Pro 上 Release 帧编码每种方式保留 100 个样本。6,357,056 B 重�
 0.1.1 公开发行已将 Windows 和 macOS 的客户端 ZIP 撤下，改用安装 EXE 和 DMG。后续正式版和预览版共用相同的安装格式，客户端更新按标签匹配对应文件。 [0.1.1 发行](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1)
 
 Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版本与目标架构、本地包检查对目录联接的拒绝，以及隔离适配完成前的 worker 拒绝状态。Windows 2025 已编译两项程序，本次任务修复构建信息校验对检出换行格式的依赖。图形运行时资格见[平台矩阵](../clients/platforms.md#客户端目标矩阵)。 [MSVC 构建记录](https://github.com/verloren-droom/Ekdys/actions/runs/47770788457/job/146466638992)
-
-### Windows 内测签名证书（2026-12-08）
-
-新增手动运行的 PowerShell 脚本，在用户目录生成口令加密的自签名代码签名 PFX、公开证书和 SHA-256。PowerShell 语法与非 Windows 拒绝测试通过，Windows 原生证书导出待验证。默认工作区检查在服务端启动集成测试阶段达到原 180 秒限制。 [生成命令](updates.md#windows-签名归档)
 
 ### Windows 插件更新查询（2026-12-08）
 

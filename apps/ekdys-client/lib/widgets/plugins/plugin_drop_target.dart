@@ -94,12 +94,11 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     }
   }
 
-  Future<void> _inspect(String path, bool directory) async {
-    final inspector = widget.library.localInspector;
-    if (!_accepting || inspector == null) return;
+  Future<void> _handlePath(String path, bool directory) async {
+    if (!_accepting) return;
     await _showDialog(
-      inspector: inspector,
-      inspectionSource: (path: path, archive: !directory),
+      inspector: widget.library.localInspector,
+      selectedPath: (path: path, archive: !directory),
     );
   }
 
@@ -107,7 +106,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     String? droppedPluginId,
     Map<String, Uint8List>? droppedFiles,
     LocalPluginInspector? inspector,
-    ({String path, bool archive})? inspectionSource,
+    ({String path, bool archive})? selectedPath,
   }) async {
     setState(() => _installing = true);
     try {
@@ -120,7 +119,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
           droppedPluginId: droppedPluginId,
           droppedFiles: droppedFiles,
           inspector: inspector,
-          inspectionSource: inspectionSource,
+          selectedPath: selectedPath,
         ),
       );
     } finally {
@@ -133,7 +132,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     kind: FileDropKind.plugin,
     enabled: _accepting,
     onDropped: _handle,
-    onPathDropped: widget.library.localInspector == null ? null : _inspect,
+    onPathDropped: _handlePath,
     highlight: DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(

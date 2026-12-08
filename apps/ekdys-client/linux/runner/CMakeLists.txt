@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME}
   "attachment_clipboard.cc"
   "desktop_tray.cc"
   "device_access.cc"
+  "file_drop.cc"
   "keyboard_presence.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )

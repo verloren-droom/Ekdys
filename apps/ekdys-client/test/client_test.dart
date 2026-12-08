@@ -27,6 +27,7 @@ import 'package:ekdys_client/screen_privacy.dart';
 import 'package:ekdys_client/shortcuts.dart';
 import 'package:ekdys_client/widgets/account/account_entry.dart';
 import 'package:ekdys_client/widgets/plugins/add_plugin_dialog.dart';
+import 'package:ekdys_client/widgets/plugins/plugin_drop_target.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/file_drop_target.dart';
 import 'package:ekdys_client/strings.dart';
@@ -534,6 +535,7 @@ class _InstallConnection extends CliConnection {
   }
   final operations = <String>[];
   Map<String, dynamic>? githubRequest;
+  Map<String, dynamic>? localInstallRequest;
   List<Uint8List>? archiveBody;
   String? githubInstallError;
   String? uninstallError;
@@ -582,7 +584,10 @@ class _InstallConnection extends CliConnection {
     }
     await finishInstall?.future;
     expect(fields['sha256'], 'a' * 64);
-    if (operation == 'plugin_install_archive') {
+    if (operation == 'plugin_install_local') {
+      expect(body, isEmpty);
+      localInstallRequest = fields;
+    } else if (operation == 'plugin_install_archive') {
       expect(fields['archiveSha256'], 'b' * 64);
       expect(body, hasLength(1));
       archiveBody = body;
@@ -1044,7 +1049,7 @@ void main() {
             library: library,
             strings: strings,
             inspector: runtime.localPluginInspector,
-            inspectionSource: (path: path, archive: false),
+            selectedPath: (path: path, archive: false),
           ),
         ),
       ),
@@ -2662,6 +2667,71 @@ void main() {
       await highlight([]);
       expect(themeHighlight, findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a native folder drop uses the installed library after confirmation',
+    (tester) async {
+      const channel = MethodChannel('app.ekdys/file-drop');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      int? destination;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'payload') return 'path';
+        expect(call.method, 'region');
+        final region = call.arguments as List;
+        destination = region.length == 7 ? region.first as int : null;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final strings = ClientStrings.resolve(const Locale('en'));
+      final runtime = _InstallConnection()..status = RuntimeStatus.ready;
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PluginDropTarget(
+              strings: strings,
+              library: library,
+              child: const SizedBox(width: 200, height: 200),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(destination, isNotNull);
+      final folder =
+          '${Directory.systemTemp.absolute.path}${Platform.pathSeparator}example-plugin';
+      final dropped = messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('drop', {
+            'id': destination,
+            'path': folder,
+            'directory': true,
+          }),
+        ),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('example-plugin'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('plugin-input-sha256')),
+        'a' * 64,
+      );
+      await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
+      await tester.pumpAndSettle();
+      expect(runtime.operations, isEmpty);
+      await tester.tap(find.text(strings.verifyAndContinue));
+      await tester.pumpAndSettle();
+      await dropped;
+      expect(runtime.localInstallRequest, {
+        'directory': folder,
+        'sha256': 'a' * 64,
+      });
+      expect(runtime.operations, ['plugin_install_local', 'plugin_list']);
     },
   );
   testWidgets(
