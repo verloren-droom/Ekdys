@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.flutter.plugin.common.MethodChannel
@@ -14,19 +15,42 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                              private val executable: () -> String?) {
     private data class Child(val pid: Int, val input: ParcelFileDescriptor.AutoCloseOutputStream,
                              val output: ParcelFileDescriptor.AutoCloseInputStream) {
-        @Volatile var exited = false
+        @Volatile var exitCode: Int? = null
+            private set
+        var waiting: MethodChannel.Result? = null
+
+        fun collect(): Int {
+            val observed = AccountTransport.awaitExit(pid)
+            return synchronized(this) {
+                val result = if (observed && AccountTransport.join(pid)) 0 else 1
+                exitCode = result
+                result
+            }
+        }
+
+        @Synchronized
+        fun stop(signal: Int) {
+            if (exitCode == null) {
+                try {
+                    Os.kill(pid, signal)
+                } catch (error: ErrnoException) {
+                    if (error.errno != OsConstants.ESRCH) throw error
+                }
+            }
+        }
     }
     private val ui = Handler(Looper.getMainLooper())
     private val writer = Executors.newSingleThreadExecutor()
     private val reader = Executors.newSingleThreadExecutor()
     private val waiter = Executors.newSingleThreadExecutor()
     private var child: Child? = null
+    private var closed = false
 
     init {
         channel.setMethodCallHandler { call, result ->
             try {
                 if (call.method == "start") {
-                    check(child?.exited != false)
+                    check(!closed && child?.let { it.exitCode == null } != true)
                     val root = call.arguments as String
                     val custody = try {
                         ApprovalCustody.channel(context, root)
@@ -34,26 +58,12 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                         result.error("gui_permission_state_unavailable", null, null)
                         return@setMethodCallHandler
                     }
-                    val process = custody.use { keeper ->
-                        val input = ParcelFileDescriptor.createPipe()
-                        val output = ParcelFileDescriptor.createPipe()
-                        try {
-                            val pid = AccountTransport.spawn(requireNotNull(executable()), root, 2,
-                                input[0].fd, output[1].fd, keeper.fd)
-                            check(pid > 0)
-                            Child(pid, ParcelFileDescriptor.AutoCloseOutputStream(input[1]),
-                                ParcelFileDescriptor.AutoCloseInputStream(output[0]))
-                        } catch (error: Throwable) {
-                            input[1].close()
-                            output[0].close()
-                            throw error
-                        } finally {
-                            input[0].close()
-                            output[1].close()
-                        }
+                    val process = try {
+                        startProcess(root, custody)
+                    } finally {
+                        runCatching { custody.close() }
                     }
-                    child?.output?.close()
-                    child = process
+                    observe(process)
                     result.success(process.pid)
                 } else {
                     val process = requireNotNull(child)
@@ -72,14 +82,16 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                             null
                         }
                         "finishInput" -> run(writer, result) { process.input.close(); null }
-                        "wait" -> run(waiter, result) {
-                            val clean = AccountTransport.join(process.pid)
-                            process.exited = true
-                            if (clean) 0 else 1
+                        "wait" -> {
+                            val code = process.exitCode
+                            if (code != null) result.success(code)
+                            else {
+                                check(process.waiting == null)
+                                process.waiting = result
+                            }
                         }
                         "stop" -> {
-                            if (!process.exited) Os.kill(process.pid,
-                                if (args[1] == true) OsConstants.SIGKILL else OsConstants.SIGTERM)
+                            process.stop(if (args[1] == true) OsConstants.SIGKILL else OsConstants.SIGTERM)
                             result.success(null)
                         }
                         else -> result.notImplemented()
@@ -87,6 +99,49 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                 }
             } catch (_: Exception) {
                 result.error("gui_runtime_unavailable", null, null)
+            }
+        }
+    }
+
+    private fun startProcess(root: String, keeper: ParcelFileDescriptor): Child {
+        val (childInput, parentInput) = ParcelFileDescriptor.createPipe()
+        try {
+            val (parentOutput, childOutput) = ParcelFileDescriptor.createPipe()
+            try {
+                val pid = AccountTransport.spawn(requireNotNull(executable()), root, 2,
+                    childInput.fd, childOutput.fd, keeper.fd)
+                if (pid > 0) {
+                    return Child(pid, ParcelFileDescriptor.AutoCloseOutputStream(parentInput),
+                        ParcelFileDescriptor.AutoCloseInputStream(parentOutput))
+                }
+                error("CLI start failed")
+            } catch (error: Throwable) {
+                runCatching { parentOutput.close() }
+                throw error
+            } finally {
+                runCatching { childOutput.close() }
+            }
+        } catch (error: Throwable) {
+            runCatching { parentInput.close() }
+            throw error
+        } finally {
+            runCatching { childInput.close() }
+        }
+    }
+
+    private fun observe(process: Child) {
+        child?.let {
+            runCatching { it.input.close() }
+            runCatching { it.output.close() }
+        }
+        child = process
+        // Reap even when Flutter closes its engine before asking for exitCode.
+        // waitid leaves the PID owned until collect serializes waitpid with stop.
+        waiter.execute {
+            val exit = process.collect()
+            ui.post {
+                process.waiting?.success(exit)
+                process.waiting = null
             }
         }
     }
@@ -99,12 +154,15 @@ internal class PluginRuntime(private val context: Context, private val channel: 
     }
 
     fun close() {
+        if (closed) return
+        closed = true
         channel.setMethodCallHandler(null)
         child?.let {
+            runCatching { it.stop(OsConstants.SIGKILL) }
             runCatching { it.input.close() }
-            if (!it.exited) runCatching { Os.kill(it.pid, OsConstants.SIGTERM) }
             runCatching { it.output.close() }
         }
+        child = null
         reader.shutdown()
         writer.shutdown()
         waiter.shutdown()

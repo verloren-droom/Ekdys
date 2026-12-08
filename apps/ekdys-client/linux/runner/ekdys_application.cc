@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "attachment_clipboard.h"
+#include "client_notifications.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_tray.h"
 #include "device_access.h"
@@ -67,9 +68,6 @@ static void ekdys_application_activate(GApplication* application) {
   update_minimum_size(GTK_WIDGET(window), nullptr, nullptr);
   g_signal_connect(window, "configure-event", G_CALLBACK(update_minimum_size), nullptr);
 
-  // gtk_header_bar_set_show_close_button(header_bar, TRUE);
-  // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-
   gtk_window_set_title(window, "Ekdys");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
@@ -101,7 +99,10 @@ static void ekdys_application_activate(GApplication* application) {
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   g_autoptr(FlMethodChannel) client = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "app.ekdys/client", FL_METHOD_CODEC(codec));
-  register_attachment_clipboard(client, window, [](FlMethodChannel*, FlMethodCall* call, gpointer) {
+  start_client_notifications(application);
+  register_attachment_clipboard(client, window, [](GtkWindow* window, FlMethodCall* call) {
+    auto* app = window ? gtk_window_get_application(window) : nullptr;
+    if (handle_client_notification(app ? G_APPLICATION(app) : nullptr, call)) return;
     if (g_str_equal(fl_method_call_get_name(call), "pluginDirectorySelection")) {
       g_autoptr(FlValue) mode = fl_value_new_string("path");
       fl_method_call_respond_success(call, mode, nullptr);

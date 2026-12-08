@@ -20,6 +20,7 @@ internal object AccountTransport {
     val available = runCatching { System.loadLibrary("ekdys_account") }.isSuccess
     external fun protectInput(): Boolean
     external fun spawn(cli: String, selection: String, mode: Int, input: Int, output: Int, keeper: Int): Int
+    external fun awaitExit(pid: Int): Boolean
     external fun join(pid: Int): Boolean
 }
 

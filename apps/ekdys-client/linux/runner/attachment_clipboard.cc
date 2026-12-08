@@ -86,10 +86,11 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
     g_weak_ref_clear(&window_);
   }
 
-  bool Handle(FlMethodCall* call) {
+  GtkWindow* RefWindow() { return GTK_WINDOW(g_weak_ref_get(&window_)); }
+
+  bool Handle(GtkWindow* window, FlMethodCall* call) {
     auto* args = fl_method_call_get_args(call);
     const char* method = fl_method_call_get_name(call);
-    g_autoptr(GtkWindow) window = GTK_WINDOW(g_weak_ref_get(&window_));
     auto* clipboard = window ? gtk_widget_get_clipboard(GTK_WIDGET(window),
                                                         GDK_SELECTION_CLIPBOARD)
                              : nullptr;
@@ -215,13 +216,13 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
 using Owner = std::shared_ptr<Clipboard>;
 struct ClientMethods {
   Owner clipboard;
-  FlMethodChannelMethodCallHandler fallback;
+  ClientMethodHandler fallback;
 };
 
 }  // namespace
 
 void register_attachment_clipboard(FlMethodChannel* channel, GtkWindow* window,
-                                   FlMethodChannelMethodCallHandler fallback) {
+                                   ClientMethodHandler fallback) {
   auto owner = std::make_shared<Clipboard>(window);
   g_signal_connect_data(
       window, "notify::is-active",
@@ -248,10 +249,11 @@ void register_attachment_clipboard(FlMethodChannel* channel, GtkWindow* window,
       static_cast<GConnectFlags>(0));
   fl_method_channel_set_method_call_handler(
       channel,
-      [](FlMethodChannel* channel, FlMethodCall* call, gpointer data) {
+      [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
         auto methods = *static_cast<ClientMethods*>(data);
-        if (!methods.clipboard->Handle(call))
-          methods.fallback(channel, call, nullptr);
+        g_autoptr(GtkWindow) window = methods.clipboard->RefWindow();
+        if (!methods.clipboard->Handle(window, call))
+          methods.fallback(window, call);
       },
       new ClientMethods{owner, fallback},
       [](gpointer data) { delete static_cast<ClientMethods*>(data); });
