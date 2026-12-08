@@ -58,6 +58,11 @@ strip = true
 [profile.dev.package.ring]
 opt-level = 3
 
+# The executor's dev builds enforce the same wall-clock deadlines as Release.
+# Optimize the production frame/transport code with debug checks still enabled.
+[profile.dev.package.ekdys-executor]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

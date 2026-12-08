@@ -17,11 +17,12 @@ fn interaction_marker_is_required_and_json_budget_excludes_only_the_marker() {
     let mut encoded = Vec::new();
     write_interaction(&mut encoded, &text).unwrap();
     assert_eq!(encoded[4], 2);
-    assert_eq!(read_interaction(Cursor::new(&encoded)).unwrap(), text);
+    assert_eq!(&*read_interaction(Cursor::new(&encoded)).unwrap(), &text);
     for body in [
         b"null".as_slice(),
         b"\x01null",
         b"\x02",
+        b"\x02\xff",
         b"\x02{\"x\":1,\"x\":2}",
     ] {
         assert_eq!(
@@ -50,7 +51,7 @@ fn invocation_mode_controls_eof_without_selecting_another_protocol_version() {
     let request = read_request(&mut reader).unwrap();
     assert_eq!(request.mode, InvocationMode::Interactive);
     assert_eq!(
-        ekdys_executor::read_interaction(&mut reader).unwrap(),
+        &*ekdys_executor::read_interaction(&mut reader).unwrap(),
         "null"
     );
 

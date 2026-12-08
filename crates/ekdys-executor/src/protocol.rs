@@ -45,9 +45,28 @@ struct BorrowedRequest<'a> {
     resources: &'a [PluginResource],
 }
 
-/// Borrow the existing source and validated input, reserving from their lengths
-/// without a sizing traversal or temporary encoding. Escaping can still require
-/// the original bounded, clearing growth path; this hint grants no validity.
+/// Sizing only: sample large fields before paying for a full escape count.
+/// Every byte still goes through serde and the bounded, clearing frame writer.
+#[cfg(unix)]
+fn string_capacity_hint(value: &str) -> usize {
+    const fn extra(byte: u8) -> usize {
+        match byte {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 1,
+            0..=31 => 5,
+            _ => 0,
+        }
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() < 64 * 1024
+        || !bytes
+            .chunks(4096)
+            .any(|page| page.iter().take(16).any(|&b| extra(b) != 0))
+    {
+        return bytes.len();
+    }
+    bytes.len() + bytes.iter().map(|&byte| extra(byte)).sum::<usize>()
+}
+
 #[cfg(unix)]
 pub(crate) fn encode_request(
     program: PluginProgram<'_>,
@@ -63,7 +82,7 @@ pub(crate) fn encode_request(
     if plugin_resource_bytes(resources) != Some(resource_bytes.len()) {
         return Err(ExecutorError::Protocol);
     }
-    let capacity = source.len().saturating_add(input.len()).saturating_add(96);
+    let capacity = string_capacity_hint(source) + string_capacity_hint(input) + 96;
     encode_with_capacity(
         &BorrowedRequest {
             entry: (entry != PluginEntry::JavaScript).then_some(entry),
@@ -340,16 +359,19 @@ struct FrameWriter {
 }
 
 impl Write for FrameWriter {
-    // Explicit growth clears the old plaintext allocation before freeing it.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let required = self
-            .frame
-            .len()
-            .checked_add(bytes.len())
-            .ok_or(io::ErrorKind::InvalidData)?;
-        if required > self.limit {
+        self.write_all(bytes)?;
+        Ok(bytes.len())
+    }
+
+    // serde emits a complete fragment (sometimes just one escape) per call.
+    // The frame accepts it atomically; no partial-write retry is needed here.
+    #[inline]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() > self.limit - self.frame.len() {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        let required = self.frame.len() + bytes.len();
         if required > self.frame.capacity() {
             let capacity = required
                 .max(self.frame.capacity().saturating_mul(2))
@@ -359,7 +381,7 @@ impl Write for FrameWriter {
             self.frame = next;
         }
         self.frame.extend_from_slice(bytes);
-        Ok(bytes.len())
+        Ok(())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -395,28 +417,45 @@ pub(crate) fn decode_response(
 
 /// Explicit interactive frames carry only bounded JSON, not Host authority.
 pub(crate) const INTERACTION: u8 = 2;
-pub fn write_interaction(mut writer: impl Write, text: &str) -> Result<(), ExecutorError> {
+pub(crate) fn interaction_header(text: &str) -> Result<[u8; 5], ExecutorError> {
     validate_json(text).map_err(|_| ExecutorError::Protocol)?;
     let length = u32::try_from(text.len() + 1).map_err(|_| ExecutorError::Protocol)?;
+    let mut header = [INTERACTION; 5];
+    header[..4].copy_from_slice(&length.to_be_bytes());
+    Ok(header)
+}
+pub fn write_interaction(mut writer: impl Write, text: &str) -> Result<(), ExecutorError> {
+    let header = interaction_header(text)?;
     writer
-        .write_all(&length.to_be_bytes())
-        .and_then(|()| writer.write_all(&[INTERACTION]))
+        .write_all(&header)
         .and_then(|()| writer.write_all(text.as_bytes()))
         .and_then(|()| writer.flush())
         .map_err(|_| ExecutorError::Transport)
 }
-pub fn read_interaction(mut reader: impl Read) -> Result<String, ExecutorError> {
+pub fn read_interaction(mut reader: impl Read) -> Result<JsonText, ExecutorError> {
     let mut header = [0; 4];
     reader
         .read_exact(&mut header)
         .map_err(|_| ExecutorError::Protocol)?;
     let length = frame_length(header, ekdys_core::MAX_JSON_BYTES + 1)?;
-    let mut bytes = Zeroizing::new(vec![0; length]);
+    let mut marker = [0];
+    reader
+        .read_exact(&mut marker)
+        .map_err(|_| ExecutorError::Protocol)?;
+    if marker != [INTERACTION] {
+        return Err(ExecutorError::Protocol);
+    }
+    let mut bytes = Zeroizing::new(vec![0; length - 1]);
     reader
         .read_exact(&mut bytes)
         .map_err(|_| ExecutorError::Protocol)?;
-    interaction_text(&bytes).map(str::to_owned)
+    let text = String::from_utf8(std::mem::take(&mut *bytes)).map_err(|error| {
+        error.into_bytes().zeroize();
+        ExecutorError::Protocol
+    })?;
+    JsonText::new(text).map_err(|_| ExecutorError::Protocol)
 }
+#[cfg(unix)]
 pub(crate) fn interaction_text(bytes: &[u8]) -> Result<&str, ExecutorError> {
     if bytes.first() != Some(&INTERACTION) || bytes.len() > ekdys_core::MAX_JSON_BYTES + 1 {
         return Err(ExecutorError::Protocol);
@@ -436,6 +475,9 @@ pub fn require_eof(mut reader: impl Read) -> Result<(), ExecutorError> {
         }
     }
 }
+#[cfg(all(test, unix))]
+mod benchmarks;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,7 +510,7 @@ mod tests {
             let mut measured = Measured {
                 writer: FrameWriter {
                     frame: Zeroizing::new(Vec::with_capacity(capacity)),
-                    limit: MAX_FRAME_BYTES + 4,
+                    limit: MAX_REQUEST_FRAME_BYTES + 4,
                 },
                 growths: 0,
                 copied: 0,
@@ -477,6 +519,12 @@ mod tests {
             serde_json::to_writer(&mut measured, value).unwrap();
             (measured.growths, measured.copied)
         }
+        let controls: String = (0_u8..=127).map(char::from).collect();
+        let large = format!("{controls}界").repeat(600);
+        assert_eq!(
+            string_capacity_hint(&large) + 2,
+            serde_json::to_vec(&large).unwrap().len()
+        );
         for (source, input) in [
             (
                 format!(
@@ -508,6 +556,20 @@ mod tests {
                 encoded.len()
             );
         }
+        let source = "\0".repeat(MAX_SOURCE_BYTES);
+        let request = BorrowedRequest {
+            entry: None,
+            protocol_version: 1,
+            mode: InvocationMode::Call,
+            source: &source,
+            input: "null",
+            resources: &[],
+        };
+        let old = measure(&request, source.len() + 4 + 96);
+        let new = measure(&request, string_capacity_hint(&source) + 4 + 96);
+        assert_eq!(new, (0, 0), "a single allocation suffices for this frame");
+        assert!(old.0 > 0 && old.1 > source.len());
+        eprintln!("large_escaped_frame old_growths_and_copied_bytes={old:?} new={new:?}");
         let response = Response::success(serde_json::to_string(&"x".repeat(2048)).unwrap())
             .unwrap()
             .with_worker_report(WorkerReport {

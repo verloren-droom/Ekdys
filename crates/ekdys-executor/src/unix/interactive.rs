@@ -2,7 +2,10 @@
 use super::*;
 use crate::{InteractionCause, InteractionFailure, InteractionStage as Stage};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use std::{io::Read, os::fd::AsFd};
+use std::{
+    io::{IoSlice, Read},
+    os::fd::AsFd,
+};
 
 pub(crate) fn execute(
     command: WorkerCommand,
@@ -85,8 +88,13 @@ fn run(
             check_control(started, limit, cancellation, &report).map_err(ExecutorError::code)
         };
         *stage = Stage::RequestWrite;
-        write(&mut channel, &frame, phase, &check)?;
-        write(&mut channel, program.resource_bytes, phase, &check)?;
+        write(
+            &mut channel,
+            &mut [IoSlice::new(&frame), IoSlice::new(program.resource_bytes)],
+            phase,
+            &check,
+        )?;
+        drop(frame);
         *stage = Stage::RequestRead;
         let request = read(&mut channel, phase, &check)?;
         *stage = Stage::RequestValidation;
@@ -99,13 +107,18 @@ fn run(
             check(deadline)?;
             *stage = Stage::HostExchange;
             let reply = Zeroizing::new(exchange(text)?);
+            drop(request);
             *stage = Stage::ReplyWrite;
             check(deadline)?;
-            ekdys_core::validate_json(&reply).map_err(|_| "worker_protocol")?;
+            let header = protocol::interaction_header(&reply).map_err(ExecutorError::code)?;
             let phase = deadline.min(Instant::now() + remaining);
-            let mut encoded = Zeroizing::new(Vec::with_capacity(reply.len() + 5));
-            protocol::write_interaction(&mut *encoded, &reply).map_err(ExecutorError::code)?;
-            write(&mut channel, &encoded, phase, &check)?;
+            write(
+                &mut channel,
+                &mut [IoSlice::new(&header), IoSlice::new(reply.as_bytes())],
+                phase,
+                &check,
+            )?;
+            drop(reply);
             channel
                 .shutdown(Shutdown::Write)
                 .map_err(|_| "worker_transport")?;
@@ -292,15 +305,15 @@ fn wait(socket: &UnixStream, writing: bool, deadline: Instant) -> Result<(), &'s
 }
 fn write(
     socket: &mut &UnixStream,
-    mut bytes: &[u8],
+    mut parts: &mut [IoSlice<'_>],
     deadline: Instant,
     check: &impl Fn(Instant) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
-    while !bytes.is_empty() {
+    while !parts.is_empty() {
         check(deadline)?;
-        match socket.write(bytes) {
+        match socket.write_vectored(parts) {
             Ok(0) => return Err("worker_exited"),
-            Ok(n) => bytes = &bytes[n..],
+            Ok(n) => IoSlice::advance_slices(&mut parts, n),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
                 wait(socket, true, deadline)?
             }

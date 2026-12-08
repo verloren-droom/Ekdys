@@ -963,6 +963,10 @@ fn deadline_progress_survives_cleanup_and_new_calls_recover() {
         .unwrap_err();
         assert_eq!(error.code(), "worker_deadline_exceeded");
         assert!(start.elapsed() < TIMEOUT, "host failed to regain control");
+        assert!(
+            pid_file.is_file(),
+            "{mode}: missing child PID: {execution:?}, {error:?}"
+        );
         assert_reaped(&pid_file);
         let response_phase = if !mode.starts_with("response-") {
             "fixture_response_not_requested"

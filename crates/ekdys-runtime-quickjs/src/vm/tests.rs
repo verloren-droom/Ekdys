@@ -350,8 +350,8 @@ fn runtime_and_interrupt_capture_are_released_on_every_exit_path() {
     for (source, budget, expected) in cases {
         let runtime = Runtime::new().unwrap();
         let runtime_weak = runtime.weak();
-        let interrupt = Arc::new(EvaluationState::default());
-        let interrupt_weak = Arc::downgrade(&interrupt);
+        let interrupt = Rc::new(EvaluationState::default());
+        let interrupt_weak = Rc::downgrade(&interrupt);
         let deadline = Instant::now().checked_add(budget.timeout).unwrap();
         let result = evaluate_in_runtime(
             &runtime,

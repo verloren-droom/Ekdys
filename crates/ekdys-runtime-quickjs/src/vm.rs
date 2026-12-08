@@ -1,21 +1,19 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use ekdys_core::{JsonText, JsonTextRef};
 use rquickjs::{Context, Function, Persistent, Runtime, Value, function::MutFn};
-use std::sync::Mutex;
 
 use ekdys_runtime::{Invocation, Limits, PeerExchange, ResourceBundle, RuntimeError};
 
 mod resources;
 
+// The VM and all of its callbacks execute on the invocation thread.
 #[derive(Default)]
 struct EvaluationState {
-    interrupted: AtomicBool,
-    output_too_large: AtomicBool,
-    output_bytes: AtomicUsize,
-    resumed_deadline: Mutex<Option<Instant>>,
+    interrupted: Cell<bool>,
+    output_too_large: Cell<bool>,
+    output_bytes: Cell<usize>,
+    resumed_deadline: Cell<Option<Instant>>,
 }
 
 pub fn evaluate(call: Invocation<'_>) -> Result<JsonText, RuntimeError> {
@@ -28,7 +26,7 @@ pub fn evaluate(call: Invocation<'_>) -> Result<JsonText, RuntimeError> {
         call.input().as_str(),
         call.limits(),
         deadline,
-        Arc::new(EvaluationState::default()),
+        Rc::new(EvaluationState::default()),
         (call.exchange, call.resources),
     )
 }
@@ -42,16 +40,16 @@ fn evaluate_in_runtime(
     input_json: &str,
     limits: Limits,
     deadline: Instant,
-    state: Arc<EvaluationState>,
+    state: Rc<EvaluationState>,
     (exchange, resources): (Option<PeerExchange>, Option<ResourceBundle>),
 ) -> Result<JsonText, RuntimeError> {
     runtime.set_memory_limit(limits.memory_bytes);
     runtime.set_max_stack_size(limits.stack_bytes);
-    let interrupt_state = Arc::clone(&state);
+    let interrupt_state = Rc::clone(&state);
     runtime.set_interrupt_handler(Some(Box::new(move || {
         let expired = Instant::now() >= current_deadline(deadline, &interrupt_state);
         if expired {
-            interrupt_state.interrupted.store(true, Ordering::Relaxed);
+            interrupt_state.interrupted.set(true);
         }
         expired
     })));
@@ -66,7 +64,7 @@ fn evaluate_in_runtime(
             .map_err(|_| classify_error(deadline, &state, RuntimeError::Initialization))?;
         // Capture only Rust flags, never JS objects in a Rust callback cycle.
         // The existing interrupt capture and this rejection share one owner.
-        let output_state = Arc::clone(&state);
+        let output_state = Rc::clone(&state);
         let validate = Function::new(ctx.clone(), move |value: Value<'_>, string_bytes: usize| {
             json_replacer(&value)?;
             // Synchronous callbacks count a conservative lower bound only;
@@ -82,16 +80,12 @@ fn evaluate_in_runtime(
             } else {
                 1
             };
-            let bytes = output_state
-                .output_bytes
-                .load(Ordering::Relaxed)
-                .saturating_add(bytes);
-            output_state.output_bytes.store(bytes, Ordering::Relaxed);
+            let bytes = output_state.output_bytes.get().saturating_add(bytes);
+            output_state.output_bytes.set(bytes);
             if bytes > limits.max_output_bytes.min(ekdys_core::MAX_JSON_BYTES) {
-                output_state.output_too_large.store(
-                    limits.max_output_bytes <= ekdys_core::MAX_JSON_BYTES,
-                    Ordering::Relaxed,
-                );
+                output_state
+                    .output_too_large
+                    .set(limits.max_output_bytes <= ekdys_core::MAX_JSON_BYTES);
                 return Err(rquickjs::Error::new_from_js("value", "JSON"));
             }
             Ok(())
@@ -122,7 +116,7 @@ fn evaluate_in_runtime(
             .map_err(|_| classify_error(deadline, &state, RuntimeError::InvalidInput))?;
         let interactive = exchange.is_some();
         let mut value: Value = if interactive {
-            let callback_state = Arc::clone(&state);
+            let callback_state = Rc::clone(&state);
             let mut callback = exchange;
             let bridge = Function::new(
                 ctx.clone(),
@@ -137,11 +131,9 @@ fn evaluate_in_runtime(
                         .take()
                         .ok_or_else(|| rquickjs::Error::new_from_js("consumed", "peer"))?;
                     let result = exchange(&request);
-                    *callback_state
+                    callback_state
                         .resumed_deadline
-                        .lock()
-                        .map_err(|_| rquickjs::Error::new_from_js("state", "peer"))? =
-                        Some(Instant::now() + remaining);
+                        .set(Some(Instant::now() + remaining));
                     let result =
                         result.map_err(|_| rquickjs::Error::new_from_js("exchange", "peer"))?;
                     ekdys_core::validate_json(&result)
@@ -228,12 +220,7 @@ fn check_deadline(deadline: Instant) -> Result<(), RuntimeError> {
 }
 
 fn current_deadline(original: Instant, state: &EvaluationState) -> Instant {
-    state
-        .resumed_deadline
-        .lock()
-        .ok()
-        .and_then(|v| *v)
-        .unwrap_or(original)
+    state.resumed_deadline.get().unwrap_or(original)
 }
 
 fn classify_error(
@@ -241,11 +228,9 @@ fn classify_error(
     state: &EvaluationState,
     fallback: RuntimeError,
 ) -> RuntimeError {
-    if state.interrupted.load(Ordering::Relaxed)
-        || Instant::now() >= current_deadline(deadline, state)
-    {
+    if state.interrupted.get() || Instant::now() >= current_deadline(deadline, state) {
         RuntimeError::DeadlineExceeded
-    } else if state.output_too_large.load(Ordering::Relaxed) {
+    } else if state.output_too_large.get() {
         RuntimeError::OutputTooLarge
     } else {
         fallback

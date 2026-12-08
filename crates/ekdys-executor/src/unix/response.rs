@@ -10,7 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 const READ_BYTES: usize = 4096;
 
 pub(super) struct ResponseFrame {
-    // Only used before a complete header and when checking for trailing bytes.
+    // Small responses stay here through validation. Larger ones migrate once.
     first: Zeroizing<[u8; READ_BYTES]>,
     frame: Zeroizing<Vec<u8>>,
     received: usize,
@@ -31,15 +31,20 @@ impl ResponseFrame {
 
     /// None means interrupted/not ready; Some(0) is the independently required EOF.
     pub(super) fn read(&mut self, reader: &mut impl Read) -> Result<Option<usize>, ExecutorError> {
+        let mut trailing = Zeroizing::new([0; 1]);
         let target = match self.length {
             None => &mut self.first[self.received..],
             Some(length) if self.received < length => {
                 // Preserve the existing bounded read/check cadence even when a
                 // peer has already made an entire large body available.
                 let end = self.received.saturating_add(READ_BYTES).min(length);
-                &mut self.frame[self.received..end]
+                if self.frame.is_empty() {
+                    &mut self.first[self.received..end]
+                } else {
+                    &mut self.frame[self.received..end]
+                }
             }
-            Some(_) => &mut self.first[..1],
+            Some(_) => &mut trailing[..],
         };
         let count = match reader.read(target) {
             Ok(count) => count,
@@ -73,12 +78,11 @@ impl ResponseFrame {
             if self.received > length {
                 return Err(ExecutorError::Protocol);
             }
-            // Validate the declared bound before this sole body allocation.
-            // Initialize only this frame, then receive into it directly. The
-            // first read can include body bytes, copied once before clearing.
-            self.frame = Zeroizing::new(vec![0; length]);
-            self.frame[..self.received].copy_from_slice(&self.first[..self.received]);
-            self.first.zeroize();
+            if length > self.first.len() {
+                self.frame = Zeroizing::new(vec![0; length]);
+                self.frame[..self.received].copy_from_slice(&self.first[..self.received]);
+                self.first.zeroize();
+            }
             self.length = Some(length);
         }
         Ok(Some(count))
@@ -98,10 +102,32 @@ impl ResponseFrame {
 
     pub(super) fn bytes(&self) -> &[u8] {
         // Unread initialized capacity never counts as a received response.
-        if self.length.is_some() {
-            &self.frame[..self.received]
-        } else {
+        if self.frame.is_empty() {
             &self.first[..self.received]
+        } else {
+            &self.frame[..self.received]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fragmented_frames_use_inline_storage_up_to_its_capacity() {
+        for length in [5, READ_BYTES, READ_BYTES + 1] {
+            let mut wire = vec![0x7b; length];
+            wire[..4].copy_from_slice(&((length - 4) as u32).to_be_bytes());
+            let mut response = ResponseFrame::new();
+            for mut fragment in wire.chunks(3) {
+                let count = fragment.len();
+                assert_eq!(response.read(&mut fragment).unwrap(), Some(count));
+            }
+            assert_eq!(response.frame.capacity() == 0, length <= READ_BYTES);
+            assert_eq!(response.read(&mut std::io::empty()).unwrap(), Some(0));
+            assert_eq!(response.bytes(), wire);
+            assert_eq!(response.read(&mut &b"x"[..]), Err(ExecutorError::Protocol));
         }
     }
 }

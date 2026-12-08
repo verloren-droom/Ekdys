@@ -101,7 +101,7 @@ fn evaluate_request(
             let result = ekdys_executor::read_interaction(io::stdin().lock())
                 .map_err(ExecutorError::code)?;
             ekdys_executor::require_eof(io::stdin().lock()).map_err(ExecutorError::code)?;
-            Ok(result)
+            Ok(result.into_string())
         }));
     }
     call.execute(evaluate)

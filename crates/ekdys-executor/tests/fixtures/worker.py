@@ -2,9 +2,6 @@
 
 import json
 import os
-import signal
-from pathlib import Path
-import socket
 import struct
 import sys
 import time
@@ -22,10 +19,17 @@ WORKER_REPORT = {
 mode = sys.argv[1]
 if len(sys.argv) > 2:
     # Test-owned metadata only; this is not application/plugin persistence.
+    from pathlib import Path
     pid_path = Path(sys.argv[2])
     temporary = pid_path.with_suffix(".new")
     temporary.write_text(str(os.getpid()), encoding="ascii")
     temporary.replace(pid_path)
+
+
+def finish_output():
+    import socket
+    with socket.socket(fileno=1) as output:
+        output.shutdown(socket.SHUT_WR)
 
 
 def emit_bytes(body, declared=None):
@@ -52,19 +56,20 @@ if mode == "early-oversized-header":
     time.sleep(30)
     sys.exit(0)
 
-if mode.startswith("interactive-"):
-    def read_frame(interaction=False):
-        header = sys.stdin.buffer.read(4)
-        assert len(header) == 4
-        length = struct.unpack(">I", header)[0]
-        assert 0 < length <= (MAX_FRAME if interaction else MAX_REQUEST_FRAME)
-        body = sys.stdin.buffer.read(length)
-        assert len(body) == length
-        if interaction:
-            assert body[0] == 2
-            body = body[1:]
-        return json.loads(body)
+def read_frame(interaction=False):
+    header = sys.stdin.buffer.read(4)
+    assert len(header) == 4
+    length = struct.unpack(">I", header)[0]
+    assert 0 < length <= (MAX_FRAME if interaction else MAX_REQUEST_FRAME)
+    body = sys.stdin.buffer.read(length)
+    assert len(body) == length
+    if interaction:
+        assert body[0] == 2
+        body = body[1:]
+    return json.loads(body)
 
+
+if mode.startswith("interactive-"):
     request = read_frame()
     assert request["protocolVersion"] == 1
     assert request["mode"] == "interactive"
@@ -98,15 +103,12 @@ if mode.startswith("interactive-"):
         elif mode == "interactive-failed-exit":
             sys.exit(7)
         elif mode == "interactive-late-exit":
-            socket.socket(fileno=1).shutdown(socket.SHUT_WR)
+            finish_output()
             time.sleep(30)
     sys.exit(0)
 
-raw = sys.stdin.buffer.read()
-assert len(raw) >= 4
-length = struct.unpack(">I", raw[:4])[0]
-assert len(raw) == length + 4
-request = json.loads(raw[4:])
+request = read_frame()
+assert sys.stdin.buffer.read(1) == b""
 assert request["protocolVersion"] == 1
 
 if mode == "echo":
@@ -120,6 +122,7 @@ elif mode == "process-group":
         "separateParent": os.getpgrp() != os.getpgid(os.getppid()),
     }))
 elif mode == "terminate-own-group":
+    import signal
     # Never signal a shared group, including when exercising the old launcher.
     if os.getpgrp() != os.getpid():
         emit(data="false")
@@ -258,7 +261,7 @@ elif mode == "read-then-hang":
     time.sleep(30)
 elif mode == "response-eof-then-exit":
     emit(data=request["input"], worker=WORKER_REPORT)
-    socket.socket(fileno=1).shutdown(socket.SHUT_WR)
+    finish_output()
     ready = pid_path.with_suffix(".ready")
     release = pid_path.with_suffix(".release")
     ready.write_text("response EOF", encoding="ascii")
@@ -270,7 +273,7 @@ elif mode == "response-eof-then-exit":
 elif mode in ("response-then-hang", "response-eof-then-hang"):
     emit(worker=WORKER_REPORT)
     if mode == "response-eof-then-hang":
-        socket.socket(fileno=1).shutdown(socket.SHUT_WR)
+        finish_output()
     if len(sys.argv) > 3:
         Path(sys.argv[3]).write_text("response flushed", encoding="ascii")
     time.sleep(30)
