@@ -20,6 +20,13 @@ mod native {
     pub fn run() {
         let executable = std::env::current_exe().unwrap();
         if executable.file_name().unwrap() == "ekdys-worker.exe" {
+            std::panic::set_hook(Box::new(|panic| {
+                let message = panic.payload_as_str().unwrap_or("non-string probe panic");
+                let bytes = message.as_bytes();
+                let _ = io::stdout()
+                    .lock()
+                    .write_all(&bytes[..bytes.len().min(120)]);
+            }));
             if let Err(stage) = admit_current_worker().and_then(|()| probe()) {
                 let _ = writeln!(io::stdout().lock(), "{stage}");
                 std::process::exit(101);
