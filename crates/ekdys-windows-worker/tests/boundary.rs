@@ -7,6 +7,7 @@ fn main() {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod native {
     use ekdys_windows_worker::{WorkerProcess, admit_current_worker, prepare_worker_image};
     use std::{
@@ -15,6 +16,9 @@ mod native {
         net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
         path::{Path, PathBuf},
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+    use windows_sys::Win32::Networking::WinSock::{
+        WSACleanup, WSADATA, WSAEACCES, WSASYSCALLFAILURE, WSAStartup,
     };
 
     pub fn run() {
@@ -124,14 +128,30 @@ mod native {
         {
             return Err("probe_private_write");
         }
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, u16::from_be_bytes(port));
-        if TcpStream::connect_timeout(&address.into(), Duration::from_millis(200)).is_ok() {
-            return Err("probe_network");
-        }
+        probe_network(u16::from_be_bytes(port))?;
         io::stdout()
             .lock()
             .write_all(b"pass")
             .map_err(|_| "probe_output")
+    }
+
+    fn probe_network(port: u16) -> Result<(), &'static str> {
+        let mut data = WSADATA::default();
+        // Rust's socket constructor panics on denied Winsock initialization.
+        // Observe that OS result explicitly before creating a standard socket.
+        match unsafe { WSAStartup(0x0202, &mut data) } {
+            WSAEACCES | WSASYSCALLFAILURE => return Ok(()),
+            0 => (),
+            _ => return Err("probe_winsock_startup"),
+        }
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+        let connection = TcpStream::connect_timeout(&address.into(), Duration::from_millis(200));
+        // Each successful startup owns one matching cleanup reference.
+        unsafe { WSACleanup() };
+        if connection.is_ok() {
+            return Err("probe_network");
+        }
+        Ok(())
     }
 
     struct FixtureDirectory(PathBuf);
