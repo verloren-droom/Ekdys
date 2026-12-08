@@ -207,7 +207,8 @@ jobs:
           }
           $cli = Join-Path $installDir 'ekdys-cli.exe'
           $worker = Join-Path $installDir 'ekdys-worker.exe'
-          $package = Get-Content -LiteralPath (Join-Path $installDir 'data/flutter_assets/assets/build-info.json') -Raw | ConvertFrom-Json
+          $installedReceipt = Join-Path $installDir 'data/flutter_assets/assets/build-info.json'
+          $package = Get-Content -LiteralPath $installedReceipt -Raw | ConvertFrom-Json
           $info = & $cli update build-info | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $info.target -cne $package.client.target -or
               $info.version -cne $package.client.version -or $info.flavor -cne 'reference') {
@@ -235,14 +236,20 @@ jobs:
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
           }
           $flutter = Join-Path $env:GITHUB_WORKSPACE '.cache/client-ci/flutter/bin/flutter.bat'
+          $testReceipt = Join-Path $env:GITHUB_WORKSPACE 'apps/ekdys-client/assets/build-info.json'
+          $originalReceipt = [IO.File]::ReadAllBytes($testReceipt)
           $env:EKDYS_TEST_INSTALLED_CLI = $cli
           Push-Location 'apps/ekdys-client'
           try {
+            # Flutter tests load assets from the source tree. Use the exact
+            # installed receipt so the bridge can verify the installed CLI.
+            Copy-Item -LiteralPath $installedReceipt -Destination $testReceipt -Force
             & $flutter --suppress-analytics test --no-pub --plain-name 'public CLI' test/runtime_panel_test.dart
             if ($LASTEXITCODE -ne 0) { throw 'Windows public CLI bridge tests failed.' }
             & $flutter --suppress-analytics test --no-pub --plain-name 'a checked plugin folder can query updates and cancel' test/client_test.dart
             if ($LASTEXITCODE -ne 0) { throw 'Windows plugin update dialog test failed.' }
           } finally {
+            [IO.File]::WriteAllBytes($testReceipt, $originalReceipt)
             Pop-Location
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI
           }
