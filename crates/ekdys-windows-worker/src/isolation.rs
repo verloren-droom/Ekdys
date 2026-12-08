@@ -4,15 +4,14 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LUID},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     Security::{
         AccessCheck,
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorA, SDDL_REVISION_1},
         CreateWellKnownSid, DuplicateTokenEx, EqualSid, FreeSid, GENERIC_MAPPING,
         GetTokenInformation,
         Isolation::DeriveAppContainerSidFromAppContainerName,
-        LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, PRIVILEGE_SET, PSID, SE_CHANGE_NOTIFY_NAME,
-        SE_PRIVILEGE_ENABLED, SECURITY_MAX_SID_SIZE, SecurityIdentification,
+        LUID_AND_ATTRIBUTES, PRIVILEGE_SET, PSID, SECURITY_MAX_SID_SIZE, SecurityIdentification,
         TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
         TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities,
         TokenImpersonation, TokenIntegrityLevel, TokenIsAppContainer, TokenPrivileges,
@@ -180,15 +179,18 @@ fn check_low_integrity(token: &Token) -> Result<(), &'static str> {
 }
 
 fn check_privileges(token: &Token) -> Result<(), &'static str> {
+    // wdm.h defines the well-known SeChangeNotifyPrivilege LUID as 23:0.
+    // Resolve it locally so this pre-read check does not need the LSA service.
+    const CHANGE_NOTIFY_PRIVILEGE: u32 = 23;
     // The kernel returns the count followed by a variable-length LUID array.
     #[repr(C)]
     struct Privileges {
         count: u32,
-        entries: [LUID_AND_ATTRIBUTES; 32],
+        entries: [LUID_AND_ATTRIBUTES; 64],
     }
     let mut privileges = Privileges {
         count: 0,
-        entries: [LUID_AND_ATTRIBUTES::default(); 32],
+        entries: [LUID_AND_ATTRIBUTES::default(); 64],
     };
     if !query_token(token, TokenPrivileges, &mut privileges) {
         return Err("worker_privilege_query");
@@ -197,15 +199,10 @@ fn check_privileges(token: &Token) -> Result<(), &'static str> {
         .entries
         .get(..privileges.count as usize)
         .ok_or("worker_privilege_query")?;
-    let mut traverse = LUID::default();
-    // The name is a static, NUL-terminated Win32 constant.
-    if unsafe { LookupPrivilegeValueW(null(), SE_CHANGE_NOTIFY_NAME, &mut traverse) } == 0 {
-        return Err("worker_privilege_query");
-    }
-    if entries.iter().any(|entry| {
-        entry.Attributes & SE_PRIVILEGE_ENABLED != 0
-            && (entry.Luid.LowPart != traverse.LowPart || entry.Luid.HighPart != traverse.HighPart)
-    }) {
+    if entries
+        .iter()
+        .any(|entry| entry.Luid.LowPart != CHANGE_NOTIFY_PRIVILEGE || entry.Luid.HighPart != 0)
+    {
         return Err("worker_token_privileges");
     }
     Ok(())
