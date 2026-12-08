@@ -226,6 +226,19 @@ pub(super) fn policy_lock(parent: &File, name: &str, shared: bool) -> Result<Fil
     Ok(lock)
 }
 
+pub(super) fn write_policy<T>(
+    parent: &File,
+    name: &str,
+    action: impl FnOnce() -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    let lock = policy_lock(parent, name, false)?;
+    let result = action();
+    // A concurrent fork can hold a duplicate until exec, even with CLOEXEC.
+    lock.unlock()
+        .map_err(|_| "account_unknown_cleanup_failed")?;
+    result
+}
+
 impl<'a> Profiles<'a> {
     pub(super) fn record(&self, subject: &str, field: Field) -> Result<Record, &'static str> {
         let mut hash = Context::new(&SHA256);
@@ -266,11 +279,7 @@ impl<'a> Profiles<'a> {
         &self,
         action: impl FnOnce() -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
-        let lock = policy_lock(&self.target.directory, "profile-moderation.lock", false)?;
-        let result = action();
-        lock.unlock()
-            .map_err(|_| "account_unknown_cleanup_failed")?;
-        result
+        write_policy(&self.target.directory, "profile-moderation.lock", action)
     }
 
     #[cfg(all(feature = "sqlcipher", unix))]
@@ -306,32 +315,34 @@ impl<'a> Profiles<'a> {
                 revision,
                 enabled,
                 max_bytes,
-            } => {
-                let _lock =
-                    policy_lock(&record.target.directory, "file-transfer-policy.lock", false)?;
-                let existing = TransferSettings::read(&record)?;
-                if *revision != existing.revision {
-                    return Err("file_transfer_policy_changed");
-                }
-                if management::file_transfer_bytes(max_bytes).is_none() {
-                    return Err("file_transfer_limit_invalid");
-                }
-                if existing.enabled == *enabled && existing.max_bytes == *max_bytes {
-                    return Ok(json!(existing));
-                }
-                let next = TransferSettings {
-                    revision: revision
-                        .checked_add(1)
-                        .ok_or("file_transfer_revision_exhausted")?,
-                    enabled: *enabled,
-                    max_bytes: max_bytes.clone(),
-                };
-                let mut bytes = Zeroizing::new(
-                    serde_json::to_vec(&next).map_err(|_| "file_transfer_limit_invalid")?,
-                );
-                record.write(&mut bytes, check)?;
-                Ok(json!(next))
-            }
+            } => write_policy(
+                &record.target.directory,
+                "file-transfer-policy.lock",
+                || {
+                    let existing = TransferSettings::read(&record)?;
+                    if *revision != existing.revision {
+                        return Err("file_transfer_policy_changed");
+                    }
+                    if management::file_transfer_bytes(max_bytes).is_none() {
+                        return Err("file_transfer_limit_invalid");
+                    }
+                    if existing.enabled == *enabled && existing.max_bytes == *max_bytes {
+                        return Ok(json!(existing));
+                    }
+                    let next = TransferSettings {
+                        revision: revision
+                            .checked_add(1)
+                            .ok_or("file_transfer_revision_exhausted")?,
+                        enabled: *enabled,
+                        max_bytes: max_bytes.clone(),
+                    };
+                    let mut bytes = Zeroizing::new(
+                        serde_json::to_vec(&next).map_err(|_| "file_transfer_limit_invalid")?,
+                    );
+                    record.write(&mut bytes, check)?;
+                    Ok(json!(next))
+                },
+            ),
         }
     }
 

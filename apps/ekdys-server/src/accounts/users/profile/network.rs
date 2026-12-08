@@ -121,33 +121,35 @@ impl Profiles<'_> {
             return Err("network_policy_changed");
         }
         check()?;
-        let _lock = moderation::policy_lock(
+        moderation::write_policy(
             &policy.record.target.directory,
             "network-policy-write.lock",
-            false,
-        )?;
-        let existing = policy.load()?;
-        if existing.revision != *revision {
-            return Err("network_policy_changed");
-        }
-        if *rules == existing.rules {
-            if existing.revision > 0 {
-                check()?;
+            || {
+                let existing = policy.load()?;
+                if existing.revision != *revision {
+                    return Err("network_policy_changed");
+                }
+                if *rules == existing.rules {
+                    if existing.revision > 0 {
+                        check()?;
+                        policy.confirm_publication()?;
+                    }
+                    return Ok(receipt(&existing));
+                }
+                let next = Settings {
+                    revision: revision
+                        .checked_add(1)
+                        .ok_or("network_policy_revision_exhausted")?,
+                    rules: rules.clone(),
+                };
+                let mut encoded = Zeroizing::new(
+                    serde_json::to_vec(&next).map_err(|_| "network_policy_invalid")?,
+                );
+                policy.record.write(&mut encoded, check)?;
                 policy.confirm_publication()?;
-            }
-            return Ok(receipt(&existing));
-        }
-        let next = Settings {
-            revision: revision
-                .checked_add(1)
-                .ok_or("network_policy_revision_exhausted")?,
-            rules: rules.clone(),
-        };
-        let mut encoded =
-            Zeroizing::new(serde_json::to_vec(&next).map_err(|_| "network_policy_invalid")?);
-        policy.record.write(&mut encoded, check)?;
-        policy.confirm_publication()?;
-        Ok(receipt(&next))
+                Ok(receipt(&next))
+            },
+        )
     }
 }
 
