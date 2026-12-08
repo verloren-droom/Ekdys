@@ -101,7 +101,9 @@ final class AttachmentClipboard {
 
   static Future<AttachmentClipboard?> detect() async {
     try {
-      final limit = await _channel.invokeMethod<Object>('attachmentClipboardLimit');
+      final limit = await _channel.invokeMethod<Object>(
+        'attachmentClipboardLimit',
+      );
       if (limit is int && limit > 0) {
         return AttachmentClipboard._(limit.clamp(1, maxPluginAttachmentBytes));
       }
@@ -126,8 +128,8 @@ final class AttachmentClipboard {
   }
 
   Future<LocalAttachment?> paste() async => _decodeSelection(
-      await _channel.invokeMethod<Object>('pasteLocalAttachment'),
-    );
+    await _channel.invokeMethod<Object>('pasteLocalAttachment'),
+  );
 }
 
 Future<List<LocalAttachment>> selectAttachmentFiles({

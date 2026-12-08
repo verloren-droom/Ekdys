@@ -167,6 +167,7 @@ final class AccountConnection extends ChangeNotifier {
       return false;
     }
   }
+
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
   static const _recentLoginsKey = 'account.recent-logins';

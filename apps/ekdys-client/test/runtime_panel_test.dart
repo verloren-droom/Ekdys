@@ -181,7 +181,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(EkdysClient(bridge: ClientBridge(), accountAvailable: true));
+    await tester.pumpWidget(
+      EkdysClient(bridge: ClientBridge(), accountAvailable: true),
+    );
     await tester.tap(find.byKey(const ValueKey('navigation-settings')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('runtime-connection')), findsNothing);
@@ -299,10 +301,7 @@ void main() {
       lessThan(tester.getTopLeft(connection).dx),
     );
     expect(tester.getTopLeft(connection).dx, tester.getTopLeft(about).dx);
-    final privacyCard = find.ancestor(
-      of: privacy,
-      matching: find.byType(Card),
-    );
+    final privacyCard = find.ancestor(of: privacy, matching: find.byType(Card));
     for (final control in [
       find.text('Hide this device'),
       if (ScreenPrivacy.supported)

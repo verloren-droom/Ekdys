@@ -38,7 +38,13 @@ Future<void> main(List<String> arguments) async {
   );
   final bridge = ClientBridge();
   final accountAvailable = await AccountConnection.nativeAvailable();
-  runApp(EkdysClient(accountAvailable: accountAvailable, bridge: bridge, themes: themes));
+  runApp(
+    EkdysClient(
+      accountAvailable: accountAvailable,
+      bridge: bridge,
+      themes: themes,
+    ),
+  );
   await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
   stdout.writeln('EKDYS_PERF_READY');
   await stdout.flush();

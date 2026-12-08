@@ -22,18 +22,22 @@ void main() {
   const sample = {'uploaded': 220, 'downloaded': 460, 'elapsedMicros': 1000000};
   const identity = {'id': id, 'traffic': sample};
 
-  test('native account support follows the installed channel and executable', () async {
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
-    expect(await AccountConnection.nativeAvailable(), isFalse);
-    for (final available in [true, false]) {
-      messenger.setMockMethodCallHandler(platform, (call) async {
-        expect(call.method, 'available');
-        return available;
-      });
-      expect(await AccountConnection.nativeAvailable(), available);
-    }
-  });
+  test(
+    'native account support follows the installed channel and executable',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      expect(await AccountConnection.nativeAvailable(), isFalse);
+      for (final available in [true, false]) {
+        messenger.setMockMethodCallHandler(platform, (call) async {
+          expect(call.method, 'available');
+          return available;
+        });
+        expect(await AccountConnection.nativeAvailable(), available);
+      }
+    },
+  );
 
   test('confirmed replacement changes server only after validating and saving the public profile', () async {
     final runtime = TestServerRuntime()..passwordOnly = true;
@@ -466,14 +470,16 @@ void main() {
   });
 
   test('sibling workspace releases share one channel and stay bound to their session', () async {
-    final runtime = TestServerRuntime(pluginDirectory: '/synthetic/plugin-library')
-      ..passwordOnly = true;
+    final runtime = TestServerRuntime(
+      pluginDirectory: '/synthetic/plugin-library',
+    )..passwordOnly = true;
     final account = AccountConnection(
       supported: true,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final started = Completer<void>();
     final resume = Completer<void>();
     final requests = <int>[];
@@ -494,7 +500,11 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
       inFlight--;
-      return jsonEncode({'status': 'closed', 'sequence': requests.length, 'widgetId': widget});
+      return jsonEncode({
+        'status': 'closed',
+        'sequence': requests.length,
+        'widgetId': widget,
+      });
     });
     addTearDown(() {
       account.dispose();
@@ -503,15 +513,19 @@ void main() {
     await account.saveServer(runtime.origin, utf8.encode('{}'));
     expect(await account.signIn({}), isTrue);
     final owner = account.session!;
-    Future<Map<String, dynamic>> release(int widget) => account.workspace(owner, {
-      'operation': 'close', 'widgetId': widget,
-    });
+    Future<Map<String, dynamic>> release(int widget) =>
+        account.workspace(owner, {'operation': 'close', 'widgetId': widget});
     final first = release(1);
     await started.future;
-    final siblings = Future.wait([for (var widget = 2; widget <= 8; widget++) release(widget)]);
+    final siblings = Future.wait([
+      for (var widget = 2; widget <= 8; widget++) release(widget),
+    ]);
     resume.complete();
     expect((await first)['widgetId'], 1);
-    expect((await siblings).map((reply) => reply['widgetId']), orderedEquals([2, 3, 4, 5, 6, 7, 8]));
+    expect(
+      (await siblings).map((reply) => reply['widgetId']),
+      orderedEquals([2, 3, 4, 5, 6, 7, 8]),
+    );
     expect(requests, orderedEquals([1, 2, 3, 4, 5, 6, 7, 8]));
     expect(account.session, owner);
     await account.close();

@@ -32,7 +32,14 @@ Future<void> main() async {
         }
         return settings;
       });
-  final (_, library, settings, executable, pluginDirectory, accountAvailable) = await (
+  final (
+    _,
+    library,
+    settings,
+    executable,
+    pluginDirectory,
+    accountAvailable,
+  ) = await (
     languages,
     themes,
     preferences,

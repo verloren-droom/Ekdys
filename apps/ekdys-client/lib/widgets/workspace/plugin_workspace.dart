@@ -93,6 +93,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       if (mounted && clipboard != null) setState(() => _clipboard = clipboard);
     });
   }
+
   (ClientBridge, int, String)? _opened;
   ((ClientBridge, int, String), String)? _search;
   double? _draggedListWidth;
@@ -507,8 +508,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       bytes = await _readCurrentAttachment((owner: owner, item: item), current);
       if (!current()) return;
       final copied =
-          bytes != null &&
-          await clipboard.copy(item.attachmentName, bytes);
+          bytes != null && await clipboard.copy(item.attachmentName, bytes);
       if (!mounted || !current()) return;
       if (copied) {
         showClientSuccess(context, widget.strings.attachmentCopied);

@@ -4888,9 +4888,12 @@ void main() {
 
     final save = await openSaveMenu();
     await tester.runAsync(() => tester.tap(save));
-    for (var attempt = 0;
-        attempt < 30 && (!output.existsSync() || output.lengthSync() != bytes.length);
-        attempt++) {
+    for (
+      var attempt = 0;
+      attempt < 30 &&
+          (!output.existsSync() || output.lengthSync() != bytes.length);
+      attempt++
+    ) {
       await tester.pump(const Duration(milliseconds: 25));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -4910,24 +4913,33 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  test('attachment clipboard follows the installed adapter byte budget', () async {
-    const channel = MethodChannel('app.ekdys/client');
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    expect(await AttachmentClipboard.detect(), isNull);
-    var reportedLimit = 128 * 1024;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'attachmentClipboardLimit');
-      return reportedLimit;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final clipboard = (await AttachmentClipboard.detect())!;
-    expect(clipboard.canCopy(reportedLimit), isTrue);
-    expect(await clipboard.copy(null, Uint8List(reportedLimit + 1)), isFalse);
-    reportedLimit = 2 * maxPluginAttachmentBytes;
-    expect((await AttachmentClipboard.detect())!.canCopy(maxPluginAttachmentBytes + 1), isFalse);
-    reportedLimit = 0;
-    expect(await AttachmentClipboard.detect(), isNull);
-  });
+  test(
+    'attachment clipboard follows the installed adapter byte budget',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      expect(await AttachmentClipboard.detect(), isNull);
+      var reportedLimit = 128 * 1024;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'attachmentClipboardLimit');
+        return reportedLimit;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final clipboard = (await AttachmentClipboard.detect())!;
+      expect(clipboard.canCopy(reportedLimit), isTrue);
+      expect(await clipboard.copy(null, Uint8List(reportedLimit + 1)), isFalse);
+      reportedLimit = 2 * maxPluginAttachmentBytes;
+      expect(
+        (await AttachmentClipboard.detect())!.canCopy(
+          maxPluginAttachmentBytes + 1,
+        ),
+        isFalse,
+      );
+      reportedLimit = 0;
+      expect(await AttachmentClipboard.detect(), isNull);
+    },
+  );
 
   testWidgets('attachment menu quotes, copies for paste, and retracts', (
     tester,
@@ -6700,7 +6712,9 @@ void main() {
         ..status = BridgeStatus.active
         ..plugin = 'dev.ekdys.widget'
         ..view = const PluginView(1, 'Current plugin', []);
-      await tester.pumpWidget(EkdysClient(bridge: bridge, accountAvailable: true));
+      await tester.pumpWidget(
+        EkdysClient(bridge: bridge, accountAvailable: true),
+      );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 208);
       expect(find.byKey(const ValueKey('account-entry')), findsOneWidget);

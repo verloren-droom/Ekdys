@@ -64,7 +64,10 @@ class _ServerUserListState extends State<ServerUserList> {
       );
       if (!mounted || connection.session != session || page == null) return;
       setState(() {
-        _users = [if (after != null && _loadedSession == session) ...?_users, ...page.users];
+        _users = [
+          if (after != null && _loadedSession == session) ...?_users,
+          ...page.users,
+        ];
         _loadedSession = session;
         _next = page.next;
         _appliedQuery = query;
@@ -120,7 +123,11 @@ class _ServerUserListState extends State<ServerUserList> {
     listenable: widget.connection,
     builder: (context, _) {
       final s = widget.strings;
-      final users = widget.connection.administrator && widget.connection.session == _loadedSession ? _users : null;
+      final users =
+          widget.connection.administrator &&
+              widget.connection.session == _loadedSession
+          ? _users
+          : null;
       final selection = widget.selected;
       final colors = Theme.of(context).colorScheme;
       final busy = widget.connection.busy || !widget.connection.administrator;
@@ -266,9 +273,10 @@ class ServerUserDetails extends StatelessWidget {
                   ? s.serverUserNoConnections
                   : addresses.join('\n'),
             ),
-            if (addresses != null && (connections!['count'] as int) > addresses.length)
-            Text(s.serverUserConnectionCount(connections['count'] as int)),
-          if (addresses != null)
+            if (addresses != null &&
+                (connections!['count'] as int) > addresses.length)
+              Text(s.serverUserConnectionCount(connections['count'] as int)),
+            if (addresses != null)
               Text(s.serverUserSnapshot, style: theme.textTheme.bodySmall),
           ],
         ),

@@ -638,7 +638,9 @@ final class ClientStrings {
   String get serverUserId => _text('serverUserId');
   String get serverUserEmail => _text('serverUserEmail');
   String get serverUserDevices => _text('serverUserDevices');
-  String serverUserConnectionCount(int count) => _text('serverUserConnectionCount').replaceAll('{count}', count.toString());
+  String serverUserConnectionCount(int count) =>
+      _text('serverUserConnectionCount')
+          .replaceAll('{count}', count.toString());
   String get serverUserConnections => _text('serverUserConnections');
   String get serverUserNoConnections => _text('serverUserNoConnections');
   String get serverUserUnobserved => _text('serverUserUnobserved');
