@@ -6,16 +6,16 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     Security::{
-        AccessCheck,
+        AccessCheck, AdjustTokenPrivileges,
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorA, SDDL_REVISION_1},
         CreateWellKnownSid, DuplicateTokenEx, EqualSid, FreeSid, GENERIC_MAPPING,
         GetTokenInformation,
         Isolation::DeriveAppContainerSidFromAppContainerName,
-        LUID_AND_ATTRIBUTES, PRIVILEGE_SET, PSID, SECURITY_MAX_SID_SIZE, SecurityIdentification,
-        TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
-        TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities,
-        TokenImpersonation, TokenIntegrityLevel, TokenIsAppContainer, TokenPrivileges,
-        WinLowLabelSid,
+        LUID_AND_ATTRIBUTES, PRIVILEGE_SET, PSID, SE_PRIVILEGE_REMOVED, SECURITY_MAX_SID_SIZE,
+        SecurityIdentification, TOKEN_ADJUST_PRIVILEGES, TOKEN_APPCONTAINER_INFORMATION,
+        TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+        TokenAppContainerSid, TokenCapabilities, TokenImpersonation, TokenIntegrityLevel,
+        TokenIsAppContainer, TokenPrivileges, WinLowLabelSid,
     },
     Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
     System::{
@@ -178,7 +178,7 @@ fn check_low_integrity(token: &Token) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn check_privileges(token: &Token) -> Result<(), &'static str> {
+fn retain_worker_privileges(token: &Token) -> Result<(), &'static str> {
     // wdm.h defines the well-known SeChangeNotifyPrivilege LUID as 23:0.
     // Resolve it locally so this pre-read check does not need the LSA service.
     const CHANGE_NOTIFY_PRIVILEGE: u32 = 23;
@@ -199,9 +199,47 @@ fn check_privileges(token: &Token) -> Result<(), &'static str> {
         .entries
         .get(..privileges.count as usize)
         .ok_or("worker_privilege_query")?;
-    if entries
+    let allowed = |entry: &LUID_AND_ATTRIBUTES| {
+        entry.Luid.LowPart == CHANGE_NOTIFY_PRIVILEGE && entry.Luid.HighPart == 0
+    };
+    let mut removal = Privileges {
+        count: 0,
+        entries: [LUID_AND_ATTRIBUTES::default(); 64],
+    };
+    for (entry, target) in entries
         .iter()
-        .any(|entry| entry.Luid.LowPart != CHANGE_NOTIFY_PRIVILEGE || entry.Luid.HighPart != 0)
+        .filter(|entry| !allowed(entry))
+        .zip(&mut removal.entries)
+    {
+        *target = LUID_AND_ATTRIBUTES {
+            Luid: entry.Luid,
+            Attributes: SE_PRIVILEGE_REMOVED,
+        };
+        removal.count += 1;
+    }
+    if removal.count == 0 {
+        return Ok(());
+    }
+    // Only this already verified AppContainer's primary token is changed.
+    // SE_PRIVILEGE_REMOVED makes the removal irreversible within this token.
+    if unsafe {
+        AdjustTokenPrivileges(
+            token.0,
+            0,
+            std::ptr::from_ref(&removal).cast(),
+            0,
+            null_mut(),
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err("worker_privilege_remove");
+    }
+    if !query_token(token, TokenPrivileges, &mut privileges)
+        || !privileges
+            .entries
+            .get(..privileges.count as usize)
+            .is_some_and(|entries| entries.iter().all(allowed))
     {
         return Err("worker_token_privileges");
     }
@@ -212,8 +250,13 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     let mut raw = null_mut();
     // GetCurrentProcess returns a pseudo handle. OpenProcessToken creates
     // the handle owned below with only the rights used for admission.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut raw) }
-        == 0
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES,
+            &mut raw,
+        )
+    } == 0
     {
         return Err("worker_open_token");
     }
@@ -246,7 +289,7 @@ fn check_worker_token(expected: &ContainerSid) -> Result<(), &'static str> {
     }
     check_package_access(&token)?;
     check_low_integrity(&token)?;
-    check_privileges(&token)
+    retain_worker_privileges(&token)
 }
 
 fn has_worker_limits() -> bool {
