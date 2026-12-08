@@ -19,7 +19,7 @@ from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.processes import exit_on_signal, run_process_group
 from scripts.ekdys_tools.process_sampling import sample_rss
-from scripts.ekdys_tools.rust_toolchain import rust_environment
+from scripts.ekdys_tools.rust_toolchain import cargo_executable, rust_environment
 
 
 PREFIX = "EKDYS_PERF_JSON "
@@ -181,11 +181,7 @@ def main():
     build = run_command([env["CARGO"], "test", "--release", "--locked", "--offline", "-p",
                      "ekdys-cli", "--test", "performance", "--no-run",
                      "--message-format=json"], env)
-    artifacts = [json.loads(line) for line in build.splitlines() if line.startswith("{")]
-    binaries = [a["executable"] for a in artifacts if a.get("reason") == "compiler-artifact"
-                and a.get("target", {}).get("name") == "performance" and a.get("executable")]
-    if len(binaries) != 1:
-        raise RuntimeError("benchmark executable could not be resolved unambiguously")
+    binary = cargo_executable(build, "performance", test=True)
     hardware = {}
     if platform.system() == "Darwin":
         for key in ("hw.model", "machdep.cpu.brand_string", "hw.memsize", "hw.logicalcpu"):
@@ -205,7 +201,7 @@ def main():
               "runs": []}
     for index in range(args.repeat):
         print(f"Running {args.workload}/{args.profile} {index + 1}/{args.repeat}...", flush=True)
-        result = benchmark(binaries[0], args.profile, env)
+        result = benchmark(binary, args.profile, env)
         report["runs"].append(result)
         for case in result["cases"]:
             print(f"{case['scenario']} c={case['concurrency']}: "

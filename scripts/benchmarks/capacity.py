@@ -16,7 +16,7 @@ from scripts.benchmarks.execution import TIMEOUTS, measure_command, run_command,
 from scripts.ekdys_tools.processes import exit_on_signal
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.sqlcipher import storage_environment
-from scripts.ekdys_tools.rust_toolchain import rust_environment
+from scripts.ekdys_tools.rust_toolchain import cargo_executable, cargo_target_dir, rust_environment
 
 
 MIXED = "net::tests::data_tests::load_tests::mixed_load_tests::authenticated_wss_mixed_data_"
@@ -29,16 +29,6 @@ def consumer_sources(environment):
         for name in run_command(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], environment).split("\0")
         if name and not name.endswith(".md") and (ROOT / name).is_file()
     }
-
-
-def executable(output, name):
-    artifacts = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
-    paths = [a["executable"] for a in artifacts if a.get("reason") == "compiler-artifact"
-             and a.get("target", {}).get("name") == name and a.get("profile", {}).get("test")
-             and a.get("executable")]
-    if len(paths) != 1:
-        raise RuntimeError(f"cannot resolve one exact test executable for {name}")
-    return paths[0]
 
 
 def scenarios(repeat):
@@ -135,7 +125,7 @@ def main():
         report["consumer_sources"] = consumer_sources(env)
         common = ["--release", "--locked", "--offline"]
 
-        def build(arguments, name=None):
+        def build(arguments, name):
             command = [env["CARGO"], *arguments, *common, "--message-format=json"]
             print("Building " + " ".join(arguments), flush=True)
             # Native Release test linking is preparation, separate from each
@@ -143,14 +133,13 @@ def main():
             output = run_command(command, env, timeout=360)
             report["builds"].append({"command": command, "output_sha256": hashlib.sha256(output.encode()).hexdigest()})
             save()
-            return executable(output, name) if name else None
+            return cargo_executable(output, name, test=arguments[0] == "test")
 
-        build(["build", "-p", "ekdys-worker", "-p", "ekdys-cli"])
+        worker = Path(build(["build", "-p", "ekdys-worker", "-p", "ekdys-cli"], "ekdys-worker"))
         binaries = {"performance": build(["test", "-p", "ekdys-cli", "--test", "performance", "--no-run"], "performance"),
                     "peers": build(["test", "-p", "ekdys-cli", "--test", "peers", "--no-run"], "peers"),
                     "ekdys_server": build(["test", "-p", "ekdys-server", "--features", "sqlcipher", "--lib", "--no-run",
-                                           "--target-dir", str(ROOT / "target/product-storage")], "ekdys_server")}
-        worker = ROOT / "target/release/ekdys-worker"
+                                           "--target-dir", str(cargo_target_dir(env) / "product-storage")], "ekdys_server")}
         env["EKDYS_STORAGE_TEST_WORKER"] = str(worker)
         report["worker_sha256"] = file_sha256(worker)
         for scenario in plan:

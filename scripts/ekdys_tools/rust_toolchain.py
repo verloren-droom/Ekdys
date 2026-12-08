@@ -1,4 +1,5 @@
 """Resolve the repository's installed Rust toolchain without changing user defaults."""
+import json
 import os
 from pathlib import Path
 import re
@@ -33,6 +34,22 @@ def _tool_path(rustup, channel, tool, environment):
 def cargo_target_dir(environment):
     """Locate artifacts from Cargo commands run at the workspace root."""
     return ROOT / environment.get("CARGO_TARGET_DIR", "target")
+
+
+def cargo_executable(output, name, *, test):
+    """Select exactly one binary reported by the current Cargo invocation."""
+    paths = []
+    for line in output.splitlines():
+        if line.startswith("{"):
+            item = json.loads(line)
+            if (item.get("reason") == "compiler-artifact"
+                    and item.get("target", {}).get("name") == name
+                    and item.get("profile", {}).get("test") is test
+                    and item.get("executable")):
+                paths.append(item["executable"])
+    if len(paths) != 1:
+        raise RuntimeError(f"cannot resolve one Cargo executable for {name}")
+    return paths[0]
 
 
 def pinned_channel():

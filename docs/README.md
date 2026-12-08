@@ -24,6 +24,16 @@
 | 工程与决策 | [贡献指南](../CONTRIBUTING.md) · [开发流程](development/workflow.md) · [工程规范](development/engineering.md) · [技术政策](development/technology-policy.md) · [ADR](decisions/README.md) |
 | 验证记录 | [M1 宿主](development/m1/README.md) · [M2 存储与恢复](development/m2/README.md) · [历史实测](development/history/README.md) |
 
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| `apps/` | 客户端、服务端、CLI 与 worker，以及各自的原生资源 |
+| `crates/` | 宿主、协议、执行、存储、更新等共享 Rust 模块 |
+| `plugins/` 与 `sdk/` | 第一方插件、各自的业务文档和公开插件 SDK |
+| `scripts/` 与 `tests/` | 构建、发布、验收命令和跨模块测试夹具 |
+| `assets/logos/` | 应用标志源文件索引与资源生成方式 |
+
 ## 更新规则
 
 需求和验收条件写入 `product/`，接口、权限及失败行为写入 `contracts/`，技术取舍写入 `decisions/`。插件的使用、领域接口和业务流程随各自源码集中维护。进度记录注明日期、环境、结果与未验证范围，历史报告保留原始命令和失败记录。

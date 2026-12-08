@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 import unittest
 
-from scripts.benchmarks import capacity as capacity
+from scripts.benchmarks import capacity
+from scripts.ekdys_tools.rust_toolchain import cargo_executable
 
 
 class CapacityTests(unittest.TestCase):
@@ -35,11 +36,16 @@ class CapacityTests(unittest.TestCase):
     def test_artifact_resolution_refuses_missing_ambiguous_or_non_test_binary_and_recovers(self):
         artifact = {"reason": "compiler-artifact", "target": {"name": "ekdys_server"}, "profile": {"test": True}, "executable": "/synthetic/server-tests"}
         valid = json.dumps(artifact)
-        self.assertEqual(capacity.executable(valid, "ekdys_server"), artifact["executable"])
+        self.assertEqual(cargo_executable(valid, "ekdys_server", test=True), artifact["executable"])
         for output in ("", valid + "\n" + valid, json.dumps({**artifact, "profile": {"test": False}})):
             with self.assertRaises(RuntimeError):
-                capacity.executable(output, "ekdys_server")
-        self.assertEqual(capacity.executable("cargo diagnostic\n" + valid, "ekdys_server"), artifact["executable"])
+                cargo_executable(output, "ekdys_server", test=True)
+        self.assertEqual(cargo_executable("cargo diagnostic\n" + valid, "ekdys_server", test=True), artifact["executable"])
+
+        worker = {**artifact, "target": {"name": "ekdys-worker"}, "profile": {"test": False},
+                  "executable": "/custom/cargo/release/ekdys-worker"}
+        self.assertEqual(cargo_executable(valid + "\n" + json.dumps(worker), "ekdys-worker", test=False),
+                         worker["executable"])
 
     def test_failed_accounting_and_shutdown_remain_visible_and_damaged_output_is_not_accepted(self):
         output = '\n'.join('mixed_data_load_observation ' + json.dumps(item) for item in (
