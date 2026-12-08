@@ -115,6 +115,10 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                         return@setMethodCallHandler
                     }
+                    "screenPrivacyCoverage" -> {
+                        result.success("window")
+                        return@setMethodCallHandler
+                    }
                     "setScreenPrivacy" -> {
                         val enabled = call.arguments as? Boolean
                         if (enabled == null) {

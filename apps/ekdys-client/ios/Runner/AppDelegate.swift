@@ -21,6 +21,10 @@ import UIKit
     keyboard = KeyboardPresence(messenger: messenger, active: UIApplication.didBecomeActiveNotification)
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
+        if call.method == "screenPrivacyCoverage" {
+          result(self == nil ? nil : "scene")
+          return
+        }
         guard call.method == "setScreenPrivacy" else {
           result(FlutterMethodNotImplemented)
           return

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,6 +29,7 @@ class SettingsPanel extends StatelessWidget {
     required this.theme,
     this.onTheme,
     this.onLanguage,
+    this.screenPrivacy,
     this.onScreenPrivacy,
     required this.themes,
     this.buildInfo,
@@ -46,6 +45,7 @@ class SettingsPanel extends StatelessWidget {
   final ThemeMode theme;
   final ValueChanged<ThemeMode>? onTheme;
   final ValueChanged<ClientLanguage>? onLanguage;
+  final ({ScreenPrivacyCoverage coverage, bool? active})? screenPrivacy;
   final ValueChanged<bool>? onScreenPrivacy;
   final ThemeLibrary themes;
   final Future<ClientBuildInfo>? buildInfo;
@@ -187,20 +187,27 @@ class SettingsPanel extends StatelessWidget {
     final s = strings;
     final server = account;
     final devices = server != null && server.supported ? server.devices : null;
-    final screenPrivacy = ScreenPrivacy.supported;
+    final privacy = screenPrivacy;
     return [
-      if (devices != null || screenPrivacy)
+      if (devices != null || privacy != null)
         _SettingsSection(
           key: const ValueKey('settings-privacy-section'),
           title: s.settingsPrivacy,
           children: [
-            if (screenPrivacy)
+            if (privacy != null)
               SettingsSwitchRow(
                 switchKey: const ValueKey('settings-screen-privacy'),
                 icon: Icons.shield_outlined,
                 label: s.screenPrivacy,
-                help: Platform.isIOS ? s.screenPrivacyIos : null,
-                value: preferences.screenPrivacy,
+                detail:
+                    !preferences.busy &&
+                        privacy.active != preferences.screenPrivacy
+                    ? Text(s.screenPrivacyUnconfirmed)
+                    : null,
+                help: privacy.coverage == ScreenPrivacyCoverage.scene
+                    ? s.screenPrivacyScene
+                    : null,
+                value: privacy.active == true,
                 onChanged: onScreenPrivacy,
               ),
             if (devices != null)

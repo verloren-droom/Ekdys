@@ -315,7 +315,8 @@ final class ClientStrings {
   String get deviceConnectionFailed => _text('deviceConnectionFailed');
   String get screenPrivacy => _text('screenPrivacy');
   String get screenPrivacyActive => _text('screenPrivacyActive');
-  String get screenPrivacyIos => _text('screenPrivacyIos');
+  String get screenPrivacyScene => _text('screenPrivacyScene');
+  String get screenPrivacyUnconfirmed => _text('screenPrivacyUnconfirmed');
   String get launchAtLogin => _text('launchAtLogin');
   String get launchAtLoginDescription => _text('launchAtLoginDescription');
   String get launchAtLoginApproval => _text('launchAtLoginApproval');

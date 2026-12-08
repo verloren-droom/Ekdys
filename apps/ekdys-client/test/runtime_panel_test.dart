@@ -13,7 +13,6 @@ import 'package:ekdys_client/bridge/plugin_metadata.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
-import 'package:ekdys_client/screen_privacy.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/file_drop_target.dart';
 import 'package:ekdys_client/widgets/client_notice.dart';
@@ -335,16 +334,11 @@ void main() {
     );
     expect(tester.getTopLeft(connection).dx, tester.getTopLeft(about).dx);
     final privacyCard = find.ancestor(of: privacy, matching: find.byType(Card));
-    for (final control in [
-      find.text('Hide this device'),
-      if (ScreenPrivacy.supported)
-        find.byKey(const ValueKey('settings-screen-privacy')),
-    ]) {
-      expect(
-        find.descendant(of: privacyCard, matching: control),
-        findsOneWidget,
-      );
-    }
+    expect(
+      find.descendant(of: privacyCard, matching: find.text('Hide this device')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('settings-screen-privacy')), findsNothing);
 
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

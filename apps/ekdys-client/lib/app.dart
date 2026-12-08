@@ -64,6 +64,7 @@ class EkdysClient extends StatefulWidget {
     this.accountStorage,
     this.startRuntime = false,
     this.accountAvailable = false,
+    this.screenPrivacy,
   });
   final ClientBridge bridge;
   final ThemeLibrary? themes;
@@ -71,6 +72,7 @@ class EkdysClient extends StatefulWidget {
   final SharedPreferencesAsync? accountStorage;
   final bool startRuntime;
   final bool accountAvailable;
+  final ScreenPrivacy? screenPrivacy;
   @override
   State<EkdysClient> createState() => _EkdysClientState();
 }
@@ -1005,12 +1007,25 @@ class _EkdysClientState extends State<EkdysClient> {
     _keyboard.addListener(_updateTray);
     bridge.addListener(_bridgeChanged);
     bridge.library.addListener(_libraryChanged);
-    if (widget.startRuntime || _themes.loadFailed) {
+    final privacy = widget.screenPrivacy;
+    final privacyRestoreFailed =
+        _preferences.screenPrivacy && privacy != null && privacy.active == null;
+    if (widget.startRuntime || _themes.loadFailed || privacyRestoreFailed) {
       final startup = _runtimeStartup = Completer<void>();
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final context = _navigator.currentContext;
         try {
           if (context == null || !mounted) return;
+          if (privacyRestoreFailed) {
+            unawaited(
+              showClientError(
+                context,
+                _strings,
+                _strings.screenPrivacyUnconfirmed,
+                presentation: ErrorPresentation.dismissibleToast,
+              ),
+            );
+          }
           if (_themes.loadFailed) {
             unawaited(
               showClientError(
@@ -1666,6 +1681,7 @@ class _EkdysClientState extends State<EkdysClient> {
   @override
   Widget build(BuildContext context) {
     final s = _strings;
+    final privacy = widget.screenPrivacy;
     _updateTray();
     return ThemeAssets(
       store: _themes.assets,
@@ -1915,10 +1931,7 @@ class _EkdysClientState extends State<EkdysClient> {
                     connectionOrigin: view == null
                         ? null
                         : _accountConnection.origin,
-                    screenPrivacy:
-                        showConnection &&
-                        ScreenPrivacy.supported &&
-                        _preferences.screenPrivacy,
+                    screenPrivacy: showConnection && privacy?.active == true,
                     onConnectionSettings:
                         showConnection &&
                             view != null &&
@@ -2305,14 +2318,22 @@ class _EkdysClientState extends State<EkdysClient> {
                                                         .registrationApplications,
                                                   )
                                                 : null,
-                                            onScreenPrivacy: _preferences.busy
+                                            screenPrivacy: privacy == null
+                                                ? null
+                                                : (
+                                                    coverage: privacy.coverage,
+                                                    active: privacy.active,
+                                                  ),
+                                            onScreenPrivacy:
+                                                privacy == null ||
+                                                    _preferences.busy
                                                 ? null
                                                 : (value) => _savePreference(
                                                     context,
                                                     () => _preferences
                                                         .setScreenPrivacy(
                                                           value,
-                                                          ScreenPrivacy.apply,
+                                                          privacy.apply,
                                                         ),
                                                   ),
                                             onTheme: _preferences.busy

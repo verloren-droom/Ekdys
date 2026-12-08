@@ -257,6 +257,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         return
       }
       if (NSApp.delegate as? AppDelegate)?.handleClientNotification(call, result: result) == true { return }
+      if call.method == "screenPrivacyCoverage" {
+        result(self == nil ? nil : "window")
+        return
+      }
       if call.method == "setScreenPrivacy" {
         guard let self, let enabled = call.arguments as? Bool else {
           result(FlutterError(code: "screen_privacy_invalid", message: nil, details: nil))

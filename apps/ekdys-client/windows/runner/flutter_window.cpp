@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -58,6 +60,16 @@ bool FlutterWindow::OnCreate() {
         result->Success(flutter::EncodableValue(status));
       } else {
         result->Error("launch_at_login_failed");
+      }
+      return;
+    }
+    if (call.method_name() == "screenPrivacyCoverage") {
+      BOOL composition = FALSE;
+      if (GetHandle() &&
+          SUCCEEDED(DwmIsCompositionEnabled(&composition)) && composition) {
+        result->Success(flutter::EncodableValue("window"));
+      } else {
+        result->Success();
       }
       return;
     }

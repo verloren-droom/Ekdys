@@ -25,13 +25,7 @@ Future<void> main() async {
           : ThemeAssetStore(Directory('${directory.path}/appearance/images')),
     ),
   );
-  final preferences = PresentationPreferences.load(languagesReady: languages)
-      .then((settings) async {
-        if (ScreenPrivacy.supported && settings.screenPrivacy) {
-          await ScreenPrivacy.apply(true);
-        }
-        return settings;
-      });
+  final preferences = PresentationPreferences.load(languagesReady: languages);
   final (
     _,
     library,
@@ -39,6 +33,7 @@ Future<void> main() async {
     executable,
     pluginDirectory,
     accountAvailable,
+    screenPrivacy,
   ) = await (
     languages,
     themes,
@@ -46,6 +41,9 @@ Future<void> main() async {
     _nativeExecutable(),
     support.then(_pluginDirectory),
     AccountConnection.nativeAvailable(),
+    preferences.then(
+      (settings) => ScreenPrivacy.restore(settings.screenPrivacy),
+    ),
   ).wait;
   final bridge = ClientBridge(
     connection: CliConnection(
@@ -61,6 +59,7 @@ Future<void> main() async {
       preferences: settings,
       startRuntime: true,
       accountAvailable: accountAvailable,
+      screenPrivacy: screenPrivacy,
     ),
   );
 }

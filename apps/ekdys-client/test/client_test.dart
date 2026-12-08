@@ -3608,8 +3608,29 @@ void main() {
         ClientKeymap.read({'settings': 'Primary+K', 'plugins': ''}),
       );
 
+      final privacyChanges = <bool>[];
+      const native = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        switch (call.method) {
+          case 'screenPrivacyCoverage':
+            return 'scene';
+          case 'setScreenPrivacy':
+            privacyChanges.add(call.arguments as bool);
+            return null;
+          default:
+            throw MissingPluginException();
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      final initialPrivacy = await ScreenPrivacy.restore(before.screenPrivacy);
       await tester.pumpWidget(
-        EkdysClient(bridge: ClientBridge(), preferences: before),
+        EkdysClient(
+          bridge: ClientBridge(),
+          preferences: before,
+          screenPrivacy: initialPrivacy,
+        ),
       );
       await tester.drag(
         find.byKey(const ValueKey('resize-navigation-edge')),
@@ -3619,36 +3640,36 @@ void main() {
       expect(before.sidebarWidth, 110);
       await tester.tap(find.byKey(const ValueKey('navigation-settings')));
       await tester.pumpAndSettle();
-      final privacyChanges = <bool>[];
-      const native = MethodChannel('app.ekdys/client');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(native, (call) async {
-        expect(call.method, 'setScreenPrivacy');
-        privacyChanges.add(call.arguments as bool);
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
       final toggle = find.byKey(const ValueKey('settings-screen-privacy'));
       final shield = find.byKey(const ValueKey('status-screen-privacy'));
       expect(shield, findsNothing);
-      if (ScreenPrivacy.supported) {
-        expect(toggle.hitTestable(), findsOneWidget);
-        expect(tester.widget<Switch>(toggle).value, isFalse);
-        final title = ClientStrings.resolve(const Locale('en')).screenPrivacy;
-        await tester.tap(find.text(title));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Switch>(toggle).value, isFalse);
-        expect(privacyChanges, isEmpty);
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        expect(tester.widget<Switch>(toggle).value, isTrue);
-        expect(privacyChanges, [true]);
-        expect(shield, findsOneWidget);
-        expect(find.byTooltip('Screen privacy on'), findsOneWidget);
-      } else {
-        expect(toggle, findsNothing);
-      }
+      expect(toggle.hitTestable(), findsOneWidget);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      final title = ClientStrings.resolve(const Locale('en')).screenPrivacy;
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(privacyChanges, [false]);
+      final help = find.byKey(
+        const ValueKey<(Key, String)>((
+          ValueKey('settings-screen-privacy'),
+          'help',
+        )),
+      );
+      await tester.tap(help);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Screenshots are still possible.'),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(privacyChanges, [false, true]);
+      expect(shield, findsOneWidget);
+      expect(find.byTooltip('Screen privacy on'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('theme-dark')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('language-select')));
@@ -3659,12 +3680,8 @@ void main() {
       tester.view.physicalSize = const Size(390, 640);
       await tester.pumpAndSettle();
       expect(shield, findsNothing);
-      if (ScreenPrivacy.supported) {
-        expect(find.text('防窥模式').hitTestable(), findsOneWidget);
-        expect(toggle.hitTestable(), findsOneWidget);
-      } else {
-        expect(toggle, findsNothing);
-      }
+      expect(find.text('防窥模式').hitTestable(), findsOneWidget);
+      expect(toggle.hitTestable(), findsOneWidget);
       tester.view.physicalSize = const Size(1280, 900);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -3677,10 +3694,14 @@ void main() {
       );
       expect(after.keymap.bindings[ClientCommand.plugins], isNull);
       expect(after.sidebarWidth, 110);
-      expect(after.screenPrivacy, ScreenPrivacy.supported);
+      expect(after.screenPrivacy, isTrue);
 
       await tester.pumpWidget(
-        EkdysClient(bridge: ClientBridge(), preferences: after),
+        EkdysClient(
+          bridge: ClientBridge(),
+          preferences: after,
+          screenPrivacy: await ScreenPrivacy.restore(after.screenPrivacy),
+        ),
       );
       await tester.pumpAndSettle();
       final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
@@ -3690,23 +3711,80 @@ void main() {
         tester.widget<ClientNavigation>(find.byType(ClientNavigation)).compact,
         isTrue,
       );
-      if (ScreenPrivacy.supported) {
-        await tester.tap(find.byKey(const ValueKey('navigation-settings')));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Switch>(toggle).value, isTrue);
-        expect(shield, findsOneWidget);
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        expect(tester.widget<Switch>(toggle).value, isFalse);
-        expect(shield, findsNothing);
-        expect(privacyChanges, [true, false]);
-        final disabled = await PresentationPreferences.load(storage: store);
-        addTearDown(disabled.dispose);
-        expect(disabled.screenPrivacy, isFalse);
-      }
+      await tester.tap(find.byKey(const ValueKey('navigation-settings')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(shield, findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(shield, findsNothing);
+      expect(privacyChanges, [false, true, true, false]);
+      final disabled = await PresentationPreferences.load(storage: store);
+      addTearDown(disabled.dispose);
+      expect(disabled.screenPrivacy, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('screen privacy retries an unconfirmed startup restore', (
+    tester,
+  ) async {
+    const native = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final preferences = PresentationPreferences();
+    addTearDown(preferences.dispose);
+    await preferences.setScreenPrivacy(true, (_) async {});
+
+    var available = false;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      switch (call.method) {
+        case 'screenPrivacyCoverage':
+          return available ? 'window' : null;
+        case 'setScreenPrivacy':
+          expect(call.arguments, true);
+          if (++calls == 1) {
+            throw PlatformException(code: 'screen_privacy_unavailable');
+          }
+          return null;
+        default:
+          throw MissingPluginException();
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    expect(await ScreenPrivacy.restore(preferences.screenPrivacy), isNull);
+    expect(preferences.screenPrivacy, isTrue);
+    available = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final privacy = await ScreenPrivacy.restore(preferences.screenPrivacy);
+    await tester.pumpWidget(
+      EkdysClient(
+        bridge: ClientBridge(),
+        preferences: preferences,
+        screenPrivacy: privacy,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final shield = find.byKey(const ValueKey('status-screen-privacy'));
+    expect(shield, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('navigation-settings')));
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('settings-screen-privacy'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(find.text('Screen privacy could not be confirmed.'), findsWidgets);
+    expect(preferences.screenPrivacy, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(shield, findsOneWidget);
+    expect(calls, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('plugin contributions agree with the shared widget fixtures', () {
     final fixtures = jsonDecode(
       File('../../tests/fixtures/widgets.json').readAsStringSync(),

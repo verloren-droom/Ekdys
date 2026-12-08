@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+防窥设置已改为在启动时查询原生窗口能力，并在首帧前恢复选择。Windows 检查桌面合成，iOS 报告场景遮挡。原生恢复失败时客户端仍能启动，保留用户选择并显示未确认状态。Flutter 客户端全套通过 208 项，按条件跳过的聊天插件用例补齐夹具后单独通过。macOS 与 iOS 模拟器目标 Swift 类型检查、Android 应用 Kotlin 类型检查和 Windows x64 Runner C++ 交叉语法检查通过。各系统的实际捕获效果另验。 [防窥设置](../contracts/host/client-ui.md#应用设置)
+
 GitHub 原生构建的 macOS 格式失败已用固定 Dart 工具链修正，复验成功生成安装包。同轮 Windows 已完成 MSVC 链接及安装器构建，随包 CLI 的七项原生定向测试通过。安装后 Flutter 测试此前从源码目录读取占位回执，现改为在执行测试时加载已安装包的原始回执并在测试后恢复源码资产。匹配实际 CLI 摘要的八项 Flutter 回归在本机通过，Windows 安装后全流程另验。 [macOS 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573449) · [Windows 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48022717931/job/147327573377)
 
 Linux GTK 新增单件文件管理器拖放，复用主题、公开服务器配置和插件确认。Linux arm64 GTK Runner 与拖放适配交叉编译通过，Flutter 4 项专项通过，含目录路径进入现有安装确认及 CLI 验证入口。Wayland／X11 实际拖放行为待验。 [客户端契约](../contracts/host/client-ui.md)
