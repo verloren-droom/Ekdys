@@ -6,7 +6,7 @@ use ekdys_core::{
 };
 use flate2::bufread::GzDecoder;
 use ring::digest::{SHA256, digest};
-use std::{fs::File, io::Read, path::Path};
+use std::{io::Read, path::Path};
 
 pub const MAX_ARCHIVE_BYTES: usize = MAX_PLUGIN_RESOURCES_BYTES + MAX_SOURCE_BYTES + 1024 * 1024;
 const MAX_TAR_BYTES: usize = MAX_PLUGIN_RESOURCES_BYTES + MAX_SOURCE_BYTES + 256 * 1024;
@@ -62,7 +62,7 @@ impl Package {
         let (manifest, entry, source, resources) = archive_files(&bytes, check)?;
         drop(bytes);
         check()?;
-        let package = Self::from_parts_with_resources(&manifest, source, resources)?;
+        let package = Self::from_parts_with_resources(manifest, source, resources)?;
         if package.manifest().entry != entry {
             return Err(INVALID);
         }
@@ -81,31 +81,8 @@ fn read_file(
     path: &Path,
     check: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<Vec<u8>, &'static str> {
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_CLOEXEC);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(crate::files::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let before = std::fs::symlink_metadata(path).map_err(|_| "package_archive_rejected")?;
-    if !before.is_file() {
-        return Err("package_archive_rejected");
-    }
-    let mut file = options.open(path).map_err(|_| "package_archive_rejected")?;
-    let metadata = file.metadata().map_err(|_| "package_archive_rejected")?;
-    #[cfg(windows)]
-    if crate::files::is_reparse_point(&metadata) {
-        return Err("package_archive_rejected");
-    }
-    if !metadata.is_file() {
-        return Err("package_archive_rejected");
-    }
+    let (mut file, metadata) =
+        ekdys_private::files::open_public(path).map_err(|_| "package_archive_rejected")?;
     if metadata.len() > MAX_ARCHIVE_BYTES as u64 {
         return Err(TOO_LARGE);
     }

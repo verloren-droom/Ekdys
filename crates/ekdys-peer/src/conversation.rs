@@ -14,6 +14,9 @@ impl Conversation<'_, '_> {
     pub fn supports_device_connections(&self) -> bool {
         self.is_live() && self.stream.live_connections()
     }
+    pub fn peer_ipv4(&self) -> Result<std::net::Ipv4Addr, &'static str> {
+        self.stream.peer_ipv4()
+    }
     pub fn is_same_host(&self) -> bool {
         self.stream.is_same_host()
     }
@@ -150,7 +153,7 @@ impl Pairing {
     }
     pub(crate) fn conversation<T>(
         self,
-        socket: TcpStream,
+        socket: tcp::Stream,
         connection: Connection,
         control: &Control<'_>,
         operation: impl FnOnce(&mut Conversation<'_, '_>) -> Result<T, &'static str>,
@@ -165,7 +168,7 @@ impl Pairing {
     }
 }
 pub(crate) fn run<T>(
-    socket: TcpStream,
+    socket: tcp::Stream,
     connection: Connection,
     control: &Control<'_>,
     authenticate: impl FnOnce(&mut tls::Stream<'_, '_>) -> Result<(), &'static str>,
@@ -198,6 +201,7 @@ pub(crate) fn run<T>(
     // determines effects/unknown. Failed TLS completion is always unknown.
     result
 }
+#[cfg(unix)]
 impl Listener {
     pub fn converse<T>(
         &self,
@@ -210,7 +214,7 @@ impl Listener {
         }
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let socket = self.accept_conversation(control, |_| true)?;
+        let (socket, _permit) = self.accept_conversation(control, |_| true)?;
         pairing.conversation(socket, Connection::Server(connection), control, operation)
     }
 
@@ -218,17 +222,30 @@ impl Listener {
         &self,
         control: &Control<'_>,
         admits_source: impl Fn(std::net::IpAddr) -> bool,
-    ) -> Result<TcpStream, &'static str> {
+    ) -> Result<(TcpStream, Option<admission::Permit>), &'static str> {
         if let Some(live) = control.live {
             control.check()?;
             live.wait();
         }
-        let socket = loop {
+        let socket = self.accept_filtered(control, admits_source)?;
+        if let Some(live) = control.live {
+            live.step();
+        }
+        Ok(socket)
+    }
+    pub(super) fn accept_filtered(
+        &self,
+        control: &Control<'_>,
+        admits_source: impl Fn(std::net::IpAddr) -> bool,
+    ) -> Result<(TcpStream, Option<admission::Permit>), &'static str> {
+        loop {
             control.check()?;
             match self.0.accept() {
                 Ok((socket, remote)) => {
-                    if admits_source(remote.ip()) {
-                        break socket;
+                    if admits_source(remote.ip())
+                        && let Ok(permit) = self.permit(remote.ip())
+                    {
+                        return Ok((socket, permit));
                     }
                 }
                 Err(error)
@@ -241,10 +258,6 @@ impl Listener {
                 }
                 Err(_) => return Err("peer_accept_failed"),
             }
-        };
-        if let Some(live) = control.live {
-            live.step();
         }
-        Ok(socket)
     }
 }

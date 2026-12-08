@@ -143,12 +143,14 @@ impl PasswordClient {
 }
 
 #[derive(Clone)]
+#[cfg(unix)]
 pub struct PasswordServer {
     pub(super) config: Arc<ServerConfig>,
     pub(super) source: Ipv4Addr,
     additional_source: Option<Ipv4Addr>,
 }
 
+#[cfg(unix)]
 impl PasswordServer {
     pub(super) fn new(
         chain: &[u8],
@@ -204,7 +206,8 @@ impl PasswordServer {
         let connection =
             ServerConnection::new(self.config.clone()).map_err(|_| "peer_tls_unavailable")?;
         let preface = scope_preface(scope(control.is_live()))?;
-        let socket = listener.accept_conversation(control, |remote| self.admits_source(remote))?;
+        let (socket, _permit) =
+            listener.accept_conversation(control, |remote| self.admits_source(remote))?;
         conversation::run(
             socket,
             Connection::Server(connection),

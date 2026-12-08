@@ -1,5 +1,7 @@
 //! Shared bounded TLS material framing for an already authenticated local controller.
-use crate::{Pairing, PasswordServer, Reference, Revocations, current::Client};
+#[cfg(unix)]
+use crate::PasswordServer;
+use crate::{Pairing, Reference, Revocations, current::Client};
 use ekdys_core::encoding::encode_hex;
 use std::{
     io::Read,
@@ -61,6 +63,7 @@ impl Pairing {
         )
     }
 }
+#[cfg(unix)]
 impl PasswordServer {
     pub fn read_local(input: &mut impl Read) -> Result<Self, &'static str> {
         let mut source = [0; 4];

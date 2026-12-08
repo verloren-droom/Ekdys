@@ -569,7 +569,7 @@ fn logo_selects_only_the_named_bounded_package_resource() {
         let entry = |name, bytes: &[u8]| serde_json::json!({"name":name, "bytes":bytes.len(), "sha256":ekdys_core::encoding::encode_hex(digest(&SHA256, bytes).as_ref())});
         manifest["resources"] = serde_json::json!([entry("first.bin", b"ab"), entry(name, &logo)]);
         let packaged = Package::from_parts_with_resources(
-            &manifest.to_string(),
+            manifest.to_string(),
             SOURCE.into(),
             [b"ab".as_slice(), &logo].concat(),
         )
@@ -632,6 +632,20 @@ fn installed_catalog_verifies_each_resource_without_loading_the_archive() {
     let expected = package_sha256(&manifest, SOURCE).unwrap();
     fs::write(fixture.0.join(PLUGIN_MANIFEST_FILE), &manifest).unwrap();
     let path = fixture.0.join(PLUGIN_RESOURCES_FILE);
+    // Reject a stale selection before opening the (as yet absent) resource file.
+    let stale = "0".repeat(64);
+    assert_eq!(
+        Package::read_installed_metadata(&fixture.0, &stale).unwrap_err(),
+        "package_reference_mismatch"
+    );
+    assert_eq!(
+        Package::read_installed(&fixture.0, &stale).unwrap_err(),
+        "package_reference_mismatch"
+    );
+    assert_eq!(
+        Package::read_for_update(&fixture.0, Some(&stale)).err(),
+        Some("package_reference_mismatch")
+    );
     let mut bytes = parts.concat();
     fs::write(&path, &bytes).unwrap();
     let (selected, package_bytes) =

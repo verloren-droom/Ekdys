@@ -5,6 +5,7 @@ use ekdys_core::{
     MAX_MANIFEST_BYTES, Manifest, PLUGIN_RESOURCES_FILE, PluginProgram, plugin_resource_bytes,
 };
 use ring::digest::{Context, SHA256, digest};
+use source::Origin;
 use std::{borrow::Cow, fmt, path::Path};
 
 mod archive;
@@ -17,6 +18,7 @@ pub mod source;
 
 pub use ekdys_core::MAX_PLUGIN_SOURCE_BYTES as MAX_SOURCE_BYTES;
 pub const PLUGIN_MANIFEST_FILE: &str = "plugin.json";
+const INSTALL_RECEIPT_FILE: &str = "source.json";
 /// Owns the parsed manifest, exact source and fingerprint, without runtime grants.
 pub struct Package {
     manifest: Manifest,
@@ -68,10 +70,8 @@ impl Package {
         expected: &str,
     ) -> Result<Option<Vec<u8>>, &'static str> {
         use std::os::unix::fs::FileExt;
-        Self::with_installed_manifest(path, |directory, text| {
-            let manifest = Manifest::parse(&text).map_err(|_| "invalid_manifest")?;
-            let source = directory.read(manifest.entry.filename(), MAX_SOURCE_BYTES)?;
-            compare_sha256(fingerprint(&text, &source), expected)?;
+        Self::with_installed_source(path, expected, |directory, package| {
+            let manifest = package.manifest;
             let Some((offset, entry)) = logo_entry(&manifest) else {
                 return Ok(None);
             };
@@ -131,15 +131,36 @@ impl Package {
     pub fn read(directory: &Path) -> Result<Self, &'static str> {
         let directory = files::Directory::open(directory)?;
         let text = directory.read(PLUGIN_MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
-        Self::read_directory(&directory, text)
+        Self::read_directory(&directory, text, None)
     }
 
-    fn read_directory(directory: &files::Directory, text: String) -> Result<Self, &'static str> {
-        Self::read_with_resources(
-            text,
-            |manifest| directory.read(manifest.entry.filename(), MAX_SOURCE_BYTES),
-            |limit| directory.read_bytes(PLUGIN_RESOURCES_FILE, limit),
-        )
+    /// Read the package and resolve its update origin within the same directory.
+    pub fn read_for_update(
+        path: &Path,
+        expected: Option<&str>,
+    ) -> Result<(Self, Origin), &'static str> {
+        let directory = files::Directory::open(path)?;
+        let text = directory.read(PLUGIN_MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
+        let package = Self::read_directory(&directory, text, expected)?;
+        if !directory.has_install_receipt()? {
+            return Ok((package, Origin::Local));
+        }
+        #[cfg(unix)]
+        {
+            let origin = Origin::read_receipt(&directory, &encode_hex(package.sha256()))?;
+            Ok((package, origin))
+        }
+        #[cfg(not(unix))]
+        Err("package_operation_unavailable")
+    }
+
+    fn read_directory(
+        directory: &files::Directory,
+        text: String,
+        expected: Option<&str>,
+    ) -> Result<Self, &'static str> {
+        let package = PackageSource::from_directory(directory, text, expected)?;
+        package.load_resources(|limit| directory.read_bytes(PLUGIN_RESOURCES_FILE, limit))
     }
 
     pub fn read_with_source(
@@ -154,43 +175,29 @@ impl Package {
         read: impl FnOnce(&Manifest) -> Result<String, &'static str>,
         resources: impl FnOnce(usize) -> Result<Vec<u8>, &'static str>,
     ) -> Result<Self, &'static str> {
-        if text.len() > MAX_MANIFEST_BYTES {
-            return Err("package_file_rejected");
-        }
-        let manifest = Manifest::parse(&text).map_err(|_| "invalid_manifest")?;
-        let source = read(&manifest)?;
-        check_size(&text, &source)?;
-        let size = plugin_resource_bytes(&manifest.resources).ok_or("invalid_manifest")?;
-        let bytes = if size == 0 {
-            Vec::new()
-        } else {
-            resources(size)?
-        };
-        Self::from_parsed(manifest, Cow::Owned(text), source, bytes)
+        PackageSource::read(Cow::Owned(text), read)?.load_resources(resources)
     }
 
     pub fn from_parts(text: &str, source: String) -> Result<Self, &'static str> {
         Self::from_parts_with_resources(text, source, Vec::new())
     }
 
-    pub fn from_parts_with_resources(
-        text: &str,
+    pub fn from_parts_with_resources<'a>(
+        text: impl Into<Cow<'a, str>>,
         source: String,
         resources: Vec<u8>,
     ) -> Result<Self, &'static str> {
-        check_size(text, &source)?;
-        let manifest = Manifest::parse(text).map_err(|_| "invalid_manifest")?;
-        Self::from_parsed(manifest, Cow::Borrowed(text), source, resources)
+        let text = text.into();
+        check_size(&text, &source)?;
+        PackageSource::read(text, |_| Ok(source))?.with_resources(resources)
     }
 
     /// Only the host's private installation directory uses this entry point.
     /// An older writable copy is sealed on its already verified descriptor.
     #[cfg(unix)]
     pub fn read_installed(directory: &Path, expected: &str) -> Result<Self, &'static str> {
-        Self::with_installed_manifest(directory, |directory, text| {
-            let package = Self::read_directory(directory, text)?;
-            package.require_sha256(expected)?;
-            Ok(package)
+        Self::with_installed_source(directory, expected, |directory, package| {
+            package.load_resources(|limit| directory.read_bytes(PLUGIN_RESOURCES_FILE, limit))
         })
     }
 
@@ -200,28 +207,29 @@ impl Package {
         directory: &Path,
         expected: &str,
     ) -> Result<(Manifest, usize), &'static str> {
-        Self::with_installed_manifest(directory, |directory, text| {
-            let manifest = Manifest::parse(&text).map_err(|_| "invalid_manifest")?;
-            let source = directory.read(manifest.entry.filename(), MAX_SOURCE_BYTES)?;
+        Self::with_installed_source(directory, expected, |directory, package| {
+            let bytes = package.text.len() + package.source.len();
+            let manifest = package.manifest;
             let size = plugin_resource_bytes(&manifest.resources).ok_or("invalid_manifest")?;
             if size != 0 {
                 files::verify_resource_file(directory, &manifest.resources, size)?;
             }
-            compare_sha256(fingerprint(&text, &source), expected)?;
-            Ok((manifest, text.len() + source.len() + size))
+            Ok((manifest, bytes + size))
         })
     }
 
     #[cfg(unix)]
-    fn with_installed_manifest<T>(
+    fn with_installed_source<T>(
         path: &Path,
-        inspect: impl FnOnce(&files::Directory, String) -> Result<T, &'static str>,
+        expected: &str,
+        inspect: impl FnOnce(&files::Directory, PackageSource) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let directory = files::Directory::open_private(path)?;
         let (file, metadata) = directory.open_regular(PLUGIN_MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
         let text = files::read_text(&file, &metadata, MAX_MANIFEST_BYTES)?;
-        let result = inspect(&directory, text)?;
+        let package = PackageSource::from_directory(&directory, text, Some(expected))?;
+        let result = inspect(&directory, package)?;
         if metadata.nlink() != 1 || metadata.uid() != nix::unistd::geteuid().as_raw() {
             return Err("package_manifest_protection_failed");
         }
@@ -232,15 +240,64 @@ impl Package {
         }
         Ok(result)
     }
+}
 
-    fn from_parsed(
-        manifest: Manifest,
-        text: Cow<'_, str>,
-        source: String,
-        resources: Vec<u8>,
+/// Parsed manifest and entry point. Their fingerprint selects the resource declarations.
+struct PackageSource {
+    manifest: Manifest,
+    #[cfg(unix)]
+    text: String,
+    source: String,
+    sha256: [u8; 32],
+}
+
+impl PackageSource {
+    fn from_directory(
+        directory: &files::Directory,
+        text: String,
+        expected: Option<&str>,
     ) -> Result<Self, &'static str> {
+        let package = Self::read(Cow::Owned(text), |manifest| {
+            directory.read(manifest.entry.filename(), MAX_SOURCE_BYTES)
+        })?;
+        if let Some(expected) = expected {
+            compare_sha256(package.sha256, expected)?;
+        }
+        Ok(package)
+    }
+
+    fn read(
+        text: Cow<'_, str>,
+        read: impl FnOnce(&Manifest) -> Result<String, &'static str>,
+    ) -> Result<Self, &'static str> {
+        if text.len() > MAX_MANIFEST_BYTES {
+            return Err("package_file_rejected");
+        }
+        let manifest = Manifest::parse(&text).map_err(|_| "invalid_manifest")?;
+        let source = read(&manifest)?;
+        check_size(&text, &source)?;
+        let sha256 = fingerprint(&text, &source);
+        Ok(Self {
+            manifest,
+            #[cfg(unix)]
+            text: text.into_owned(),
+            source,
+            sha256,
+        })
+    }
+
+    fn load_resources(
+        self,
+        read: impl FnOnce(usize) -> Result<Vec<u8>, &'static str>,
+    ) -> Result<Package, &'static str> {
+        let size = plugin_resource_bytes(&self.manifest.resources).ok_or("invalid_manifest")?;
+        let resources = if size == 0 { Vec::new() } else { read(size)? };
+        self.with_resources(resources)
+    }
+
+    fn with_resources(self, resources: Vec<u8>) -> Result<Package, &'static str> {
         let mut remaining = resources.as_slice();
-        for resource in &manifest.resources {
+        for resource in &self.manifest.resources {
             let Some((bytes, tail)) = remaining.split_at_checked(resource.bytes) else {
                 return Err("package_resources_missing");
             };
@@ -253,14 +310,13 @@ impl Package {
         if !remaining.is_empty() {
             return Err("package_resources_invalid");
         }
-        let sha256 = fingerprint(&text, &source);
-        Ok(Self {
-            manifest,
+        Ok(Package {
+            manifest: self.manifest,
             #[cfg(unix)]
-            manifest_text: text.into_owned(),
-            source,
+            manifest_text: self.text,
+            source: self.source,
             resources,
-            sha256,
+            sha256: self.sha256,
         })
     }
 }

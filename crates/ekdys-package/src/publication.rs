@@ -1,6 +1,8 @@
 //! Publish admitted public bytes into a new directory, never replace an install.
 
-use crate::{PLUGIN_MANIFEST_FILE, Package, source::Origin};
+use crate::{
+    INSTALL_RECEIPT_FILE, PLUGIN_MANIFEST_FILE, Package, files::Directory, source::Origin,
+};
 use ekdys_core::{PLUGIN_RESOURCES_FILE, encoding::encode_hex};
 use nix::{
     errno::Errno,
@@ -25,8 +27,12 @@ struct Receipt {
 
 impl Origin {
     pub fn read_installed(path: &Path, digest: &str) -> Result<Self, &'static str> {
-        let directory = crate::files::Directory::open_private(path)?;
-        let (file, metadata) = directory.open_regular("source.json", 4096)?;
+        Self::read_receipt(&Directory::open(path)?, digest)
+    }
+
+    pub(super) fn read_receipt(directory: &Directory, digest: &str) -> Result<Self, &'static str> {
+        directory.require_private()?;
+        let (file, metadata) = directory.open_regular(INSTALL_RECEIPT_FILE, 4096)?;
         if metadata.uid() != geteuid().as_raw()
             || metadata.nlink() != 1
             || metadata.mode() & 0o077 != 0
@@ -103,7 +109,7 @@ impl Package {
         let files = [
             (self.manifest.entry.filename(), self.source.as_bytes()),
             (PLUGIN_RESOURCES_FILE, self.resources()),
-            ("source.json", receipt.as_slice()),
+            (INSTALL_RECEIPT_FILE, receipt.as_slice()),
             ("plugin.pending", self.manifest_text.as_bytes()),
         ];
         parent.try_lock().map_err(|_| "package_destination_busy")?;

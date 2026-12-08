@@ -12,7 +12,7 @@ export {
 
 export {
   MAX_PEER_BYTES, PeerError, createPeerClient, createWorkerPeerClient, createPeerRequest,
-  parsePeerRequest, validatePeerRequest, parsePeerResult,
+  parsePeerRequest, validatePeerRequest, decodePeerRequest, parsePeerResult,
   type PeerRequest, type PeerOptions, type PeerClient, type PeerExchange, type WorkerPeerExchange,
 } from "./peer.js";
 

@@ -1,16 +1,22 @@
 //! Owned TCP I/O with original deadline, local cancellation and bounded waits.
-use super::Control;
+use super::{Control, tcp};
+#[cfg(unix)]
 use nix::{
     errno::Errno,
     poll::{PollFd, PollFlags, PollTimeout, poll},
 };
 use std::{
     io::{self, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::Shutdown,
+};
+#[cfg(unix)]
+use std::{
+    net::TcpListener,
     os::fd::{AsFd, BorrowedFd},
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
 pub(super) fn wait_listener(
     listener: &TcpListener,
     control: &Control<'_>,
@@ -23,6 +29,7 @@ pub(super) fn wait_listener(
     })
 }
 
+#[cfg(unix)]
 fn wait(fd: BorrowedFd<'_>, event: PollFlags, control: &Control<'_>) -> io::Result<()> {
     control.check().map_err(io::Error::other)?;
     let idle = control
@@ -62,15 +69,21 @@ fn wait(fd: BorrowedFd<'_>, event: PollFlags, control: &Control<'_>) -> io::Resu
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "socket_tests.rs"]
 mod tests;
 
 pub(super) struct Socket<'a, 'b> {
-    socket: TcpStream,
+    socket: tcp::Stream,
     control: &'a Control<'b>,
 }
 impl<'a, 'b> Socket<'a, 'b> {
+    pub(super) fn peer_ipv4(&self) -> Result<std::net::Ipv4Addr, &'static str> {
+        match self.socket.peer_addr() {
+            Ok(std::net::SocketAddr::V4(address)) => Ok(*address.ip()),
+            _ => Err("peer_address_invalid"),
+        }
+    }
     pub(super) fn is_same_host(&self) -> bool {
         matches!(
             (self.socket.local_addr(), self.socket.peer_addr()),
@@ -78,11 +91,14 @@ impl<'a, 'b> Socket<'a, 'b> {
         )
     }
 
-    pub(super) fn new(socket: TcpStream, control: &'a Control<'b>) -> Result<Self, &'static str> {
+    pub(super) fn new(socket: tcp::Stream, control: &'a Control<'b>) -> Result<Self, &'static str> {
         let configured = control.check().and_then(|()| {
+            #[cfg(unix)]
             socket
                 .set_nonblocking(true)
-                .and_then(|()| socket.set_nodelay(true))
+                .map_err(|_| "peer_transport_failed")?;
+            socket
+                .set_nodelay(true)
                 .map_err(|_| "peer_transport_failed")?;
             control.check()
         });
@@ -105,7 +121,34 @@ impl<'a, 'b> Socket<'a, 'b> {
     fn transfer(
         &mut self,
         writing: bool,
-        mut call: impl FnMut(&mut TcpStream) -> io::Result<usize>,
+        call: impl FnMut(&mut tcp::IoStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let bytes = self.transfer_bytes(writing, call)?;
+        if let Some(traffic) = self.control.traffic {
+            traffic.transferred(writing, bytes);
+        }
+        Ok(bytes)
+    }
+
+    #[cfg(windows)]
+    fn transfer_bytes(
+        &mut self,
+        writing: bool,
+        call: impl FnMut(&mut tcp::IoStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        self.socket.transfer(
+            writing,
+            self.control.deadline(),
+            &|| self.control.check(),
+            call,
+        )
+    }
+
+    #[cfg(unix)]
+    fn transfer_bytes(
+        &mut self,
+        writing: bool,
+        mut call: impl FnMut(&mut tcp::IoStream) -> io::Result<usize>,
     ) -> io::Result<usize> {
         loop {
             self.control.check().map_err(io::Error::other)?;
@@ -120,12 +163,7 @@ impl<'a, 'b> Socket<'a, 'b> {
                     },
                     self.control,
                 )?,
-                result => {
-                    if let (Ok(bytes), Some(traffic)) = (&result, self.control.traffic) {
-                        traffic.transferred(writing, *bytes);
-                    }
-                    return result;
-                }
+                result => return result,
             }
         }
     }

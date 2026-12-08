@@ -1,5 +1,5 @@
 use super::*;
-use crate::{package_sha256, source::Origin};
+use crate::package_sha256;
 use flate2::{Compression, write::GzEncoder};
 use std::{
     cell::Cell,
@@ -140,6 +140,7 @@ fn admitted_archive_publishes_exact_bytes_and_still_requires_authorization() {
     assert_eq!(package.source(), SOURCE);
     #[cfg(unix)]
     {
+        use crate::source::Origin;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&input.0, fs::Permissions::from_mode(0o700)).unwrap();
         let target = input.0.join("installed");

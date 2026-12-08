@@ -1,5 +1,5 @@
-#![cfg(unix)]
 pub mod account;
+pub mod admission;
 pub mod current;
 pub mod events;
 pub mod https;
@@ -7,7 +7,9 @@ pub mod tcp;
 // One explicitly selected peer, one approved byte exchange, no plugin authority.
 // Trust and cancellation belong to the local caller; a peer cannot supply them.
 mod conversation;
+#[cfg(unix)]
 mod file_transfer;
+#[cfg(unix)]
 pub use file_transfer::{
     COMPRESSIBLE_FILE_SCOPE, FILE_TRANSFER_SCOPE, FileContent, FilePrefix, FileProgress,
     FileTransfer, FileTransfers, file_candidate_error,
@@ -15,8 +17,11 @@ pub use file_transfer::{
 mod local_input;
 mod password_transport;
 pub use conversation::Conversation;
-pub use password_transport::{PasswordClient, PasswordServer};
+pub use password_transport::PasswordClient;
+#[cfg(unix)]
+pub use password_transport::PasswordServer;
 mod revocation;
+#[cfg(unix)]
 mod service;
 mod socket;
 mod tls;
@@ -24,20 +29,25 @@ mod traffic;
 pub use traffic::{Traffic, TrafficSample};
 
 pub use revocation::{MAX_REVOCATION_BYTES, Revocations};
+#[cfg(unix)]
 pub use service::{AdmissionStats, ClientAdmission, Service};
 
 use ekdys_core::{encoding::parse_hex, valid_plugin_id};
 use ring::digest::{SHA256, digest};
+#[cfg(unix)]
+use rustls::ServerConnection;
 use rustls::{
-    ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig, ServerConnection,
+    ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig,
     client::{Resumption, WebPkiServerVerifier},
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
     server::{NoServerSessionStorage, WebPkiClientVerifier},
     sign::{CertifiedKey, SingleCertAndKey},
 };
+#[cfg(unix)]
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::{
     io::{IoSlice, Read, Write},
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddrV4},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -53,6 +63,7 @@ type Responder<'a> = dyn FnMut(&[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str
 
 /// Original command lifetime and borrowed local authorization observation.
 /// This object does not grant any Host capability or permit a remote action.
+#[derive(Clone, Copy)]
 pub struct Control<'a> {
     deadline: Instant,
     cancelled: &'a dyn Fn() -> bool,
@@ -60,17 +71,23 @@ pub struct Control<'a> {
     before_release: Option<&'a dyn Fn() -> Result<(), &'static str>>,
     traffic: Option<&'a Traffic>,
     live: Option<&'a account::live::Lifetime>,
+    #[cfg(unix)]
     idle_wakeup: Option<std::os::fd::BorrowedFd<'a>>,
 }
 impl<'a> Control<'a> {
     pub fn new(started: Instant, cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self::until(started + EXCHANGE_TIMEOUT, cancelled)
+    }
+
+    fn until(deadline: Instant, cancelled: &'a dyn Fn() -> bool) -> Self {
         Self {
-            deadline: started + EXCHANGE_TIMEOUT,
+            deadline,
             cancelled,
             receive_limit: MAX_PAYLOAD_BYTES,
             before_release: None,
             traffic: None,
             live: None,
+            #[cfg(unix)]
             idle_wakeup: None,
         }
     }
@@ -82,6 +99,7 @@ impl<'a> Control<'a> {
         self.live.is_some()
     }
     /// The live listener's trusted supervisor is readable on cancel or EOF.
+    #[cfg(unix)]
     pub fn with_idle_wakeup(mut self, descriptor: std::os::fd::BorrowedFd<'a>) -> Self {
         self.idle_wakeup = Some(descriptor);
         self
@@ -101,13 +119,9 @@ impl<'a> Control<'a> {
     }
     pub fn for_live(live: &'a account::live::Lifetime, cancelled: &'a dyn Fn() -> bool) -> Self {
         Self {
-            deadline: live.end(),
-            cancelled,
             receive_limit: account::plugins::MAX_ATTACHMENT_FRAME_BYTES,
-            before_release: None,
-            traffic: None,
             live: Some(live),
-            idle_wakeup: None,
+            ..Self::until(live.end(), cancelled)
         }
     }
     pub fn with_deadline(mut self, deadline: Instant) -> Self {
@@ -115,15 +129,7 @@ impl<'a> Control<'a> {
         self
     }
     pub fn with_cancelled<'b>(&'b self, cancelled: &'b dyn Fn() -> bool) -> Control<'b> {
-        Control {
-            deadline: self.deadline,
-            cancelled,
-            receive_limit: self.receive_limit,
-            before_release: self.before_release,
-            traffic: self.traffic,
-            live: self.live,
-            idle_wakeup: self.idle_wakeup,
-        }
+        Control { cancelled, ..*self }
     }
     pub fn restrict_receive(mut self, limit: usize) -> Self {
         self.receive_limit = self.receive_limit.min(limit);
@@ -131,13 +137,8 @@ impl<'a> Control<'a> {
     }
     pub fn with_limit(&self, limit: usize) -> Control<'a> {
         Control {
-            deadline: self.deadline,
-            cancelled: self.cancelled,
             receive_limit: self.receive_limit.min(limit),
-            before_release: self.before_release,
-            traffic: self.traffic,
-            live: self.live,
-            idle_wakeup: self.idle_wakeup,
+            ..*self
         }
     }
     pub fn with_release<'b>(
@@ -145,13 +146,8 @@ impl<'a> Control<'a> {
         check: &'b dyn Fn() -> Result<(), &'static str>,
     ) -> Control<'b> {
         Control {
-            deadline: self.deadline,
-            cancelled: self.cancelled,
-            receive_limit: self.receive_limit,
             before_release: Some(check),
-            traffic: self.traffic,
-            live: self.live,
-            idle_wakeup: self.idle_wakeup,
+            ..*self
         }
     }
     /// Recheck this control's release authority when composing a domain guard.
@@ -393,7 +389,7 @@ impl Pairing {
 
     fn exchange(
         self,
-        stream: TcpStream,
+        stream: tcp::Stream,
         connection: Connection,
         initiator: bool,
         payload: &[u8],
@@ -454,12 +450,15 @@ impl Pairing {
 }
 
 /// A single explicitly enabled listener, consumed on its first accepted socket.
-pub struct Listener(TcpListener);
+#[cfg(unix)]
+pub struct Listener(TcpListener, Option<admission::Admission>);
+#[cfg(unix)]
 impl std::os::fd::AsFd for Listener {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         std::os::fd::AsFd::as_fd(&self.0)
     }
 }
+#[cfg(unix)]
 impl Listener {
     pub fn bind(address: SocketAddrV4, control: &Control<'_>) -> Result<Self, &'static str> {
         validate_address(address, true)?;
@@ -469,7 +468,21 @@ impl Listener {
             .set_nonblocking(true)
             .map_err(|_| "peer_listen_failed")?;
         control.check()?;
-        Ok(Self(listener))
+        Ok(Self(listener, None))
+    }
+    pub fn with_admission(mut self, admission: admission::Admission) -> Self {
+        self.1 = Some(admission);
+        self
+    }
+
+    fn permit(
+        &self,
+        ip: std::net::IpAddr,
+    ) -> Result<Option<admission::Permit>, admission::Rejection> {
+        let std::net::IpAddr::V4(ip) = ip else {
+            return Err(admission::Rejection::Address);
+        };
+        self.1.as_ref().map(|owner| owner.acquire(ip)).transpose()
     }
     pub fn local_addr(&self) -> Result<SocketAddrV4, &'static str> {
         match self.0.local_addr().map_err(|_| "peer_listen_failed")? {
@@ -486,21 +499,7 @@ impl Listener {
         validate_payload(payload, control)?;
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let stream = loop {
-            control.check()?;
-            match self.0.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    socket::wait_listener(&self.0, control)?;
-                }
-                Err(_) => return Err("peer_accept_failed"),
-            }
-        };
+        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
         drop(self);
         pairing.exchange(
             stream,
@@ -522,21 +521,7 @@ impl Listener {
     ) -> Result<(), &'static str> {
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let stream = loop {
-            control.check()?;
-            match self.0.accept() {
-                Ok((stream, _)) => break stream,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    socket::wait_listener(&self.0, control)?
-                }
-                Err(_) => return Err("peer_accept_failed"),
-            }
-        };
+        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
         let mut response = Some(response);
         let mut once = |request: &[u8]| response.take().ok_or("peer_protocol_rejected")?(request);
         pairing

@@ -12,14 +12,14 @@ pub const STEP: Duration = Duration::from_secs(15);
 
 pub struct Lifetime {
     end: Cell<Instant>,
-    phase: Cell<Instant>,
+    command_deadline: Cell<Option<Instant>>,
 }
 
 impl Lifetime {
     pub fn new(started: Instant) -> Self {
         Self {
             end: Cell::new(started + LIFETIME),
-            phase: Cell::new(started + STEP),
+            command_deadline: Cell::new(Some(started + STEP)),
         }
     }
 
@@ -28,7 +28,9 @@ impl Lifetime {
     }
 
     pub fn deadline(&self) -> Instant {
-        self.phase.get().min(self.end())
+        self.command_deadline
+            .get()
+            .map_or(self.end(), |step| step.min(self.end()))
     }
 
     pub fn cap(&self, deadline: Instant) {
@@ -36,14 +38,47 @@ impl Lifetime {
     }
 
     pub fn wait(&self) {
-        self.phase.set(self.end());
+        self.command_deadline.set(None);
     }
 
+    #[cfg(unix)]
     pub(crate) fn waiting(&self) -> bool {
-        self.phase.get() == self.end()
+        self.command_deadline.get().is_none()
     }
 
     pub fn step(&self) {
-        self.phase.set(Instant::now() + STEP);
+        self.command_deadline.set(Some(Instant::now() + STEP));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tighter_caps_keep_idle_and_active_sessions_independent() {
+        let started = Instant::now();
+        let idle = Lifetime::new(started);
+        let active = Lifetime::new(started);
+        idle.wait();
+        for round in 1..=512 {
+            let end = started + LIFETIME - Duration::from_secs(round);
+            idle.cap(end);
+            assert!(idle.waiting());
+            assert_eq!(idle.deadline(), end);
+            active.step();
+            assert!(!active.waiting());
+            assert_eq!(active.end(), started + LIFETIME);
+        }
+        let same = Lifetime::new(started);
+        same.cap(started + STEP);
+        assert!(!same.waiting());
+        idle.step();
+        idle.wait();
+        idle.cap(started + LIFETIME);
+        assert_eq!(
+            idle.deadline(),
+            started + LIFETIME - Duration::from_secs(512)
+        );
     }
 }

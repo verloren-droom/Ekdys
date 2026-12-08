@@ -1,6 +1,7 @@
 //! Real loopback backpressure, cancellation and original absolute deadlines.
 use super::*;
 use nix::sys::socket::{setsockopt, sockopt};
+use std::net::TcpStream;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,

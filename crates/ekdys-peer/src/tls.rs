@@ -1,10 +1,7 @@
 //! Authenticate before any application bytes; TLS owns its record buffers.
-use super::{ALPN, Control, SHA256, digest, socket::Socket};
+use super::{ALPN, Control, SHA256, digest, socket::Socket, tcp};
 use rustls::{Connection, ProtocolVersion};
-use std::{
-    io::{self, IoSlice, Read, Write},
-    net::TcpStream,
-};
+use std::io::{self, IoSlice, Read, Write};
 
 pub(super) struct Stream<'a, 'b> {
     connection: Connection,
@@ -12,13 +9,16 @@ pub(super) struct Stream<'a, 'b> {
     control: &'a Control<'b>,
 }
 impl<'a, 'b> Stream<'a, 'b> {
+    pub(super) fn peer_ipv4(&self) -> Result<std::net::Ipv4Addr, &'static str> {
+        self.socket.peer_ipv4()
+    }
     pub(super) fn is_same_host(&self) -> bool {
         self.socket.is_same_host()
     }
 
     pub(super) fn new(
         mut connection: Connection,
-        socket: TcpStream,
+        socket: tcp::Stream,
         control: &'a Control<'b>,
     ) -> Result<Self, &'static str> {
         connection.set_buffer_limit(Some(16384));
@@ -33,6 +33,7 @@ impl<'a, 'b> Stream<'a, 'b> {
         verify(&self.connection, expected)
     }
 
+    #[cfg(unix)]
     pub(super) fn authenticate_server_only(&mut self) -> Result<(), &'static str> {
         self.handshake()?;
         if !valid_transport(&self.connection) || self.connection.peer_certificates().is_some() {
@@ -75,6 +76,7 @@ impl<'a, 'b> Stream<'a, 'b> {
             .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
             .map_err(|_| "account_channel_binding_failed")
     }
+    #[cfg(unix)]
     pub(super) fn write_file_block(&mut self, bytes: &[u8]) -> io::Result<()> {
         // Batch complete TLS records into a bounded vectored TCP write.
         self.connection.set_buffer_limit(Some(bytes.len() + 1024));

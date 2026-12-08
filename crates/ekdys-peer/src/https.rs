@@ -14,20 +14,27 @@ pub trait Control {
         None
     }
 }
+use crate::tcp;
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, StreamOwned,
     pki_types::{CertificateDer, ServerName, pem::PemObject},
 };
+#[cfg(any(unix, test))]
+use std::time::Duration;
 use std::{
     fmt::Write as _,
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpStream},
+    net::{Ipv4Addr, SocketAddrV4},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use zeroize::Zeroizing;
 
-const HEADER_LIMIT: usize = 8192;
+mod framing;
+#[cfg(test)]
+use framing::HEADER_LIMIT;
+pub use framing::read_body;
+use framing::read_response_mode;
 
 pub fn configuration(bytes: &[u8], crls: Option<&[u8]>) -> Result<Arc<ClientConfig>, &'static str> {
     if bytes.is_empty() || bytes.len() > 65536 {
@@ -80,9 +87,11 @@ pub fn configuration_with_roots(
 }
 
 struct Connection<'a> {
-    socket: TcpStream,
+    socket: tcp::Stream,
     control: &'a dyn Control,
+    #[cfg(unix)]
     read_timeout: Option<Duration>,
+    #[cfg(unix)]
     write_timeout: Option<Duration>,
 }
 
@@ -92,10 +101,25 @@ enum Direction {
 }
 
 impl Connection<'_> {
+    #[cfg(windows)]
     fn transfer<T>(
         &mut self,
         direction: Direction,
-        mut operation: impl FnMut(&mut TcpStream) -> io::Result<T>,
+        operation: impl FnMut(&mut tcp::IoStream) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.socket.transfer(
+            matches!(direction, Direction::Write),
+            self.control.deadline(),
+            &|| self.control.check(),
+            operation,
+        )
+    }
+
+    #[cfg(unix)]
+    fn transfer<T>(
+        &mut self,
+        direction: Direction,
+        mut operation: impl FnMut(&mut tcp::IoStream) -> io::Result<T>,
     ) -> io::Result<T> {
         loop {
             self.control.check().map_err(io::Error::other)?;
@@ -189,7 +213,7 @@ pub fn post_json(
     config: &Arc<ClientConfig>,
     control: &dyn Control,
     status: fn(u16) -> Result<(), &'static str>,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     if body.is_empty() || body.len() > 32768 || request.max > 32768 {
         return Err("https_request_invalid");
     }
@@ -226,7 +250,7 @@ pub fn get_json(
     config: &Arc<ClientConfig>,
     control: &dyn Control,
     status: fn(u16) -> Result<(), &'static str>,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let head = json_request_head(&request, headers, None)?;
     let mut stream = verified_stream(
         request.host,
@@ -439,7 +463,9 @@ fn verified_stream<'a>(
         Connection {
             socket,
             control,
+            #[cfg(unix)]
             read_timeout: None,
+            #[cfg(unix)]
             write_timeout: None,
         },
     );
@@ -464,282 +490,13 @@ fn verified_stream<'a>(
     Ok(stream)
 }
 
-fn read_response(
-    stream: &mut impl Read,
-    max: usize,
-    control: &dyn Control,
-) -> Result<Vec<u8>, &'static str> {
-    match read_response_mode(stream, max, control, Mode::Strict)? {
-        Response::Body(bytes) => Ok(bytes),
-        _ => Err("https_http_rejected"),
-    }
-}
-fn read_response_mode(
-    stream: &mut impl Read,
-    max: usize,
-    control: &dyn Control,
-    mode: Mode,
-) -> Result<Response, &'static str> {
-    read_framed(
-        stream,
-        max,
-        control,
-        mode != Mode::Strict,
-        mode == Mode::GithubAsset,
-        |status| {
-            if status == 200 {
-                Ok(())
-            } else {
-                Err("https_http_rejected")
-            }
-        },
-    )
-}
-
-/// Read bounded fixed-length or chunked HTTP/1.1. The caller interprets HTTP status.
-/// Redirects are never followed and encoded bodies are refused.
-pub fn read_body(
-    stream: &mut impl Read,
-    max: usize,
-    control: &dyn Control,
-    status: impl FnOnce(u16) -> Result<(), &'static str>,
-) -> Result<Vec<u8>, &'static str> {
-    match read_framed(stream, max, control, true, false, status)? {
-        Response::Body(bytes) => Ok(bytes),
-        Response::Redirect(_) => Err("https_http_rejected"),
-    }
-}
-
-fn read_framed(
-    stream: &mut impl Read,
-    max: usize,
-    control: &dyn Control,
-    allow_chunks: bool,
-    allow_redirect: bool,
-    status: impl FnOnce(u16) -> Result<(), &'static str>,
-) -> Result<Response, &'static str> {
-    // A fixed header budget also bounds prefetch. Once checked, the body goes
-    // directly into its final allocation; only the last header read's suffix
-    // (fewer than 1024 bytes) needs copying.
-    let mut header = [0; HEADER_LIMIT];
-    let mut used: usize = 0;
-    let header_end = loop {
-        control.check()?;
-        let limit = (HEADER_LIMIT - used).min(1024);
-        let count = stream
-            .read(&mut header[used..used + limit])
-            .map_err(|_| "https_download_failed")?;
-        if count == 0 {
-            return Err("https_http_invalid");
-        }
-        let start = used.saturating_sub(3);
-        used += count;
-        if let Some(end) = header[start..used]
-            .windows(4)
-            .position(|v| v == b"\r\n\r\n")
-            .map(|n| start + n + 4)
-        {
-            break end;
-        }
-        if used == HEADER_LIMIT {
-            return Err("https_http_invalid");
-        }
-    };
-    let (length, location) = framing(
-        &header[..header_end],
-        max,
-        allow_chunks,
-        allow_redirect,
-        status,
-    )?;
-    let mut input = io::Cursor::new(&header[header_end..used]).chain(stream);
-    let body = if let Some(length) = length {
-        let mut bytes = vec![0; length];
-        let mut offset = 0;
-        let mut reported = 0;
-        let progress_step = length.div_ceil(8).max(8 * 1024);
-        while offset < length {
-            control.check()?;
-            let count = input
-                .read(&mut bytes[offset..])
-                .map_err(|_| "https_download_failed")?;
-            if count == 0 {
-                return Err("https_http_invalid");
-            }
-            offset += count;
-            if offset == length || offset - reported >= progress_step {
-                control.body_progress(offset, length)?;
-                reported = offset;
-            }
-        }
-        bytes
-    } else {
-        chunked(
-            &mut input,
-            if location.is_some() {
-                8192.min(max)
-            } else {
-                max
-            },
-            control,
-        )?
-    };
-    control.check()?;
-    if input
-        .read(&mut [0; 1])
-        .map_err(|_| "https_download_failed")?
-        != 0
-    {
-        return Err("https_http_invalid");
-    }
-    control.check()?;
-    Ok(if let Some(location) = location {
-        Response::Redirect(location)
-    } else {
-        Response::Body(body)
-    })
-}
-fn framing(
-    header: &[u8],
-    max: usize,
-    allow_chunks: bool,
-    allow_redirect: bool,
-    status: impl FnOnce(u16) -> Result<(), &'static str>,
-) -> Result<(Option<usize>, Option<String>), &'static str> {
-    let mut headers = [httparse::EMPTY_HEADER; 64];
-    let mut response = httparse::Response::new(&mut headers);
-    if response.parse(header).map_err(|_| "https_http_invalid")?
-        != httparse::Status::Complete(header.len())
-        || response.version != Some(1)
-    {
-        return Err("https_http_rejected");
-    }
-    let code = response.code.ok_or("https_http_invalid")?;
-    let redirect = code == 302 && allow_redirect;
-    if !redirect {
-        status(code)?;
-    }
-    let mut length = None;
-    let mut chunks = false;
-    let mut location = None;
-    for header in response.headers.iter() {
-        if header.name.eq_ignore_ascii_case("content-encoding") && header.value != b"identity" {
-            return Err("https_encoding_rejected");
-        }
-        if header.name.eq_ignore_ascii_case("transfer-encoding") {
-            if !allow_chunks || chunks || header.value != b"chunked" {
-                return Err("https_encoding_rejected");
-            }
-            chunks = true;
-        }
-        if header.name.eq_ignore_ascii_case("content-length") {
-            if length.is_some()
-                || header.value.is_empty()
-                || !header.value.iter().all(u8::is_ascii_digit)
-            {
-                return Err("https_http_invalid");
-            }
-            length = Some(
-                std::str::from_utf8(header.value)
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|v| *v <= if redirect { 8192.min(max) } else { max })
-                    .ok_or("https_download_too_large")?,
-            );
-        }
-        if header.name.eq_ignore_ascii_case("location") && redirect {
-            if location.is_some() || header.value.len() > 4096 {
-                return Err("https_http_invalid");
-            }
-            location = Some(
-                std::str::from_utf8(header.value)
-                    .map_err(|_| "https_http_invalid")?
-                    .to_string(),
-            );
-        }
-    }
-    if chunks && length.is_some() || !chunks && length.is_none() || redirect && location.is_none() {
-        return Err("https_http_invalid");
-    }
-    Ok((length, location))
-}
-fn chunked(
-    input: &mut impl Read,
-    max: usize,
-    control: &dyn Control,
-) -> Result<Vec<u8>, &'static str> {
-    let mut bytes = Vec::new();
-    for _ in 0..4096 {
-        control.check()?;
-        let mut line = Vec::with_capacity(18);
-        loop {
-            let mut byte = [0];
-            input
-                .read_exact(&mut byte)
-                .map_err(|_| "https_http_invalid")?;
-            line.push(byte[0]);
-            if line.ends_with(b"\r\n") {
-                break;
-            }
-            if line.len() > 18 {
-                return Err("https_http_invalid");
-            }
-        }
-        let size = &line[..line.len() - 2];
-        if size.is_empty() || !size.iter().all(u8::is_ascii_hexdigit) {
-            return Err("https_http_invalid");
-        }
-        let size = usize::from_str_radix(
-            std::str::from_utf8(size).map_err(|_| "https_http_invalid")?,
-            16,
-        )
-        .map_err(|_| "https_download_too_large")?;
-        if size == 0 {
-            let mut end = [0; 2];
-            input
-                .read_exact(&mut end)
-                .map_err(|_| "https_http_invalid")?;
-            if end != *b"\r\n" {
-                return Err("https_http_invalid");
-            }
-            return Ok(bytes);
-        }
-        let total = bytes
-            .len()
-            .checked_add(size)
-            .filter(|s| *s <= max)
-            .ok_or("https_download_too_large")?;
-        let start = bytes.len();
-        bytes.resize(total, 0);
-        let mut received = start;
-        while received < total {
-            control.check()?;
-            let count = input
-                .read(&mut bytes[received..])
-                .map_err(|_| "https_download_failed")?;
-            if count == 0 {
-                return Err("https_http_invalid");
-            }
-            received += count;
-        }
-        let mut end = [0; 2];
-        input
-            .read_exact(&mut end)
-            .map_err(|_| "https_http_invalid")?;
-        if end != *b"\r\n" {
-            return Err("https_http_invalid");
-        }
-    }
-    Err("https_download_too_large")
-}
-
 #[doc(hidden)]
 pub fn response_for_test(
     bytes: &[u8],
     max: usize,
     control: &dyn Control,
 ) -> Result<Vec<u8>, &'static str> {
-    read_response(&mut io::Cursor::new(bytes), max, control)
+    framing::read_response(&mut io::Cursor::new(bytes), max, control)
 }
 
 #[cfg(test)]

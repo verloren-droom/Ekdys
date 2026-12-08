@@ -51,7 +51,11 @@ const errors = new Set([
   "peer_transport_failed", "peer_cleanup_failed", "peer_exchange_unknown", "peer_address_invalid", "peer_name_invalid",
 ]);
 function invalid(): never { throw new PeerError("peer_request_invalid"); }
-function checked(value: unknown): PeerRequest {
+/** Validate an already decoded object, without stringify/parse or invoking
+ * accessors. Text boundaries must use parsePeerRequest for duplicate keys.
+ * This creates a checked snapshot, never a grant or trusted plugin identity.
+ */
+export function validatePeerRequest(value: unknown): PeerRequest {
   const v = ownDataFields(value, ["peerVersion", "mode", "peerSha256", "scope", "payloadHex"]);
   if (!v) invalid();
   if (v.peerVersion !== 1 || (v.mode !== "connect" && v.mode !== "listen")
@@ -60,18 +64,12 @@ function checked(value: unknown): PeerRequest {
     || v.payloadHex.length % 2 !== 0 || /[^0-9a-f]/.test(v.payloadHex)) invalid();
   return { peerVersion: 1, mode: v.mode, peerSha256: v.peerSha256, scope: v.scope, payloadHex: v.payloadHex };
 }
-function parse(input: string): PeerRequest {
+export function parsePeerRequest(input: string): PeerRequest {
   let value: unknown;
   try { value = readUniqueJson(input, 65_536); }
   catch { return invalid(); }
-  return checked(value);
+  return validatePeerRequest(value);
 }
-export function parsePeerRequest(input: string): PeerRequest { return parse(input); }
-/** Validate an already decoded object, without stringify/parse or invoking
- * accessors. Text boundaries must use parsePeerRequest for duplicate keys.
- * This creates a checked snapshot, never a grant or trusted plugin identity.
- */
-export function validatePeerRequest(input: unknown): PeerRequest { return checked(input); }
 // Current worker/Node engines provide standard native hex conversion. Keep
 // the ES2022 SDK fallback for other consumers, with one shared implementation.
 // Capture the intrinsic: an input's own toHex method must never be invoked.
@@ -80,9 +78,10 @@ const nativeHex = /* @__PURE__ */ (() => ({
   decode: (Uint8Array as typeof Uint8Array & { fromHex?: (text: string) => Uint8Array }).fromHex,
 }))();
 const hexDigits = "0123456789abcdef";
-const hexBytes = /* @__PURE__ */ Array.from({ length: 256 }, (_, byte) => hexDigits[byte >>> 4]! + hexDigits[byte & 15]!);
+let hexBytes: string[] | undefined;
 function encodeHex(data: Uint8Array): string {
   if (nativeHex.encode) return nativeHex.encode.call(data);
+  hexBytes ??= Array.from({ length: 256 }, (_, byte) => hexDigits[byte >>> 4]! + hexDigits[byte & 15]!);
   const parts = new Array<string>(data.length);
   for (let i = 0; i < data.length; i++) parts[i] = hexBytes[data[i]!]!;
   return parts.join("");
@@ -97,6 +96,11 @@ function decodeHex(text: string): Uint8Array {
   }
   return bytes;
 }
+/** Convert one validated wire snapshot to the binary input used by both clients. */
+export function decodePeerRequest(value: unknown): PeerOptions {
+  const {mode, peerSha256, scope, payloadHex} = validatePeerRequest(value);
+  return {mode, peerSha256, scope, data: decodeHex(payloadHex)};
+}
 /** Snapshot binary input into the bounded immutable wire request. Hex is an
  * encoding for this JSON boundary, not compression or permission authority.
  */
@@ -104,11 +108,14 @@ export function createPeerRequest(options: PeerOptions): PeerRequest {
   const data = options.data;
   if (!(data instanceof Uint8Array) || data.length > MAX_PEER_BYTES) invalid();
   const payloadHex = encodeHex(data);
-  return checked({ peerVersion: 1, mode: options.mode, peerSha256: options.peerSha256, scope: options.scope, payloadHex });
+  return validatePeerRequest({ peerVersion: 1, mode: options.mode, peerSha256: options.peerSha256, scope: options.scope, payloadHex });
 }
 /** Accept only the original peer, mode and purpose; no remote redirect or grant. */
 export function parsePeerResult(input: string, request: PeerRequest): Uint8Array {
-  const expected = checked(request), result = parse(input);
+  return decodeResult(input, validatePeerRequest(request));
+}
+function decodeResult(input: string, expected: PeerRequest): Uint8Array {
+  const result = parsePeerRequest(input);
   if (result.mode !== expected.mode || result.peerSha256 !== expected.peerSha256 || result.scope !== expected.scope) invalid();
   return decodeHex(result.payloadHex);
 }
@@ -159,7 +166,7 @@ export function createPeerClient(exchange: PeerExchange): PeerClient {
       if (!one || !fields.result?.enumerable || !("value" in fields.result)
         || typeof fields.result.value !== "string") throw new PeerError("peer_exchange_unknown");
       let bytes: Uint8Array;
-      try { bytes = parsePeerResult(fields.result.value, request); }
+      try { bytes = decodeResult(fields.result.value, request); }
       catch { throw new PeerError("peer_exchange_unknown"); }
       try { check(); return bytes; }
       catch (e) { bytes.fill(0); throw e; }
@@ -182,7 +189,7 @@ export function createWorkerPeerClient(exchange: WorkerPeerExchange): Pick<PeerC
     let result: string;
     try { result = exchange(JSON.stringify(request)); }
     catch { throw new PeerError("peer_exchange_unknown"); }
-    try { return parsePeerResult(result, request); }
+    try { return decodeResult(result, request); }
     catch { throw new PeerError("peer_exchange_unknown"); }
   } };
 }

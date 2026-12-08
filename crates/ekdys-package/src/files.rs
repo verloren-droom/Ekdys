@@ -1,5 +1,7 @@
 //! Bounded package reads; a Unix directory handle owns both entry lookups.
 
+#[cfg(windows)]
+use ekdys_private::files::{FILE_FLAG_OPEN_REPARSE_POINT, is_reparse_point};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::Read,
@@ -16,19 +18,9 @@ pub(super) struct Directory {
 }
 
 #[cfg(windows)]
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-#[cfg(windows)]
-pub(super) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-#[cfg(windows)]
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 #[cfg(windows)]
 const FILE_SHARE_READ_WRITE: u32 = 0x0000_0001 | 0x0000_0002;
-
-#[cfg(windows)]
-pub(super) fn is_reparse_point(metadata: &Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
 
 impl Directory {
     pub(super) fn open(path: &Path) -> Result<Self, &'static str> {
@@ -92,16 +84,42 @@ impl Directory {
 
     #[cfg(unix)]
     pub(super) fn open_private(path: &Path) -> Result<Self, &'static str> {
-        use std::os::unix::fs::MetadataExt;
         let directory = Self::open(path)?;
-        let metadata = directory
-            .file
-            .metadata()
-            .map_err(|_| "package_unreadable")?;
+        directory.require_private()?;
+        Ok(directory)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn require_private(&self) -> Result<(), &'static str> {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = self.file.metadata().map_err(|_| "package_unreadable")?;
         if metadata.uid() != nix::unistd::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
             return Err("package_destination_private_required");
         }
-        Ok(directory)
+        Ok(())
+    }
+
+    pub(super) fn has_install_receipt(&self) -> Result<bool, &'static str> {
+        #[cfg(unix)]
+        let metadata = {
+            use nix::{fcntl::AtFlags, sys::stat::fstatat};
+
+            fstatat(
+                &self.file,
+                crate::INSTALL_RECEIPT_FILE,
+                AtFlags::AT_SYMLINK_NOFOLLOW,
+            )
+            .map_err(std::io::Error::from)
+        };
+        #[cfg(not(unix))]
+        let metadata = fs::symlink_metadata(self.path.join(crate::INSTALL_RECEIPT_FILE));
+
+        match metadata {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err("package_receipt_invalid"),
+        }
     }
 
     pub(super) fn read(&self, name: &str, max: usize) -> Result<String, &'static str> {
@@ -122,7 +140,9 @@ impl Directory {
         // Package readers open only fixed filenames relative to the held directory.
         if !matches!(
             name,
-            crate::PLUGIN_MANIFEST_FILE | ekdys_core::PLUGIN_RESOURCES_FILE | "source.json"
+            crate::PLUGIN_MANIFEST_FILE
+                | ekdys_core::PLUGIN_RESOURCES_FILE
+                | crate::INSTALL_RECEIPT_FILE
         ) && ekdys_core::PluginEntry::from_filename(name).is_none()
         {
             return Err("package_file_rejected");

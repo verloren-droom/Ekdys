@@ -1,4 +1,75 @@
-use super::*;
+use super::{framing::read_response, *};
+
+#[test]
+fn small_chunks_share_transport_reads_and_validate_buffered_eof() {
+    struct CountReads<'a> {
+        input: &'a [u8],
+        calls: usize,
+    }
+
+    impl Read for CountReads<'_> {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            self.calls += 1;
+            self.input.read(output)
+        }
+    }
+
+    let mut wire = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    const CHUNKS: usize = 2048;
+    for _ in 0..CHUNKS {
+        wire.extend_from_slice(b"1\r\nx\r\n");
+    }
+    wire.extend_from_slice(b"0\r\n\r\n");
+    let mut transport = CountReads {
+        input: &wire,
+        calls: 0,
+    };
+    let control = TestControl::new(&|| false);
+    let body = read_body(&mut transport, CHUNKS, &control, |_| Ok(())).unwrap();
+    assert_eq!(body.as_slice(), vec![b'x'; CHUNKS]);
+    // One bounded header read, full buffer refills and the final EOF probe.
+    let expected = 2 + (wire.len() - 1024).div_ceil(HEADER_LIMIT);
+    assert_eq!(transport.calls, expected);
+    wire.push(b'x');
+    for fragment in [1, 7, 1024, HEADER_LIMIT] {
+        let mut transport = Fragmented {
+            bytes: &wire,
+            fragment,
+        };
+        assert_eq!(
+            read_body(&mut transport, CHUNKS, &control, |_| Ok(())).unwrap_err(),
+            "https_http_invalid"
+        );
+    }
+}
+
+#[test]
+fn private_chunked_body_is_delivered_only_after_the_final_eof() {
+    let control = TestControl::new(&|| false);
+    let mut wire = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    let mut expected = Vec::new();
+    for size in [1, 3, 12, 64, 256, 1024] {
+        wire.extend_from_slice(format!("{size:x}\r\n").as_bytes());
+        let chunk = vec![b'x'; size];
+        expected.extend_from_slice(&chunk);
+        wire.extend_from_slice(&chunk);
+        wire.extend_from_slice(b"\r\n");
+    }
+    wire.extend_from_slice(b"0\r\n\r\n");
+    let read = |bytes: &[u8]| {
+        read_body(
+            &mut io::Cursor::new(bytes),
+            expected.len(),
+            &control,
+            |_| Ok(()),
+        )
+    };
+    wire.push(b'x');
+    assert_eq!(read(&wire).unwrap_err(), "https_http_invalid");
+    wire.pop();
+    let body: zeroize::Zeroizing<Vec<u8>> = read(&wire).unwrap();
+    assert_eq!(*body, expected);
+}
 
 #[test]
 fn github_only_chunk_framing_and_single_redirect_are_bounded_and_strict_callers_keep_rejecting() {
@@ -245,7 +316,17 @@ fn cancellation_during_body_or_eof_never_delivers_partial_bytes() {
 #[test]
 fn real_tcp_short_timeouts_cancel_and_original_deadline_then_recover() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let std::net::SocketAddr::V4(address) = listener.local_addr().unwrap() else {
+        unreachable!("IPv4 fixture");
+    };
+    let control = TestControl::new(&|| false);
+    let socket = tcp::connect(
+        address,
+        control.deadline(),
+        &|| control.check(),
+        "test_connect_failed",
+    )
+    .unwrap();
     let (mut peer, _) = listener.accept().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     peer.set_write_timeout(Some(Duration::from_secs(2)))
@@ -256,7 +337,9 @@ fn real_tcp_short_timeouts_cancel_and_original_deadline_then_recover() {
     let mut connection = Connection {
         socket,
         control: &control,
+        #[cfg(unix)]
         read_timeout: None,
+        #[cfg(unix)]
         write_timeout: None,
     };
     let signal = cancelled.clone();
@@ -274,9 +357,13 @@ fn real_tcp_short_timeouts_cancel_and_original_deadline_then_recover() {
     let mut received = [0; 5];
     connection.read_exact(&mut received).unwrap();
     assert_eq!(&received, b"ready");
-    assert!(connection.socket.read_timeout().unwrap().is_some());
-    assert_eq!(connection.socket.write_timeout().unwrap(), None);
+    #[cfg(unix)]
+    {
+        assert!(connection.socket.read_timeout().unwrap().is_some());
+        assert_eq!(connection.socket.write_timeout().unwrap(), None);
+    }
     connection.write_all(b"!").unwrap();
+    #[cfg(unix)]
     assert!(connection.socket.write_timeout().unwrap().is_some());
     assert_eq!(
         connection.read(&mut received).unwrap_err().to_string(),

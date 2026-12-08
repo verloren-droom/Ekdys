@@ -40,6 +40,7 @@ pub struct AdmissionStats {
     pub accepted: usize,
     pub dispatched: usize,
     pub rejected: usize,
+    pub policy_rejected: usize,
     pub pending: usize,
     pub pending_peak: usize,
 }
@@ -101,6 +102,7 @@ impl Transport {
     }
 }
 struct Pending {
+    _permit: Option<crate::admission::Permit>,
     socket: Option<TcpStream>,
     connection: Option<Connection>,
     accepted: Instant,
@@ -562,7 +564,12 @@ impl<'a> Service<'a> {
 
     fn admission_available(&self) -> bool {
         self.admission_window.as_ref().map_or_else(
-            || self.stats.accepted < self.accepted_limit,
+            || {
+                self.stats
+                    .accepted
+                    .saturating_sub(self.stats.policy_rejected)
+                    < self.accepted_limit
+            },
             |window| window.available(self.accepted_limit),
         )
     }
@@ -580,10 +587,20 @@ impl<'a> Service<'a> {
             let listener = self.listener.as_ref().ok_or("peer_service_closed")?;
             // Bound accepts per service and pending TLS memory. A full pool
             // waits on those sockets/expiry, without accepting and busy-dropping.
-            while self.pending.len() < Self::MAX_PENDING && self.admission_available() {
+            for _ in 0..Self::MAX_PENDING {
+                if self.pending.len() >= Self::MAX_PENDING || !self.admission_available() {
+                    break;
+                }
                 match listener.0.accept() {
                     Ok((socket, address)) => {
-                        self.stats.accepted += 1;
+                        self.stats.accepted = self.stats.accepted.saturating_add(1);
+                        let Ok(permit) = listener.permit(address.ip()) else {
+                            self.stats.policy_rejected =
+                                self.stats.policy_rejected.saturating_add(1);
+                            self.stats.rejected = self.stats.rejected.saturating_add(1);
+                            close(&socket)?;
+                            continue;
+                        };
                         if let Some(window) = &mut self.admission_window {
                             window.charged += 1;
                         }
@@ -632,6 +649,7 @@ impl<'a> Service<'a> {
                         };
                         let accepted = Instant::now();
                         self.pending.push(Pending {
+                            _permit: permit,
                             socket: Some(socket),
                             connection: Some(connection),
                             accepted,

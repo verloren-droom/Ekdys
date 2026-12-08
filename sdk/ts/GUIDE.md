@@ -233,7 +233,7 @@ const received = await peers.exchange({
 
 每次由CLI展示真实插件、对端、用途、所选端点／验证名称、CRL及实际正文摘要和字节数并请求批准；已持有普通grant不能跳过。插件不能传入插件选择器、地址、私钥、证书、裸socket或批准字段。CLI在worker执行前固定匹配的受信地址、验证名称、模式、配对材料及签名CRL，原上下文随申请／批准对象移交，执行不再接收可替换的连接配置；双端按整链检查撤销并拒绝过期／未知状态，再复核原Host票据，连接完成不授予文件或设备权限。SDK解析严格形状、预算和原peer／mode／scope，不接受远端重定向或授予。
 
-已解码对象使用`validatePeerRequest(input)`取得五个自有数据字段的校验快照，拒绝accessor而不执行getter，随后修改原对象不会改变该快照；该入口避免对象再编码为文本、重新解析和扫描。原始文本必须使用`parsePeerRequest(text)`，继续检查长度、Unicode、重复字段及同一语义约束。两入口只验证请求，不提供授权或真实插件身份，Rust宿主仍独立严格复核。
+已解码对象使用`validatePeerRequest(input)`取得五个自有数据字段的校验快照，拒绝accessor而不执行getter，随后修改原对象不会改变该快照；该入口避免对象再编码为文本、重新解析和扫描。需要二进制正文时，`decodePeerRequest(input)`校验同一对象并返回含独占 Uint8Array 的调用参数，原生转换与 ES2022 回退共用 SDK 实现。原始文本必须使用`parsePeerRequest(text)`，继续检查长度、Unicode、重复字段及同一语义约束。两入口只验证请求，不提供授权或真实插件身份，Rust宿主仍独立严格复核。
 
 客户端按原signal和单调总期限停止等待，timeoutMs只允许1–15000ms收紧；派发后取消／到期保留unknown，迟到结果不交付。受信装配仍须显式关闭并核对资源终态。响应只接受自有数据字段，不调用getter。`PeerError.code`使用静态拒绝码；交付后超时、取消、传输或非法结果保留`peer_exchange_unknown`，不自动重试。成功仅为完整字节交换，不证明对端业务提交。`createPeerRequest`、`validatePeerRequest`、`parsePeerRequest`与`parsePeerResult`可供窄装配复用。已准入客户端包可在真实独立worker中使用同步请求helper，由Rust核对模式／原对端／标签并批准实际正文；CLI可从独立选定的本地加密配对记录提供同一个受信连接上下文，关闭／更新／撤销及来源变化废止原调用；设备模式还核对独立公钥签名的精确TLS证书及证书修订，同记录更新拒绝换设备／降级／回退；插件不取得记录根、路径、设备签名私钥或配对管理接口。可选[受信Node装配](../../apps/ekdys-cli/bindings/README.md)已将此异步调用接入真实CLI、原Host及TLS，也支持同一加密配对记录及独立device期待值，批准前核对公钥／证书修订；它不加载插件或代表正式安装运行时，不改变worker同步处理器限制；身份、资源与网络资格见[P2P契约](../../docs/contracts/host/peer-connections.md)。
 

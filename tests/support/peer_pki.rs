@@ -5,9 +5,10 @@ use rustls::{
     pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer, pem::PemObject},
     server::WebPkiClientVerifier,
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
     sync::{
@@ -17,6 +18,11 @@ use std::{
 };
 use zeroize::Zeroizing;
 pub const SCOPE: &str = "dev.ekdys.peer";
+
+fn openssl() -> Command {
+    Command::new(std::env::var_os("EKDYS_TEST_OPENSSL").unwrap_or_else(|| "openssl".into()))
+}
+
 pub struct Pki {
     path: PathBuf,
     pub root: Vec<u8>,
@@ -40,13 +46,10 @@ impl Pki {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         let run = |args: &[&str]| {
-            let output = Command::new("openssl")
-                .args(args)
-                .current_dir(&path)
-                .output()
-                .unwrap();
+            let output = openssl().args(args).current_dir(&path).output().unwrap();
             assert!(
                 output.status.success(),
                 "synthetic PKI command failed: {:?}",
@@ -198,7 +201,7 @@ impl Pki {
         );
         fs::write(self.path.join(format!("{label}.cnf")), configuration).unwrap();
         let run = |args: &[&str]| {
-            let output = Command::new("openssl")
+            let output = openssl()
                 .args(args)
                 .current_dir(&self.path)
                 .output()
@@ -234,7 +237,7 @@ impl Pki {
             .to_vec();
         *der.last_mut().unwrap() ^= 1;
         fs::write(self.path.join("bad-crl.der"), der).unwrap();
-        let output = Command::new("openssl")
+        let output = openssl()
             .args([
                 "crl",
                 "-inform",
@@ -273,6 +276,7 @@ impl Pki {
     pub fn record_path(&self, label: &str) -> PathBuf {
         let directory = self.path.join(label);
         fs::create_dir(&directory).unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         directory.join("peer.enc")
     }
