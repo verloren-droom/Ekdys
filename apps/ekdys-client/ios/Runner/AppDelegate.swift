@@ -1,11 +1,10 @@
 import Flutter
 import UIKit
-import GameController
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, FlutterStreamHandler {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private(set) var devices: DeviceAccess?
-  private var keyboardObservers: [NSObjectProtocol] = []
+  private var keyboard: KeyboardPresence?
   private(set) var screenPrivacyEnabled = false
   override func application(
     _ application: UIApplication,
@@ -18,8 +17,8 @@ import GameController
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     devices = DeviceAccess(messenger: messenger)
-    FlutterEventChannel(name: "app.ekdys/keyboard", binaryMessenger: messenger)
-      .setStreamHandler(self)
+    keyboard?.close()
+    keyboard = KeyboardPresence(messenger: messenger, active: UIApplication.didBecomeActiveNotification)
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
         guard call.method == "setScreenPrivacy" else {
@@ -38,31 +37,5 @@ import GameController
       }
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    stopKeyboardObservation()
-    if #available(iOS 14.0, *) {
-      let update = { events(GCKeyboard.coalesced != nil) }
-      for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect, UIApplication.didBecomeActiveNotification] {
-        keyboardObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in update() })
-      }
-      update()
-    } else {
-      events(false)
-    }
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    stopKeyboardObservation()
-    return nil
-  }
-
-  private func stopKeyboardObservation() {
-    for observer in keyboardObservers { NotificationCenter.default.removeObserver(observer) }
-    keyboardObservers.removeAll()
-  }
-
-  deinit {
-    stopKeyboardObservation()
-  }
+  deinit { keyboard?.close() }
 }

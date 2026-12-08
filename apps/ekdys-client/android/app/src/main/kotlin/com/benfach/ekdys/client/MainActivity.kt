@@ -155,6 +155,10 @@ class MainActivity : FlutterActivity() {
                         } else result.error("local_attachment_invalid", null, null)
                         return@setMethodCallHandler
                     }
+                    "attachmentClipboardLimit" -> {
+                        result.success(clipboardAttachmentLimit)
+                        return@setMethodCallHandler
+                    }
                     "pasteLocalAttachment" -> {
                         if (call.arguments == null) pasteAttachment(result)
                         else result.error("local_attachment_invalid", null, null)
@@ -287,9 +291,9 @@ class MainActivity : FlutterActivity() {
         val data = arguments as? Map<*, *> ?: return false
         if (data.keys != setOf("bytes", "name")) return false
         val bytes = data["bytes"] as? ByteArray ?: return false
-        val name = data["name"]
+        val name = data["name"]?.let { it as? String ?: return false }
         if (bytes.size !in 1..clipboardAttachmentLimit ||
-            (name != null && (name !is String || name.toByteArray().size !in 1..64))) return false
+            (name != null && name.toByteArray().size !in 1..64)) return false
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
         val description = ClipDescription("Ekdys", arrayOf(clipboardAttachmentType)).apply {
             extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }

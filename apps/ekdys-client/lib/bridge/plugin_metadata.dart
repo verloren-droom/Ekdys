@@ -119,11 +119,13 @@ typedef PluginUpdateCheck = ({
 
 PluginUpdateCheck? parseUpdateCheck(
   Map<String, dynamic> values,
-  String installedDigest,
-) {
+  String currentDigest, {
+  bool framed = true,
+}) {
   PluginUpdateCheck? result;
   final status = values['status'];
   final digest = values['sha256'];
+  final header = {if (framed) 'sequence', 'status'};
   final checkStatus = switch (status) {
     'plugin_update_current' => PluginUpdateStatus.current,
     'plugin_update_unavailable' => PluginUpdateStatus.unavailable,
@@ -131,12 +133,11 @@ PluginUpdateCheck? parseUpdateCheck(
       PluginUpdateStatus.unsupportedRepository,
     _ => null,
   };
-  if (checkStatus != null && exactFields(values, {'sequence', 'status'})) {
+  if (checkStatus != null && exactFields(values, header)) {
     result = (status: checkStatus, candidate: null);
   } else if (status == 'plugin_update_available' &&
       exactFields(values, {
-        'sequence',
-        'status',
+        ...header,
         'sha256',
         'commit',
         'version',
@@ -146,7 +147,7 @@ PluginUpdateCheck? parseUpdateCheck(
     final commit = values['commit'];
     final version = values['version'];
     final repository = values['repository'];
-    if (digest != installedDigest &&
+    if (digest != currentDigest &&
         isSha256Hex(digest) &&
         commit is String &&
         RegExp(r'^[a-f0-9]{40}$').hasMatch(commit) &&

@@ -1,11 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../build_info.dart';
-import '../../keyboard_presence.dart';
 import '../../presentation_preferences.dart';
 import '../../screen_privacy.dart';
 import '../../strings.dart';
@@ -50,7 +50,7 @@ class SettingsPanel extends StatelessWidget {
   final ThemeLibrary themes;
   final Future<ClientBuildInfo>? buildInfo;
   final ClientUpdates updates;
-  final KeyboardPresence? keyboard;
+  final ValueListenable<bool>? keyboard;
   final AccountConnection? account;
   final Key? serverKey;
   final VoidCallback? onRegistrationApplications;
@@ -171,12 +171,13 @@ class SettingsPanel extends StatelessWidget {
               ],
             ),
           ),
-          if (LaunchAtLoginRow.supported) LaunchAtLoginRow(strings: s),
-          KeyboardShortcutsPanel(
-            strings: s,
-            preferences: preferences,
-            keyboard: keyboard,
-          ),
+          LaunchAtLoginRow(strings: s),
+          if (keyboard case final presence?)
+            KeyboardShortcutsPanel(
+              strings: s,
+              preferences: preferences,
+              keyboard: presence,
+            ),
         ],
       ),
     ];
@@ -185,7 +186,7 @@ class SettingsPanel extends StatelessWidget {
   List<Widget> _systemSections(BuildContext context) {
     final s = strings;
     final server = account;
-    final devices = AccountConnection.supported ? server?.devices : null;
+    final devices = server != null && server.supported ? server.devices : null;
     final screenPrivacy = ScreenPrivacy.supported;
     return [
       if (devices != null || screenPrivacy)

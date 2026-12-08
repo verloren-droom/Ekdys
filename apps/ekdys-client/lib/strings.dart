@@ -410,7 +410,6 @@ final class ClientStrings {
   String get localPlugin => _text('localPlugin');
   String get inspectLocalPlugin => _text('inspectLocalPlugin');
   String get pluginInspectDropHint => _text('pluginInspectDropHint');
-  String get pluginInspectionFailed => _text('pluginInspectionFailed');
   String get pluginExecutionUnavailable => _text('pluginExecutionUnavailable');
   String get pluginContentSha256 => _text('pluginContentSha256');
   String get pluginArchiveSha256 => _text('pluginArchiveSha256');
@@ -426,6 +425,7 @@ final class ClientStrings {
   String get pluginArchiveReference => _text('pluginArchiveReference');
   String get pluginArchiveReferenceHint => _text('pluginArchiveReferenceHint');
   String get pluginVerificationWarning => _text('pluginVerificationWarning');
+  String get pluginDigestVerified => _text('pluginDigestVerified');
   String get pluginInstallNotice => _text('pluginInstallNotice');
   String get pluginDigestMissing => _text('pluginDigestMissing');
   String get pluginDigestInvalid => _text('pluginDigestInvalid');
@@ -446,6 +446,8 @@ final class ClientStrings {
   String get pluginRepositoryUnsupported =>
       _text('pluginRepositoryUnsupported');
   String get pluginUpdateUnavailable => _text('pluginUpdateUnavailable');
+  String get pluginInstalledUpdateUnavailable =>
+      _text('pluginInstalledUpdateUnavailable');
   String pluginProgressLabel(PluginStage stage) => _text(stage.messageKey);
   String get pluginUpdateConsent => _text('pluginUpdateConsent');
   String get pluginInstallUpdate => _text('pluginInstallUpdate');
@@ -567,6 +569,7 @@ final class ClientStrings {
       'gui_runtime_stopped' => 'pluginRuntimeInterrupted',
       'plugin_library_response_invalid' => 'pluginCatalogResponseInvalid',
       'plugin_install_failed' => 'pluginInstallFailed',
+      'plugin_inspection_failed' => 'pluginInspectionFailed',
       'package_source_invalid' => 'githubPackageUrlInvalid',
       'plugin_update_source_changed' ||
       'plugin_update_source_mismatch' => 'pluginUpdateSourceMismatch',
@@ -621,6 +624,25 @@ final class ClientStrings {
   String get accountNickname => _text('accountNickname');
   String get accountNicknameHint => _text('accountNicknameHint');
   String get accountNicknameInvalid => _text('accountNicknameInvalid');
+  String get serverNetworkPolicy => _text('serverNetworkPolicy');
+  String get serverNetworkHint => _text('serverNetworkHint');
+  String get serverNetworkAllow => _text('serverNetworkAllow');
+  String get serverNetworkDeny => _text('serverNetworkDeny');
+  String get serverNetworkUnlimited => _text('serverNetworkUnlimited');
+  String get serverNetworkTotal => _text('serverNetworkTotal');
+  String get serverNetworkPerIp => _text('serverNetworkPerIp');
+  String get serverNetworkScope => _text('serverNetworkScope');
+  String get serverNetworkInvalid => _text('serverNetworkInvalid');
+  String get serverNetworkChanged => _text('serverNetworkChanged');
+  String get serverUserDetails => _text('serverUserDetails');
+  String get serverUserId => _text('serverUserId');
+  String get serverUserEmail => _text('serverUserEmail');
+  String get serverUserDevices => _text('serverUserDevices');
+  String serverUserConnectionCount(int count) => _text('serverUserConnectionCount').replaceAll('{count}', count.toString());
+  String get serverUserConnections => _text('serverUserConnections');
+  String get serverUserNoConnections => _text('serverUserNoConnections');
+  String get serverUserUnobserved => _text('serverUserUnobserved');
+  String get serverUserSnapshot => _text('serverUserSnapshot');
   String get serverFileLimit => _text('serverFileLimit');
   String get serverFileLimitSwitch => _text('serverFileLimitSwitch');
   String get serverFileLimitHint => _text('serverFileLimitHint');

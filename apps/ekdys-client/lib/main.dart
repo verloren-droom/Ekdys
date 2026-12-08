@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
+import 'bridge/account_connection.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'theme/theme_assets.dart';
@@ -31,12 +32,13 @@ Future<void> main() async {
         }
         return settings;
       });
-  final (_, library, settings, executable, pluginDirectory) = await (
+  final (_, library, settings, executable, pluginDirectory, accountAvailable) = await (
     languages,
     themes,
     preferences,
-    _androidExecutable(),
+    _nativeExecutable(),
     support.then(_pluginDirectory),
+    AccountConnection.nativeAvailable(),
   ).wait;
   final bridge = ClientBridge(
     connection: CliConnection(
@@ -51,6 +53,7 @@ Future<void> main() async {
       themes: library,
       preferences: settings,
       startRuntime: true,
+      accountAvailable: accountAvailable,
     ),
   );
 }
@@ -64,8 +67,7 @@ Future<Directory?> _applicationSupport() async {
   }
 }
 
-Future<String?> _androidExecutable() async {
-  if (!Platform.isAndroid) return null;
+Future<String?> _nativeExecutable() async {
   try {
     return await const MethodChannel('app.ekdys/client')
         .invokeMethod<String>('cliExecutable');

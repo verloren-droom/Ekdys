@@ -9,14 +9,17 @@ import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/bridge/plugin_inspection.dart';
+import 'package:ekdys_client/bridge/plugin_metadata.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/bridge/plugin_attachments.dart';
 import 'package:ekdys_client/local_image.dart';
+import 'package:ekdys_client/local_attachment.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
@@ -596,17 +599,40 @@ class _InspectionConnection extends CliConnection {
     status = RuntimeStatus.unavailable;
   }
 
-  (String, bool)? selected;
+  (String, bool, String?, String?)? selected;
+
+  @override
+  LocalPluginUpdateChecker? localPluginUpdateChecker;
 
   @override
   LocalPluginInspector get localPluginInspector =>
-      (path, {required archive}) async {
-        selected = (path, archive);
+      (
+        path, {
+        required archive,
+        expectedPackageSha256,
+        expectedArchiveSha256,
+      }) async {
+        selected = (
+          path,
+          archive,
+          expectedPackageSha256,
+          expectedArchiveSha256,
+        );
+        final packageSha256 = 'a' * 64;
+        final archiveSha256 = archive ? 'b' * 64 : null;
+        if (expectedArchiveSha256 != null &&
+            expectedArchiveSha256 != archiveSha256) {
+          throw const FormatException('package_archive_reference_mismatch');
+        }
+        if (expectedPackageSha256 != null &&
+            expectedPackageSha256 != packageSha256) {
+          throw const FormatException('package_reference_mismatch');
+        }
         return (
           id: 'dev.ekdys.fixture',
           version: '1.0.0',
-          sha256: 'a' * 64,
-          archiveSha256: archive ? 'b' * 64 : null,
+          sha256: packageSha256,
+          archiveSha256: archiveSha256,
         );
       };
 }
@@ -904,6 +930,13 @@ void main() {
   testWidgets('plugin manager shares the empty page and source selection', (
     tester,
   ) async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'pluginDirectorySelection') return 'path';
+      throw MissingPluginException();
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     mockKeyboardPresence(false);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
@@ -952,12 +985,14 @@ void main() {
         find.text(strings.githubPlugin),
         inspectOnly ? findsNothing : findsOneWidget,
       );
-      expect(
-        find.byType(TextFormField),
-        inspectOnly ? findsNothing : findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('plugin-input-sha256')), findsOneWidget);
       await tester.tap(find.text(strings.localPluginArchive));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-input-archiveReference')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('plugin-input-sha256')), findsNothing);
       expect(
         find.text(
           inspectOnly ? strings.chooseArchive : strings.choosePluginArchive,
@@ -972,16 +1007,94 @@ void main() {
     }
   });
 
-  testWidgets('file drops use the shared plugin inspection dialog', (
+  testWidgets('a checked plugin folder can query updates and cancel', (
     tester,
   ) async {
-    if (!Platform.isMacOS && !Platform.isWindows) return;
+    final strings = ClientStrings.resolve(const Locale('en'));
+    final runtime = _InspectionConnection();
+    final library = PluginLibrary(runtime);
+    addTearDown(runtime.dispose);
+    addTearDown(library.dispose);
+    final path = Directory.systemTemp.absolute.path;
+    final pending = Completer<PluginUpdateCheck>();
+    final digest = 'a' * 64;
+    final commit = 'ab' * 20;
+    final candidate = (
+      sha256: 'b' * 64,
+      commit: commit,
+      version: '1.1.0',
+      repository: 'https://github.com/example/plugin',
+    );
+    final requests = <CliCommandCancellation>[];
+    runtime.localPluginUpdateChecker = (directory, expected, cancellation) {
+      expect(directory, path);
+      expect(expected, digest);
+      requests.add(cancellation);
+      return requests.length == 1
+          ? pending.future
+          : Future.value((
+              status: PluginUpdateStatus.available,
+              candidate: candidate,
+            ));
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AddPluginDialog(
+            library: library,
+            strings: strings,
+            inspector: runtime.localPluginInspector,
+            inspectionSource: (path: path, archive: false),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
+    await tester.pumpAndSettle();
+    final action = find.byKey(const ValueKey('check-local-plugin-update'));
+    expect(requests, isEmpty);
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(requests.single.cancelled, isFalse);
+    final progress = find.text(
+      strings.pluginProgressLabel(PluginStage.checking),
+    );
+    expect(progress, findsOneWidget);
+    final updateDialog = find.ancestor(
+      of: progress,
+      matching: find.byType(AlertDialog),
+    );
+    await tester.tap(
+      find.descendant(of: updateDialog, matching: find.text(strings.close)),
+    );
+    await tester.pumpAndSettle();
+    expect(requests.single.cancelled, isTrue);
+    pending.complete((status: PluginUpdateStatus.current, candidate: null));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.pluginUpdateCurrent), findsNothing);
+
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(strings.pluginUpdateVersion('1.1.0', commit.substring(0, 12))),
+      findsOneWidget,
+    );
+    expect(find.text(strings.pluginInstallUpdate), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a dropped plugin archive can verify expected digests', (
+    tester,
+  ) async {
     mockKeyboardPresence(false);
     const channel = MethodChannel('app.ekdys/file-drop');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     int? destination;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'payload') return 'path';
       final values = call.arguments as List;
       if (call.method == 'region' &&
           values.length == 7 &&
@@ -991,7 +1104,9 @@ void main() {
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final runtime = _InspectionConnection();
+    final runtime = _InspectionConnection()
+      ..localPluginUpdateChecker = (_, _, _) =>
+          throw StateError('Archives do not query directory updates');
     await tester.pumpWidget(
       EkdysClient(bridge: ClientBridge(connection: runtime)),
     );
@@ -1012,14 +1127,68 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AddPluginDialog), findsOneWidget);
+    final strings = ClientStrings.resolve(const Locale('en'));
+    final submit = find.byKey(const ValueKey('submit-add-plugin'));
+    final reference = find.byKey(
+      const ValueKey('plugin-input-archiveReference'),
+    );
+    final packageSha256 = 'a' * 64;
+    final archiveSha256 = 'b' * 64;
+    final close = find.text(strings.close);
     expect(runtime.selected, isNull);
-    await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
+    await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true));
+    expect(runtime.selected, (path, true, null, null));
     expect(find.text('dev.ekdys.fixture'), findsOneWidget);
-    await tester.tap(find.text('Close'));
+    expect(
+      find.byKey(const ValueKey('check-local-plugin-update')),
+      findsNothing,
+    );
+    expect(find.text(strings.pluginDigestVerified), findsNothing);
+    await tester.tap(close);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    runtime.selected = null;
+    await tester.enterText(reference, '{"sha256":"invalid"}');
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(runtime.selected, isNull);
+    expect(find.text(strings.pluginDigestInvalid), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+
+    final wrongArchiveSha256 = 'c' * 64;
+    await tester.enterText(
+      reference,
+      jsonEncode({
+        'sha256': packageSha256,
+        'archiveSha256': wrongArchiveSha256,
+      }),
+    );
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(runtime.selected, (path, true, packageSha256, wrongArchiveSha256));
+    expect(
+      find.text(
+        strings.pluginLibraryError('package_archive_reference_mismatch'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('dev.ekdys.fixture'), findsNothing);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      reference,
+      jsonEncode({'sha256': packageSha256, 'archiveSha256': archiveSha256}),
+    );
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(runtime.selected, (path, true, packageSha256, archiveSha256));
+    expect(find.text('dev.ekdys.fixture'), findsOneWidget);
+    expect(find.text(strings.pluginDigestVerified), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.cancel));
     await tester.pumpAndSettle();
     await reply;
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1094,6 +1263,7 @@ void main() {
             key: frame,
             child: EkdysClient(
               bridge: ClientBridge(connection: runtime),
+              accountAvailable: true,
               accountStorage: storage,
               themes: _chatScreenshotTheme(),
             ),
@@ -1208,6 +1378,7 @@ void main() {
         await tester.pumpWidget(
           EkdysClient(
             bridge: ClientBridge(connection: runtime),
+            accountAvailable: true,
             accountStorage: storage,
           ),
         );
@@ -1341,6 +1512,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
+          accountAvailable: true,
           accountStorage: storage,
         ),
       );
@@ -1401,7 +1573,6 @@ void main() {
   testWidgets(
     'administrator pending count reaches account and server settings',
     (tester) async {
-      if (!AccountConnection.supportsAdministrator) return;
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -1478,7 +1649,11 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(
-        EkdysClient(bridge: bridge, accountStorage: storage),
+        EkdysClient(
+          bridge: bridge,
+          accountAvailable: true,
+          accountStorage: storage,
+        ),
       );
       await tester.pumpAndSettle();
       final strings = ClientStrings.resolve(const Locale('en'));
@@ -1591,7 +1766,6 @@ void main() {
   testWidgets(
     'signing in after a profile import reopens the selected server workspace',
     (tester) async {
-      if (!AccountConnection.supported) return;
       const profile = '{"origin":"https://localhost:59720"}';
       const id = 'user:1234567890abcdef1234567890abcdef';
       const traffic = {'uploaded': 10, 'downloaded': 30, 'elapsedMicros': 1000};
@@ -1817,7 +1991,11 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(account, null));
       await tester.pumpWidget(
-        EkdysClient(bridge: bridge, accountStorage: TestServerPreferences()),
+        EkdysClient(
+          bridge: bridge,
+          accountAvailable: true,
+          accountStorage: TestServerPreferences(),
+        ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('plugin-account-setup')));
@@ -1975,6 +2153,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
+          accountAvailable: true,
           accountStorage: storage,
         ),
       );
@@ -2286,13 +2465,13 @@ void main() {
   testWidgets(
     'desktop archive selection sends only the chosen bytes and digest pair',
     (tester) async {
-      if (!Platform.isMacOS) return;
       const platform = MethodChannel('app.ekdys/client');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final archive = Uint8List.fromList([1, 2, 3]);
       var selections = 0;
       messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'pluginDirectorySelection') return 'scoped';
         expect(call.method, 'selectPluginArchive');
         expect(call.arguments, isNull);
         return ++selections == 1 ? null : archive;
@@ -2345,13 +2524,13 @@ void main() {
   testWidgets(
     'a folder or archive drop opens only the applicable installation confirmation',
     (tester) async {
-      if (!Platform.isMacOS) return;
       mockKeyboardPresence(false);
       const platform = MethodChannel('app.ekdys/file-drop');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final regions = <int, String>{};
       messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'payload') return 'files';
         expect(call.method, 'region');
         final arguments = call.arguments as List;
         final id = arguments.first as int;
@@ -4699,12 +4878,19 @@ void main() {
       await tester.pumpAndSettle();
       final save = find.text('Save as…');
       expect(save, findsOneWidget);
+      final menuItem = find.ancestor(
+        of: save,
+        matching: find.byType(MenuItemButton),
+      );
+      expect(tester.getSize(menuItem).width, greaterThanOrEqualTo(160));
       return save;
     }
 
     final save = await openSaveMenu();
     await tester.runAsync(() => tester.tap(save));
-    for (var attempt = 0; attempt < 30 && !output.existsSync(); attempt++) {
+    for (var attempt = 0;
+        attempt < 30 && (!output.existsSync() || output.lengthSync() != bytes.length);
+        attempt++) {
       await tester.pump(const Duration(milliseconds: 25));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -4724,10 +4910,28 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('attachment clipboard follows the installed adapter byte budget', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    expect(await AttachmentClipboard.detect(), isNull);
+    var reportedLimit = 128 * 1024;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'attachmentClipboardLimit');
+      return reportedLimit;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final clipboard = (await AttachmentClipboard.detect())!;
+    expect(clipboard.canCopy(reportedLimit), isTrue);
+    expect(await clipboard.copy(null, Uint8List(reportedLimit + 1)), isFalse);
+    reportedLimit = 2 * maxPluginAttachmentBytes;
+    expect((await AttachmentClipboard.detect())!.canCopy(maxPluginAttachmentBytes + 1), isFalse);
+    reportedLimit = 0;
+    expect(await AttachmentClipboard.detect(), isNull);
+  });
+
   testWidgets('attachment menu quotes, copies for paste, and retracts', (
     tester,
   ) async {
-    if (!Platform.isMacOS) return;
     mockKeyboardPresence(false);
     final bytes = Uint8List.fromList(utf8.encode('First line\nSecond line'));
     final bridge = _ImageWorkspaceBridge(bytes);
@@ -4756,6 +4960,8 @@ void main() {
     Map<String, Object?>? copied;
     messenger.setMockMethodCallHandler(platform, (call) async {
       switch (call.method) {
+        case 'attachmentClipboardLimit':
+          return bytes.length;
         case 'copyLocalAttachment':
           final arguments = call.arguments as Map;
           copied = {
@@ -4786,13 +4992,6 @@ void main() {
     }
 
     await openMenu();
-    final saveLabel = find.text('Save as…');
-    expect(saveLabel, findsOneWidget);
-    final saveItem = find.ancestor(
-      of: saveLabel,
-      matching: find.byType(MenuItemButton),
-    );
-    expect(tester.getSize(saveItem).width, greaterThanOrEqualTo(160));
     await tester.tap(find.text('Quote message'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('plugin-quote-draft')), findsOneWidget);
@@ -4861,6 +5060,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var pasteRequests = 0;
     messenger.setMockMethodCallHandler(client, (call) async {
+      if (call.method == 'attachmentClipboardLimit') return 128 * 1024;
       if (call.method != 'pasteLocalAttachment') return null;
       pasteRequests++;
       final bytes = clipboard;
@@ -5989,7 +6189,6 @@ void main() {
   testWidgets('account chat reuses the signed-in avatar for its owner', (
     tester,
   ) async {
-    if (!AccountConnection.supported) return;
     tester.view.physicalSize = const Size(1100, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -5997,6 +6196,7 @@ void main() {
     final bridge = _WorkspaceBridge(conversation: true, usesAccount: true);
     final runtime = TestServerRuntime()..passwordOnly = true;
     final account = AccountConnection(
+      supported: true,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -6500,7 +6700,7 @@ void main() {
         ..status = BridgeStatus.active
         ..plugin = 'dev.ekdys.widget'
         ..view = const PluginView(1, 'Current plugin', []);
-      await tester.pumpWidget(EkdysClient(bridge: bridge));
+      await tester.pumpWidget(EkdysClient(bridge: bridge, accountAvailable: true));
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 208);
       expect(find.byKey(const ValueKey('account-entry')), findsOneWidget);
@@ -6598,12 +6798,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-signIn')));
       await tester.pumpAndSettle();
       expect(
-        Platform.isMacOS
-            ? find.byKey(const ValueKey('account-profile-import'))
-            : find.text('Sign in through ekdys-cli on this platform.'),
+        find.byKey(const ValueKey('account-profile-import')),
         findsOneWidget,
       );
-      await tester.tap(find.text(Platform.isMacOS ? 'Close' : 'Cancel'));
+      await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       await tester.drag(
         edge,

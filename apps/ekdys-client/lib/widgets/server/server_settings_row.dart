@@ -5,7 +5,6 @@ import '../navigation/navigation_badge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
-import '../../bridge/cli_connection.dart';
 import '../../strings.dart';
 import 'server_setup_dialog.dart';
 import '../settings/settings_row.dart';
@@ -25,7 +24,7 @@ class ServerSettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final origin = account.origin;
-    if (!CliConnection.supported) {
+    if (!account.runtime.supportsServerProfiles) {
       return SettingsRow(
         leading: const BrandLogo(BrandLogo.server, size: 20),
         label: Text(strings.server),

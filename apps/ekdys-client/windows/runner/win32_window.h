@@ -12,32 +12,26 @@
 // rendering and input handling
 class Win32Window {
  public:
-  struct Point {
-    unsigned int x;
-    unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
-  };
-
   struct Size {
-    unsigned int width;
-    unsigned int height;
-    Size(unsigned int width, unsigned int height)
-        : width(width), height(height) {}
+    int width;
+    int height;
   };
 
   Win32Window();
   virtual ~Win32Window();
 
-  // Creates a win32 window with |title| that is positioned and sized using
-  // |origin| and |size|. New windows are created on the default monitor. Window
-  // sizes are specified to the OS in physical pixels, hence to ensure a
-  // consistent size this function will scale the inputted width and height as
-  // as appropriate for the default monitor. The window is invisible until
-  // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  // Centers a hidden window on the current monitor using the requested logical
+  // content size, bounded by the available work area.
+  bool Create(const std::wstring& title, Size size);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
+
+  // Restore a minimized or hidden window and request foreground activation.
+  static void Activate(HWND window);
+
+  // Request activation on the UI thread of an existing main window.
+  static bool RequestActivation();
 
   // Release OS resources associated with window.
   void Destroy();
@@ -91,6 +85,7 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool shown_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

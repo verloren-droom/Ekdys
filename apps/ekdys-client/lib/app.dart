@@ -26,6 +26,7 @@ import 'updates/client_updates.dart';
 import 'keyboard_presence.dart';
 import 'navigation/navigation_badge.dart';
 import 'workspace_window.dart';
+import 'workspace_sync.dart';
 import 'strings.dart';
 import 'widgets/account/account_panel.dart';
 import 'widgets/account/account_switcher.dart';
@@ -62,12 +63,14 @@ class EkdysClient extends StatefulWidget {
     this.preferences,
     this.accountStorage,
     this.startRuntime = false,
+    this.accountAvailable = false,
   });
   final ClientBridge bridge;
   final ThemeLibrary? themes;
   final PresentationPreferences? preferences;
   final SharedPreferencesAsync? accountStorage;
   final bool startRuntime;
+  final bool accountAvailable;
   @override
   State<EkdysClient> createState() => _EkdysClientState();
 }
@@ -100,7 +103,7 @@ class _EkdysClientState extends State<EkdysClient> {
   bool _accountPickerOpen = false;
   final _navigator = GlobalKey<NavigatorState>();
   Timer? _registrationPoll;
-  Timer? _workspaceSync;
+  final _workspaceSync = WorkspaceSync();
   (int, int)? _registrationActivity;
   (int, Set<String>)? _avatarActivity;
   final _notifications = SystemNotifications();
@@ -945,6 +948,7 @@ class _EkdysClientState extends State<EkdysClient> {
     );
     _keyboard = KeyboardPresence();
     _accountConnection = AccountConnection(
+      supported: widget.accountAvailable,
       runtime: bridge.runtime,
       storage: widget.accountStorage,
     )..addListener(_accountChanged);
@@ -1061,7 +1065,7 @@ class _EkdysClientState extends State<EkdysClient> {
         !_suspending) {
       _notifications.requestAtStartup();
     }
-    _cancelWorkspaceSync();
+    _workspaceSync.stop();
     _scheduleWorkspaceSync(resuming: state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.inactive) {
       for (final owner in _owners) {
@@ -1100,43 +1104,19 @@ class _EkdysClientState extends State<EkdysClient> {
         owner.view?.syncAction != null &&
         (foreground || (tray && owner.canSyncInTray));
     if (_endingSession || _suspending || !_owners.any(eligible)) {
-      _cancelWorkspaceSync();
+      _workspaceSync.stop();
       return;
     }
-    if (_workspaceSync != null) return;
-    late final Timer timer;
-    timer = Timer(
-      Duration(
-        seconds: tray
-            ? 30
-            : resuming
-            ? 1
-            : 12,
-      ),
-      () async {
-        try {
-          for (final owner in _owners.where(eligible)) {
-            if (_endingSession ||
-                _suspending ||
-                !identical(_workspaceSync, timer)) {
-              break;
-            }
-            if (owner.view case final view?) await owner.syncWorkspace(view);
-          }
-        } finally {
-          if (mounted && identical(_workspaceSync, timer)) {
-            _workspaceSync = null;
-            _scheduleWorkspaceSync();
-          }
+    _workspaceSync.start(
+      interval: Duration(seconds: tray ? 30 : 12),
+      first: resuming ? const Duration(seconds: 1) : null,
+      sync: (current) async {
+        for (final owner in _owners.where(eligible)) {
+          if (!current()) return;
+          if (owner.view case final view?) await owner.syncWorkspace(view);
         }
       },
     );
-    _workspaceSync = timer;
-  }
-
-  void _cancelWorkspaceSync() {
-    _workspaceSync?.cancel();
-    _workspaceSync = null;
   }
 
   void _hideWindow() {
@@ -1172,7 +1152,7 @@ class _EkdysClientState extends State<EkdysClient> {
   Future<void> _closeSession() async {
     _endingSession = true;
     _navigator.currentState?.popUntil((route) => route.isFirst);
-    _cancelWorkspaceSync();
+    _workspaceSync.stop();
     unawaited(_notifications.clear(ClientNotification.avatarReview));
     unawaited(_notifications.clear(ClientNotification.registration));
     for (final window in _windows.values.toList()) {
@@ -1196,7 +1176,7 @@ class _EkdysClientState extends State<EkdysClient> {
       return 'hide';
     }
     setState(() => _suspending = true);
-    _cancelWorkspaceSync();
+    _workspaceSync.stop();
     _scheduleRegistrationPoll();
     try {
       await _preferences.flush();
@@ -1277,7 +1257,7 @@ class _EkdysClientState extends State<EkdysClient> {
   @override
   void dispose() {
     _registrationPoll?.cancel();
-    _cancelWorkspaceSync();
+    _workspaceSync.stop();
     if (_avatarActivity != null) {
       unawaited(_notifications.clear(ClientNotification.avatarReview));
     }
@@ -1446,7 +1426,7 @@ class _EkdysClientState extends State<EkdysClient> {
         }
         return;
       }
-      if (AccountConnection.supported) {
+      if (_accountConnection.supported) {
         await _serverRestore;
         if (!context.mounted || _endingSession) {
           return;
@@ -2203,7 +2183,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                                 onSignOut: () =>
                                                     _account(context, s),
                                                 onSwitchAccount:
-                                                    AccountConnection
+                                                    _accountConnection
                                                             .supported &&
                                                         _accountConnection
                                                                 .session !=

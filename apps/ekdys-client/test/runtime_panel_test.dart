@@ -1,11 +1,15 @@
 import 'package:ekdys_client/widgets/brand_logo.dart';
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
+import 'package:ekdys_client/bridge/plugin_inspection.dart';
+import 'package:ekdys_client/bridge/plugin_metadata.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
@@ -15,6 +19,7 @@ import 'package:ekdys_client/widgets/file_drop_target.dart';
 import 'package:ekdys_client/widgets/client_notice.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:ekdys_client/widgets/plugins/plugin_consent_dialog.dart';
+import 'package:ekdys_client/widgets/server/server_settings_row.dart';
 import 'package:ekdys_client/widgets/server/server_setup_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +33,146 @@ void main() {
   setUpAll(loadClientLanguages);
   final serverEntry = find.byKey(const ValueKey('server-settings'));
 
+  if (Platform.environment['EKDYS_TEST_INSTALLED_CLI'] case final String path) {
+    test(
+      'public CLI sends profile bytes through the installed executable',
+      () async {
+        final cli = await BundledCliCommand.locate(path);
+        expect(cli, isNotNull);
+        final (exit, output, error) = await cli!.run(
+          ['server', 'public-profile', 'inspect'],
+          input: utf8.encode('{}'),
+          timeout: const Duration(seconds: 5),
+          maxOutputBytes: 4096,
+          unavailable: 'server_runtime_unavailable',
+          failed: 'server_profile_response_invalid',
+        );
+        expect(exit, isNot(0));
+        expect(output, isEmpty);
+        expect(utf8.decode(error).trim(), 'server_request_invalid');
+      },
+    );
+    test(
+      'public CLI releases a command after output overflow or cancellation',
+      () async {
+        final cli = (await BundledCliCommand.locate(path))!;
+        Future<CliCommandResult> buildInfo(
+          int limit, [
+          CliCommandCancellation? cancellation,
+        ]) => cli.run(
+          ['update', 'build-info'],
+          maxOutputBytes: limit,
+          timeout: const Duration(seconds: 5),
+          cancellation: cancellation,
+          unavailable: 'unavailable',
+          failed: 'command_failed',
+        );
+        final failed = throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'command_failed',
+          ),
+        );
+        await expectLater(buildInfo(1), failed);
+        await expectLater(
+          buildInfo(8192, CliCommandCancellation()..cancel()),
+          failed,
+        );
+        final (exit, output, diagnostic) = await buildInfo(8192);
+        expect(exit, 0);
+        expect(output, isNotEmpty);
+        expect(diagnostic, isEmpty);
+      },
+    );
+    test('public CLI checks updates for the exact inspected folder', () async {
+      final cli = (await BundledCliCommand.locate(path))!;
+      final directory = await Directory.systemTemp.createTemp('Ekdys 插件 ');
+      addTearDown(() => directory.delete(recursive: true));
+      final manifest = File(
+        '../../tests/fixtures/plugins/probe-js/plugin.json',
+      );
+      final script = File('../../tests/fixtures/plugins/probe-js/plugin.js');
+      final record =
+          jsonDecode(await manifest.readAsString()) as Map<String, dynamic>;
+      record.remove('repository');
+      final separator = Platform.pathSeparator;
+      await File('${directory.path}${separator}plugin.json')
+          .writeAsString(jsonEncode(record));
+      final entry = await script.copy('${directory.path}${separator}plugin.js');
+      final inspection = await inspectBundledPlugin(
+        cli,
+        directory.path,
+        archive: false,
+      );
+      Future<PluginUpdateCheck> check() => checkBundledPluginUpdate(
+        cli,
+        directory.path,
+        inspection.sha256,
+        CliCommandCancellation(),
+      );
+      expect((await check()).status, PluginUpdateStatus.unavailable);
+      final original = await entry.readAsBytes();
+      await entry.writeAsBytes([...original, 0x0a]);
+      await expectLater(
+        check(),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            'package_reference_mismatch',
+          ),
+        ),
+      );
+      await entry.writeAsBytes(original);
+      expect((await check()).status, PluginUpdateStatus.unavailable);
+    });
+  }
+
+  testWidgets(
+    'public CLI capability opens the same server settings',
+    (tester) async {
+      final runtime = _PublicProfileRuntime();
+      final storage = TestServerPreferences();
+      final account = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
+      addTearDown(runtime.dispose);
+      addTearDown(account.dispose);
+      final profile = utf8.encode(jsonEncode({'origin': runtime.origin}));
+      expect(await account.saveServer(null, profile), isTrue);
+      expect(storage.profile, utf8.decode(profile));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ServerSettingsRow(
+              account: account,
+              strings: ClientStrings.resolve(const Locale('en')),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(serverEntry);
+      await tester.pumpAndSettle();
+      expect(find.text(runtime.origin), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('server-check')));
+      await tester.pumpAndSettle();
+      expect(account.profileStatus, ServerStatus.checked);
+      expect(runtime.checks, [null, runtime.origin]);
+      expect(account.canSignIn, isFalse);
+      expect(storage.profile, utf8.decode(profile));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   testWidgets('settings groups controls and adapts to width and text size', (
     tester,
   ) async {
@@ -36,7 +181,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(EkdysClient(bridge: ClientBridge()));
+    await tester.pumpWidget(EkdysClient(bridge: ClientBridge(), accountAvailable: true));
     await tester.tap(find.byKey(const ValueKey('navigation-settings')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('runtime-connection')), findsNothing);
@@ -54,10 +199,9 @@ void main() {
     final themeSelect = find.byKey(const ValueKey('theme-select'));
     final themeImport = find.byKey(const ValueKey('theme-import'));
     final settings = find.byKey(const ValueKey('settings-scroll'));
-    final showPrivacy = AccountConnection.supported || ScreenPrivacy.supported;
     expect(
       find.descendant(of: settings, matching: find.byType(Card)),
-      findsNWidgets(showPrivacy ? 5 : 4),
+      findsNWidgets(5),
     );
     for (final control in [shortcuts, language, serverEntry, themeSelect]) {
       expect(tester.getRect(control).right, tester.getRect(update).right);
@@ -146,32 +290,30 @@ void main() {
     final privacy = find.text('Privacy');
     final connection = find.text('Connection');
     final about = find.text('About');
-    final rightColumn = showPrivacy ? privacy : connection;
     tester.view.physicalSize = const Size(1560, 1000);
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(appearance).dy, tester.getTopLeft(rightColumn).dy);
+    expect(tester.getTopLeft(appearance).dy, tester.getTopLeft(privacy).dy);
     expect(tester.getTopLeft(appearance).dx, tester.getTopLeft(general).dx);
     expect(
       tester.getTopLeft(general).dx,
       lessThan(tester.getTopLeft(connection).dx),
     );
     expect(tester.getTopLeft(connection).dx, tester.getTopLeft(about).dx);
-    if (showPrivacy) {
-      final privacyCard = find.ancestor(
-        of: privacy,
-        matching: find.byType(Card),
+    final privacyCard = find.ancestor(
+      of: privacy,
+      matching: find.byType(Card),
+    );
+    for (final control in [
+      find.text('Hide this device'),
+      if (ScreenPrivacy.supported)
+        find.byKey(const ValueKey('settings-screen-privacy')),
+    ]) {
+      expect(
+        find.descendant(of: privacyCard, matching: control),
+        findsOneWidget,
       );
-      for (final control in [
-        if (AccountConnection.supported) find.text('Hide this device'),
-        if (ScreenPrivacy.supported)
-          find.byKey(const ValueKey('settings-screen-privacy')),
-      ]) {
-        expect(
-          find.descendant(of: privacyCard, matching: control),
-          findsOneWidget,
-        );
-      }
     }
+
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
@@ -182,7 +324,7 @@ void main() {
     expect(tester.getTopLeft(appearance).dx, tester.getTopLeft(connection).dx);
     expect(
       tester.getTopLeft(general).dy,
-      lessThan(tester.getTopLeft(rightColumn).dy),
+      lessThan(tester.getTopLeft(privacy).dy),
     );
     expect(tester.getRect(themeSelect).right, tester.getRect(language).right);
     await tester.ensureVisible(serverEntry);
@@ -269,7 +411,11 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(accountChannel, null),
       );
-      final account = AccountConnection(runtime: runtime, storage: storage);
+      final account = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(account.dispose);
       final original = {
         'id': 'sandbox',
@@ -1101,6 +1247,36 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+}
+
+class _PublicProfileRuntime extends TestServerRuntime {
+  _PublicProfileRuntime() {
+    status = RuntimeStatus.unavailable;
+  }
+
+  @override
+  bool get supportsServerProfiles => true;
+
+  @override
+  bool get serverProfileAvailable => true;
+
+  @override
+  Future<Map<String, dynamic>> requestServerProfile(
+    Uint8List profile, {
+    String? expectedOrigin,
+    required bool discoverServices,
+  }) async {
+    final reply = await request(
+      'server_profile',
+      {
+        'bytes': profile.length,
+        'expectedOrigin': ?expectedOrigin,
+        if (discoverServices) 'discoverServices': true,
+      },
+      body: [profile],
+    );
+    return reply..remove('sequence');
+  }
 }
 
 class _PermissionDetailsConnection extends CliConnection {

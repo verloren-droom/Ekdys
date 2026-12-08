@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:file_selector/file_selector.dart';
-
 import '../../bounded_json.dart';
 import '../../selected_file.dart';
 
@@ -41,21 +39,8 @@ Future<List<String>?> pickWordList({
   required int items,
   required int wordBytes,
 }) async {
-  final file = await openFile(
-    acceptedTypeGroups: const [
-      XTypeGroup(
-        label: 'JSON',
-        extensions: ['json'],
-        mimeTypes: ['application/json'],
-        uniformTypeIdentifiers: ['public.json'],
-      ),
-    ],
-  );
-  if (file == null) return null;
-  final bytes = await readSelectedFile(
-    file,
-    limit: _maxWordListBytes,
-    error: 'words',
-  );
-  return parseWordList(bytes, items: items, wordBytes: wordBytes);
+  final bytes = await pickJsonFile(limit: _maxWordListBytes, error: 'words');
+  return bytes == null
+      ? null
+      : parseWordList(bytes, items: items, wordBytes: wordBytes);
 }

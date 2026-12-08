@@ -5,10 +5,34 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include <memory>
+
 #include "flutter_window.h"
 #include "utils.h"
 
 namespace {
+enum class InstanceResult { acquired, activated, failed };
+
+InstanceResult AcquireInstance(HANDLE mutex) {
+  const ULONGLONG deadline = GetTickCount64() + 5000;
+  DWORD wait_ms = 0;
+  do {
+    switch (WaitForSingleObject(mutex, wait_ms)) {
+      case WAIT_OBJECT_0:
+      case WAIT_ABANDONED:
+        return InstanceResult::acquired;
+      case WAIT_TIMEOUT:
+        break;
+      default:
+        return InstanceResult::failed;
+    }
+    if (Win32Window::RequestActivation()) return InstanceResult::activated;
+    // The owner can still be starting, or can exit before creating a window.
+    wait_ms = 50;
+  } while (GetTickCount64() < deadline);
+  return InstanceResult::failed;
+}
+
 // path_provider_windows derives the preferences directory from ProductName.
 bool AdoptPreviousSettings() {
   PWSTR base = nullptr;
@@ -36,21 +60,8 @@ bool AdoptPreviousSettings() {
   return MoveFileExW(previous.c_str(), current.c_str(), MOVEFILE_WRITE_THROUGH) ||
          has_current_directory();
 }
-}  // namespace
 
-int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
-                      _In_ wchar_t *command_line, _In_ int show_command) {
-  const HANDLE instance_guard = CreateMutexW(nullptr, FALSE, L"Local\\app.ekdys.client");
-  if (!instance_guard) return EXIT_FAILURE;
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (HWND window = FindWindowW(L"EKDYS_MAIN_WINDOW", nullptr)) {
-      ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
-      SetForegroundWindow(window);
-    }
-    CloseHandle(instance_guard);
-    return EXIT_SUCCESS;
-  }
-  // The process owns the handle until exit, including while hidden in the tray.
+int RunClient() {
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -78,20 +89,40 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Ekdys", origin, size)) {
+  if (!window.Create(L"Ekdys", {1280, 720})) {
+    window.Destroy();
     OleUninitialize();
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
 
   ::MSG msg;
-  while (::GetMessage(&msg, nullptr, 0, 0)) {
+  BOOL message_status;
+  while ((message_status = ::GetMessage(&msg, nullptr, 0, 0)) > 0) {
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }
 
+  window.Destroy();
   OleUninitialize();
-  return EXIT_SUCCESS;
+  return message_status == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+}  // namespace
+
+int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
+                     _In_ wchar_t* command_line, _In_ int show_command) {
+  const std::unique_ptr<void, decltype(&CloseHandle)> mutex(
+      CreateMutexW(nullptr, FALSE, L"Local\\app.ekdys.client"), CloseHandle);
+  if (!mutex) return EXIT_FAILURE;
+  switch (AcquireInstance(mutex.get())) {
+    case InstanceResult::activated:
+      return EXIT_SUCCESS;
+    case InstanceResult::failed:
+      return EXIT_FAILURE;
+    case InstanceResult::acquired:
+      break;
+  }
+  const int result = RunClient();
+  ReleaseMutex(mutex.get());
+  return result;
 }

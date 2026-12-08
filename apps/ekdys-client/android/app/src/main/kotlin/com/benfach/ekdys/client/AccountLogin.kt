@@ -59,6 +59,8 @@ internal class AccountLogin(
     @Volatile private var participant: AndroidAccountSession? = null
     private var participantSequence = 0
     private var pending: MethodChannel.Result? = null
+    private val available: Boolean
+        get() = executable() != null && AccountTransport.available
     private var dialog: AlertDialog? = null
     private var errorDialog: AlertDialog? = null
     private var privateDialog = false
@@ -148,6 +150,7 @@ internal class AccountLogin(
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
+                "available" -> result.success(available)
                 "signInAdministrator" -> switchableSignIn(call, result, management = true)
                 "resumeAdministrator" -> signIn(call, result, restoring = true, management = true)
                 "manageAdministrator" -> manage(call, result, logout = false)
@@ -224,8 +227,7 @@ internal class AccountLogin(
     }
 
     private fun begin(result: MethodChannel.Result): Any {
-        check(pending == null && attempt == null && AccountTransport.available &&
-            executable() != null && AccountTransport.protectInput())
+        check(pending == null && attempt == null && available && AccountTransport.protectInput())
         pending = result
         return Any().also { generation = it }
     }
@@ -1386,7 +1388,7 @@ internal class AccountLogin(
             when (val value = fields["action"]) {
                 is String -> value.also { require(it in setOf("status", "restart", "start", "stop", "check-native-update")) }
                 is Map<*, *> -> {
-                    require(value.size == 1 && value.keys.single() in setOf("users","file-transfer-policy","profile-moderation","registration","announcement",
+                    require(value.size == 1 && value.keys.single() in setOf("users","user-details","network-policy","file-transfer-policy","profile-moderation","registration","announcement",
                         "plugin","publish-packages","review-plugin","plugin-logo","configure-plugin","plugin-storage","maintenance","apply-native-update"))
                     JSONObject(value).also { require(it.toString().toByteArray().size <= 4096) }
                 }

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,8 +19,6 @@ class LaunchAtLoginRow extends StatefulWidget {
   const LaunchAtLoginRow({super.key, required this.strings});
 
   final ClientStrings strings;
-
-  static bool get supported => Platform.isMacOS || Platform.isWindows;
 
   @override
   State<LaunchAtLoginRow> createState() => _LaunchAtLoginRowState();
@@ -102,7 +98,7 @@ class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
   Widget build(BuildContext context) {
     final strings = widget.strings;
     final status = _status;
-    if (status == _LaunchAtLoginStatus.unsupported) {
+    if (status == null || status == _LaunchAtLoginStatus.unsupported) {
       return const SizedBox.shrink();
     }
     final enabled =

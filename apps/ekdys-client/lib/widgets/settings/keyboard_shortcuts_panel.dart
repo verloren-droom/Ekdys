@@ -1,48 +1,28 @@
-import '../client_notice.dart';
-
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shortcuts.dart';
-import '../../keyboard_presence.dart';
 import '../../strings.dart';
 import '../../presentation_preferences.dart';
+import '../client_notice.dart';
 import 'settings_row.dart';
 
-/// Mobile settings show keyboard help only while a physical keyboard is present.
-class KeyboardShortcutsPanel extends StatefulWidget {
+/// Settings show keyboard help only while a physical keyboard is present.
+class KeyboardShortcutsPanel extends StatelessWidget {
   const KeyboardShortcutsPanel({
     super.key,
     required this.strings,
     required this.preferences,
-    this.keyboard,
+    required this.keyboard,
   });
   final ClientStrings strings;
   final PresentationPreferences preferences;
-  final KeyboardPresence? keyboard;
-
-  @override
-  State<KeyboardShortcutsPanel> createState() => _KeyboardShortcutsPanelState();
-}
-
-class _KeyboardShortcutsPanelState extends State<KeyboardShortcutsPanel> {
-  late final KeyboardPresence _keyboard;
-
-  @override
-  void initState() {
-    super.initState();
-    _keyboard = widget.keyboard ?? KeyboardPresence();
-  }
-
-  @override
-  void dispose() {
-    if (widget.keyboard == null) _keyboard.dispose();
-    super.dispose();
-  }
+  final ValueListenable<bool> keyboard;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-    valueListenable: _keyboard,
+    valueListenable: keyboard,
     builder: (context, connected, _) =>
         connected ? _shortcuts(context) : const SizedBox.shrink(),
   );
@@ -51,25 +31,23 @@ class _KeyboardShortcutsPanelState extends State<KeyboardShortcutsPanel> {
     final navigator = Navigator.of(context, rootNavigator: true);
     final route = DialogRoute<void>(
       context: context,
-      builder: (_) => _ShortcutEditor(
-        strings: widget.strings,
-        preferences: widget.preferences,
-      ),
+      builder: (_) =>
+          _ShortcutEditor(strings: strings, preferences: preferences),
     );
     void dismissWhenDetached() {
-      if (!_keyboard.value && route.isActive) navigator.removeRoute(route);
+      if (!keyboard.value && route.isActive) navigator.removeRoute(route);
     }
 
-    _keyboard.addListener(dismissWhenDetached);
+    keyboard.addListener(dismissWhenDetached);
     try {
       await navigator.push(route);
     } finally {
-      _keyboard.removeListener(dismissWhenDetached);
+      keyboard.removeListener(dismissWhenDetached);
     }
   }
 
   Widget _shortcuts(BuildContext context) {
-    final s = widget.strings;
+    final s = strings;
     return Column(
       children: [
         const Divider(height: 1),

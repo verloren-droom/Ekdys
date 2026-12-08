@@ -51,11 +51,14 @@ void main() {
   testWidgets(
     'online devices reflow across widths, text scales and persisted visibility',
     (tester) async {
-      if (!AccountConnection.supported) return;
       final storage = _Preferences()..unreadable.add('device.discovery.hidden');
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
-      final connection = AccountConnection(runtime: runtime, storage: storage);
+      final connection = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       final directory = connection.devices;
       final platforms = <Object?>[];
       messenger.setMockMethodCallHandler(_channel, (call) async {
@@ -280,7 +283,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
       expect(platforms, hasLength(beforeBackground + 1));
-      final reopened = AccountConnection(runtime: runtime, storage: storage);
+      final reopened = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       await reopened.devices.load();
       expect(reopened.devices.hidden, isTrue);
       reopened.dispose();
@@ -298,10 +305,10 @@ void main() {
   testWidgets(
     'device confirmation follows the current page and account session',
     (tester) async {
-      if (!AccountConnection.supported) return;
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final account = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -468,10 +475,10 @@ void main() {
   );
 
   test('plugin actions wait for a directory probe and an older endpoint keeps its account', () async {
-    if (!AccountConnection.supported) return;
     final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
       ..passwordOnly = true;
     final connection = AccountConnection(
+      supported: true,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -515,10 +522,10 @@ void main() {
   test(
     'a late native result cannot restore the departed account directory',
     () async {
-      if (!AccountConnection.supported) return;
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final connection = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );

@@ -39,16 +39,30 @@ class _FileDropTargetState extends State<FileDropTarget> {
   ScrollableState? _scrollable;
   Rect? _region;
   bool _highlighted = false;
+  bool _usesPaths = false;
 
   bool get _accepting =>
       widget.enabled &&
       (_route?.isCurrent ?? true) &&
-      (!Platform.isWindows || widget.onPathDropped != null);
+      (!_usesPaths || widget.onPathDropped != null);
 
   @override
   void initState() {
     super.initState();
-    if (!Platform.isMacOS && !Platform.isWindows) return;
+    unawaited(_connect());
+  }
+
+  Future<void> _connect() async {
+    final String? payload;
+    try {
+      payload = await _platform.invokeMethod<String>('payload');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+    if (!mounted || (payload != 'path' && payload != 'files')) return;
+    _usesPaths = payload == 'path';
     if (_nextId == 0) {
       _platform.setMethodCallHandler(_handle);
       WidgetsBinding.instance.addPersistentFrameCallback((_) {
@@ -57,8 +71,10 @@ class _FileDropTargetState extends State<FileDropTarget> {
         }
       });
     }
-    final id = _id = ++_nextId;
-    _targets[id] = this;
+    setState(() {
+      final id = _id = ++_nextId;
+      _targets[id] = this;
+    });
   }
 
   @override
@@ -92,16 +108,18 @@ class _FileDropTargetState extends State<FileDropTarget> {
     switch (call.method) {
       case 'drop':
         if (target._accepting && target._region != null) {
-          if (arguments
-              case {
-                'path': final String path,
-                'directory': final bool directory,
-              }
-              when arguments.length == 3 &&
-                  path.isNotEmpty &&
-                  path.length < 32768 &&
-                  File(path).isAbsolute) {
-            await target.widget.onPathDropped?.call(path, directory);
+          if (target._usesPaths) {
+            if (arguments
+                case {
+                  'path': final String path,
+                  'directory': final bool directory,
+                }
+                when arguments.length == 3 &&
+                    path.isNotEmpty &&
+                    path.length < 32768 &&
+                    File(path).isAbsolute) {
+              await target.widget.onPathDropped?.call(path, directory);
+            }
             return;
           }
           final name = arguments['name'];

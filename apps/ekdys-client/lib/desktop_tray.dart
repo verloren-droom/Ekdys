@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, VoidCallback, mapEquals;
+    show TargetPlatform, VoidCallback, defaultTargetPlatform, mapEquals;
 import 'package:flutter/services.dart';
 
 import 'strings.dart';
@@ -28,7 +27,8 @@ final class DesktopTray {
   onRestoreAction;
   final VoidCallback? onHidden;
   static const _channel = MethodChannel('app.ekdys/desktop');
-  Future<void> _configuration = Future.value();
+  Future<void>? _configuration;
+  Map<String, Object?>? _pendingMenu;
   Future<void>? _closing;
   ClientLanguage? _language;
   ClientKeymap? _keymap;
@@ -44,9 +44,6 @@ final class DesktopTray {
   int? _accountSession;
   Map<String, (String, int, String)> _shortcutHints = const {};
 
-  static bool get supported =>
-      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
-
   void update(
     ClientStrings strings, {
     int? entryGeneration,
@@ -54,9 +51,9 @@ final class DesktopTray {
     AccountAction accountAction = AccountAction.signIn,
     int? accountSession,
     ClientKeymap keymap = const ClientKeymap(),
-    bool keyboardPresent = true,
+    required bool keyboardPresent,
   }) {
-    if (!supported || _closing != null) return;
+    if (_closing != null) return;
     _accountSession = accountSession;
     final language = strings.selectedLanguage;
     final sameLanguage = identical(language, _language);
@@ -72,11 +69,7 @@ final class DesktopTray {
     }
     _keymap = keymap;
     _keyboardPresent = keyboardPresent;
-    final platform = Platform.isMacOS
-        ? TargetPlatform.macOS
-        : Platform.isWindows
-        ? TargetPlatform.windows
-        : TargetPlatform.linux;
+    final platform = defaultTargetPlatform;
     final commands = {
       'plugins': ClientCommand.plugins,
       'settings': ClientCommand.settings,
@@ -106,11 +99,11 @@ final class DesktopTray {
           ? 'entry:${++_entrySerial}'
           : null;
     }
+    if (_language == null) _channel.setMethodCallHandler(_handle);
     _language = language;
     _accountAction = accountAction;
     _shortcutHints = hints;
-    _channel.setMethodCallHandler(_handle);
-    final menu = {
+    _pendingMenu = {
       'plugins': strings.plugins,
       'settings': strings.settings,
       'account': strings.user,
@@ -127,17 +120,26 @@ final class DesktopTray {
         if (_entryToken != null) {'id': _entryToken!, 'label': _entryLabel!},
       ],
     };
-    _configuration = _configuration.then((_) async {
-      if (_closing != null) return;
-      try {
-        _available =
-            await _channel.invokeMethod<bool>('configure', menu) ?? false;
-      } on MissingPluginException {
-        _available = false;
-      } on PlatformException {
-        _available = false;
+    _configuration ??= _configure();
+  }
+
+  Future<void> _configure() async {
+    try {
+      while (_pendingMenu != null) {
+        final menu = _pendingMenu;
+        _pendingMenu = null;
+        try {
+          _available =
+              await _channel.invokeMethod<bool>('configure', menu) == true;
+        } on MissingPluginException {
+          _available = false;
+        } on PlatformException {
+          _available = false;
+        }
       }
-    });
+    } finally {
+      _configuration = null;
+    }
   }
 
   // The platform renders the key column. Flags come from the same resolved
@@ -156,35 +158,33 @@ final class DesktopTray {
   }
 
   Future<Object?> _handle(MethodCall call) async {
-    if (Platform.isMacOS) {
-      switch (call) {
-        case MethodCall(method: 'prepareForTray', arguments: null):
-          return await prepareForTray?.call() ?? false;
-        case MethodCall(method: 'traySuspensionCancelled', arguments: null):
-          suspensionCancelled?.call();
-          return null;
-        case MethodCall(method: 'trayWindowHidden', arguments: null):
-          onHidden?.call();
-          return null;
-        case MethodCall(
-          method: 'restoreAction',
-          arguments: [final String action, final owner],
-        ):
-          if (const {
-            'plugins',
-            'settings',
-            'signIn',
-            'signOut',
-            'switchAccount',
-          }.contains(action)) {
-            final account = switch (owner) {
-              [final String user, final String digest] => (user, digest),
-              _ => null,
-            };
-            await onRestoreAction?.call(action, account);
-          }
-          return null;
-      }
+    switch (call) {
+      case MethodCall(method: 'prepareForTray', arguments: null):
+        return await prepareForTray?.call() ?? false;
+      case MethodCall(method: 'traySuspensionCancelled', arguments: null):
+        suspensionCancelled?.call();
+        return null;
+      case MethodCall(method: 'trayWindowHidden', arguments: null):
+        onHidden?.call();
+        return null;
+      case MethodCall(
+        method: 'restoreAction',
+        arguments: [final String action, final owner],
+      ):
+        if (const {
+          'plugins',
+          'settings',
+          'signIn',
+          'signOut',
+          'switchAccount',
+        }.contains(action)) {
+          final account = switch (owner) {
+            [final String user, final String digest] => (user, digest),
+            _ => null,
+          };
+          await onRestoreAction?.call(action, account);
+        }
+        return null;
     }
     final accountAction = call.arguments == _accountAction?.name;
     final switchesAccount = call.arguments == 'switchAccount';
@@ -264,8 +264,8 @@ final class DesktopTray {
 
   Future<void> _close() async {
     _channel.setMethodCallHandler(null);
+    _pendingMenu = null;
     await _configuration;
-    if (!supported) return;
     try {
       await _channel.invokeMethod<void>('dispose');
     } on MissingPluginException {

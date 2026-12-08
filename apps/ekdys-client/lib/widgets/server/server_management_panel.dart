@@ -27,6 +27,7 @@ import 'announcement_editor.dart';
 import 'announcement_surface.dart';
 import 'server_maintenance.dart';
 import 'server_file_transfer.dart';
+import 'server_network_policy.dart';
 import 'server_native_update.dart';
 import 'server_plugin_administration.dart';
 import 'server_registration_panel.dart';
@@ -343,6 +344,19 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                           Icons.groups_outlined,
                           busy,
                         ),
+                        if (management['userDirectory'] == true)
+                          ListTile(
+                            leading: const Icon(Icons.shield_outlined),
+                            title: Text(s.serverNetworkPolicy),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: busy
+                                ? null
+                                : () => editServerNetworkPolicy(
+                                    context,
+                                    connection,
+                                    s,
+                                  ),
+                          ),
                         if (management['userDirectory'] == true)
                           ListTile(
                             leading: const Icon(Icons.swap_vert),

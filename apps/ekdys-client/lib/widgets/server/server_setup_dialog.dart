@@ -4,7 +4,7 @@ import '../navigation/navigation_badge.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show InternetAddress, InternetAddressType;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -12,32 +12,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../selected_file.dart';
+import '../../file_export.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';
 import '../settings/settings_action_button.dart';
 
 Future<Uint8List?> _selectProfile() async {
-  if (Platform.isAndroid) {
-    return const MethodChannel('app.ekdys/client')
-        .invokeMethod<Uint8List>('selectServerProfile');
-  }
-  final file = await openFile(
-    acceptedTypeGroups: const [
-      XTypeGroup(
-        label: 'JSON',
-        extensions: ['json'],
-        mimeTypes: ['application/json'],
-        uniformTypeIdentifiers: ['public.json'],
-      ),
-    ],
-  );
-  if (file == null) return null;
-  return readSelectedFile(
-    file,
-    limit: AccountConnection.maxProfileBytes,
-    error: 'server_profile_size',
-  );
+  return pickServerProfileFile(limit: AccountConnection.maxProfileBytes);
 }
 
 Future<bool?> showServerSetup(
@@ -62,11 +44,7 @@ Future<bool?> showAccountProfileImport(
   context: context,
   builder: (context) => AlertDialog(
     title: Text(strings.signIn),
-    content: Text(
-      Platform.isMacOS
-          ? strings.accountUpgradeImportHint
-          : strings.accountProfileRequired,
-    ),
+    content: Text(strings.accountUpgradeImportHint),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
@@ -106,8 +84,14 @@ Future<AccountSwitchTarget?> showAccountSwitchProfile(
 );
 
 String _serverError(ClientStrings s, Object error, String fallback) {
-  if (error is FormatException) return s.serverCredentialInvalid;
-  return switch (error is PlatformException ? error.code : null) {
+  final code = switch (error) {
+    PlatformException(:final code) => code,
+    FormatException(:final message) => message,
+    _ => null,
+  };
+  return switch (code) {
+    'server_runtime_unavailable' => s.serverRuntimeUnavailable,
+    'server_profile_response_invalid' => fallback,
     'server_profile_replaced_close_failed' => s.serverReplacedCloseFailed,
     'server_profile_store_failed' => s.serverProfileStoreFailed,
     'account_profile_required' => s.accountProfileRequired,
@@ -119,7 +103,7 @@ String _serverError(ClientStrings s, Object error, String fallback) {
     'server_reference_invalid' ||
     'server_request_invalid' ||
     'server_profile_invalid' => s.serverCredentialInvalid,
-    _ => fallback,
+    _ => error is FormatException ? s.serverCredentialInvalid : fallback,
   };
 }
 
@@ -280,6 +264,16 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
           }
           throw const FormatException('server_profile_drop_invalid');
         }),
+        onPathDropped: (path, directory) => _import(() async {
+          if (directory) {
+            throw const FormatException('server_profile_drop_invalid');
+          }
+          return readSelectedFile(
+            XFile(path),
+            limit: AccountConnection.maxProfileBytes,
+            error: 'server_profile_size',
+          );
+        }),
         child: SettingsActionButton(
           label: widget.strings.serverImport,
           tooltip: _selecting ? widget.strings.serverImporting : null,
@@ -364,7 +358,9 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
     try {
       await submit();
     } catch (error) {
-      if (mounted) {
+      if (mounted &&
+          (error is! PlatformException ||
+              error.code != 'gui_request_cancelled')) {
         await showClientError(
           context,
           s,
@@ -412,15 +408,25 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
   Future<void> _exportLoginProfile() => _run(() async {
     final bytes = connection.exportServerLoginProfile();
     if (bytes == null) throw const FormatException('server_profile_invalid');
-    final destination = await getSaveLocation(
-      suggestedName: 'server-login.json',
-    );
-    if (destination == null || !mounted) return;
-    await XFile.fromData(
-      bytes,
-      mimeType: 'application/json',
-    ).saveTo(destination.path);
-    if (mounted) showClientSuccess(context, s.serverLoginProfileExported);
+    var transferred = false;
+    final bool saved;
+    try {
+      saved = await saveSelectedFile(
+        'server-login.json',
+        read: () async {
+          transferred = true;
+          return bytes;
+        },
+        current: () => mounted && ModalRoute.of(context)?.isCurrent == true,
+        limit: AccountConnection.maxProfileBytes,
+        error: 'server_profile_size',
+      );
+    } finally {
+      if (!transferred) bytes.fillRange(0, bytes.length, 0);
+    }
+    if (mounted && saved) {
+      showClientSuccess(context, s.serverLoginProfileExported);
+    }
   }, failureMessage: s.serverLoginProfileExportFailed);
 
   @override
@@ -523,7 +529,7 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
               children: [
-                if (Platform.isMacOS && connection.hasAccountProfile)
+                if (supportsFileExport && connection.hasAccountProfile)
                   Flexible(
                     child: TextButton(
                       key: const ValueKey('server-export-login'),

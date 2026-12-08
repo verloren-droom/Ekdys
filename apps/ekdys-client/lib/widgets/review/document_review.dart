@@ -8,7 +8,9 @@ import 'text_patch.dart';
 
 /// Owned by the host workspace. The plugin cannot invoke these methods or see the file.
 class DocumentReview extends ChangeNotifier {
-  DocumentReview(this.source, this.patch);
+  DocumentReview(this.source, this.patch) {
+    unawaited(_checkEditing());
+  }
   final String source;
   final TextPatch patch;
   static const _platform = MethodChannel('app.ekdys/client');
@@ -17,9 +19,29 @@ class DocumentReview extends ChangeNotifier {
   String? name, error;
   bool busy = false, _closed = false;
   bool get closed => _closed;
+  bool _supportsEditing = false;
+  bool get supportsEditing => _supportsEditing;
+
+  Future<void> _checkEditing() async {
+    try {
+      final available = await _platform.invokeMethod<bool>(
+        'supportsReviewedDocument',
+      );
+      if (!_closed && available == true) {
+        _supportsEditing = true;
+        notifyListeners();
+      }
+    } on MissingPluginException {
+      // Patch review is still available without a revision-checked writer.
+    } on PlatformException {
+      // A temporarily unavailable writer cannot accept a document.
+    }
+  }
+
   final applied = <int>{}, skipped = <int>{};
 
   void retire() {
+    if (_closed) return;
     _closed = true;
     document = null;
     final token = _token;
@@ -71,17 +93,20 @@ class DocumentReview extends ChangeNotifier {
   });
 
   Future<void> choose() => _run(() async {
-    if (_token != null) return;
+    if (!supportsEditing || _token != null) return;
     final snapshot = await _platform.invokeMapMethod<String, dynamic>(
       'chooseReviewedDocument',
     );
     if (snapshot == null) return;
     final token = snapshot['token'] as String;
+    final bytes = snapshot['data'];
     try {
       if (_closed) return;
-      final bytes = snapshot['data'], revision = snapshot['revision'];
+      final revision = snapshot['revision'];
+      final fileName = snapshot['name'];
       if (bytes is! Uint8List ||
           revision is! String ||
+          fileName is! String ||
           bytes.length > 1024 * 1024) {
         throw const FormatException('document_format');
       }
@@ -101,9 +126,10 @@ class DocumentReview extends ChangeNotifier {
       }
       document = bound;
       _revision = revision;
-      name = snapshot['name'] as String;
+      name = fileName;
       _token = token;
     } finally {
+      if (bytes is Uint8List) bytes.fillRange(0, bytes.length, 0);
       if (_token != token) await _release(token);
     }
   });
@@ -121,14 +147,17 @@ class DocumentReview extends ChangeNotifier {
     final next = Set.of(applied);
     if (!next.remove(index)) next.add(index);
     final text = document!.render(next);
-    final updated = await _platform.invokeMethod<String>(
-      'saveReviewedDocument',
-      {
+    final bytes = utf8.encode(_bom ? '\uFEFF$text' : text);
+    final String? updated;
+    try {
+      updated = await _platform.invokeMethod<String>('saveReviewedDocument', {
         'token': _token,
         'revision': _revision,
-        'data': Uint8List.fromList(utf8.encode(_bom ? '\uFEFF$text' : text)),
-      },
-    );
+        'data': bytes,
+      });
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
     if (_closed) return;
     if (updated == null) throw const FormatException('document_format');
     _revision = updated;
@@ -138,7 +167,13 @@ class DocumentReview extends ChangeNotifier {
   });
 
   void skip(int index) {
-    if (busy || _closed || applied.contains(index)) return;
+    if (busy ||
+        _closed ||
+        index < 0 ||
+        index >= patch.hunks.length ||
+        applied.contains(index)) {
+      return;
+    }
     if (!skipped.remove(index)) skipped.add(index);
     notifyListeners();
   }

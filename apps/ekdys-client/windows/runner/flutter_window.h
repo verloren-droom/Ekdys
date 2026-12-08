@@ -11,6 +11,7 @@
 #include "win32_window.h"
 #include "desktop_tray.h"
 #include "file_drop.h"
+#include "keyboard_presence.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -33,6 +34,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<DesktopTray> tray_;
+  std::unique_ptr<KeyboardPresence> keyboard_;
   FileDrop* file_drop_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> client_channel_;
 };

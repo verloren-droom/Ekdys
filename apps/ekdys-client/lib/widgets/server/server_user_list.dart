@@ -8,6 +8,7 @@ import '../../bridge/server_announcement.dart';
 import '../../strings.dart';
 import '../search_input.dart';
 import 'profile_moderation.dart';
+import 'server_admin_dialog.dart';
 
 class ServerUserList extends StatefulWidget {
   const ServerUserList({
@@ -30,6 +31,7 @@ class ServerUserList extends StatefulWidget {
 class _ServerUserListState extends State<ServerUserList> {
   final _search = TextEditingController();
   List<ServerUser>? _users;
+  int? _loadedSession;
   String? _next;
   String? _appliedQuery;
 
@@ -62,7 +64,8 @@ class _ServerUserListState extends State<ServerUserList> {
       );
       if (!mounted || connection.session != session || page == null) return;
       setState(() {
-        _users = [if (after != null) ...?_users, ...page.users];
+        _users = [if (after != null && _loadedSession == session) ...?_users, ...page.users];
+        _loadedSession = session;
         _next = page.next;
         _appliedQuery = query;
       });
@@ -86,12 +89,38 @@ class _ServerUserListState extends State<ServerUserList> {
     }
   }
 
+  Future<void> _details(ServerUser user) async {
+    final owner = widget.connection;
+    final session = owner.session;
+    final s = widget.strings;
+    if (session == null) return;
+    try {
+      final details = await owner.manageAdministrator(userDetails: user.id);
+      if (!mounted || owner.session != session || details == null) return;
+      await showServerAdminDialog<void>(
+        context,
+        owner,
+        session,
+        ServerUserDetails(strings: s, details: details),
+      );
+    } catch (_) {
+      if (mounted && owner.session == session) {
+        await showClientError(
+          context,
+          s,
+          s.operationFailed,
+          presentation: ErrorPresentation.timedToast,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.connection,
     builder: (context, _) {
       final s = widget.strings;
-      final users = _users;
+      final users = widget.connection.administrator && widget.connection.session == _loadedSession ? _users : null;
       final selection = widget.selected;
       final colors = Theme.of(context).colorScheme;
       final busy = widget.connection.busy || !widget.connection.administrator;
@@ -126,7 +155,7 @@ class _ServerUserListState extends State<ServerUserList> {
                   users == null ? s.loadServerUsers : s.refreshServerUsers,
                 ),
               ),
-              if (_next case final next?)
+              if ((users == null ? null : _next) case final next?)
                 TextButton(
                   onPressed: busy ? null : () => _load(after: next),
                   child: Text(s.moreServerUsers),
@@ -147,7 +176,9 @@ class _ServerUserListState extends State<ServerUserList> {
                 child: selection == null
                     ? ListTile(
                         leading: const Icon(Icons.person_outline),
-                        title: SelectableText(user.id),
+                        title: Text(user.id),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: busy ? null : () => _details(user),
                         subtitle: Text(
                           user.enabled
                               ? s.serverUserEnabled
@@ -180,4 +211,74 @@ class _ServerUserListState extends State<ServerUserList> {
       );
     },
   );
+}
+
+class ServerUserDetails extends StatelessWidget {
+  const ServerUserDetails({
+    super.key,
+    required this.strings,
+    required this.details,
+  });
+  final ClientStrings strings;
+  final Map<String, Object?> details;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = strings;
+    final connections = details['connections'] as Map?;
+    final addresses = connections?['addresses'] as List?;
+    final theme = Theme.of(context);
+    Widget field(String label, String value) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        SelectableText(value),
+      ],
+    );
+    return AlertDialog(
+      title: Text(s.serverUserDetails),
+      scrollable: true,
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 14,
+          children: [
+            Text(
+              details['enabled'] == true
+                  ? s.serverUserEnabled
+                  : s.serverUserDisabled,
+            ),
+            field(s.serverUserId, details['id'] as String),
+            field(s.serverUserEmail, details['email'] as String),
+            field(s.serverUserDevices, details['registeredDevices'].toString()),
+            const Divider(height: 1),
+            field(
+              s.serverUserConnections,
+              addresses == null
+                  ? s.serverUserUnobserved
+                  : addresses.isEmpty
+                  ? s.serverUserNoConnections
+                  : addresses.join('\n'),
+            ),
+            if (addresses != null && (connections!['count'] as int) > addresses.length)
+            Text(s.serverUserConnectionCount(connections['count'] as int)),
+          if (addresses != null)
+              Text(s.serverUserSnapshot, style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(s.close),
+        ),
+      ],
+    );
+  }
 }

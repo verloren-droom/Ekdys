@@ -78,7 +78,7 @@ class ReviewPage extends StatelessWidget {
                               ),
                             ],
                           )
-                        else
+                        else if (review.supportsEditing)
                           Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: OutlinedButton.icon(

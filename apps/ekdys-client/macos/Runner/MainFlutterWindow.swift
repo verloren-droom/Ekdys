@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private let reviewedDocuments = ReviewedDocumentAccess()
   private var devices: DeviceAccess?
+  private var keyboard: KeyboardPresence?
   private(set) var tray: DesktopTray?
   let pluginRuntime = PluginRuntime()
   private lazy var account = AccountLogin(window: self) {
@@ -165,6 +166,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         self.tray?.detach(accountOwner: owner)
         self.devices?.cancel()
         self.devices = nil
+        self.keyboard?.close()
+        self.keyboard = nil
         self.reviewedDocuments.close()
         self.pluginRuntime.detach()
         self.workspaceChannel?.setMethodCallHandler(nil)
@@ -211,6 +214,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     let messenger = flutterViewController.engine.binaryMessenger
     flutterViewController.registrar(forPlugin: "LocalMediaPlayback")
       .register(LocalMediaPlayback(messenger: messenger), withId: "app.ekdys/media")
+    keyboard = KeyboardPresence(messenger: messenger, active: NSApplication.didBecomeActiveNotification)
     tray?.attach(messenger)
     pluginRuntime.attach(messenger)
     account.attach(messenger)
@@ -228,6 +232,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     dropChannel = drops
     registerForDraggedTypes([.fileURL])
     drops.setMethodCallHandler { [weak self] call, result in
+      if call.method == "payload" { result("files"); return }
       guard call.method == "region" else { result(FlutterMethodNotImplemented); return }
       self?.setDropRegion(call.arguments)
       result(nil)
@@ -264,10 +269,18 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         result(nil)
         return
       }
+      if call.method == "supportsReviewedDocument" {
+        result(self != nil)
+        return
+      }
       if ["chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument"].contains(call.method) {
         guard let self else { result(nil); return }
         self.reviewedDocuments.handle(call, window: self.workspaceWindows.values.first(where: { $0.isKeyWindow }) ?? self,
                                       privateScreen: self.screenPrivacyEnabled, result: result)
+        return
+      }
+      if call.method == "attachmentClipboardLimit" {
+        result(self == nil ? nil : Self.fileLimit)
         return
       }
       if call.method == "pasteLocalAttachment" {
@@ -277,6 +290,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       }
       if call.method == "copyLocalAttachment" {
         result(self?.copyAttachment(call.arguments) ?? false)
+        return
+      }
+      if call.method == "pluginDirectorySelection" {
+        result("scoped")
         return
       }
       let archive = call.method == "selectPluginArchive"

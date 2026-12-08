@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_view.dart';
 import '../../bridge/https_request.dart';
+import '../../shortcuts.dart';
 import '../../strings.dart';
 import '../../display_text.dart';
 import '../../presentation_preferences.dart';
@@ -760,12 +761,10 @@ class _PluginInputFieldState extends State<PluginInputField> {
               child: Shortcuts(
                 shortcuts: {
                   if (!widget.busy && attachment?.onPaste != null)
-                    SingleActivator(
+                    const KeyChord(
                       LogicalKeyboardKey.keyV,
-                      meta: theme.platform == TargetPlatform.macOS,
-                      control: theme.platform != TargetPlatform.macOS,
-                      includeRepeats: false,
-                    ): const _PasteAttachmentIntent(),
+                      primary: true,
+                    ).activator(theme.platform): const _PasteAttachmentIntent(),
                 },
                 child: Actions(
                   actions: {

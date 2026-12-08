@@ -58,6 +58,10 @@ FileDrop::FileDrop(HWND window, flutter::BinaryMessenger* messenger)
       channel_(messenger, "app.ekdys/file-drop",
                &flutter::StandardMethodCodec::GetInstance()) {
   channel_.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "payload") {
+      result->Success(flutter::EncodableValue("path"));
+      return;
+    }
     if (call.method_name() != "region") {
       result->NotImplemented();
       return;
@@ -83,7 +87,8 @@ FileDrop::FileDrop(HWND window, flutter::BinaryMessenger* messenger)
       const auto within_window = [](const double* value) {
         return value && std::isfinite(*value) && *value >= 0 && *value <= 32768;
       };
-      if (id > 0 && kind && (*kind == "plugin" || *kind == "theme") &&
+      if (id > 0 && kind &&
+          (*kind == "plugin" || *kind == "theme" || *kind == "serverProfile") &&
           within_window(x) && within_window(y) && within_window(width) &&
           within_window(height) && *width > 0 && *height > 0 &&
           (regions_.size() < 64 || regions_.find(id) != regions_.end())) {
@@ -157,6 +162,10 @@ int64_t FileDrop::Match(POINTL point) const {
     }
     if (region.kind == "theme" && !directory &&
         (HasSuffix(path_, L"\\theme.json") || HasSuffix(path_, L".zip"))) {
+      return entry->first;
+    }
+    if (region.kind == "serverProfile" && !directory &&
+        HasSuffix(path_, L".json")) {
       return entry->first;
     }
   }

@@ -9,6 +9,7 @@
 #include <set>
 
 #include "resource.h"
+#include "win32_window.h"
 
 namespace {
 constexpr UINT kTrayMessage = WM_APP + 44;
@@ -155,8 +156,7 @@ DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
       return;
     }
     if (call.method_name() == "show") {
-      ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
-      SetForegroundWindow(window_);
+      Win32Window::Activate(window_);
     } else if (call.method_name() == "quit") {
       if (!PostMessageW(window_, WM_CLOSE, 0, 0)) {
         result->Error("tray_quit_failed");

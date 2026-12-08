@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../bounded_json.dart';
+import 'bundled_cli_command.dart';
 import 'bundled_cli_process.dart';
 import 'frames.dart';
 import 'plugin_inspection.dart';
@@ -41,7 +43,8 @@ class CliConnection extends ChangeNotifier {
   static bool get supported =>
       Platform.isMacOS || Platform.isLinux || Platform.isAndroid;
   static String get bundledExecutable =>
-      '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}ekdys-cli';
+      '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}'
+      'ekdys-cli${Platform.isWindows ? '.exe' : ''}';
   static const _timeout = Duration(seconds: 3);
   static const _maxSequence = 9007199254740991;
 
@@ -61,10 +64,36 @@ class CliConnection extends ChangeNotifier {
   Completer<void>? _waitingForIdle;
   bool busy = false;
   RuntimeStatus status = RuntimeStatus.disconnected;
-  LocalPluginInspector? get localPluginInspector =>
-      status == RuntimeStatus.unavailable && Platform.isWindows
-      ? inspectWindowsPlugin
-      : null;
+  BundledCliCommand? _bundledCommands;
+  CliCommandCancellation? _publicProfileCheck;
+  Future<CliCommandResult>? _publicProfileRun;
+  bool get supportsServerProfiles => supported || _bundledCommands != null;
+  bool get serverProfileAvailable =>
+      status == RuntimeStatus.ready || _bundledCommands != null;
+  LocalPluginInspector? get localPluginInspector {
+    final cli = _bundledCommands;
+    if (cli == null) return null;
+    return (
+      path, {
+      required archive,
+      expectedPackageSha256,
+      expectedArchiveSha256,
+    }) => inspectBundledPlugin(
+      cli,
+      path,
+      archive: archive,
+      expectedPackageSha256: expectedPackageSha256,
+      expectedArchiveSha256: expectedArchiveSha256,
+    );
+  }
+
+  LocalPluginUpdateChecker? get localPluginUpdateChecker {
+    final cli = _bundledCommands;
+    if (cli == null) return null;
+    return (path, expected, cancellation) =>
+        checkBundledPluginUpdate(cli, path, expected, cancellation);
+  }
+
   String? version;
   Set<String> capabilities = const {};
   String? error;
@@ -95,6 +124,14 @@ class CliConnection extends ChangeNotifier {
     }
     if (!supported || executable == null || !File(executable).isAbsolute) {
       final available = supported && executable != null;
+      final bundled = !supported && executable == bundledExecutable
+          ? await BundledCliCommand.locate(bundledExecutable)
+          : null;
+      if (intent != _generation || _disposed) {
+        _opening = false;
+        return;
+      }
+      _bundledCommands = bundled;
       status = available ? RuntimeStatus.failed : RuntimeStatus.unavailable;
       error = available ? 'gui_absolute_paths_required' : null;
       _opening = false;
@@ -209,6 +246,92 @@ class CliConnection extends ChangeNotifier {
     }
     return request('close', {'widgetId': widgetId});
   }
+
+  Future<Map<String, dynamic>> requestServerProfile(
+    Uint8List profile, {
+    String? expectedOrigin,
+    required bool discoverServices,
+  }) async {
+    if (status == RuntimeStatus.ready) {
+      final response = await request(
+        'server_profile',
+        {
+          'bytes': profile.length,
+          'expectedOrigin': ?expectedOrigin,
+          if (discoverServices) 'discoverServices': true,
+        },
+        body: [profile],
+      );
+      if (response['sequence'] is! int) {
+        throw const FormatException('server_profile_response_invalid');
+      }
+      return {...response}..remove('sequence');
+    }
+    final cli = _bundledCommands;
+    if (cli == null || _disposed || busy) {
+      throw const CliOperationError('server_runtime_unavailable');
+    }
+    final generation = _generation;
+    final cancellation = expectedOrigin == null
+        ? null
+        : CliCommandCancellation();
+    _publicProfileCheck = cancellation;
+    busy = true;
+    final running = _publicProfileRun = cli.run(
+      [
+        'server',
+        'public-profile',
+        if (discoverServices)
+          'discover'
+        else if (expectedOrigin != null)
+          'check'
+        else
+          'inspect',
+        ?expectedOrigin,
+      ],
+      input: profile,
+      cancellation: cancellation,
+      timeout: expectedOrigin == null
+          ? const Duration(seconds: 5)
+          : const Duration(seconds: 17),
+      maxOutputBytes: 4096,
+      unavailable: 'server_runtime_unavailable',
+      failed: 'server_profile_response_invalid',
+    );
+    _changed();
+    try {
+      final (exitCode, output, diagnostic) = await running;
+      if (generation != _generation ||
+          _disposed ||
+          cancellation?.cancelled == true) {
+        throw const CliOperationError('gui_request_cancelled');
+      }
+      if (exitCode != 0 && output.isEmpty) {
+        final message = utf8.decode(diagnostic);
+        if (message.endsWith('\n')) {
+          throw CliOperationError(cliErrorCode(message.trimRight()));
+        }
+      }
+      if (exitCode != 0 || diagnostic.isNotEmpty) {
+        throw const FormatException('server_profile_response_invalid');
+      }
+      return decodeBoundedObject(utf8.decode(output), maxBytes: 4096);
+    } on Exception {
+      if (cancellation?.cancelled == true) {
+        throw const CliOperationError('gui_request_cancelled');
+      }
+      rethrow;
+    } finally {
+      if (identical(_publicProfileRun, running)) _publicProfileRun = null;
+      if (generation == _generation) {
+        busy = false;
+        _publicProfileCheck = null;
+        _changed();
+      }
+    }
+  }
+
+  void cancelServerProfileCheck() => _publicProfileCheck?.cancel();
 
   Future<Map<String, dynamic>> request(
     String operation,
@@ -390,11 +513,15 @@ class CliConnection extends ChangeNotifier {
 
   Future<void> close({bool preserveFailure = false}) {
     ++_generation;
+    cancelServerProfileCheck();
+    _publicProfileCheck = null;
+    final publicProfile = _publicProfileRun;
     final child = _process;
     final launch = _launch;
     final reader = _reader;
     final stderrClosed = _stderrClosed;
     _process = null;
+    _bundledCommands = null;
     _activeExecutable = null;
     _launch = null;
     _reader = null;
@@ -411,6 +538,13 @@ class CliConnection extends ChangeNotifier {
     final prior = _cleanup;
     _cleanup = () async {
       await prior;
+      if (publicProfile != null) {
+        try {
+          await publicProfile;
+        } on Exception {
+          // The caller of the public profile command receives its diagnostic.
+        }
+      }
       Process? owned = child;
       if (owned == null && launch != null) {
         try {

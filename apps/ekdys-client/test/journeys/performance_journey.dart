@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:ekdys_client/app.dart';
+import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
@@ -36,7 +37,8 @@ Future<void> main(List<String> arguments) async {
     ),
   );
   final bridge = ClientBridge();
-  runApp(EkdysClient(bridge: bridge, themes: themes));
+  final accountAvailable = await AccountConnection.nativeAvailable();
+  runApp(EkdysClient(accountAvailable: accountAvailable, bridge: bridge, themes: themes));
   await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
   stdout.writeln('EKDYS_PERF_READY');
   await stdout.flush();

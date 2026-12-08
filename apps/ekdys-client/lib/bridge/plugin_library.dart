@@ -107,6 +107,8 @@ class PluginLibrary extends ChangeNotifier {
   bool get available => runtime.capabilities.contains('plugin.library');
   LocalPluginInspector? get localInspector =>
       available ? null : runtime.localPluginInspector;
+  LocalPluginUpdateChecker? get localUpdateChecker =>
+      available ? null : runtime.localPluginUpdateChecker;
   List<InstalledPlugin> items = const [];
   final _logos = <String, Uint8List?>{};
   Uint8List? logo(InstalledPlugin plugin) => _logos[plugin.sha256];

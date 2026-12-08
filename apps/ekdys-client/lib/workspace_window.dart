@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
@@ -7,18 +6,18 @@ import 'package:flutter/widgets.dart';
 /// Presentation-only access to the native window on the existing engine.
 final class WorkspaceWindow {
   WorkspaceWindow(this.onClosed) {
-    if (supported) _channel.setMethodCallHandler(_handle);
+    _channel.setMethodCallHandler(_handle);
   }
 
   static const _channel = MethodChannel('app.ekdys/workspace-window');
-  static bool get supported => Platform.isMacOS;
   final ValueChanged<int> onClosed;
 
   Future<bool> available() async {
-    if (!supported) return false;
     try {
       return await _channel.invokeMethod<bool>('supported') == true;
     } on MissingPluginException {
+      return false;
+    } on PlatformException {
       return false;
     }
   }
@@ -53,6 +52,6 @@ final class WorkspaceWindow {
   }
 
   void dispose() {
-    if (supported) _channel.setMethodCallHandler(null);
+    _channel.setMethodCallHandler(null);
   }
 }

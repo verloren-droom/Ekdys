@@ -12,10 +12,10 @@ Future<T?> showPluginUpdateDialog<T extends Object>(
   required ClientStrings strings,
   required String plugin,
   required Future<PluginUpdateCheck?> check,
-  required ValueListenable<PluginProgress?> progress,
   required String Function(Object?) failure,
-  required String actionLabel,
-  required T? Function(PluginUpdate?) accept,
+  ValueListenable<PluginProgress?>? progress,
+  String? actionLabel,
+  T? Function(PluginUpdate?)? accept,
   String? unavailable,
   String? summary,
   String? Function(PluginUpdate)? candidateHelp,
@@ -28,7 +28,7 @@ Future<T?> showPluginUpdateDialog<T extends Object>(
     builder: (context, snapshot) {
       final candidate = snapshot.data?.candidate;
       final waiting = snapshot.connectionState != ConnectionState.done;
-      final selection = accept(candidate);
+      final selection = accept?.call(candidate);
       final help = candidate == null ? null : candidateHelp?.call(candidate);
       return AlertDialog(
         title: PluginDialogTitle(
@@ -83,7 +83,7 @@ Future<T?> showPluginUpdateDialog<T extends Object>(
                   (selection == null ? strings.close : strings.cancel),
             ),
           ),
-          if (selection != null)
+          if (selection != null && actionLabel != null)
             FilledButton(
               key: confirmKey,
               onPressed: () => Navigator.pop(context, selection),

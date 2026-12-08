@@ -18,6 +18,7 @@ import 'server_announcement.dart';
 import 'server_plugin_selection.dart';
 
 part 'account_devices.dart';
+part 'server_network.dart';
 
 enum ServerStatus {
   unconfigured,
@@ -142,7 +143,11 @@ final class AccountSwitchTarget {
 
 /// The native owner holds the authenticated CLI channel; this holds only its identity.
 final class AccountConnection extends ChangeNotifier {
-  AccountConnection({required this.runtime, SharedPreferencesAsync? storage}) {
+  AccountConnection({
+    required this.runtime,
+    required this.supported,
+    SharedPreferencesAsync? storage,
+  }) {
     _storage = storage;
     if (supported) _platform.setMethodCallHandler(_handle);
   }
@@ -151,8 +156,17 @@ final class AccountConnection extends ChangeNotifier {
   // Native account exchanges have a 15-second I/O deadline. Bound the
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
-  static bool get supported => Platform.isMacOS || Platform.isAndroid;
-  static bool get supportsAdministrator => supported;
+  final bool supported;
+
+  static Future<bool> nativeAvailable() async {
+    try {
+      return await _platform.invokeMethod<bool>('available') == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
   static const _recentLoginsKey = 'account.recent-logins';
@@ -175,7 +189,7 @@ final class AccountConnection extends ChangeNotifier {
   SharedPreferencesAsync? _storage;
   SharedPreferencesAsync get _preferences =>
       _storage ??= SharedPreferencesAsync();
-  bool get serverAvailable => runtime.status == RuntimeStatus.ready;
+  bool get serverAvailable => runtime.serverProfileAvailable;
   bool get canCheck => !_disposed && serverAvailable && !runtime.busy && !busy;
   bool get canConnect => canCheck && id == null;
   int _attempt = 0;
@@ -188,6 +202,7 @@ final class AccountConnection extends ChangeNotifier {
   Future<void>? _recentAccountWrite;
   String? _submittedLoginName;
   bool _nativeBusy = false;
+  Completer<void>? _channelChange;
   SessionStorageIssue? _sessionStorageIssue;
   SessionStorageIssue? get sessionStorageIssue => _sessionStorageIssue;
   bool get busy => _nativeBusy || _profileTask != null || _closing != null;
@@ -429,7 +444,7 @@ final class AccountConnection extends ChangeNotifier {
           _recentLoginLimit,
         ))
           if (_decodeRecentLogin(entry) case final login?
-              when !login.administrator || supportsAdministrator)
+              when !login.administrator || supported)
             login,
       ];
     } on Object {
@@ -575,7 +590,7 @@ final class AccountConnection extends ChangeNotifier {
     if (reference.digest != login.digest ||
         reference.origin != login.origin ||
         reference.administrator != login.administrator ||
-        (reference.administrator && !supportsAdministrator)) {
+        (reference.administrator && !supported)) {
       throw const FormatException('server_profile_response_invalid');
     }
     if (login.sharedProfile case final stored?) {
@@ -791,6 +806,7 @@ final class AccountConnection extends ChangeNotifier {
     if (id != null && !administrator) {
       return _recheckActiveAccount();
     }
+    final previousStatus = _profileStatus;
     final checked = await _runProfile(
       () async {
         try {
@@ -811,8 +827,12 @@ final class AccountConnection extends ChangeNotifier {
           }
           _configuration = resolved;
           _profileStatus = ServerStatus.checked;
-        } on Object {
-          _profileStatus = ServerStatus.checkFailed;
+        } on Object catch (error) {
+          _profileStatus =
+              error is CliOperationError &&
+                  error.code == 'gui_request_cancelled'
+              ? previousStatus
+              : ServerStatus.checkFailed;
           rethrow;
         }
       },
@@ -1137,14 +1157,10 @@ final class AccountConnection extends ChangeNotifier {
     if (!_validProfileSize(profile)) {
       throw const FormatException('server_profile_size');
     }
-    final response = await runtime.request(
-      'server_profile',
-      {
-        'bytes': profile.length,
-        'expectedOrigin': ?expectedOrigin,
-        if (onServices != null) 'discoverServices': true,
-      },
-      body: [profile],
+    final response = await runtime.requestServerProfile(
+      profile,
+      expectedOrigin: expectedOrigin,
+      discoverServices: onServices != null,
     );
     final address = response['origin'];
     final digest = response['connectionSha256'];
@@ -1152,7 +1168,6 @@ final class AccountConnection extends ChangeNotifier {
     final administrator = response.containsKey('administrator');
     final registration = response.containsKey('registration');
     if (!exactFields(response, {
-          'sequence',
           'status',
           'origin',
           'connectionSha256',
@@ -1260,7 +1275,7 @@ final class AccountConnection extends ChangeNotifier {
     if (selection == null ||
         !hasAccountProfile ||
         id != null ||
-        (administratorProfile && !supportsAdministrator)) {
+        (administratorProfile && !supported)) {
       return false;
     }
     try {
@@ -1880,12 +1895,20 @@ final class AccountConnection extends ChangeNotifier {
     Map<String, Object?>? maintenance,
     Map<String, Object?>? moderation,
     Map<String, Object?>? fileTransferPolicy,
+    Map<String, Object?>? networkPolicy,
+    String? userDetails,
     String? publication,
   }) async {
     final owner = session;
     final selection = _selection;
     final state = _serverManagement?['state'];
     final lifecycle = action != ServerManagementAction.status;
+    final directoryActions = [
+      moderation,
+      fileTransferPolicy,
+      networkPolicy,
+      userDetails,
+    ].nonNulls.length;
     final publish = action == ServerManagementAction.publishPackages;
     final requiredState = switch (action) {
       ServerManagementAction.status ||
@@ -1907,8 +1930,9 @@ final class AccountConnection extends ChangeNotifier {
                 announcement != null ||
                 users != null ||
                 _serverManagement?['maintenancePending'] is! bool)) ||
-        (fileTransferPolicy != null && moderation != null) ||
-        ((moderation != null || fileTransferPolicy != null) &&
+        directoryActions > 1 ||
+        (userDetails != null && !_accountId.hasMatch(userDetails)) ||
+        (directoryActions == 1 &&
             (lifecycle ||
                 maintenance != null ||
                 users != null ||
@@ -1957,6 +1981,12 @@ final class AccountConnection extends ChangeNotifier {
           'publicProfile': selection.profile,
           'action': publication != null
               ? {'publish-packages': packagePublicationBytes(publication)}
+              : userDetails != null
+              ? {
+                  'user-details': {'user': userDetails},
+                }
+              : networkPolicy != null
+              ? {'network-policy': networkPolicy}
               : fileTransferPolicy != null
               ? {'file-transfer-policy': fileTransferPolicy}
               : moderation != null
@@ -1981,6 +2011,7 @@ final class AccountConnection extends ChangeNotifier {
             lifecycle ||
             command != null ||
             fileTransferPolicy?['operation'] == 'set' ||
+            networkPolicy?['operation'] == 'set' ||
             (moderation != null &&
                 {'configure', 'decide'}.contains(moderation['operation'])) ||
             (announcement != null && announcement['operation'] != 'list') ||
@@ -2005,6 +2036,23 @@ final class AccountConnection extends ChangeNotifier {
         _serverManagement = Map.of(_serverManagement!)
           ..['maintenancePending'] = response['plan'] != null;
         return Map<String, Object?>.from(response);
+      }
+      if (networkPolicy != null || userDetails != null) {
+        if (response case {'state': 'rejected', 'code': final String code}) {
+          throw PlatformException(code: cliErrorCode(code));
+        }
+        final result = Map<String, Object?>.from(response);
+        if (networkPolicy != null) {
+          if (!validServerNetworkPolicy(result)) {
+            if (networkPolicy['operation'] == 'set') {
+              throw PlatformException(code: 'account_management_unknown');
+            }
+            throw const FormatException('network_policy_invalid');
+          }
+        } else if (!validUserDetails(result, userDetails!)) {
+          throw const FormatException('user_details_invalid');
+        }
+        return result;
       }
       if (fileTransferPolicy != null) {
         if (response case {'state': 'rejected', 'code': final String code}) {
@@ -2346,21 +2394,19 @@ final class AccountConnection extends ChangeNotifier {
             operation != 'connection' &&
             devices.syncing);
     if (waitForChannel && busy && session == owner) {
-      final idle = Completer<void>();
-      void observe() {
-        if ((!busy || session != owner) && !idle.isCompleted) {
-          idle.complete();
+      final elapsed = Stopwatch()..start();
+      const budget = Duration(seconds: 16);
+      while (!_disposed && busy && session == owner) {
+        final remaining = budget - elapsed.elapsed;
+        if (remaining <= Duration.zero) {
+          throw TimeoutException('account_workspace_unavailable');
         }
-      }
-
-      addListener(observe);
-      try {
-        await idle.future.timeout(const Duration(seconds: 16));
-      } finally {
-        removeListener(observe);
+        // Other workspaces wake together. Only the first can claim the native
+        // channel; its siblings keep the original deadline for their next turn.
+        await (_channelChange ??= Completer<void>()).future.timeout(remaining);
       }
     }
-    if (!hasWorkspaceSession || session != owner || busy) {
+    if (_disposed || !hasWorkspaceSession || session != owner || busy) {
       throw const CliOperationError('account_workspace_unavailable');
     }
     final attempt = _attempt;
@@ -2552,6 +2598,9 @@ final class AccountConnection extends ChangeNotifier {
     if (_closing case final pending?) return pending;
     if (_profileTask case final task?) {
       // Finish the in-flight profile change, then close any session it retained.
+      if (_profileStatus == ServerStatus.checking) {
+        runtime.cancelServerProfileCheck();
+      }
       return task.then<void>(
         (_) => close(),
         onError: (Object error, StackTrace stack) => close(),
@@ -2584,7 +2633,14 @@ final class AccountConnection extends ChangeNotifier {
     }
   }
 
+  void _wakeChannelWaiters() {
+    final waiting = _channelChange;
+    _channelChange = null;
+    waiting?.complete();
+  }
+
   void _changed() {
+    _wakeChannelWaiters();
     if (!_disposed) {
       devices.observe();
       notifyListeners();
@@ -2594,6 +2650,8 @@ final class AccountConnection extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wakeChannelWaiters();
+    runtime.cancelServerProfileCheck();
     devices.dispose();
     _clearProfile();
     if (supported) _platform.setMethodCallHandler(null);

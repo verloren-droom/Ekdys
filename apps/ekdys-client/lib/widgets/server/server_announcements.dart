@@ -57,8 +57,7 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
     if (_session == null) return _DeliveryMode.idle;
     return switch (WidgetsBinding.instance.lifecycleState) {
       null || AppLifecycleState.resumed => _DeliveryMode.foreground,
-      AppLifecycleState.hidden || AppLifecycleState.paused
-          when SystemNotifications.supported =>
+      AppLifecycleState.hidden || AppLifecycleState.paused =>
         _DeliveryMode.background,
       _ => _DeliveryMode.idle,
     };

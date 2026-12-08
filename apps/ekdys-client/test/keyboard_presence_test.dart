@@ -1,3 +1,4 @@
+import 'package:ekdys_client/keyboard_presence.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/widgets/settings/keyboard_shortcuts_panel.dart';
@@ -10,7 +11,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  ]) {
     testWidgets(
       '$platform hides keyboard help until connected and removes it on detach',
       (tester) async {
@@ -28,6 +35,7 @@ void main() {
             onCancel: (_) => cancelled = true,
           ),
         );
+        final keyboard = KeyboardPresence();
         final preferences = PresentationPreferences();
         addTearDown(preferences.dispose);
         await tester.pumpWidget(
@@ -36,6 +44,7 @@ void main() {
               body: KeyboardShortcutsPanel(
                 strings: ClientStrings.resolve(const Locale('en')),
                 preferences: preferences,
+                keyboard: keyboard,
               ),
             ),
           ),
@@ -63,6 +72,9 @@ void main() {
         expect(section, findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
+        expect(cancelled, isFalse);
+        keyboard.dispose();
+        await tester.pump();
         expect(cancelled, isTrue);
         expect(tester.takeException(), isNull);
       },

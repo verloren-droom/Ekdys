@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/display_text.dart';
 import 'package:ekdys_client/strings.dart';
@@ -21,11 +22,27 @@ void main() {
   const sample = {'uploaded': 220, 'downloaded': 460, 'elapsedMicros': 1000000};
   const identity = {'id': id, 'traffic': sample};
 
+  test('native account support follows the installed channel and executable', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    expect(await AccountConnection.nativeAvailable(), isFalse);
+    for (final available in [true, false]) {
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        expect(call.method, 'available');
+        return available;
+      });
+      expect(await AccountConnection.nativeAvailable(), available);
+    }
+  });
+
   test('confirmed replacement changes server only after validating and saving the public profile', () async {
-    if (!AccountConnection.supported) return;
     final runtime = TestServerRuntime()..passwordOnly = true;
     final storage = TestServerPreferences();
-    final connection = AccountConnection(runtime: runtime, storage: storage);
+    final connection = AccountConnection(
+      supported: true,
+      runtime: runtime,
+      storage: storage,
+    );
     final calls = <String>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -117,7 +134,11 @@ void main() {
           },
         };
       final storage = TestServerPreferences();
-      final connection = AccountConnection(runtime: runtime, storage: storage);
+      final connection = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(connection.dispose);
       final bundle = {
         'formatVersion': 1,
@@ -142,13 +163,17 @@ void main() {
       );
       expect(connection.selectedEntry, ServerEntry.account);
       expect(await connection.recheckConnection(), isTrue);
-      expect(connection.canRegister, AccountConnection.supported);
+      expect(connection.canRegister, isTrue);
       expect(connection.publicServerFields['certificate'], 'a' * 64);
       expect(connection.publicServerFields['account_deployment'], 'd' * 64);
       expect(connection.publicServerFields['account_authority'], '1' * 64);
       expect(connection.serverOrigin, 'https://localhost:59720');
 
-      final reopened = AccountConnection(runtime: runtime, storage: storage);
+      final reopened = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(reopened.dispose);
       expect(await reopened.restoreServer(), isTrue);
       expect(await reopened.recheckConnection(), isTrue);
@@ -204,11 +229,11 @@ void main() {
   testWidgets(
     'an unanswered administrator request releases the account controls',
     (tester) async {
-      if (!AccountConnection.supported) return;
       final runtime = TestServerRuntime()
         ..passwordOnly = true
         ..administrator = true;
       final connection = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -264,11 +289,11 @@ void main() {
   );
 
   test('administrator native apply requires a stopped service and submits the selected digests', () async {
-    if (!AccountConnection.supported) return;
     final runtime = TestServerRuntime()
       ..passwordOnly = true
       ..administrator = true;
     final connection = AccountConnection(
+      supported: true,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -330,13 +355,16 @@ void main() {
   });
 
   test('account switching commits only an authenticated target', () async {
-    if (!AccountConnection.supported) return;
     const other = 'user:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
     final runtime = TestServerBundleRuntime(
       pluginDirectory: '/synthetic/plugin-library',
     );
     final storage = TestServerPreferences();
-    final connection = AccountConnection(runtime: runtime, storage: storage);
+    final connection = AccountConnection(
+      supported: true,
+      runtime: runtime,
+      storage: storage,
+    );
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     addTearDown(() {
@@ -437,10 +465,64 @@ void main() {
     expect(invoked, 5);
   });
 
+  test('sibling workspace releases share one channel and stay bound to their session', () async {
+    final runtime = TestServerRuntime(pluginDirectory: '/synthetic/plugin-library')
+      ..passwordOnly = true;
+    final account = AccountConnection(
+      supported: true,
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final started = Completer<void>();
+    final resume = Completer<void>();
+    final requests = <int>[];
+    var inFlight = 0;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'signIn') return identity;
+      if (call.method == 'cancel') return null;
+      expect(call.method, 'workspace');
+      expect(call.arguments['attempt'], account.session);
+      final request = call.arguments['request'] as Map;
+      final widget = request['widgetId'] as int;
+      expect(inFlight++, 0);
+      requests.add(widget);
+      if (widget == 1) {
+        started.complete();
+        await resume.future;
+      } else {
+        await Future<void>.delayed(Duration.zero);
+      }
+      inFlight--;
+      return jsonEncode({'status': 'closed', 'sequence': requests.length, 'widgetId': widget});
+    });
+    addTearDown(() {
+      account.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    await account.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await account.signIn({}), isTrue);
+    final owner = account.session!;
+    Future<Map<String, dynamic>> release(int widget) => account.workspace(owner, {
+      'operation': 'close', 'widgetId': widget,
+    });
+    final first = release(1);
+    await started.future;
+    final siblings = Future.wait([for (var widget = 2; widget <= 8; widget++) release(widget)]);
+    resume.complete();
+    expect((await first)['widgetId'], 1);
+    expect((await siblings).map((reply) => reply['widgetId']), orderedEquals([2, 3, 4, 5, 6, 7, 8]));
+    expect(requests, orderedEquals([1, 2, 3, 4, 5, 6, 7, 8]));
+    expect(account.session, owner);
+    await account.close();
+    expect(await account.signIn({}), isTrue);
+    await expectLater(release(9), throwsA(isA<CliOperationError>()));
+    expect(requests.length, 8);
+  });
+
   test(
     'workspace views and traffic follow the authenticated account',
     () async {
-      if (!AccountConnection.supported) return;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime =
@@ -449,6 +531,7 @@ void main() {
             ..capabilities = {'widget.echo', 'plugin.library'};
       final bridge = ClientBridge(connection: runtime);
       final account = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -588,9 +671,9 @@ void main() {
   testWidgets(
     'pending portrait can be withdrawn during cooldown; a declined nickname stays visible',
     (tester) async {
-      if (!AccountConnection.supported) return;
       final runtime = TestServerRuntime()..passwordOnly = true;
       final connection = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -702,11 +785,11 @@ void main() {
   testWidgets('the account page edits only the current profile', (
     tester,
   ) async {
-    if (!AccountConnection.supported) return;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final runtime = TestServerRuntime()..passwordOnly = true;
     final connection = AccountConnection(
+      supported: true,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -814,13 +897,13 @@ void main() {
   test(
     'the native account window receives only labels and the verified selection',
     () async {
-      if (!AccountConnection.supported) return;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime()
         ..passwordOnly = true
         ..registration = true;
       final connection = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -875,12 +958,15 @@ void main() {
   test(
     'a deployment profile opens password sign-in without device setup',
     () async {
-      if (!AccountConnection.supported) return;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
-      final initial = AccountConnection(runtime: runtime, storage: storage);
+      final initial = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       const profile =
           '{"account_authority":"selection","account_deployment":"deployment"}';
       expect(
@@ -888,7 +974,11 @@ void main() {
         isTrue,
       );
       initial.dispose();
-      final restored = AccountConnection(runtime: runtime, storage: storage);
+      final restored = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(restored.dispose);
       await restored.restoreServer();
       expect(restored.hasAccountProfile, isTrue);
@@ -928,12 +1018,15 @@ void main() {
   test(
     'only a submitted ID is remembered for the same server configuration',
     () async {
-      if (!AccountConnection.supported) return;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
-      final before = AccountConnection(runtime: runtime, storage: storage);
+      final before = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       await before.saveServer(runtime.origin, utf8.encode('{}'));
       var prefill = '';
       var submit = true;
@@ -966,7 +1059,11 @@ void main() {
       );
       before.dispose();
 
-      final reopened = AccountConnection(runtime: runtime, storage: storage);
+      final reopened = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(reopened.dispose);
       await reopened.restoreServer();
       submit = false;
@@ -982,11 +1079,11 @@ void main() {
   test(
     'delayed result cannot restore a cancelled or ended account session',
     () async {
-      if (!AccountConnection.supported) return;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime();
       final connection = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -1103,7 +1200,11 @@ void main() {
     () async {
       final runtime = TestServerRuntime();
       final storage = TestServerPreferences();
-      final first = AccountConnection(runtime: runtime, storage: storage);
+      final first = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(first.dispose);
       final origin = runtime.origin;
       const credential = '{"profile":"verified"}';
@@ -1127,7 +1228,11 @@ void main() {
       expect(storage.profile, credential);
       expect(first.origin, origin);
 
-      final restored = AccountConnection(runtime: runtime, storage: storage);
+      final restored = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(restored.dispose);
       await restored.restoreServer();
       expect(runtime.checks.last, isNull);
@@ -1161,7 +1266,11 @@ void main() {
           return write.future;
         },
       );
-      final connection = AccountConnection(runtime: runtime, storage: storage);
+      final connection = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(connection.dispose);
       final input = utf8.encode('{"selection":"verified"}');
       final saving = connection.saveServer(runtime.origin, input);

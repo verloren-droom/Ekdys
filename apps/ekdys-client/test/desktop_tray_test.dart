@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:ekdys_client/desktop_tray.dart';
 import 'package:ekdys_client/account/account_action.dart';
@@ -20,6 +19,7 @@ import 'package:ekdys_client/shortcuts.dart';
 import 'package:ekdys_client/widgets/account/account_entry.dart';
 import 'package:ekdys_client/widgets/server/server_announcements.dart';
 import 'package:ekdys_client/widgets/settings/settings_row.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,6 +30,38 @@ import 'support/widget_screenshots.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
+  test('a busy tray applies only the latest pending menu and drains before close', () async {
+    const channel = MethodChannel('app.ekdys/desktop');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    final first = Completer<bool>();
+    final last = Completer<bool>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'dispose') return null;
+      return calls.length == 1 ? first.future : last.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final tray = DesktopTray(beforeQuit: () async {}, onOpen: (_) {});
+    final strings = ClientStrings.resolve(const Locale('en'));
+    void update(int id) => tray.update(strings, keyboardPresent: false, entryGeneration: id, entryLabel: 'Plugin $id');
+    for (var id = 0; id < 200; id++) {
+      update(id);
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, hasLength(1));
+    first.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, hasLength(2));
+    expect((calls.last.arguments as Map)['entries'].single['label'], 'Plugin 199');
+    update(200);
+    final closed = tray.close();
+    last.complete(true);
+    await closed;
+    expect(calls.map((call) => call.method), ['configure', 'configure', 'dispose']);
+    expect(tray.available, isFalse);
+  });
+
   testWidgets(
     'navigation account menu uses the same current account action as tray',
     (tester) async {
@@ -79,6 +111,7 @@ void main() {
     tester,
   ) async {
     final account = AccountConnection(
+      supported: true,
       runtime: TestServerRuntime(),
       storage: TestServerPreferences(),
     );
@@ -170,11 +203,11 @@ void main() {
   testWidgets(
     'verified administrator opens plugin operations from user details',
     (tester) async {
-      if (!AccountConnection.supportsAdministrator) return;
       final runtime = _ServerUpdateRuntime()
         ..passwordOnly = true
         ..administrator = true;
       final account = AccountConnection(
+        supported: true,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -1413,10 +1446,13 @@ void main() {
   testWidgets(
     'server announcements use system notifications and retain details',
     (tester) async {
-      if (!AccountConnection.supported) return;
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
-      final account = AccountConnection(runtime: runtime, storage: storage);
+      final account = AccountConnection(
+        supported: true,
+        runtime: runtime,
+        storage: storage,
+      );
       addTearDown(account.dispose);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1623,7 +1659,6 @@ void main() {
   );
 
   test('tray localizes once and waits for cleanup before quit', () async {
-    if (!DesktopTray.supported) return;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const channel = MethodChannel('app.ekdys/desktop');
@@ -1644,13 +1679,14 @@ void main() {
       },
       onOpen: pages.add,
     );
-    tray.update(ClientStrings.resolve(const Locale('en')));
-    tray.update(ClientStrings.resolve(const Locale('en')));
+    tray.update(ClientStrings.resolve(const Locale('en')), keyboardPresent: true);
+    tray.update(ClientStrings.resolve(const Locale('en')), keyboardPresent: true);
     await Future<void>.delayed(Duration.zero);
     expect(calls.length, 1);
     expect((calls.single.arguments as Map)['quit'], 'Quit');
-    final primary = Platform.isMacOS ? 'Cmd' : 'Ctrl';
-    final primaryMask = Platform.isMacOS ? 8 : 1;
+    final apple = {TargetPlatform.macOS, TargetPlatform.iOS}.contains(defaultTargetPlatform);
+    final primary = apple ? 'Cmd' : 'Ctrl';
+    final primaryMask = apple ? 8 : 1;
     Map getMenu() => calls.last.arguments as Map;
     Map getHints() => getMenu()['shortcuts'] as Map;
     expect(getMenu()['plugins'], 'Plugins');
@@ -1689,6 +1725,7 @@ void main() {
     expect(pages.last, 'account');
     tray.update(
       ClientStrings.resolve(const Locale('en')),
+      keyboardPresent: true,
       accountAction: AccountAction.signOut,
     );
     await Future<void>.delayed(Duration.zero);
@@ -1709,6 +1746,7 @@ void main() {
     expect(pages.last, 'account');
     tray.update(
       ClientStrings.resolve(const Locale('en')),
+      keyboardPresent: true,
       entryGeneration: 1,
       entryLabel: 'Counter',
     );
@@ -1721,6 +1759,7 @@ void main() {
     final configured = calls.length;
     tray.update(
       ClientStrings.resolve(const Locale('en')),
+      keyboardPresent: true,
       entryGeneration: 1,
       entryLabel: 'Counter',
     );
@@ -1731,6 +1770,7 @@ void main() {
     final opened = pages.length;
     tray.update(
       ClientStrings.resolve(const Locale('en')),
+      keyboardPresent: true,
       entryGeneration: 2,
       entryLabel: 'Counter',
     );
@@ -1741,13 +1781,13 @@ void main() {
     expect(replacement, isNot(token));
     await action(token);
     expect(pages.length, opened);
-    tray.update(ClientStrings.resolve(const Locale('en')));
+    tray.update(ClientStrings.resolve(const Locale('en')), keyboardPresent: true);
     await Future<void>.delayed(Duration.zero);
     expect((calls.last.arguments as Map)['entries'], isEmpty);
     expect(getHints().containsKey('workspace'), isFalse);
     await action(replacement);
     expect(pages.length, opened);
-    tray.update(ClientStrings.resolve(const Locale('zh')));
+    tray.update(ClientStrings.resolve(const Locale('zh')), keyboardPresent: true);
     await Future<void>.delayed(Duration.zero);
     expect(getMenu()['settings'], '设置');
     expect(getHints()['settings'], [',', primaryMask, '$primary+,']);
@@ -1757,7 +1797,7 @@ void main() {
       'plugins': '',
       'account': null,
     });
-    tray.update(strings, keymap: custom);
+    tray.update(strings, keyboardPresent: true, keymap: custom);
     await Future<void>.delayed(Duration.zero);
     expect((calls.last.arguments as Map)['plugins'], '插件');
     expect(getMenu()['settings'], '设置');
@@ -1766,7 +1806,7 @@ void main() {
     });
     expect((calls.last.arguments as Map)['accountAction'], '登录');
     final afterChange = calls.length;
-    tray.update(strings, keymap: ClientKeymap.read(custom.toJson()));
+    tray.update(strings, keyboardPresent: true, keymap: ClientKeymap.read(custom.toJson()));
     await Future<void>.delayed(Duration.zero);
     expect(calls.length, afterChange);
     tray.update(strings, keymap: custom, keyboardPresent: false);

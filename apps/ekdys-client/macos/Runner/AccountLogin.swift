@@ -124,6 +124,8 @@ final class AccountLogin {
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
+    case "available":
+      result((try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false)
     case "signIn":
       if canReattach { closeWindow() }
       switchableSignIn(call.arguments, result, management: false)
@@ -869,6 +871,21 @@ final class AccountLogin {
       guard let permissions = change["permissions"] as? [String] else { return false }
       return permissions.count <= 8 && Set(permissions).count == permissions.count &&
         permissions.allSatisfy { !$0.isEmpty && $0.utf8.count <= 64 }
+    }
+    if let details = envelope["user-details"] {
+      return details.count == 1 && (details["user"] as? String).map(Self.validAccount) == true
+    }
+    if let change = envelope["network-policy"] {
+      if change["operation"] as? String == "read" { return change.count == 1 }
+      guard change["operation"] as? String == "set", change.count == 4,
+            let scope = change["scope"] as? String, AccountSession.hex(scope, length: 32) != nil,
+            let revision = change["revision"] as? Int, UInt32(exactly: revision) != nil,
+            let rules = change["rules"] as? [String: Any], rules.count == 4,
+            let perIP = rules["maxPerIp"] as? Int, (1...8).contains(perIP),
+            rules["maxConnections"] is NSNull || (rules["maxConnections"] as? Int).map({ (perIP...8).contains($0) }) == true,
+            let allow = rules["allow"] as? [String], let deny = rules["deny"] as? [String]
+      else { return false }
+      return [allow, deny].allSatisfy { $0.count <= 32 && $0.allSatisfy { (1...18).contains($0.utf8.count) } }
     }
     if let change = envelope["file-transfer-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }

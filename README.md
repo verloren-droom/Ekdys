@@ -18,8 +18,6 @@
 
 ## 插件运行方式
 
-图形客户端呈现插件界面并收集用户输入。CLI 管理本机插件和授权，由 worker 执行插件脚本。需要远端能力时，CLI 通过认证加密连接访问服务端，服务端核验授权并调度自己的 worker。
-
 ```mermaid
 flowchart LR
     accTitle: Ekdys 插件的执行位置
@@ -44,7 +42,7 @@ flowchart LR
 
 ### 运行本地插件示例
 
-计数器示例使用 CLI 和 worker 验证控件递增、重置和权限撤销。在仓库根目录执行以下命令。 [Rust 环境准备](docs/development/m1/local-host.md#环境与重现)
+在仓库根目录运行计数器示例。 [Rust 环境准备](docs/development/m1/local-host.md#环境与重现)
 
 ```sh
 RUSTC="$(rustup which --toolchain 1.99.1 rustc)" \
@@ -56,7 +54,7 @@ target/debug/ekdys-cli widget-fixture tests/fixtures/plugins/widget-js
 
 ## 编写插件
 
-用 TypeScript 或 JavaScript 编写处理程序，在 `plugin.json` 声明运行目标、入口及所需权限。客户端插件可注册导航入口并提供声明式控件；需要共享数据的业务可以配套交付服务端包。 [SDK 入门](sdk/ts/README.md) · [控件参考](docs/contracts/host/widgets.md) · [打包与安装](plugins/README.md#开发插件)
+用 TypeScript 或 JavaScript 编写处理程序，并在 `plugin.json` 声明目标、入口和权限。 [SDK 入门](sdk/ts/README.md) · [控件参考](docs/contracts/host/widgets.md) · [打包与安装](plugins/README.md#开发插件)
 
 ---
 

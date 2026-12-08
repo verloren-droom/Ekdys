@@ -4,9 +4,11 @@
 
 #include <algorithm>
 
+#include "attachment_clipboard.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_tray.h"
 #include "device_access.h"
+#include "keyboard_presence.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -100,6 +102,18 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) client = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "app.ekdys/client", FL_METHOD_CODEC(codec));
+  register_attachment_clipboard(client, window, [](FlMethodChannel*, FlMethodCall* call, gpointer) {
+    if (g_str_equal(fl_method_call_get_name(call), "pluginDirectorySelection")) {
+      g_autoptr(FlValue) mode = fl_value_new_string("path");
+      fl_method_call_respond_success(call, mode, nullptr);
+    } else {
+      fl_method_call_respond_not_implemented(call, nullptr);
+    }
+  });
+  register_keyboard_presence(view);
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   delete self->tray;
   self->tray = new DesktopTray(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -96,34 +95,39 @@ LocalAttachment? _decodeSelection(Object? value) {
   throw const FormatException('attachment_selection_invalid');
 }
 
-bool get supportsAttachmentPaste => Platform.isMacOS || Platform.isAndroid;
+final class AttachmentClipboard {
+  const AttachmentClipboard._(this._limit);
+  final int _limit;
 
-bool canCopyLocalAttachment(int bytes) =>
-    supportsAttachmentPaste &&
-    bytes > 0 &&
-    bytes <= (Platform.isAndroid ? 128 * 1024 : maxPluginAttachmentBytes);
-
-Future<bool> copyLocalAttachment(String? name, Uint8List bytes) async {
-  if (name != null) checkedAttachmentName(name);
-  if (!canCopyLocalAttachment(bytes.length)) {
-    return false;
-  }
-  return await _channel.invokeMethod<bool>('copyLocalAttachment', {
-        'name': name,
-        'bytes': bytes,
-      }) ==
-      true;
-}
-
-Future<LocalAttachment?> pasteLocalAttachment() async {
-  if (!supportsAttachmentPaste) return null;
-  try {
-    return _decodeSelection(
-      await _channel.invokeMethod<Object>('pasteLocalAttachment'),
-    );
-  } on MissingPluginException {
+  static Future<AttachmentClipboard?> detect() async {
+    try {
+      final limit = await _channel.invokeMethod<Object>('attachmentClipboardLimit');
+      if (limit is int && limit > 0) {
+        return AttachmentClipboard._(limit.clamp(1, maxPluginAttachmentBytes));
+      }
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
     return null;
   }
+
+  bool canCopy(int bytes) => bytes > 0 && bytes <= _limit;
+
+  Future<bool> copy(String? name, Uint8List bytes) async {
+    if (name != null) checkedAttachmentName(name);
+    if (!canCopy(bytes.length)) return false;
+    return await _channel.invokeMethod<bool>('copyLocalAttachment', {
+          'name': name,
+          'bytes': bytes,
+        }) ==
+        true;
+  }
+
+  Future<LocalAttachment?> paste() async => _decodeSelection(
+      await _channel.invokeMethod<Object>('pasteLocalAttachment'),
+    );
 }
 
 Future<List<LocalAttachment>> selectAttachmentFiles({
@@ -142,12 +146,35 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   };
   if (supported.isEmpty) return [];
   final mimeTypes = supported.values.map((type) => type.$1).toSet().toList();
-  if (Platform.isAndroid) {
+  try {
     final results = await _channel.invokeListMethod<Object>(
       'selectAttachmentFiles',
       {'types': mimeTypes, 'maxCount': maxCount, 'maxBytes': maxBytes},
     );
-    return results?.map((value) => _decodeSelection(value)!).toList() ?? [];
+    if (results == null) return [];
+    final files = <LocalAttachment>[];
+    try {
+      if (results.length > maxCount) {
+        throw const FormatException('attachment_count_exceeded');
+      }
+      for (final result in results) {
+        final file = _decodeSelection(result);
+        if (file == null) {
+          throw const FormatException('attachment_selection_invalid');
+        }
+        files.add(file);
+      }
+      return files;
+    } catch (_) {
+      for (final value in results) {
+        if (value case {'bytes': final Uint8List bytes}) {
+          bytes.fillRange(0, bytes.length, 0);
+        }
+      }
+      rethrow;
+    }
+  } on MissingPluginException {
+    // The registered file_selector reads the selected files below.
   }
   final selected = await openFiles(
     acceptedTypeGroups: [

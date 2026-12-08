@@ -1,36 +1,22 @@
-import 'dart:io';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bounded_json.dart';
+import '../../bridge/bundled_cli_command.dart';
 import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
-import '../../selected_file.dart';
+import '../../plugin_file_picker.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
-import 'plugin_archive_picker.dart';
+import 'plugin_package_dialogs.dart';
 import 'plugin_progress_indicator.dart';
 
 enum _PluginSource { directory, archive, github }
 
-const _platform = MethodChannel('app.ekdys/client');
-
-Future<Uint8List?> _selectArchive() async {
-  if (Platform.isMacOS || Platform.isAndroid) {
-    return _platform.invokeMethod<Uint8List>('selectPluginArchive');
-  }
-  final file = await pickPluginArchive();
-  if (file == null) return null;
-  return readSelectedFile(
-    file,
-    limit: maxPluginArchiveBytes,
-    error: 'package_unreadable',
-  );
-}
+typedef _PluginReference = ({String package, String? archive});
 
 class AddPluginDialog extends StatefulWidget {
   const AddPluginDialog({
@@ -60,17 +46,41 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
 
   final _form = GlobalKey<FormState>();
   final _values = <String, String>{};
-  _PluginSource _source = Platform.isAndroid
-      ? _PluginSource.archive
-      : _PluginSource.directory;
+  _PluginSource? _chosenSource;
+  PluginDirectorySelection? _directory;
+  _PluginSource get _source =>
+      _chosenSource ??
+      (_directory == null ? _PluginSource.archive : _PluginSource.directory);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.droppedFiles == null && widget.inspectionSource == null) {
+      _loadDirectorySelection();
+    }
+  }
+
+  Future<void> _loadDirectorySelection() async {
+    final mode = await pluginDirectorySelection();
+    if (mounted && mode != null) setState(() => _directory = mode);
+  }
+
   bool _working = false;
   bool get _github => _source == _PluginSource.github;
   bool get _usesLocalArchive =>
       _source == _PluginSource.archive && widget.droppedFiles == null;
   bool get _usesArchive =>
-      _usesLocalArchive || widget.droppedFiles?.containsKey('archive') == true;
+      widget.inspectionSource?.archive ??
+      (_usesLocalArchive ||
+          widget.droppedFiles?.containsKey('archive') == true);
 
-  ({String archive, String package}) _parseReference(String input) {
+  _PluginReference? _readReference() {
+    final input = _values[_usesArchive ? 'archiveReference' : 'sha256'] ?? '';
+    if (input.isEmpty) return null;
+    if (!_usesArchive) {
+      if (isSha256Hex(input)) return (archive: null, package: input);
+      throw const FormatException('plugin_package_digest_invalid');
+    }
     final value = decodeBoundedObject(
       input,
       maxBytes: _referenceLimit,
@@ -87,8 +97,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     throw const FormatException('plugin_archive_reference_invalid');
   }
 
-  Future<void> _install() async {
+  Future<void> _submit() async {
     if (_working) return;
+    _chosenSource = _source;
     _form.currentState!.save();
     final s = widget.strings;
     if (_github && (_values['url'] ?? '').isEmpty) {
@@ -98,43 +109,52 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       );
       return;
     }
+    final _PluginReference? reference;
+    try {
+      reference = _readReference();
+    } on FormatException {
+      await _notice(s.pluginVerificationWarning, s.pluginDigestInvalid);
+      return;
+    }
+    final inspect = widget.inspector;
+    if (inspect == null) {
+      await _install(reference);
+    } else {
+      await _inspect(inspect, reference);
+    }
+  }
+
+  Future<void> _install(_PluginReference? reference) async {
+    final s = widget.strings;
     String? failure;
     try {
-      final input = _values[_usesArchive ? 'archiveReference' : 'sha256'] ?? '';
-      ({String archive, String package})? reference;
-      String? sha256;
-      if (input.isNotEmpty) {
-        try {
-          if (_usesArchive) {
-            reference = _parseReference(input);
-            sha256 = reference.package;
-          } else if (isSha256Hex(input)) {
-            sha256 = input;
-          } else {
-            throw const FormatException('plugin_package_digest_invalid');
-          }
-        } on FormatException {
-          await _notice(s.pluginVerificationWarning, s.pluginDigestInvalid);
-          return;
-        }
-      }
       final approved = await _notice(
-        input.isEmpty ? s.pluginVerificationWarning : s.addPlugin,
-        input.isEmpty
+        reference == null ? s.pluginVerificationWarning : s.addPlugin,
+        reference == null
             ? '${s.pluginDigestMissing}\n\n${s.pluginInstallNotice}'
             : s.pluginInstallNotice,
-        continueLabel: input.isEmpty ? s.continueAction : s.verifyAndContinue,
-        kind: input.isEmpty ? NoticeKind.warning : NoticeKind.information,
+        continueLabel: reference == null
+            ? s.continueAction
+            : s.verifyAndContinue,
+        kind: reference == null ? NoticeKind.warning : NoticeKind.information,
       );
       if (approved != true || !mounted) return;
       setState(() => _working = true);
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
-      final files = widget.droppedFiles;
+      var files = widget.droppedFiles;
+      final sha256 = reference?.package;
       var archive = files?['archive'];
       if (_usesLocalArchive) {
-        archive = await _selectArchive();
+        archive = await selectPluginArchive();
         if (archive == null || !mounted) return;
+      }
+      if (!_github &&
+          archive == null &&
+          files == null &&
+          _directory == PluginDirectorySelection.scoped) {
+        files = await selectScopedPluginDirectory();
+        if (files == null || !mounted) return;
       }
       if (_github) {
         await widget.library.installGithub(_values['url']!, sha256);
@@ -145,19 +165,8 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           sha256,
         );
       } else if (files != null) {
-        await widget.library.installSelected(
-          files['manifest']!,
-          files['source']!,
-          sha256,
-          resources: files['resources'],
-        );
-      } else if (Platform.isMacOS) {
-        final selection = await _platform.invokeMapMethod<String, Uint8List>(
-          'selectPackage',
-        );
-        if (selection == null || !mounted) return;
-        final manifest = selection['manifest'];
-        final source = selection['source'];
+        final manifest = files['manifest'];
+        final source = files['source'];
         if (manifest == null || source == null) {
           throw const FormatException('package_selection_invalid');
         }
@@ -165,7 +174,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           manifest,
           source,
           sha256,
-          resources: selection['resources'],
+          resources: files['resources'],
         );
       } else {
         final directory = await getDirectoryPath();
@@ -187,24 +196,21 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       if (mounted) setState(() => _working = false);
     }
     if (mounted && failure != null) {
-      final mismatch =
-          failure == 'package_reference_mismatch' ||
-          failure == 'package_archive_reference_mismatch';
-      await _notice(
-        mismatch ? s.pluginVerificationWarning : s.addPlugin,
-        s.pluginLibraryError(failure),
-        kind: mismatch ? NoticeKind.warning : NoticeKind.error,
-      );
+      await _reportFailure(s.addPlugin, failure);
     }
   }
 
-  Future<void> _inspect(LocalPluginInspector inspect) async {
-    if (_working) return;
-    setState(() => _working = true);
+  Future<void> _inspect(
+    LocalPluginInspector inspect,
+    _PluginReference? reference,
+  ) async {
     final s = widget.strings;
     final source = widget.inspectionSource;
-    final archive = source?.archive ?? _usesLocalArchive;
+    final archive = _usesArchive;
     PluginInspection? inspected;
+    String? selectedPath;
+    var failure = 'plugin_inspection_failed';
+    setState(() => _working = true);
     try {
       final path =
           source?.path ??
@@ -212,7 +218,15 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
               ? (await pickPluginArchive())?.path
               : await getDirectoryPath());
       if (path == null || !mounted) return;
-      inspected = await inspect(path, archive: archive);
+      selectedPath = path;
+      inspected = await inspect(
+        path,
+        archive: archive,
+        expectedPackageSha256: reference?.package,
+        expectedArchiveSha256: reference?.archive,
+      );
+    } on FormatException catch (error) {
+      if (_isDigestMismatch(error.message)) failure = error.message;
     } on Exception {
       // Report picker and CLI failures after dismissing the progress indicator.
     } finally {
@@ -220,10 +234,12 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     }
     if (!mounted) return;
     final report = inspected;
-    if (report == null) {
-      await _notice(s.inspectLocalPlugin, s.pluginInspectionFailed);
+    final path = selectedPath;
+    if (report == null || path == null) {
+      await _reportFailure(s.inspectLocalPlugin, failure);
       return;
     }
+    final check = archive ? null : widget.library.localUpdateChecker;
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -236,6 +252,10 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
             SelectableText(report.id),
             const SizedBox(height: 4),
             Text('${s.pluginVersion} ${report.version}'),
+            if (reference != null) ...[
+              const SizedBox(height: 12),
+              Text(s.pluginDigestVerified),
+            ],
             const SizedBox(height: 16),
             Text(s.pluginContentSha256),
             SelectableText(report.sha256),
@@ -251,8 +271,58 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
             onPressed: () => Navigator.pop(context),
             child: Text(s.close),
           ),
+          if (check != null)
+            OutlinedButton(
+              key: const ValueKey('check-local-plugin-update'),
+              onPressed: () =>
+                  _checkInspectedUpdate(context, path, report, check),
+              child: Text(s.checkUpdates),
+            ),
         ],
       ),
+    );
+  }
+
+  Future<void> _checkInspectedUpdate(
+    BuildContext context,
+    String path,
+    PluginInspection report,
+    LocalPluginUpdateChecker check,
+  ) async {
+    final s = widget.strings;
+    final cancellation = CliCommandCancellation();
+    try {
+      // The command can fail before the dialog's first frame.
+      final pending = check(path, report.sha256, cancellation)..ignore();
+      await showPluginUpdateDialog<Never>(
+        context,
+        strings: s,
+        plugin: report.id,
+        check: pending,
+        failure: (error) => switch (error) {
+          FormatException(message: 'package_reference_mismatch') =>
+            s.pluginLibraryError('package_reference_mismatch'),
+          FormatException(message: 'package_operation_unavailable') =>
+            s.pluginInstalledUpdateUnavailable,
+          _ => s.pluginUpdateCheckFailed,
+        },
+      );
+    } finally {
+      cancellation.cancel();
+    }
+  }
+
+  bool _isDigestMismatch(String code) =>
+      code == 'package_reference_mismatch' ||
+      code == 'package_archive_reference_mismatch';
+
+  Future<bool?> _reportFailure(String title, String code) {
+    final s = widget.strings;
+    final mismatch = _isDigestMismatch(code);
+    return _notice(
+      mismatch ? s.pluginVerificationWarning : title,
+      s.pluginLibraryError(code),
+      kind: mismatch ? NoticeKind.warning : NoticeKind.error,
     );
   }
 
@@ -284,11 +354,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     );
     final submit = FilledButton(
       key: const ValueKey('submit-add-plugin'),
-      onPressed: _working
-          ? null
-          : inspect == null
-          ? _install
-          : () => _inspect(inspect),
+      onPressed: _working ? null : _submit,
       child: Text(
         widget.inspectionSource != null
             ? s.inspectLocalPlugin
@@ -343,7 +409,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                     spacing: 8,
                     children: [
                       for (final (source, label) in [
-                        if (!Platform.isAndroid)
+                        if (_directory != null)
                           (_PluginSource.directory, s.localPlugin),
                         (_PluginSource.archive, s.localPluginArchive),
                         if (inspect == null)
@@ -358,7 +424,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                                   if (selected) {
                                     setState(() {
                                       _values.clear();
-                                      _source = source;
+                                      _chosenSource = source;
                                     });
                                   }
                                 },
@@ -366,7 +432,10 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                     ],
                   ),
                 const SizedBox(height: 12),
-                if (inspect != null) Text(s.pluginExecutionUnavailable),
+                if (inspect != null) ...[
+                  Text(s.pluginExecutionUnavailable),
+                  const SizedBox(height: 12),
+                ],
                 if (inspect == null && _github)
                   field(
                     'url',
@@ -374,7 +443,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                     1024,
                     keyboardType: TextInputType.url,
                   ),
-                if (inspect == null && _usesArchive)
+                if (_usesArchive)
                   TextFormField(
                     key: const ValueKey('plugin-input-archiveReference'),
                     enabled: !_working,
@@ -391,9 +460,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                       alignLabelWithHint: true,
                     ),
                     onSaved: (value) =>
-                        _values['archiveReference'] = value!.trim(),
+                        _values['archiveReference'] = value?.trim() ?? '',
                   )
-                else if (inspect == null)
+                else
                   field('sha256', s.pluginPackageDigest, 64),
                 if (_working)
                   if (inspect == null)

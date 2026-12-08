@@ -1,13 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:crypto/crypto.dart';
 
 import '../bounded_json.dart';
-import '../build_info.dart';
 import '../sha256.dart';
+import 'bundled_cli_command.dart';
 import 'plugin_metadata.dart';
 
 typedef PluginInspection = ({
@@ -19,95 +15,122 @@ typedef PluginInspection = ({
 typedef LocalPluginInspector = Future<PluginInspection> Function(
   String path, {
   required bool archive,
+  String? expectedPackageSha256,
+  String? expectedArchiveSha256,
 });
+typedef LocalPluginUpdateChecker = Future<PluginUpdateCheck> Function(
+  String path,
+  String expectedSha256,
+  CliCommandCancellation cancellation,
+);
 
 const _timeout = Duration(seconds: 5);
 const _maxOutputBytes = 1024;
-const _maxExecutableBytes = 32 * 1024 * 1024;
 
-Future<PluginInspection> inspectWindowsPlugin(
+Future<PluginInspection> inspectBundledPlugin(
+  BundledCliCommand cli,
   String path, {
   required bool archive,
+  String? expectedPackageSha256,
+  String? expectedArchiveSha256,
 }) async {
   if (!File(path).isAbsolute) {
     throw const FormatException('plugin_inspection_unavailable');
   }
-  final info = await ClientBuildInfo.load();
-  final expected = info.cli?.sha256['ekdys-cli'];
-  final directory = File(Platform.resolvedExecutable).parent.path;
-  final executable = File('$directory\\ekdys-cli.exe');
-  if (expected == null || !isSha256Hex(expected)) {
-    throw const FormatException('plugin_inspection_unavailable');
-  }
-  final size = await executable.length();
-  if (size < 1 ||
-      size > _maxExecutableBytes ||
-      (await sha256.bind(executable.openRead(0, size)).single.timeout(_timeout))
-              .toString() !=
-          expected) {
-    throw const FormatException('plugin_inspection_unavailable');
-  }
-
-  final child = await Process.start(
-    executable.path,
-    ['inspect', '--json', if (archive) '--archive', path],
-    workingDirectory: directory,
-    includeParentEnvironment: false,
+  final (exitCode, output, diagnostic) = await cli.run(
+    [
+      'inspect',
+      '--json',
+      if (archive) '--archive',
+      if (expectedPackageSha256 != null) ...['--sha256', expectedPackageSha256],
+      if (expectedArchiveSha256 != null) ...[
+        '--archive-sha256',
+        expectedArchiveSha256,
+      ],
+      path,
+    ],
+    timeout: _timeout,
+    maxOutputBytes: _maxOutputBytes,
+    unavailable: 'plugin_inspection_unavailable',
+    failed: 'plugin_inspection_failed',
   );
-  try {
-    child.stdin.close().ignore();
-    final (exitCode, output, diagnostic) = await (
-      child.exitCode,
-      _readOutput(child.stdout),
-      _readOutput(child.stderr),
-    ).wait.timeout(_timeout);
-    if (exitCode != 0 || diagnostic.isNotEmpty) {
-      throw const FormatException('plugin_inspection_failed');
-    }
-    final report = decodeBoundedObject(
-      utf8.decode(output),
-      maxBytes: _maxOutputBytes,
-      maxDepth: 1,
-    );
-    final archiveDigest = report['archiveSha256'];
-    if (archive
-        ? archiveDigest is! String || !isSha256Hex(archiveDigest)
-        : report.containsKey('archiveSha256')) {
-      throw const FormatException('plugin_inspection_failed');
-    }
-    if (report
-        case {
-          'id': final String id,
-          'version': final String version,
-          'sha256': final String digest,
-        }
-        when report.length == (archive ? 4 : 3) &&
-            isPluginId(id) &&
-            isPluginVersion(version) &&
-            isSha256Hex(digest)) {
-      return (
-        id: id,
-        version: version,
-        sha256: digest,
-        archiveSha256: archiveDigest as String?,
-      );
-    }
-    throw const FormatException('plugin_inspection_failed');
-  } on ParallelWaitError {
-    throw const FormatException('plugin_inspection_failed');
-  } finally {
-    child.kill();
-    await child.exitCode.timeout(_timeout);
+  if (exitCode != 0 && output.isEmpty) {
+    final code = switch (utf8.decode(diagnostic, allowMalformed: true)) {
+      'package_reference_mismatch\n' => 'package_reference_mismatch',
+      'package_archive_reference_mismatch\n' =>
+        'package_archive_reference_mismatch',
+      _ => 'plugin_inspection_failed',
+    };
+    throw FormatException(code);
   }
+  if (exitCode != 0 || diagnostic.isNotEmpty) {
+    throw const FormatException('plugin_inspection_failed');
+  }
+  final report = decodeBoundedObject(
+    utf8.decode(output),
+    maxBytes: _maxOutputBytes,
+    maxDepth: 1,
+  );
+  final archiveDigest = report['archiveSha256'];
+  if (archive
+      ? archiveDigest is! String || !isSha256Hex(archiveDigest)
+      : report.containsKey('archiveSha256')) {
+    throw const FormatException('plugin_inspection_failed');
+  }
+  if (report
+      case {
+        'id': final String id,
+        'version': final String version,
+        'sha256': final String digest,
+      }
+      when report.length == (archive ? 4 : 3) &&
+          isPluginId(id) &&
+          isPluginVersion(version) &&
+          isSha256Hex(digest)) {
+    return (
+      id: id,
+      version: version,
+      sha256: digest,
+      archiveSha256: archiveDigest as String?,
+    );
+  }
+  throw const FormatException('plugin_inspection_failed');
 }
 
-Future<Uint8List> _readOutput(Stream<List<int>> stream) async {
-  final bytes = BytesBuilder(copy: false);
-  await for (final chunk in stream) {
-    if (bytes.length + chunk.length > _maxOutputBytes) {
-      throw const FormatException('plugin_inspection_failed');
-    }
-    bytes.add(chunk);
+Future<PluginUpdateCheck> checkBundledPluginUpdate(
+  BundledCliCommand cli,
+  String path,
+  String expectedSha256,
+  CliCommandCancellation cancellation,
+) async {
+  const failure = 'plugin_update_response_invalid';
+  const maxOutputBytes = 2048;
+  if (!Directory(path).isAbsolute || !isSha256Hex(expectedSha256)) {
+    throw const FormatException(failure);
   }
-  return bytes.takeBytes();
+  final (exitCode, output, diagnostic) = await cli.run(
+    ['package', 'check-update', path, '--sha256', expectedSha256],
+    timeout: const Duration(seconds: 16),
+    maxOutputBytes: maxOutputBytes,
+    unavailable: failure,
+    failed: failure,
+    cancellation: cancellation,
+  );
+  if (exitCode != 0 && output.isEmpty) {
+    throw FormatException(switch (utf8.decode(diagnostic).trimRight()) {
+      'package_reference_mismatch' => 'package_reference_mismatch',
+      'package_operation_unavailable' => 'package_operation_unavailable',
+      _ => failure,
+    });
+  }
+  if (exitCode != 0 || diagnostic.isNotEmpty) {
+    throw const FormatException(failure);
+  }
+  final report = decodeBoundedObject(
+    utf8.decode(output),
+    maxBytes: maxOutputBytes,
+    maxDepth: 1,
+  );
+  return parseUpdateCheck(report, expectedSha256, framed: false) ??
+      (throw const FormatException(failure));
 }

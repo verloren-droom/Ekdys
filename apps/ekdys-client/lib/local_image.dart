@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/services.dart' show MethodChannel;
 
 import 'selected_file.dart';
 
@@ -14,14 +12,13 @@ const maxLocalImageBytes = 2 * 1024 * 1024;
 const _maxImagePixels = 4 * 1024 * 1024;
 const _maxSourceImageSide = 4096;
 
-Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) async {
-  if (Platform.isAndroid) {
-    return const MethodChannel('app.ekdys/client')
-        .invokeMethod<Uint8List>('selectLocalImage', allowAnimation);
-  }
-  final file = await openFile(
-    acceptedTypeGroups: [
-      XTypeGroup(
+Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) =>
+    pickSelectedFile(
+      limit: maxLocalImageBytes,
+      error: 'local_image_size',
+      nativeMethod: 'selectLocalImage',
+      arguments: allowAnimation,
+      type: XTypeGroup(
         label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
         extensions: ['png', 'jpg', 'jpeg', if (allowAnimation) 'gif'],
         mimeTypes: ['image/png', 'image/jpeg', if (allowAnimation) 'image/gif'],
@@ -31,15 +28,7 @@ Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) async {
           if (allowAnimation) 'com.compuserve.gif',
         ],
       ),
-    ],
-  );
-  if (file == null) return null;
-  return readSelectedFile(
-    file,
-    limit: maxLocalImageBytes,
-    error: 'local_image_size',
-  );
-}
+    );
 
 enum LocalImageFormat {
   png([137, 80, 78, 71, 13, 10, 26, 10]),

@@ -1,36 +1,10 @@
 #include "flutter_window.h"
 
-#include <algorithm>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "attachment_clipboard.h"
 #include "launch_at_login.h"
-
-namespace {
-
-constexpr int kMinimumContentWidth = 800;
-constexpr int kMinimumContentHeight = 520;
-
-void ApplyMinimumSize(HWND window, MINMAXINFO& limits) {
-  const UINT dpi = GetDpiForWindow(window);
-  if (dpi == 0) return;
-  RECT frame{0, 0, MulDiv(kMinimumContentWidth, dpi, USER_DEFAULT_SCREEN_DPI),
-             MulDiv(kMinimumContentHeight, dpi, USER_DEFAULT_SCREEN_DPI)};
-  AdjustWindowRectExForDpi(&frame, GetWindowLong(window, GWL_STYLE), FALSE,
-                           GetWindowLong(window, GWL_EXSTYLE), dpi);
-  LONG width = frame.right - frame.left;
-  LONG height = frame.bottom - frame.top;
-  MONITORINFO monitor{};
-  monitor.cbSize = sizeof(monitor);
-  if (GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
-    width = std::min(width, monitor.rcWork.right - monitor.rcWork.left);
-    height = std::min(height, monitor.rcWork.bottom - monitor.rcWork.top);
-  }
-  limits.ptMinTrackSize.x = std::max(limits.ptMinTrackSize.x, width);
-  limits.ptMinTrackSize.y = std::max(limits.ptMinTrackSize.y, height);
-}
-
-}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -53,12 +27,18 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
   client_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "app.ekdys/client",
           &flutter::StandardMethodCodec::GetInstance());
   client_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (HandleAttachmentClipboard(GetHandle(), call, *result)) return;
+    if (call.method_name() == "pluginDirectorySelection") {
+      result->Success(flutter::EncodableValue("path"));
+      return;
+    }
     if (call.method_name() == "getLaunchAtLogin") {
       if (call.arguments() && !call.arguments()->IsNull()) {
         result->Error("launch_at_login_invalid");
@@ -115,6 +95,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  keyboard_.reset();
   if (file_drop_) {
     file_drop_->Unregister();
     file_drop_ = nullptr;
@@ -134,9 +115,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
   if (message == WM_GETMINMAXINFO) {
-    const LRESULT result = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-    ApplyMinimumSize(hwnd, *reinterpret_cast<MINMAXINFO*>(lparam));
-    return result;
+    return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  }
+  if (keyboard_ && ((message == WM_DEVICECHANGE &&
+                     (wparam == DBT_DEVICEARRIVAL || wparam == DBT_DEVICEREMOVECOMPLETE ||
+                      wparam == DBT_DEVNODES_CHANGED)) ||
+                    (message == WM_ACTIVATEAPP && wparam))) {
+    keyboard_->Refresh();
   }
   if (tray_ && tray_->HandleMessage(message, wparam, lparam)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
@@ -149,10 +134,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
-  switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+  if (message == WM_FONTCHANGE && flutter_controller_ &&
+      flutter_controller_->engine()) {
+    flutter_controller_->engine()->ReloadSystemFonts();
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

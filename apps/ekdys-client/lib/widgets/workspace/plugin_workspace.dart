@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,6 +7,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../../attachment_export.dart';
+import '../../file_export.dart';
 import '../../bridge/client_bridge.dart';
 import '../../bridge/https_request.dart';
 import '../../bridge/plugin_view.dart';
@@ -84,6 +84,15 @@ class PluginWorkspace extends StatefulWidget {
 
 class _PluginWorkspaceState extends State<PluginWorkspace> {
   ClientBridge get bridge => widget.bridge;
+  AttachmentClipboard? _clipboard;
+
+  @override
+  void initState() {
+    super.initState();
+    AttachmentClipboard.detect().then((clipboard) {
+      if (mounted && clipboard != null) setState(() => _clipboard = clipboard);
+    });
+  }
   (ClientBridge, int, String)? _opened;
   ((ClientBridge, int, String), String)? _search;
   double? _draggedListWidth;
@@ -482,7 +491,10 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
   }
 
   Future<void> _copyAttachment(PluginView observed, PluginListItem item) async {
-    if (_copyingAttachment ||
+    final clipboard = _clipboard;
+    if (clipboard == null ||
+        !clipboard.canCopy(item.attachmentBytes ?? 0) ||
+        _copyingAttachment ||
         bridge.busy ||
         !identical(bridge.view, observed)) {
       return;
@@ -496,7 +508,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       if (!current()) return;
       final copied =
           bytes != null &&
-          await copyLocalAttachment(item.attachmentName, bytes);
+          await clipboard.copy(item.attachmentName, bytes);
       if (!mounted || !current()) return;
       if (copied) {
         showClientSuccess(context, widget.strings.attachmentCopied);
@@ -622,7 +634,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
         bytes.fillRange(0, bytes.length, 0);
       }
     },
-    save: supportsAttachmentExport
+    save: supportsFileExport
         ? (current) => _exportAttachment(selection, current)
         : null,
   );
@@ -1607,11 +1619,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                   ),
                 ),
           onPaste:
-              supportsAttachmentPaste &&
+              _clipboard != null &&
                   !_choosingAttachment &&
                   !bridge.attachmentInProgress
               ? () => _offerAttachments(view, () async {
-                  final file = await pasteLocalAttachment();
+                  final file = await _clipboard?.paste();
                   return [?file];
                 })
               : null,
@@ -1672,7 +1684,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                 : null;
             return PluginPagePanel(
               reviewLabel: widget.strings.reviewChanges,
-              review: Platform.isMacOS ? _openReview : null,
+              review: _openReview,
               reopenReview: _review == null
                   ? null
                   : () => _openReview(_review!.source, _review!.patch),
@@ -1757,21 +1769,21 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                         _openingAttachment == null
                   ? () => _expandAttachment(view, item)
                   : null,
-              onSaveAttachment: attachment && supportsAttachmentExport
+              onSaveAttachment: attachment && supportsFileExport
                   ? () => _saveAttachment(view, item)
                   : null,
               canSaveAttachment:
                   !_savingAttachment &&
                   !bridge.busy &&
                   !bridge.attachmentInProgress,
-              onCopyAttachment: attachment && supportsAttachmentPaste
+              onCopyAttachment: attachment && _clipboard != null
                   ? () => _copyAttachment(view, item)
                   : null,
               canCopyAttachment:
                   !_copyingAttachment &&
                   !bridge.busy &&
                   !bridge.attachmentInProgress &&
-                  canCopyLocalAttachment(item.attachmentBytes ?? 0),
+                  (_clipboard?.canCopy(item.attachmentBytes ?? 0) ?? false),
               onActivatePlayer:
                   preview?.media != null && _activeAttachmentPlayer != item.id
                   ? () => setState(() => _activeAttachmentPlayer = item.id)
@@ -1957,9 +1969,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                   child: content,
                 )
               : content;
-          if (!conversation ||
-              view.attachments?.formats.isNotEmpty != true ||
-              !Platform.isMacOS) {
+          if (!conversation || view.attachments?.formats.isNotEmpty != true) {
             return surface;
           }
           return FileDropTarget(

@@ -36,6 +36,9 @@ final _keys = <String, LogicalKeyboardKey>{
   'Backquote': LogicalKeyboardKey.backquote,
 };
 
+bool _usesCommand(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
+
 class KeyChord {
   const KeyChord(
     this.key, {
@@ -56,8 +59,7 @@ class KeyChord {
   static KeyChord? capture(LogicalKeyboardKey key, TargetPlatform platform) {
     if (!_keys.containsValue(key)) return null;
     final keyboard = HardwareKeyboard.instance;
-    final apple =
-        platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
+    final apple = _usesCommand(platform);
     final control = keyboard.isControlPressed;
     final meta = keyboard.isMetaPressed;
     final functionKey =
@@ -109,8 +111,7 @@ class KeyChord {
   }
 
   SingleActivator activator(TargetPlatform platform) {
-    final primaryIsMeta =
-        platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
+    final primaryIsMeta = _usesCommand(platform);
     return SingleActivator(
       key,
       control: control || (primary && !primaryIsMeta),
@@ -131,8 +132,7 @@ class KeyChord {
   ].join('+');
 
   String label(TargetPlatform platform) {
-    final apple =
-        platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
+    final apple = _usesCommand(platform);
     final effective = activator(platform);
     return [
       if (effective.control) 'Ctrl',
