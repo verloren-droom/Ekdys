@@ -1,6 +1,6 @@
 use crate::{
     CancellationSignal, DeadlineReport, DeadlineStage, ExecutionReport, ExecutorError,
-    WorkerCommand, protocol, report::microseconds,
+    WorkerCommand, check_control, milliseconds, protocol, report::microseconds, response,
 };
 use nix::errno::Errno;
 #[cfg(not(any(
@@ -44,7 +44,6 @@ use zeroize::Zeroizing;
 mod child;
 pub(crate) mod interactive;
 mod launch;
-mod response;
 use child::Child;
 
 #[cfg(any(
@@ -135,28 +134,6 @@ pub(crate) fn execute(
         });
     }
     result.map(|mut output| std::mem::take(&mut *output))
-}
-
-fn check_control(
-    started: Instant,
-    deadline: Instant,
-    cancellation: &dyn CancellationSignal,
-    report: &DeadlineReport,
-) -> Result<(), ExecutorError> {
-    if cancellation.is_cancelled() {
-        return Err(ExecutorError::Cancelled);
-    }
-    let now = Instant::now();
-    if now >= deadline {
-        let mut observed = *report;
-        observed.elapsed_ms = milliseconds(now.duration_since(started));
-        return Err(ExecutorError::DeadlineExceeded(observed));
-    }
-    Ok(())
-}
-
-fn milliseconds(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Own the direct child and parent channel through explicit cleanup and unwind.

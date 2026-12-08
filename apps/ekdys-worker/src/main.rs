@@ -1,6 +1,6 @@
 //! Dedicated trusted computation child; Host authority stays in its caller.
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod invocation;
 
 use std::{
@@ -20,7 +20,18 @@ fn run() -> Result<(), &'static str> {
     invocation::run()
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn run() -> Result<(), &'static str> {
+    if !ekdys_windows_worker::admit_current_worker() {
+        return Err("worker_limits_unavailable");
+    }
+    if std::env::args_os().nth(1).is_some() {
+        return Err("worker_arguments_invalid");
+    }
+    invocation::run()
+}
+
+#[cfg(not(any(unix, windows)))]
 fn run() -> Result<(), &'static str> {
     Err("worker_limits_unavailable")
 }

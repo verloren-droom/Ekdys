@@ -11,8 +11,12 @@ mod launch;
 pub mod local_channel;
 mod protocol;
 mod report;
+#[cfg(any(unix, windows))]
+mod response;
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod windows;
 
 use serde::Serialize;
 use std::{
@@ -224,13 +228,47 @@ pub fn execute<'a>(
         started,
         report,
     );
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let result = windows::execute(
+        command,
+        program.into(),
+        input,
+        timeout,
+        cancellation,
+        started,
+        report,
+    );
+    #[cfg(not(any(unix, windows)))]
     let result = {
         let _ = (command, program, input, timeout, cancellation);
         Err(ExecutorError::Unsupported)
     };
     report.elapsed_us = Some(report::microseconds(started.elapsed()));
     result
+}
+
+#[cfg(any(unix, windows))]
+fn check_control(
+    started: Instant,
+    deadline: Instant,
+    cancellation: &dyn CancellationSignal,
+    report: &DeadlineReport,
+) -> Result<(), ExecutorError> {
+    if cancellation.is_cancelled() {
+        return Err(ExecutorError::Cancelled);
+    }
+    let now = Instant::now();
+    if now >= deadline {
+        let mut observed = *report;
+        observed.elapsed_ms = milliseconds(now.duration_since(started));
+        return Err(ExecutorError::DeadlineExceeded(observed));
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+fn milliseconds(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Fresh worker with exactly one parent-owned request/continuation. The Host

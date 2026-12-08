@@ -31,7 +31,7 @@ pub struct Request {
     pub resource_bytes: Vec<u8>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BorrowedRequest<'a> {
@@ -47,7 +47,7 @@ struct BorrowedRequest<'a> {
 
 /// Sizing only: sample large fields before paying for a full escape count.
 /// Every byte still goes through serde and the bounded, clearing frame writer.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn string_capacity_hint(value: &str) -> usize {
     const fn extra(byte: u8) -> usize {
         match byte {
@@ -67,7 +67,7 @@ fn string_capacity_hint(value: &str) -> usize {
     bytes.len() + bytes.iter().map(|&byte| extra(byte)).sum::<usize>()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn encode_request(
     program: PluginProgram<'_>,
     input: &str,

@@ -33,6 +33,21 @@ Name: "{autoprograms}\Ekdys"; Filename: "{app}\Ekdys.exe"; WorkingDir: "{app}"
 Filename: "{app}\Ekdys.exe"; Description: "{cm:LaunchProgram,Ekdys}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure CurStepChanged(Step: TSetupStep);
+var
+  WorkerSetupCode: Integer;
+begin
+  if Step = ssPostInstall then begin
+    if Exec(ExpandConstant('{app}\ekdys-cli.exe'), 'worker prepare-installation',
+            ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated,
+            WorkerSetupCode) then begin
+      if WorkerSetupCode <> 0 then
+        Log('Ekdys worker isolation setup failed, leaving execution unavailable.')
+    end else
+      Log('Ekdys worker isolation setup could not be started.');
+  end;
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   StartupCommand: string;

@@ -1,0 +1,15 @@
+//! Native Windows process policy for the dedicated computation worker.
+#![cfg(windows)]
+
+// The Win32 bindings are unsafe. Keep them inside the OS adapter so the
+// executor and worker entry point can continue to forbid unsafe Rust.
+#[allow(unsafe_code)]
+mod isolation;
+#[allow(unsafe_code)]
+mod process;
+#[allow(unsafe_code)]
+mod setup;
+
+pub use isolation::admit_current_worker;
+pub use process::WorkerProcess;
+pub use setup::prepare_worker_image;

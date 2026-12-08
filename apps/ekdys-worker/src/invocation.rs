@@ -1,3 +1,4 @@
+#[cfg(unix)]
 mod limits;
 #[cfg(target_os = "linux")]
 mod linux_sandbox;
@@ -28,6 +29,7 @@ pub(super) fn run() -> Result<(), &'static str> {
     let elapsed = || u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
     // Include frame reading and JSON validation in the workload's hard limits.
     // Failure must not consume input or create a VM.
+    #[cfg(unix)]
     limits::apply()?;
     #[cfg(target_os = "macos")]
     macos::apply()?;

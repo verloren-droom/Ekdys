@@ -232,6 +232,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-windows-worker --test boundary
+            if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
           } finally {
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
           }
@@ -321,6 +323,10 @@ jobs:
           }
           $output = (& $worker 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 78 -or $output) { throw 'Installed Windows worker did not refuse execution without isolation.' }
+          $output = (& $cli widget-fixture $fixture 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch 'state/view/action round trip completed') {
+            throw "Installed Windows worker did not complete an isolated widget round trip: $output"
+          }
           $global:LASTEXITCODE = 0
           Add-Type @'
           using System;

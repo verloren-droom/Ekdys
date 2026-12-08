@@ -27,6 +27,9 @@ webpki-roots = "=1.0.12"
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["fs", "net", "poll"] }
 
+[target.'cfg(windows)'.dependencies]
+ekdys-windows-worker = { path = "../../crates/ekdys-windows-worker" }
+
 [dev-dependencies]
 ekdys-runtime-quickjs.workspace = true
 ekdys-runtime.workspace = true

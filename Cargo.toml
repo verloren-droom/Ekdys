@@ -16,6 +16,7 @@ members = [
     "crates/ekdys-runtime-quickjs",
     "crates/ekdys-storage",
     "crates/ekdys-update",
+    "crates/ekdys-windows-worker",
 ]
 exclude = ["tools/storage-check", "vendor/nix"]
 resolver = "2"
