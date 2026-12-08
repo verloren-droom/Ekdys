@@ -15,7 +15,7 @@ import time
 
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, check_macos_release_assets
+from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, MACOS_BUILD_INFO, check_macos_release_assets
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir, rust_environment
 from scripts.ekdys_tools.client_metadata import runtime_digests, write_client_metadata
@@ -197,7 +197,8 @@ def main():
         *(['--offline'] if args.offline else [])], selected=rust)
     info = run('cli-build-info', [target_root/'release/ekdys-cli', 'update', 'build-info'], timeout=30)
     runtime = runtime_digests(target_root/'release')
-    write_client_metadata(APP, json.loads(info.read_text()), runtime=runtime)
+    cli_info = json.loads(info.read_text())
+    write_client_metadata(APP, cli_info, runtime=runtime)
     native = args.mode == 'native'
     probe = args.mode in ('native', 'performance')
     target = ['--target', f'test/journeys/{args.mode}_journey.dart'] if probe else []
@@ -263,10 +264,17 @@ def main():
     sign = ['codesign', '--force', '--sign', signing or '-']
     if args.macos_hardened_runtime:
         sign += ['--options', 'runtime', '--timestamp']
-    for framework in sorted((bundle/'Contents/Frameworks').glob('*.framework')):
-        run('sign-framework', [*sign, framework])
     for name in ('ekdys-cli', 'ekdys-worker'):
         run('sign-child', [*sign, '--entitlements', APP/'macos/Child.entitlements', bundle/'Contents/MacOS'/name])
+    # Signing changes the child bytes. Seal their final digests inside the
+    # App framework before signing that framework and the enclosing bundle.
+    signed_runtime = runtime_digests(bundle/'Contents/MacOS')
+    metadata = bundle / MACOS_BUILD_INFO
+    if not metadata.is_file():
+        raise RuntimeError('Missing macOS Flutter build information')
+    write_client_metadata(APP, cli_info, runtime=signed_runtime, destination=metadata)
+    for framework in sorted((bundle/'Contents/Frameworks').glob('*.framework')):
+        run('sign-framework', [*sign, framework])
     embedded_profile = bundle / 'Contents/embedded.provisionprofile'
     with tempfile.TemporaryDirectory(dir=EVIDENCE) as temporary:
         entitlements = APP / 'macos/Runner/Release.entitlements'
@@ -280,6 +288,8 @@ def main():
             embedded_profile.unlink(missing_ok=True)
         run('sign-app', [*sign, '--entitlements', entitlements, bundle])
     run('verify', ['codesign', '--verify', '--deep', '--strict', bundle])
+    if json.loads(metadata.read_bytes())['cli']['sha256'] != runtime_digests(bundle/'Contents/MacOS'):
+        raise RuntimeError('Signed macOS CLI or worker differs from its build metadata')
     entries = sorted(bundle.rglob('*'))
     files = [path for path in entries if path.is_file() and not path.is_symlink()]
     hashes = {str(path.relative_to(bundle)): file_sha256(path) for path in files}

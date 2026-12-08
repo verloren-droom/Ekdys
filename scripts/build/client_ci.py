@@ -13,7 +13,7 @@ import tempfile
 from scripts import ROOT
 from scripts.ekdys_tools.client_artifacts import (
     check_host_assets,
-    CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
+    CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, MACOS_BUILD_INFO, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
     artifact_receipt, verify_windows_archive,
 )
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digests, write_client_metadata
@@ -122,6 +122,7 @@ def main():
              '--chat-package', ROOT / 'plugins/chat-ts/dist/client'], timeout=1200)
         run([sys.executable, '-m', 'scripts.checks.client', 'build', '--flutter', flutter], timeout=1200)
         bundle = APP / 'build/macos/Build/Products/Release/Ekdys.app'
+        metadata = bundle / MACOS_BUILD_INFO
         architecture = 'arm64' if platform.machine() == 'arm64' else 'x64'
         artifact = output / (PREVIEW_ASSETS['macos'] if architecture == 'arm64' else 'Ekdys-macos-x64.dmg')
         build_macos_disk_image(bundle, artifact)

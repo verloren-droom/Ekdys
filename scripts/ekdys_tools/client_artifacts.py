@@ -21,6 +21,7 @@ PREVIEW_ASSETS = {
 }
 WINDOWS_TARGET = 'x86_64-pc-windows-msvc'
 WINDOWS_BUILD_INFO = 'data/flutter_assets/assets/build-info.json'
+MACOS_BUILD_INFO = 'Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/build-info.json'
 WINDOWS_REQUIRED_FILES = frozenset({
     'Ekdys.exe',
     *(name + '.exe' for name in RUNTIME_PROGRAMS),
