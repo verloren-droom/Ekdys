@@ -17,17 +17,14 @@ pub(super) struct Directory {
     path: std::path::PathBuf,
 }
 
-#[cfg(windows)]
-const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-#[cfg(windows)]
-const FILE_SHARE_READ_WRITE: u32 = 0x0000_0001 | 0x0000_0002;
-
 impl Directory {
     pub(super) fn open(path: &Path) -> Result<Self, &'static str> {
         // Remove only ignorable trailing directory syntax before no-follow;
         // keep the OS meaning of empty paths, ancestor links and `..`.
         let path = path.components().as_path();
+        #[cfg(not(windows))]
         let metadata = fs::symlink_metadata(path).map_err(|_| "package_unreadable")?;
+        #[cfg(not(windows))]
         if !metadata.is_dir() {
             return Err("package_directory_rejected");
         }
@@ -55,22 +52,14 @@ impl Directory {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            if is_reparse_point(&metadata) {
-                return Err("package_directory_rejected");
-            }
             // Hold the final directory open without delete sharing while reading
             // its fixed entries. The caller still owns ancestor path selection.
-            let directory = OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(path)
-                .map_err(|_| "package_unreadable")?;
-            let metadata = directory.metadata().map_err(|_| "package_unreadable")?;
-            if !metadata.is_dir() || is_reparse_point(&metadata) {
-                return Err("package_directory_rejected");
-            }
+            let directory = ekdys_private::files::open_directory(path, false).map_err(|error| {
+                match error.kind() {
+                    std::io::ErrorKind::InvalidData => "package_directory_rejected",
+                    _ => "package_unreadable",
+                }
+            })?;
             Ok(Self {
                 file: directory,
                 path: path.into(),

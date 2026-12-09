@@ -9,6 +9,22 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use super::CallError;
 
+#[cfg(any(unix, all(windows, test)))]
+pub(crate) fn supports_widget(manifest: &ekdys_core::Manifest) -> bool {
+    (manifest.implicit_presentation()
+        || manifest
+            .permissions
+            .iter()
+            .any(|permission| permission.capability == Capability::Echo && permission.required))
+        && manifest.permissions.iter().all(|permission| {
+            permission.capability.device_operation()
+                || matches!(
+                    permission.capability,
+                    Capability::Echo | Capability::AccountInvoke
+                )
+        })
+}
+
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_ITEM_TEXT_BYTES: usize = 512;
 const MAX_ITEMS: usize = 12;

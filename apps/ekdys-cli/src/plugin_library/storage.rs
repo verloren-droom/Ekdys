@@ -22,7 +22,7 @@ const MAX_FILE_BYTES: u64 = (9_007_199_254_740_991
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in super::super) enum StorageKind {
+pub(crate) enum StorageKind {
     Data,
     Cache,
 }
@@ -38,13 +38,13 @@ impl StorageKind {
 
 impl Library {
     /// The caller verifies the installed package and takes its change lock for cleanup.
-    pub(in super::super) fn plugin_storage(
+    pub(crate) fn plugin_storage(
         &self,
         digest: &str,
         clear: Option<StorageKind>,
     ) -> Result<(u64, u64), &'static str> {
         parse_hex::<32>(digest).ok_or("package_reference_invalid")?;
-        let Some(storage) = private_child(&self.selection.directory, "storage")? else {
+        let Some(storage) = private_child(self.selection.directory(), "storage")? else {
             return Ok((0, 0));
         };
         let Some(directory) = private_child(&storage, digest)? else {

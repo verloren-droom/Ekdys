@@ -3,61 +3,38 @@ use crate::packages;
 use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_core::{JsonObject, Manifest};
 use ekdys_package::{Package, source::Origin};
-use ekdys_private::publication::{Policy, ReadFailure, Target};
-use nix::unistd::geteuid;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::fs::File;
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    fs,
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
 mod storage;
-pub(super) use storage::StorageKind;
+#[cfg(unix)]
+pub(crate) use storage::StorageKind;
+#[cfg(unix)]
+#[path = "plugin_library/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "plugin_library/windows.rs"]
+mod platform;
+#[cfg(unix)]
+use platform::open_private_directory;
+use platform::{Selection, private_directory};
 
 const MAX_PACKAGES: usize = 64;
 
 pub(super) struct Library {
     packages: PathBuf,
     retired: PathBuf,
-    selection: Target<CatalogPolicy>,
+    selection: Selection,
 }
 
 const MAX_CATALOG_BYTES: usize = 4608;
 const INVALID: &str = "plugin_library_invalid";
-
-#[derive(Clone, Copy)]
-struct CatalogPolicy;
-impl Policy for CatalogPolicy {
-    fn invalid_target(self) -> &'static str {
-        INVALID
-    }
-    fn unavailable(self) -> &'static str {
-        "plugin_library_unavailable"
-    }
-    fn busy(self) -> &'static str {
-        "plugin_library_busy"
-    }
-    fn failed(self, clean: bool, unknown: bool) -> &'static str {
-        match (clean, unknown) {
-            (_, true) => "plugin_library_selection_unknown",
-            (false, false) => "plugin_library_cleanup_failed",
-            (true, false) => "plugin_library_unavailable",
-        }
-    }
-    fn already_exists(self) -> &'static str {
-        INVALID
-    }
-    fn read_error(self, _: ReadFailure) -> &'static str {
-        INVALID
-    }
-    fn max_bytes(self) -> usize {
-        MAX_CATALOG_BYTES
-    }
-    fn validate_write(self, bytes: &[u8]) -> Result<(), &'static str> {
-        Catalog::parse(bytes).map(|_| ())
-    }
-}
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +66,7 @@ impl Catalog {
     }
 }
 
+#[cfg(unix)]
 pub(super) fn approvals_path(root: &Path) -> Result<PathBuf, &'static str> {
     if !root.is_absolute() || root.file_name().is_none() {
         return Err(INVALID);
@@ -100,6 +78,7 @@ pub(super) fn approvals_path(root: &Path) -> Result<PathBuf, &'static str> {
 }
 
 impl Library {
+    #[cfg(unix)]
     pub(super) fn requires_approval_custody(&self) -> Result<bool, &'static str> {
         let parent = self
             .packages
@@ -117,7 +96,7 @@ impl Library {
             return Err("plugin_library_path_invalid");
         }
         private_directory(path)?;
-        let selection = Target::open(&path.join("catalog.json"), CatalogPolicy)?;
+        let mut selection = Selection::open(path)?;
         selection.lock()?;
         let packages = path.join("packages");
         let retired = path.join("retired");
@@ -134,6 +113,7 @@ impl Library {
         read_catalog(&self.selection)
     }
 
+    #[cfg(unix)]
     pub(super) fn lock_package_change(&self, digest: &str) -> Result<File, &'static str> {
         let directory = open_installed_directory(&self.packages, digest)?;
         directory.try_lock().map_err(|_| "plugin_library_busy")?;
@@ -170,7 +150,7 @@ impl Library {
             if !ids.insert(manifest.id.clone()) {
                 return Err(INVALID);
             }
-            let can_enable = super::supports_widget(&manifest);
+            let can_enable = crate::host::widget::supports_widget(&manifest);
             let mut item = json!({"id":manifest.id, "version":manifest.version, "sha256":digest,
                 "canEnable":can_enable, "navigationLabel":manifest.navigation_label().filter(|_| can_enable),
                 "navigationLabels":manifest.navigation_labels().filter(|_| can_enable),
@@ -235,7 +215,9 @@ impl Library {
         expected: Option<&str>,
         control: &packages::Control<'_>,
     ) -> Result<(), &'static str> {
-        if package.manifest().target != "client" && !super::supports_widget(package.manifest()) {
+        if package.manifest().target != "client"
+            && !crate::host::widget::supports_widget(package.manifest())
+        {
             return Err("plugin_library_target");
         }
         control.stage(packages::Stage::Verifying)?;
@@ -295,61 +277,52 @@ impl Library {
             .map_err(|_| "plugin_uninstall_cleanup_failed")
     }
 
-    fn retire(&self, digest: &str, manifest: &ekdys_core::Manifest) -> Result<(), &'static str> {
-        let installed = self.packages.join(digest);
-        let retired = self.retired.join(digest);
-        if fs::symlink_metadata(&retired).is_ok() {
-            return Err("plugin_uninstall_recovery_required");
-        }
-        let packages = private_directory(&self.packages)?;
-        let retirement = private_directory(&self.retired)?;
-        // First remove the install from lookup. Cleanup failure cannot reactivate it.
-        fs::rename(&installed, &retired).map_err(|_| "plugin_uninstall_failed")?;
-        packages
-            .sync_all()
-            .and_then(|()| retirement.sync_all())
-            .map_err(|_| "plugin_uninstall_unknown")?;
-        for name in [
+    fn retire(&self, digest: &str, manifest: &Manifest) -> Result<(), &'static str> {
+        let names = [
             ekdys_package::PLUGIN_MANIFEST_FILE,
             manifest.entry.filename(),
             "source.json",
             ekdys_core::PLUGIN_RESOURCES_FILE,
-        ] {
-            if name == ekdys_core::PLUGIN_RESOURCES_FILE && manifest.resources.is_empty() {
-                continue;
-            }
-            fs::remove_file(retired.join(name)).map_err(|_| "plugin_uninstall_cleanup_failed")?;
-        }
-        fs::remove_dir(&retired)
-            .and_then(|()| retirement.sync_all())
-            .map_err(|_| "plugin_uninstall_cleanup_failed")
+        ];
+        let names = if manifest.resources.is_empty() {
+            &names[..3]
+        } else {
+            &names
+        };
+        platform::retire(
+            &self.packages.join(digest),
+            &self.retired.join(digest),
+            names,
+        )
     }
 }
 
-fn read_catalog(target: &Target<CatalogPolicy>) -> Result<Catalog, &'static str> {
-    if target.exists()? {
-        let (_, raw) = target.read()?;
-        Catalog::parse(raw.as_bytes())
-    } else {
-        Ok(Catalog {
-            version: 1,
-            packages: Vec::new(),
-        })
-    }
+fn read_catalog(target: &Selection) -> Result<Catalog, &'static str> {
+    target.read()?.map_or_else(
+        || {
+            Ok(Catalog {
+                version: 1,
+                packages: Vec::new(),
+            })
+        },
+        |raw| Catalog::parse(&raw),
+    )
 }
 
+#[cfg(unix)]
 fn open_installed_directory(packages: &Path, digest: &str) -> Result<File, &'static str> {
     parse_hex::<32>(digest).ok_or("package_reference_invalid")?;
     open_private_directory(&packages.join(digest))
 }
 
+#[cfg(unix)]
 /// The native account process may open a current installation, while the GUI
 /// CLI retains exclusive ownership of catalog writes.
 pub(super) fn open_workspace(root: &Path, digest: &str) -> Result<(File, Package), &'static str> {
     if !root.is_absolute() || root.file_name().is_none() {
         return Err("plugin_library_path_invalid");
     }
-    let target = Target::open(&root.join("catalog.json"), CatalogPolicy)?;
+    let target = Selection::open(root)?;
     let packages = root.join("packages");
     open_private_directory(&packages)?;
     let directory = open_installed_directory(&packages, digest)?;
@@ -359,31 +332,6 @@ pub(super) fn open_workspace(root: &Path, digest: &str) -> Result<(File, Package
     read_catalog(&target)?.index(digest)?;
     let package = Package::read_installed(&packages.join(digest), digest)?;
     Ok((directory, package))
-}
-
-/// Only the supplied application-owned directory and fixed children are used.
-fn private_directory(path: &Path) -> Result<File, &'static str> {
-    match DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err("plugin_library_unavailable"),
-    }
-    open_private_directory(path)
-}
-
-fn open_private_directory(path: &Path) -> Result<File, &'static str> {
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|_| "plugin_library_unavailable")?;
-    let metadata = directory
-        .metadata()
-        .map_err(|_| "plugin_library_unavailable")?;
-    if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
-        return Err("plugin_library_private_required");
-    }
-    Ok(directory)
 }
 
 #[cfg(test)]
@@ -407,11 +355,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn catalog_writer_releases_its_lease_even_with_a_duplicate_descriptor() {
         let directory = TestDirectory::new();
         let writer = Library::open(&directory.0).unwrap();
-        let _duplicate = writer.selection.directory.try_clone().unwrap();
+        let _duplicate = writer.selection.directory().try_clone().unwrap();
         assert_eq!(
             Library::open(&directory.0).err(),
             Some("plugin_library_busy")
@@ -424,6 +373,10 @@ mod tests {
     fn installation_order_survives_library_reopen() {
         let directory = TestDirectory::new();
         let bridge = Library::open(&directory.0).unwrap();
+        assert_eq!(
+            Library::open(&directory.0).err(),
+            Some("plugin_library_busy")
+        );
         let acquire = packages::Control::new(&|| false);
         let source = "globalThis.handle = () => null;";
         for id in ["dev.example.zebra", "dev.example.alpha"] {
@@ -447,17 +400,47 @@ mod tests {
         assert_eq!(rows[0]["id"], "dev.example.zebra");
         assert_eq!(rows[1]["id"], "dev.example.alpha");
         let first = rows[0]["sha256"].as_str().unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        let installed_manifest = reopened
-            .packages
-            .join(first)
-            .join(ekdys_package::PLUGIN_MANIFEST_FILE);
-        fs::set_permissions(&installed_manifest, fs::Permissions::from_mode(0o600)).unwrap();
-        let old = reopened.selected(first).unwrap();
+        let cancelled_catalog = Catalog {
+            version: 1,
+            packages: Vec::new(),
+        };
         assert_eq!(
-            fs::metadata(&installed_manifest).unwrap().mode() & 0o777,
-            0o400
+            reopened.select(&cancelled_catalog, &|| Err("package_cancelled")),
+            Err("package_cancelled")
         );
+        assert_eq!(reopened.list().unwrap(), list);
+        assert!(fs::read_dir(&directory.0).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".pending")
+        }));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let installed_manifest = reopened
+                .packages
+                .join(first)
+                .join(ekdys_package::PLUGIN_MANIFEST_FILE);
+            fs::set_permissions(&installed_manifest, fs::Permissions::from_mode(0o600)).unwrap();
+            reopened.selected(first).unwrap();
+            assert_eq!(
+                fs::metadata(installed_manifest).unwrap().mode() & 0o777,
+                0o400
+            );
+        }
+        let old = reopened.selected(first).unwrap();
+        assert!(matches!(reopened.origin(first).unwrap(), Origin::Local));
+        assert_eq!(
+            reopened.installed_manifest(first).unwrap().id,
+            "dev.example.zebra"
+        );
+        assert_eq!(
+            reopened.installed_metadata(first).unwrap().0.id,
+            "dev.example.zebra"
+        );
+        assert!(reopened.logo(first).unwrap().is_none());
         let manifest = serde_json::to_string(old.manifest()).unwrap();
         let updated =
             Package::from_parts(&manifest, "globalThis.handle = () => 1;".into()).unwrap();
@@ -500,5 +483,9 @@ mod tests {
                 .len(),
             1
         );
+        reopened
+            .uninstall(rows[1]["sha256"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(reopened.list().unwrap()["plugins"], json!([]));
     }
 }

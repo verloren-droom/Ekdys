@@ -1,9 +1,14 @@
 use std::{
-    ffi::c_void,
-    fs::File,
+    ffi::{OsString, c_void},
+    fs::{self, File, OpenOptions},
     io,
     mem::{offset_of, size_of},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::{
+        ffi::OsStringExt,
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::{Component, Path, PathBuf, Prefix},
     ptr::{null_mut, read_unaligned},
 };
 use windows_sys::Win32::{
@@ -21,8 +26,12 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
-        FILE_ALL_ACCESS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, GetFileInformationByHandle, READ_CONTROL,
+        FILE_ALL_ACCESS, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
+        FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_WRITE_ATTRIBUTES, FileDispositionInfo, FileRenameInfo, GetFileInformationByHandle,
+        GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, OPEN_ALWAYS, READ_CONTROL,
+        SetFileInformationByHandle,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION},
@@ -110,6 +119,39 @@ impl PrivateSecurity {
             }
             // CreateFileW succeeded and the caller owns the handle.
             Ok(unsafe { File::from_raw_handle(handle) })
+        })
+    }
+
+    /// Open a permanent zero-byte lease with read sharing only. The explicit
+    /// security descriptor applies only if the lock name needs creation.
+    pub fn open_lease_file(&self, path: &Path) -> io::Result<File> {
+        let path = wide_path(path)?;
+        self.with_attributes(0, |attributes| {
+            let handle = unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    FILE_GENERIC_READ,
+                    FILE_SHARE_READ,
+                    attributes,
+                    OPEN_ALWAYS,
+                    FILE_FLAG_OPEN_REPARSE_POINT,
+                    null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            let file = unsafe { File::from_raw_handle(handle) };
+            let metadata = file.metadata()?;
+            if !metadata.is_file()
+                || metadata.len() != 0
+                || super::is_reparse_point(&metadata)
+                || !self.owns(&file)
+                || !has_single_link(&file)
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(file)
         })
     }
 
@@ -258,4 +300,155 @@ fn wide_path(path: &std::path::Path) -> io::Result<Vec<u16>> {
     }
     path.push(0);
     Ok(path)
+}
+
+pub fn open_directory(path: &Path, deletable: bool) -> io::Result<File> {
+    let path = path.components().as_path();
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || super::is_reparse_point(&metadata) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let directory = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | if deletable { DELETE } else { 0 })
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || super::is_reparse_point(&metadata) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(directory)
+}
+
+fn require_ntfs(directory: &File) -> io::Result<()> {
+    let mut filesystem = [0u16; 32];
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            directory.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            filesystem.as_mut_ptr(),
+            filesystem.len() as u32,
+        )
+    } == 0
+    {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    if filesystem[..5] != [b'N'.into(), b'T'.into(), b'F'.into(), b'S'.into(), 0] {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
+pub fn local_ntfs_path(directory: &File) -> io::Result<PathBuf> {
+    require_ntfs(directory)?;
+    // The resolved path comes from the exact handle whose ACL was checked.
+    let read_path = |path: &mut [u16]| unsafe {
+        GetFinalPathNameByHandleW(
+            directory.as_raw_handle(),
+            path.as_mut_ptr(),
+            path.len() as u32,
+            0,
+        ) as usize
+    };
+    let mut short = [0u16; 260];
+    let len = read_path(&mut short);
+    let mut long;
+    let path = if len < short.len() {
+        &short[..len]
+    } else if len <= 32768 {
+        long = vec![0; len];
+        let written = read_path(&mut long);
+        long.get(..written)
+            .filter(|path| !path.is_empty() && path.len() < long.len())
+            .ok_or(io::ErrorKind::InvalidData)?
+    } else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    let path = PathBuf::from(OsString::from_wide(path));
+    if !matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::VerbatimDisk(_)))
+    {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(path)
+}
+
+pub fn delete_owned(file: &File) -> bool {
+    // The adapter holds the DELETE handle for exactly the object it created.
+    // A directory disposition only succeeds once all its children are gone.
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        ) != 0
+    }
+}
+
+/// Open a fixed private file for retirement, excluding writers and renames.
+pub fn remove_private_file(path: &Path, security: &PrivateSecurity) -> io::Result<()> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | DELETE)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || super::is_reparse_point(&metadata)
+        || !security.owns(&file)
+        || !has_single_link(&file)
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut permissions = metadata.permissions();
+    if permissions.readonly() {
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "only changes the Windows file attribute"
+        )]
+        permissions.set_readonly(false);
+        file.set_permissions(permissions)?;
+    }
+    if !delete_owned(&file) {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn rename_owned(file: &File, destination: &Path, replace: bool) -> io::Result<()> {
+    let name = wide_path(destination)?;
+    const NAME_OFFSET: usize = offset_of!(FILE_RENAME_INFO, FileName);
+    let name_bytes = name.len() * size_of::<u16>();
+    let size = (NAME_OFFSET + name_bytes).max(size_of::<FILE_RENAME_INFO>());
+    let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // The aligned buffer starts zeroed, including RootDirectory.
+    // FileNameLength excludes the terminator. The already-owned DELETE handle
+    // identifies the source without reopening a candidate by its pathname.
+    let moved = unsafe {
+        (*info).Anonymous.ReplaceIfExists = replace;
+        (*info).FileNameLength = (name_bytes - size_of::<u16>()) as u32;
+        storage
+            .as_mut_ptr()
+            .cast::<u8>()
+            .add(NAME_OFFSET)
+            .cast::<u16>()
+            .copy_from_nonoverlapping(name.as_ptr(), name.len());
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileRenameInfo,
+            info.cast(),
+            size as u32,
+        )
+    };
+    if moved == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }

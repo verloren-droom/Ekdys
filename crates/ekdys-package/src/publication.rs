@@ -7,7 +7,6 @@ use std::path::Path;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
-#[allow(unsafe_code)]
 mod windows;
 
 const PENDING_MANIFEST: &str = "plugin.pending";

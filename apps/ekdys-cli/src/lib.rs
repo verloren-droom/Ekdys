@@ -8,6 +8,8 @@ pub mod package_release;
 pub mod packages;
 #[cfg(unix)]
 pub mod peers;
+#[cfg(any(unix, all(windows, test)))]
+mod plugin_library;
 #[cfg(unix)]
 mod tcp;
 

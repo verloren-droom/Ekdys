@@ -10,8 +10,10 @@ pub use install::{
     install_signed_archive,
 };
 pub use updates::check_directory_update;
+#[cfg(any(unix, all(windows, test)))]
+pub(crate) use updates::validate_candidate;
 #[cfg(unix)]
-pub(crate) use updates::{check_server_update, check_update, validate_candidate};
+pub(crate) use updates::{check_server_update, check_update};
 
 use ekdys_core::encoding::parse_hex;
 use ekdys_core::{GithubSource, MAX_MANIFEST_BYTES, PLUGIN_RESOURCES_FILE};
@@ -34,7 +36,7 @@ pub(crate) enum Stage {
     Script,
     Resources,
     Verifying,
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, test)))]
     Installing,
     #[cfg(unix)]
     Starting,

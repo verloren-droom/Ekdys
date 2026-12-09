@@ -4,14 +4,14 @@ mod approvals;
 pub use approvals::SharedDecisions;
 mod channel;
 mod device;
-mod library;
+use crate::plugin_library as library;
 pub mod request;
 mod updates;
 
 use crate::{
     host::{
         CallError, execute_authorized,
-        widget::{QuoteSelection, WidgetSession, optional_string, present_object},
+        widget::{QuoteSelection, WidgetSession, optional_string, present_object, supports_widget},
     },
     packages,
 };
@@ -224,21 +224,6 @@ enum OpenMode {
     Direct,
     Installed,
     Review,
-}
-
-fn supports_widget(manifest: &Manifest) -> bool {
-    (manifest.implicit_presentation()
-        || manifest
-            .permissions
-            .iter()
-            .any(|permission| permission.capability == Capability::Echo && permission.required))
-        && manifest.permissions.iter().all(|permission| {
-            permission.capability.device_operation()
-                || matches!(
-                    permission.capability,
-                    Capability::Echo | Capability::AccountInvoke
-                )
-        })
 }
 
 fn validate_selection(manifest: &Manifest, selected: &[Capability]) -> Result<(), &'static str> {

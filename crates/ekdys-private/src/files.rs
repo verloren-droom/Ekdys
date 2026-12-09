@@ -32,7 +32,10 @@ pub fn is_reparse_point(metadata: &Metadata) -> bool {
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{PrivateSecurity, has_private_access, has_single_link};
+pub use windows::{
+    PrivateSecurity, delete_owned, has_private_access, has_single_link, local_ntfs_path,
+    open_directory, remove_private_file, rename_owned,
+};
 
 /// Open a public regular file with no final symbolic link or reparse point.
 /// The caller owns the read budget and any verification of the bytes.
