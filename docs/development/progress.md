@@ -112,6 +112,8 @@ Windows 随包 CLI 接入已核验插件的私有 NTFS 目录发布及安装收�
 
 Rust 托管插件读取已移出 Unix 专用范围。包摘要、资源流式校验和图标读取共用一套逻辑，共用的有界私有文件读取已接入 Windows ACL、单硬链接和重解析点检查。Windows 服务端网络库中的 TLS 私钥读取可使用此适配，服务端可执行程序的引导、凭据通道和持久事务另行验收。 [包来源契约](../contracts/host/package-sources.md#发布失败与对账)
 
+提交 `2ee3390` 的客户端工作流通过 Windows、Linux、macOS、Android 和 iOS 作业。Windows x64 已通过原生 worker 隔离及安装验证，含目录和签名归档安装、取消清理、收据重读和保态拒绝。Linux 已通过随包 CLI、worker 和 server 传输验证。macOS 定向 Rust 回归 633 项通过。完整工作区首轮耗尽本机磁盘空间，省空间复跑在 worker 阶段达到 180 秒总时限，worker 单独复验通过。 [Windows 安装作业](https://github.com/verloren-droom/Ekdys/actions/runs/48237961441/job/148077655796) · [Linux 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48237961441/job/148077655725)
+
 ### 桌面安装包（2026-12-07）
 
 Windows 的「设置 → 连接」接入共享服务器配置页。公开 JSON 可经系统选择器或拖放导入，也可手动配置。离线校验、保存与恢复、连接检查及服务发现使用同一份 Rust 实现。一次性命令经匿名 stdin 接收公开字节，启动前比对随包 CLI 摘要。macOS 定向检查 109 项通过，覆盖公开输入边界、角色和部署校验、TLS 拒绝及服务发现。Windows x64 的 CLI、worker、测试和拖放编译单元交叉构建通过，随包 CLI 和 Flutter 设置原生回归已接入安装验证。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
