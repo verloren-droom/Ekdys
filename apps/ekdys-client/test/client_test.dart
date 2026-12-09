@@ -252,8 +252,8 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
   _ImageWorkspaceBridge(
     this.bytes, {
     this.attachmentBytes = const {},
-    PluginAttachments? imageControls,
-  }) : super(conversation: true, imageControls: imageControls);
+    super.imageControls,
+  }) : super(conversation: true);
 
   final Uint8List bytes;
   final Map<String, Uint8List> attachmentBytes;
