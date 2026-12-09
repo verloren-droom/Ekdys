@@ -9,6 +9,16 @@ const read = (relative) => readFile(new URL(relative, root), "utf8");
 const snapshot = (state = null, text = "", actions = []) => ({ widgetVersion: 1, state, view: { text, actions } });
 const parse = (value) => parseWidgetSnapshot(JSON.stringify(value));
 
+test("shortcut menu accepts only distinct declared actions", () => {
+  const value = snapshot(null, "", [{ id: "refresh", label: "Refresh" }]);
+  value.view.shortcutActions = ["refresh"];
+  assert.deepEqual(parse(value).view.shortcutActions, ["refresh"]);
+  for (const invalid of [null, [], ["missing"], ["refresh", "refresh"]]) {
+    value.view.shortcutActions = invalid;
+    assert.throws(() => parse(value), WidgetValidationError);
+  }
+});
+
 test("widget raw fixtures agree with the SDK validator", async () => {
   const fixtures = JSON.parse(await read("tests/fixtures/widgets.json"));
   assert.ok(fixtures.length > 0);

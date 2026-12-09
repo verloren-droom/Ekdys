@@ -79,6 +79,7 @@ export type WidgetView = {
   dialog?: WidgetDialog;
   syncAction?: string;
   notificationAction?: string;
+  shortcutActions?: string[];
 };
 export type WidgetSnapshot = {
   widgetVersion: 1;
@@ -142,7 +143,7 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
   if (snapshot.widgetVersion !== WIDGET_VERSION) invalid();
   const rawView = snapshot.view!;
   const has = (field: string) => rawView !== null && typeof rawView === "object" && Object.hasOwn(rawView, field);
-  const optionalFields = ["input", "items", "navigation", "trayLabel", "statusItems", "badge", "settings", "localizations", "page", "layout", "dialog", "syncAction", "notificationAction", "attachments"].filter(has);
+  const optionalFields = ["input", "items", "navigation", "trayLabel", "statusItems", "badge", "settings", "localizations", "page", "layout", "dialog", "syncAction", "notificationAction", "shortcutActions", "attachments"].filter(has);
   const view = object(rawView, ["text", "actions", ...optionalFields]);
   const conversation = view.layout === "conversation";
   if (has("layout") && (!conversation || !has("navigation"))) invalid();
@@ -445,6 +446,11 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
           !displayTitle(setting.label) || typeof setting.enabled !== "boolean") invalid();
       ids.add(setting.id);
     }
+  }
+  if (has("shortcutActions")) {
+    const ids = view.shortcutActions;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 4 || new Set(ids).size !== ids.length ||
+        ids.some(id => typeof id !== "string" || !seen.has(id) || id === view.notificationAction)) invalid();
   }
   if (has("notificationAction")) {
     const id = view.notificationAction;

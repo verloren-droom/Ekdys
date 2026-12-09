@@ -625,12 +625,12 @@ function conversationView(
 ): WidgetSnapshot {
   const group = next.selected?.startsWith("group:");
   const selected = next.entries.find(entry => entry.key === next.selected);
-  const shortcuts = [
+  const directoryCommands = [
     ["create-group", "createGroup", "groupAdd"],
     ["add-contacts", "addContacts", "personAdd"],
     ["requests", "requests", "inbox"],
   ] as const;
-  const directoryActions = [...shortcuts.map(([id]) => id), ...(next.nextAfter === null ? [] : [nextPage])];
+  const directoryActions = [...directoryCommands.map(([id]) => id), ...(next.nextAfter === null ? [] : [nextPage])];
   const pins: string[] = [];
   let selectedId: string | null = null;
   const navigationItems = next.entries.map(entry => {
@@ -664,7 +664,7 @@ function conversationView(
       "indicator.belloff": messages.muteConversation,
       "action.retract": messages.retract,
       "action.mark-read": messages.markRead,
-      ...Object.fromEntries(shortcuts.map(([id,key]) => ["action."+id, messages[key]])),
+      ...Object.fromEntries(directoryCommands.map(([id,key]) => ["action."+id, messages[key]])),
       ...Object.fromEntries(next.entries.filter(entry => entry.lastMessagePreview === null)
         .map(entry => [`entry.${itemId(entry.key)}.detail`, messages.withdrawnPreview])),
       ...(next.nextAfter === null ? {} : { [`action.${nextPage}`]: messages.nextDirectory }),
@@ -692,7 +692,7 @@ function conversationView(
         ...(notification ? [{
           id: notifyMessages, label: messages.newMessages, device: "client.notification.show" as const,
         }] : []),
-        ...shortcuts.map(([id, key, icon]) => ({ id, label: messages[key], icon })),
+        ...directoryCommands.map(([id, key, icon]) => ({ id, label: messages[key], icon })),
         ...(next.nextAfter === null ? [] : [{ id: nextPage, label: messages.nextDirectory, icon: "more" as const }]),
         ...(next.nextBefore === null ? [] : [{ id: older, label: messages.olderMessages, icon: "history" as const }]),
         ...(next.nextNewer === null ? [] : [
@@ -703,6 +703,7 @@ function conversationView(
           { id: optionsAction, label: messages.conversationOptions, icon: "more" as const },
         ]),
       ],
+      shortcutActions: ["create-group", "requests"],
       items: next.messages.map(({ attachmentSlot: _slot, ...item }) => {
         if (item.text === null || item.side === undefined) return item;
         const menuAction = item.side === "outgoing" ? { id: "retract", label: messages.retract } :

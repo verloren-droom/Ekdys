@@ -116,6 +116,12 @@ pub struct WidgetView {
     notification_action: Option<String>,
     #[serde(
         default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    shortcut_actions: Option<Vec<String>>,
+    #[serde(
+        default,
         deserialize_with = "ekdys_core::deserialize_objects",
         skip_serializing_if = "Vec::is_empty"
     )]
@@ -1116,6 +1122,16 @@ impl WidgetSnapshot {
             return Err(INVALID);
         }
         let view = &snapshot.view;
+        if view.shortcut_actions.as_ref().is_some_and(|ids| {
+            !(1..=4).contains(&ids.len())
+                || ids.iter().enumerate().any(|(index, id)| {
+                    ids[..index].contains(id)
+                        || view.notification_action.as_ref() == Some(id)
+                        || !view.actions.iter().any(|action| &action.id == id)
+                })
+        }) {
+            return Err(INVALID);
+        }
         if view.attachments.as_ref().is_some_and(|attachments| {
             !conversation
                 || view.input.is_none()

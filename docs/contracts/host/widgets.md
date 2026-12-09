@@ -31,7 +31,7 @@
 ```
 
 - `widgetVersion` 的 JSON 数值解析后精确为 1，含 `1.0`/`1e0`；不强制插件提供或信任实例代次/修订号。
-- snapshot 精确包含示例所列字段。view 必需 `text` 和 `actions`，可选 `input`、`items`、`navigation`、`layout`、`trayLabel`、`statusItems`、`badge`、`settings`、`localizations`、`dialog`、`syncAction` 和 `notificationAction`。普通动作允许可选的 `destructive:true`，供菜单突出有破坏性的操作。拒绝未知、缺少必需或重复字段。state 可以是任意通过核心校验的 JSON 值。
+- snapshot 精确包含示例所列字段。view 必需 `text` 和 `actions`，可选 `input`、`items`、`navigation`、`layout`、`trayLabel`、`statusItems`、`badge`、`settings`、`localizations`、`dialog`、`syncAction`、`notificationAction` 和 `shortcutActions`。普通动作允许可选的 `destructive:true`，供菜单突出有破坏性的操作。拒绝未知、缺少必需或重复字段。state 可以是任意通过核心校验的 JSON 值。
 - view.text 最多 4,096 UTF-8 字节；actions 最多 10 项，id 唯一且为 `[a-z][a-z0-9-]{0,31}`；label 非空白且最多 128 UTF-8 字节。text/label 禁止 C0/DEL/C1 控制字符及无效 Unicode。
 - `view.input` 可省略或提供一个精确的 `{id,label,maxBytes}`。ID 沿动作格式且不能与按钮 ID 重合，label 沿可见标题规则，maxBytes 为 1–2048 的整数。提交的 event 精确包含 `{action,value}`，action 必须匹配当前输入 ID，value 为当前上限内的非空白单行 UTF-8 文本。普通按钮仍只接受 `{action}`。宿主在创建动作票据前校验对应声明和值，提交仍绑定当前视图修订和授权。
 - 图形端的会话输入和表单共用 UTF-8 编辑限制。输入法预编辑期间可显示候选文本，提交控件暂时禁用。候选上屏或普通编辑超出字节预算时，保留编辑前的内容。会话草稿仅暂存已上屏文本。
@@ -46,6 +46,7 @@
 - 会话布局的导航条目可带 `lastMessageAt`（正整数 Unix 毫秒，最大 8640000000000000）和 `unreadCount`（0 至 999999 的整数）。其他布局、显式 null 及超限数值拒绝。界面按本地时区和当前语言展示当天时间或日期。零未读省略角标，非零沿现有角标主题和辅助功能呈现。会话导航可指定 `recentFirst:true`。这时可带 `pinned`，为当前窗口内 1 至 32 个唯一条目 ID。置顶组在前，各组按 `lastMessageAt` 降序排列，缺少时间的条目在各组最后。时间相同时保留插件原顺序。排序只影响当前窗口呈现，插件仍负责分页及选取整个目录的数据。
 - 对话布局的导航工具栏可按会话标题筛选当前窗口。可选的 `toolbarActions` 是由同一视图已声明的按钮 ID 组成的有序数组，最多 8 项。空数组保留禁用的加号，无该字段则隐藏入口。显式 null、重复 ID 或用于其他布局时拒绝。客户端在列表搜索框旁的加号菜单里呈现这些按钮，并沿用原派发和授权路径。视图按钮可声明可选的 `icon`，可用值为 `personAdd`、`groupAdd`、`inbox`、`refresh`、`more`、`search`、`history`、`latest`、`bell` 和 `bellOff`。客户端用内置图标配合本地化标题显示，省略时只显示标题。显式 null 和未知图标均拒绝。
 - 会话导航的可选 `headerActions` 按顺序引用同一视图中最多三个已声明动作。客户端将动作呈现在选中会话标题的末端，沿同一修订与授权派发。其他布局、显式 null、重复动作、未知动作及与 `toolbarActions` 重叠均拒绝。列表条目可用 `indicator: {icon, label}` 提供状态图标和辅助说明，图标使用动作图标表。`indicator.<小写图标名>` 可在语言覆盖表中提供本地化说明。会话条目的 `group:true` 显示群组图标。
+- `view.shortcutActions` 可顺序引用同一视图中一至四个已声明动作。为插件自己的顶层导航入口提供长按和右键快捷操作。CLI、SDK 与客户端均拒绝重复、未知和通知专用动作。选择后仍使用同一视图修订与原工作区授权，破坏性动作先确认。会话列表条目专属操作继续使用 `entryActions`。
 - 会话导航的 `entryActions` 可声明 1 至 3 个 `{id,label,items,destructive?}`。动作 ID 唯一，独立于按钮、输入、导航和设置。标签沿可见标题规则，支持 `action.<id>` 本地化。`items` 是 1 至 32 个当前导航条目 ID，不允许重复。朝行首滑动条目或使用鼠标右键展开行尾操作区，保留条目名称。反向滑动或点击名称可收起操作区。选择后提交 `{action:id,value:条目ID}`。指定 `destructive:true` 采用当前主题的危险色并要求用户确认。CLI 先复核当前快照及目标，再取得原 Host 票据。滑动、取消及已失效确认不触发提交。插件负责动作语义及业务权限。
 - 普通弹窗的导航列表可声明 1 至 6 个 `entryActions`，在匹配条目的行尾直接显示，提交、危险操作确认及快照校验沿用会话操作。带候选筛选器的选择弹窗不接受条目动作。导航条目可声明 `accountId`（`user:` 加 32 位小写十六进制字符），由客户端匹配账号服务提供的头像预览。
 - `view.dialog` 可为 `{title,closeAction,submitLabel,blocked,picker?}`，要求同一视图声明 `input`、`navigation` 并省略对话布局。标题和提交文案使用可见标题规则，`closeAction` 引用当前已声明的按钮，`blocked` 是布尔值。客户端在插件工作区内用遮罩弹窗呈现表单，关闭前只接受当前弹窗声明的交互。关闭、提交与选择分别走既有按钮、输入和导航的派发路径。阻塞时客户端禁用提交，CLI 拒绝该输入动作，`view.text` 可说明原因。

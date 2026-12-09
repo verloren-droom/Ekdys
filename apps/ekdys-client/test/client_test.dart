@@ -546,6 +546,83 @@ class _AttachmentPauseConnection extends CliConnection {
   }
 }
 
+class _NavigationShortcutConnection extends CliConnection {
+  _NavigationShortcutConnection() {
+    status = RuntimeStatus.ready;
+    capabilities = {'plugin.library', 'widget.echo'};
+  }
+
+  static const plugin = 'dev.example.conversations';
+  final actions = <String>[];
+  var _sequence = 0;
+  var _widgetId = 0;
+  var _revision = 0;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String operation,
+    Map<String, dynamic> fields, {
+    List<Uint8List> body = const [],
+    void Function(PluginProgress)? onProgress,
+  }) async {
+    final sequence = ++_sequence;
+    final opening = operation == 'plugin_enable';
+    if (opening) {
+      expect(fields, {'sha256': 'a' * 64});
+      _widgetId = sequence;
+      _revision = 0;
+    } else {
+      expect(fields['widgetId'], _widgetId);
+      if (operation == 'close')
+        return {'sequence': sequence, 'status': 'ready'};
+      expect(operation, 'action');
+      expect(fields['revision'], _revision);
+      actions.add(fields['action'] as String);
+    }
+    return {
+      'sequence': sequence,
+      'status': 'view',
+      'widgetId': _widgetId,
+      'revision': ++_revision,
+      if (opening) 'plugin': plugin,
+      if (opening) 'lifetimeSeconds': 60,
+      'view': {
+        'text': '',
+        'layout': 'conversation',
+        'actions': [
+          {'id': 'create-group', 'label': 'Create group', 'icon': 'groupAdd'},
+          {'id': 'add-contacts', 'label': 'Add friends', 'icon': 'personAdd'},
+          {'id': 'requests', 'label': 'Friend requests', 'icon': 'inbox'},
+        ],
+        'shortcutActions': ['create-group', 'requests'],
+        'navigation': {
+          'id': 'choose',
+          'label': 'Conversations',
+          'emptyText': 'No conversations',
+          'selected': 'alice',
+          'items': [
+            {'id': 'alice', 'label': 'Alice', 'detail': 'See you tomorrow.'},
+          ],
+          'toolbarActions': ['create-group', 'add-contacts', 'requests'],
+        },
+        'items': [
+          {'id': 'message', 'text': 'See you tomorrow.', 'side': 'incoming'},
+        ],
+        'input': {'id': 'send', 'label': 'Write a message', 'maxBytes': 2048},
+        'attachments': {
+          'read': 'read-attachment',
+          'send': 'send-attachment',
+          'label': 'Add attachment',
+          'maxBytes': maxPluginAttachmentBytes,
+          'maxCount': maxPluginAttachmentCount,
+          'pageUpload': true,
+          'formats': ['png', 'jpeg', 'txt'],
+        },
+      },
+    };
+  }
+}
+
 class _InstallConnection extends CliConnection {
   _InstallConnection() {
     capabilities = {'plugin.library'};
@@ -3411,6 +3488,128 @@ void main() {
     restored.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'plugin navigation shows revision-bound shortcuts and enable state',
+    (tester) async {
+      mockKeyboardPresence(false);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1120, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await loadScreenshotFonts(tester);
+      final connection = _NavigationShortcutConnection();
+      final bridge = ClientBridge(connection: connection);
+      const id = _NavigationShortcutConnection.plugin;
+      bridge.library.items = [
+        InstalledPlugin(id, '0.1.1', 'a' * 64, true, navigationLabel: 'Chat'),
+      ];
+      final root = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: root,
+          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final entry = find.byKey(ValueKey('navigation-$id'));
+      final toggle = find.byKey(ValueKey('navigation-toggle-$id'));
+      final custom = find.byKey(
+        const ValueKey('navigation-plugin-action-requests'),
+      );
+      final plus = find.byKey(const ValueKey('plugin-send-attachment'));
+      final strings = ClientStrings.resolve(const Locale('en'));
+      Future<void> open({bool secondary = false}) async {
+        if (secondary) {
+          await tester.tap(
+            entry,
+            buttons: kSecondaryMouseButton,
+            kind: PointerDeviceKind.mouse,
+          );
+        } else {
+          await tester.longPress(entry);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await open(secondary: true);
+      expect(custom, findsNothing);
+      expect(
+        find.descendant(of: toggle, matching: find.text(strings.enablePlugin)),
+        findsOneWidget,
+      );
+      await captureWidgetScreenshot(
+        tester,
+        root,
+        'navigation-plugin-menu-disabled',
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(bridge.status, BridgeStatus.active, reason: bridge.error);
+      expect(plus, findsOneWidget);
+
+      await open();
+      expect(
+        find.descendant(of: toggle, matching: find.text(strings.disablePlugin)),
+        findsOneWidget,
+      );
+      expect(custom, findsOneWidget);
+      expect(find.text('Create group'), findsOneWidget);
+      expect(find.text('Plugin management'), findsNothing);
+      expect(find.text('Add friends'), findsNothing);
+      await captureWidgetScreenshot(
+        tester,
+        root,
+        'navigation-plugin-menu-enabled',
+      );
+      final observed = bridge.view!;
+      await bridge.dispatch(observed.actions.first, observedView: observed);
+      await tester.pump();
+      await tester.tap(custom);
+      await tester.pumpAndSettle();
+      expect(connection.actions, ['create-group']);
+
+      await open(secondary: true);
+      await tester.tap(custom);
+      await tester.pumpAndSettle();
+      expect(connection.actions, ['create-group', 'requests']);
+
+      await tester.tap(plus);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('plugin-choose-image')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-choose-file')), findsOneWidget);
+      await captureWidgetScreenshot(
+        tester,
+        root,
+        'navigation-chat-attachment-menu',
+      );
+      await tester.tap(plus);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-toolbar-menu')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-toolbar-add-contacts')),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(800, 400));
+      await tester.pumpAndSettle();
+
+      await open();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(bridge.status, BridgeStatus.disconnected);
+      expect(plus, findsNothing);
+      await open(secondary: true);
+      expect(custom, findsNothing);
+      expect(
+        find.descendant(of: toggle, matching: find.text(strings.enablePlugin)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('folder members drag out and back with mouse and touch', (
     tester,

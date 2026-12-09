@@ -32,6 +32,8 @@ export function checkClient(source) {
   }
   const list=render(null,null,{entries:[{key:entry,pinned:false,muted:false,unreadCount:1}],incoming:2,nextAfter:entry});
   assert.deepEqual(list.view.badge,{count:3});
+  assert.deepEqual(list.view.shortcutActions, ["create-group", "requests"]);
+  assert(list.view.navigation.toolbarActions.includes("add-contacts"));
   const firstPeer = {key: "peer:" + author, friendship: 3, pinned: false, muted: false,
     lastMessageAt: 100, lastMessageSequence: 4, unreadCount: 1};
   const notificationDirectory = entries => ({entries, incoming: 0, nextAfter: null});
@@ -55,6 +57,7 @@ export function checkClient(source) {
     messages: [], unreadCount: 0, nextBefore: null, nextAfter: null, readThrough: 0, latestSequence: 0,
   });
   const transferToken = "e".repeat(32);
+  assert(friend.view.attachments.formats.includes("jpeg"));
   const sendAttachment = friend.view.attachments.send;
   const started = checked(reply(friend, sendAttachment, "read", { slot: 1 },
     JSON.stringify(["start", transferToken, 1])));

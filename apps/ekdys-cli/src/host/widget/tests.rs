@@ -26,6 +26,29 @@ fn snapshot(count: u32) -> String {
 }
 
 #[test]
+fn shortcut_menu_references_only_distinct_actions_in_the_current_view() {
+    let (host, plugin) = enabled();
+    let mount = |ids: Value| {
+        let reply = json!({"widgetVersion":1,"state":null,"view":{
+            "text":"", "actions":[{"id":"refresh","label":"Refresh"}],
+            "shortcutActions":ids,
+        }});
+        WidgetSession::mount(&host, &plugin, |_| Ok(reply.to_string()))
+    };
+    assert!(mount(json!(["refresh"])).is_ok());
+    for invalid in [
+        Value::Null,
+        json!([]),
+        json!({"0":"refresh"}),
+        json!([1]),
+        json!(["unknown"]),
+        json!(["refresh", "refresh"]),
+    ] {
+        assert!(mount(invalid).is_err());
+    }
+}
+
+#[test]
 fn standalone_page_references_only_current_actions() {
     let (host, plugin) = enabled();
     let mount = |page: Value, extra: Value| {

@@ -1,4 +1,5 @@
 import 'widgets/client_notice.dart';
+import 'widgets/client_menu_item.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -40,6 +41,7 @@ import 'widgets/plugins/plugin_consent_dialog.dart';
 import 'widgets/plugins/plugin_manager_panel.dart';
 import 'widgets/page_layout.dart';
 import 'widgets/workspace/plugin_workspace.dart';
+import 'widgets/workspace/plugin_action_icon.dart';
 import 'widgets/navigation/client_navigation.dart';
 import 'widgets/navigation/navigation_folder_menu.dart';
 import 'navigation/navigation_folder.dart';
@@ -1808,6 +1810,87 @@ class _EkdysClientState extends State<EkdysClient> {
                         onPressed: () => _showEntry(entry),
                       ),
                 ];
+                List<PopupMenuEntry<VoidCallback>> shortcutActions(
+                  BuildContext menuContext,
+                  String id,
+                ) {
+                  final plugin = registered[id];
+                  if (plugin == null) return const [];
+                  final owner = _ownerFor(plugin);
+                  final generation = owner.widgetGeneration;
+                  final active = owner.isActive(plugin);
+                  final view = active ? owner.view : null;
+                  final enabled = owner.canManage(plugin);
+                  final labels = view
+                      ?.localizations[s.selectedLanguage.locale.languageCode]
+                      ?.labels;
+                  bool isCurrent() =>
+                      menuContext.mounted &&
+                      identical(_ownerFor(plugin), owner) &&
+                      owner.widgetGeneration == generation &&
+                      owner.canManage(plugin) &&
+                      owner.isActive(plugin) == active;
+                  return [
+                    if (active || plugin.canEnable)
+                      clientMenuItem<VoidCallback>(
+                        menuContext,
+                        () async {
+                          if (!isCurrent()) return;
+                          if (active) {
+                            await owner.stop();
+                            if (menuContext.mounted && owner.error != null) {
+                              await _showPluginError(menuContext, owner.error!);
+                            }
+                          } else {
+                            await _openInstalledPlugin(plugin);
+                          }
+                        },
+                        active
+                            ? Icons.pause_circle_outline
+                            : Icons.play_circle_outline,
+                        active ? s.disablePlugin : s.enablePlugin,
+                        key: 'navigation-toggle-$id',
+                        enabled: enabled,
+                        height: 40,
+                      ),
+                    if (view != null && view.dialog == null)
+                      for (final action in view.shortcutActions)
+                        clientMenuItem<VoidCallback>(
+                          menuContext,
+                          () async {
+                            if (!isCurrent() || !identical(owner.view, view)) {
+                              return;
+                            }
+                            final label =
+                                labels?['action.${action.id}'] ?? action.label;
+                            if (action.destructive &&
+                                await showClientNotice(
+                                      menuContext,
+                                      kind: NoticeKind.warning,
+                                      title: label,
+                                      message: plugin.localizedLabel(
+                                        s.selectedLanguage.locale.languageCode,
+                                      )!,
+                                      dismissLabel: s.cancel,
+                                      confirmLabel: label,
+                                    ) !=
+                                    true)
+                              return;
+                            if (isCurrent() && identical(owner.view, view)) {
+                              _showEntry(plugin);
+                              await owner.dispatch(action, observedView: view);
+                            }
+                          },
+                          action.icon?.glyph ?? Icons.bolt_outlined,
+                          labels?['action.${action.id}'] ?? action.label,
+                          key: 'navigation-plugin-action-${action.id}',
+                          enabled: enabled,
+                          destructive: action.destructive,
+                          height: 40,
+                        ),
+                  ];
+                }
+
                 final presented = _workspaceEntry;
                 final showActive =
                     presented == null || bridge.isActive(presented);
@@ -1996,6 +2079,7 @@ class _EkdysClientState extends State<EkdysClient> {
                   horizontal: horizontal,
                   builtInEntries: builtInEntries,
                   pluginEntries: pluginEntries,
+                  pluginActions: shortcutActions,
                   compact: horizontal || compactNavigation,
                   onAccountAction: () => _account(context, s),
                   onUserDetails: () {

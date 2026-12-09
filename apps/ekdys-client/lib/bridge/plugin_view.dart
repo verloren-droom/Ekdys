@@ -38,6 +38,7 @@ final class PluginView {
     this.page,
     this.syncAction,
     this.notificationAction,
+    this.shortcutActions = const [],
   });
   final int revision;
   final String text;
@@ -76,6 +77,7 @@ final class PluginView {
   final PluginPage? page;
   final String? syncAction;
   final String? notificationAction;
+  final List<PluginAction> shortcutActions;
 
   String? localizedTrayLabel(String language) => trayLabel == null
       ? null
@@ -105,6 +107,7 @@ final class PluginView {
           if (view.containsKey('dialog')) 'dialog',
           if (view.containsKey('syncAction')) 'syncAction',
           if (view.containsKey('notificationAction')) 'notificationAction',
+          if (view.containsKey('shortcutActions')) 'shortcutActions',
         })) {
       throw const FormatException('gui_view_invalid');
     }
@@ -365,6 +368,23 @@ final class PluginView {
             ))) {
       throw const FormatException('gui_view_invalid');
     }
+    final shortcutActions = <PluginAction>[];
+    if (view.containsKey('shortcutActions')) {
+      final references = view['shortcutActions'];
+      if (references is! List || references.isEmpty || references.length > 4) {
+        throw const FormatException('gui_view_invalid');
+      }
+      final declared = <String>{};
+      for (final id in references) {
+        if (id is! String ||
+            id == notification ||
+            !ids.contains(id) ||
+            !declared.add(id)) {
+          throw const FormatException('gui_view_invalid');
+        }
+        shortcutActions.add(parsed.firstWhere((action) => action.id == id));
+      }
+    }
     return PluginView(
       revision,
       text,
@@ -378,6 +398,7 @@ final class PluginView {
       dialog: dialog,
       syncAction: sync,
       notificationAction: notification,
+      shortcutActions: List.unmodifiable(shortcutActions),
       trayLabel: trayLabel,
       statusItems: List.unmodifiable(items),
       badge: badge,

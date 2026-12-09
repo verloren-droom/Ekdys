@@ -40,6 +40,7 @@ class ClientNavigation extends StatelessWidget {
     this.isPinned,
     this.onPin,
     this.onDetach,
+    this.pluginActions,
     this.sidebarWidth,
     this.sidebarDragging = false,
     this.onResizeSidebar,
@@ -70,6 +71,8 @@ class ClientNavigation extends StatelessWidget {
   final bool Function(String)? isPinned;
   final void Function(String id, bool pinned)? onPin;
   final ValueChanged<NavigationItem>? onDetach;
+  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext, String)?
+  pluginActions;
   final double? sidebarWidth;
   final bool sidebarDragging;
   final ValueChanged<double>? onResizeSidebar;
@@ -233,18 +236,26 @@ class ClientNavigation extends StatelessWidget {
 
       final pin = onPin;
       final pinned = isPinned?.call(item.id) ?? false;
+      final managesPlugin = plugin && folder == null && pluginActions != null;
+      final menuAvailable = pin != null || managesPlugin;
       Future<void> showEntryMenu(Offset position) async {
-        final selected = await showOrderedControlMenu<bool>(context, position, [
-          clientMenuItem(
-            context,
-            !pinned,
-            pinned ? Icons.push_pin : Icons.push_pin_outlined,
-            pinned ? strings.unpinNavigation : strings.pinNavigation,
-            key: 'navigation-pin-entry',
-            height: 40,
-          ),
-        ]);
-        if (context.mounted && selected != null) pin?.call(item.id, selected);
+        final selected = await showOrderedControlMenu<VoidCallback>(
+          context,
+          position,
+          [
+            if (pin != null)
+              clientMenuItem(
+                context,
+                () => pin(item.id, !pinned),
+                pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                pinned ? strings.unpinNavigation : strings.pinNavigation,
+                key: 'navigation-pin-entry',
+                height: 40,
+              ),
+            if (managesPlugin) ...pluginActions!(context, item.id),
+          ],
+        );
+        if (context.mounted) selected?.call();
       }
 
       return OrderedControl(
@@ -253,7 +264,7 @@ class ClientNavigation extends StatelessWidget {
         id: item.id,
         axis: horizontal ? Axis.horizontal : Axis.vertical,
         radius: appearance.radius,
-        onDropOnSelf: pin == null ? null : showEntryMenu,
+        onDropOnSelf: menuAvailable ? showEntryMenu : null,
         feedbackWidth: horizontal ? appearance.itemWidth : width - 24,
         onDropOutside: onDetach == null || !plugin || folder != null
             ? null
@@ -306,7 +317,12 @@ class ClientNavigation extends StatelessWidget {
                 );
                 if (next != null) onOrderChanged!(group, next);
               },
-        child: entryContent(item, folder),
+        child: GestureDetector(
+          onSecondaryTapUp: menuAvailable
+              ? (details) => showEntryMenu(details.globalPosition)
+              : null,
+          child: entryContent(item, folder),
+        ),
       );
     }
 
