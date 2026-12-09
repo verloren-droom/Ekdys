@@ -141,9 +141,32 @@ jobs:
           (
             set -euo pipefail
             toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-            rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
-            sudo apt-get update
-            sudo apt-get install -y clang cmake libclang-dev libgtk-3-dev libstdc++-12-dev ninja-build pkg-config
+            ubuntu_sources=$(mktemp "$RUNNER_TEMP/ekdys-ubuntu-XXXXXX.list")
+            trap 'rm -f "$ubuntu_sources"' EXIT
+            # The runner's mirror list can spend the job deadline on one slow regional mirror.
+            cat > "$ubuntu_sources" <<'APT'
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu/ noble main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu/ noble-updates main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu/ noble-security main universe
+          APT
+            apt_options=(
+              -o "Dir::Etc::SourceList=$ubuntu_sources"
+              -o Dir::Etc::SourceParts=-
+              -o Acquire::Languages=none
+              -o Acquire::Retries=3
+              -o Acquire::http::Timeout=30
+              -o Acquire::https::Timeout=30
+              -o DPkg::Lock::Timeout=120
+            )
+            printf '%s Preparing Rust toolchain %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$toolchain"
+            timeout --verbose --signal=TERM --kill-after=30s 8m \
+              rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
+            printf '%s Updating Ubuntu package indexes\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            sudo timeout --verbose --signal=TERM --kill-after=30s 8m \
+              apt-get "${apt_options[@]}" --error-on=any update
+            printf '%s Installing Linux client build dependencies\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            sudo timeout --verbose --signal=TERM --kill-after=30s 8m \
+              apt-get "${apt_options[@]}" install -y --no-install-recommends clang cmake libclang-dev libgtk-3-dev libstdc++-12-dev ninja-build pkg-config
           ) 2>&1 | tee client-build.log
       - name: Prepare the Windows installer compiler
         if: matrix.platform == 'windows'
