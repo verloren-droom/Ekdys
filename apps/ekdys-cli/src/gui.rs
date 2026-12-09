@@ -931,7 +931,7 @@ impl Connection<'_> {
 }
 
 pub fn run(worker: &Path, library: Option<&Path>) -> Result<(), CallError> {
-    run_gui(worker, library, None)
+    run_gui(Channel::stdio()?, worker, library, None)
 }
 
 pub fn run_shared(
@@ -939,31 +939,27 @@ pub fn run_shared(
     library: &Path,
     keeper: std::os::fd::BorrowedFd<'_>,
 ) -> Result<(), CallError> {
-    run_gui(worker, Some(library), Some(keeper))
+    let channel = Channel::stdio()?;
+    let remembered = match SharedDecisions::new(library, keeper) {
+        Ok(store) => store,
+        Err(code) => {
+            // Only the stable refusal code is public. No session or capabilities were issued.
+            channel.send(
+                &json!({"status": "error", "code":code}),
+                Instant::now() + REQUEST_TIMEOUT,
+            )?;
+            return Err(code.into());
+        }
+    };
+    run_gui(channel, worker, Some(library), Some(remembered))
 }
 
 fn run_gui<'a>(
+    channel: Channel,
     worker: &'a Path,
     path: Option<&Path>,
-    keeper: Option<std::os::fd::BorrowedFd<'a>>,
+    remembered: Option<SharedDecisions<'a>>,
 ) -> Result<(), CallError> {
-    let channel = Channel::stdio()?;
-    let remembered = match keeper {
-        None => None,
-        Some(keeper) => {
-            match SharedDecisions::new(path.ok_or("gui_absolute_paths_required")?, keeper) {
-                Ok(store) => Some(store),
-                Err(code) => {
-                    // Only the stable refusal code is public. No session or capabilities were issued.
-                    channel.send(
-                        &json!({"status": "error", "code":code}),
-                        Instant::now() + REQUEST_TIMEOUT,
-                    )?;
-                    return Err(code.into());
-                }
-            }
-        }
-    };
     let library = path.map(library::Library::open).transpose()?;
     if remembered.is_none()
         && library

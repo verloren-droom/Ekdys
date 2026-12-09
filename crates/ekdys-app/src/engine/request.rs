@@ -15,7 +15,7 @@ pub struct RequestControl<'a> {
     session: Option<Session<'a>>,
     deadline: Instant,
     commit: Option<&'a dyn Fn() -> Result<(), &'static str>>,
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     cancellation: Option<&'a dyn ekdys_executor::CancellationSignal>,
 }
 
@@ -41,7 +41,7 @@ impl<'a> RequestControl<'a> {
             }),
             deadline,
             commit: None,
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             cancellation: None,
         }
     }
@@ -52,17 +52,17 @@ impl<'a> RequestControl<'a> {
             session: None,
             deadline,
             commit: None,
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             cancellation: None,
         }
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn deadline(&self) -> Instant {
         self.deadline
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn until(&self, deadline: Instant) -> Self {
         Self {
             session: self.session,
@@ -72,7 +72,7 @@ impl<'a> RequestControl<'a> {
         }
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn observe_cancellation(
         mut self,
         cancellation: &'a dyn ekdys_executor::CancellationSignal,
@@ -94,7 +94,7 @@ impl<'a> RequestControl<'a> {
         }
         self.check()
     }
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn check_bound_commit(&self) -> Result<(), &'static str> {
         if self.commit.is_none() {
             return Err("request_current_unbound");
@@ -118,7 +118,7 @@ impl<'a> RequestControl<'a> {
                 "extension_expired"
             })
         } else {
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             if self
                 .cancellation
                 .is_some_and(|signal| signal.is_cancelled())

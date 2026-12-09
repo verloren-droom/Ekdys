@@ -1,10 +1,10 @@
 //! Selected peer ingress borrows the original Engine and identity authority.
 //! It cannot import grants or select storage/management from remote JSON.
 use super::*;
-use ekdys_peer::{
-    Control, Service,
-    events::{Access, Route},
-};
+use ekdys_peer::events::{Access, Route};
+#[cfg(unix)]
+use ekdys_peer::{Control, Service};
+#[cfg(unix)]
 use std::sync::atomic::AtomicBool;
 
 impl Engine {
@@ -36,6 +36,7 @@ impl Engine {
         Ok(commit.receipt())
     }
 
+    #[cfg(unix)]
     pub fn serve_peer_event(
         &mut self,
         service: &mut Service<'_>,

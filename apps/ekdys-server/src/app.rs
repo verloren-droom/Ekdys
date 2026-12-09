@@ -21,11 +21,6 @@ use ekdys_server::{
     net::{Config, Net, SessionControl},
     queue::{QueueMetrics, bounded},
 };
-use nix::{
-    errno::Errno,
-    sys::stat::{SFlag, fstat},
-    unistd::read,
-};
 #[cfg(test)]
 use std::sync::mpsc;
 use std::{
@@ -109,48 +104,11 @@ fn read_pipe_input(input: &mut [u8], purpose: PipeInput) -> Result<usize, &'stat
             1,
         ),
     };
-    let stdin = io::stdin();
-    if let Some(files) = ekdys_server::current::files::active() {
-        use std::io::Read;
-        let mut source = ekdys_executor::local_channel::LocalChannel::new(stdin.as_fd())?;
-        source.deadline = source.deadline.min(files.deadline()?);
-        let mut size = 0;
-        while size < input.len() {
-            files.check()?;
-            let count = source.read(&mut input[size..]).map_err(|_| unavailable)?;
-            if count == 0 {
-                break;
-            }
-            size += count;
-        }
-        if size < minimum_bytes || size == input.len() {
-            return Err(invalid);
-        }
-        files.check()?;
-        return Ok(size);
-    }
-    let status = fstat(&stdin).map_err(|_| unavailable)?;
-    if SFlag::from_bits_truncate(status.st_mode) & SFlag::S_IFMT != SFlag::S_IFIFO {
-        return Err(requires_pipe);
-    }
-    let mut size = 0;
-    while size < input.len() {
-        // Borrow the descriptor directly: std's shared stdin buffer must not
-        // receive an additional, unowned copy of the signing seed.
-        let count = match read(&stdin, &mut input[size..]) {
-            Ok(count) => count,
-            Err(Errno::EINTR) => continue,
-            Err(_) => return Err(unavailable),
-        };
-        if count == 0 {
-            break;
-        }
-        size += count;
-    }
-    if size < minimum_bytes || size == input.len() {
-        return Err(invalid);
-    }
-    Ok(size)
+    ekdys_server::pipe_input::read_bounded(
+        input,
+        [unavailable, requires_pipe, invalid],
+        minimum_bytes,
+    )
 }
 
 fn sign_bootstrap_input() -> Result<(), &'static str> {
@@ -208,7 +166,7 @@ fn read_secret_input<const BYTES: usize>(
             "invalid_startup_provider_response",
         ),
     };
-    crate::pipe_input::read_exact([unavailable, requires_pipe, invalid], require_eof)
+    ekdys_server::pipe_input::read_exact([unavailable, requires_pipe, invalid], require_eof)
 }
 
 fn seal_authorization_input(root: &str, revision: &str) -> Result<(), &'static str> {

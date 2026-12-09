@@ -169,7 +169,7 @@ impl Engine {
         if ekdys_core::encoding::parse_hex::<32>(digest).as_ref() != Some(package.sha256()) {
             return Err("management_plugin_changed");
         }
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         if !extension && let Some(store) = &mut self.storage {
             let usage = match clear {
                 None => store.management_usage(&self.host),
@@ -298,7 +298,7 @@ impl Engine {
                 self.cancel_extension();
                 self.state = Value::Null;
                 self.view = None;
-                #[cfg(all(feature = "sqlcipher", unix))]
+                #[cfg(feature = "sqlcipher")]
                 self.lock_attached_storage()?;
                 Ok(ControlEffect::ApplicationChanged)
             }

@@ -35,9 +35,9 @@ impl PreparedPlugins {
                 permission.scope != "self"
                     || !application_capability(permission.capability)
                     || (permission.capability == Capability::MediaDecode
-                        && !cfg!(all(feature = "media", unix)))
+                        && !cfg!(feature = "media"))
                     || (permission.capability != Capability::AppHandle
-                        && (!cfg!(all(feature = "sqlcipher", unix)) || permission.required))
+                        && (!cfg!(feature = "sqlcipher") || permission.required))
             })
         {
             return Err("invalid_application_package");
@@ -46,7 +46,7 @@ impl PreparedPlugins {
             let scope = format!("app:{}/main", manifest.id);
             let consumer = extension.manifest();
             let compatible = if let Some(import) = consumer.api_import() {
-                cfg!(all(feature = "sqlcipher", unix))
+                cfg!(feature = "sqlcipher")
                     && consumer.permissions.len() == 1
                     && manifest.api_export(import).is_some()
             } else {

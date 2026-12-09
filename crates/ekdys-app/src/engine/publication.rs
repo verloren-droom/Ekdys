@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 use {
     super::{EvaluatedSelection, SelectionJob, fits_json_budget, identifier},
     crate::encoding::encode_hex,
@@ -99,16 +99,16 @@ pub struct PublicationResult {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 enum Outcome {
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Committed {
         duplicate: bool,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Found {
         topic: String,
         payload: Value,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Missing,
     Rejected {
         code: &'static str,
@@ -135,7 +135,7 @@ impl PublicationResult {
         }
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn request_id(&self) -> u64 {
         self.id
     }
@@ -149,7 +149,7 @@ impl PublicationResult {
 }
 
 /// Existing declarations still retain their original permit until FIFO finish.
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub enum PreparedPublication {
     Immediate(PublicationResult),
     Evaluation {
@@ -159,7 +159,7 @@ pub enum PreparedPublication {
 }
 
 /// Actor-owned publication identity, authority and original request declaration.
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub struct PendingPublication {
     subject: String,
     request: Request,
@@ -169,7 +169,7 @@ pub struct PendingPublication {
     snapshot: Option<(u64, u64)>,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 impl PendingPublication {
     pub fn request_id(&self) -> u64 {
         self.request.identity().2
@@ -184,7 +184,7 @@ impl Engine {
         parsed: Value,
         control: Option<&RequestControl<'_>>,
     ) -> Result<PublicationResult, &'static str> {
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         {
             match self.prepare_publication(subject, subject_index, parsed, control, true)? {
                 PreparedPublication::Immediate(result) => Ok(result),
@@ -196,7 +196,7 @@ impl Engine {
                 }
             }
         }
-        #[cfg(not(all(feature = "sqlcipher", unix)))]
+        #[cfg(not(feature = "sqlcipher"))]
         {
             let request = Request::parse(parsed)?;
             let (_, _, id, key) = request.identity();
@@ -210,7 +210,7 @@ impl Engine {
         }
     }
 
-    #[cfg(not(all(feature = "sqlcipher", unix)))]
+    #[cfg(not(feature = "sqlcipher"))]
     fn apply_publication(
         &mut self,
         _subject: &str,
@@ -235,7 +235,7 @@ impl Engine {
         Err("storage_unsupported")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn prepare_publication(
         &mut self,
         subject: &str,
@@ -267,7 +267,7 @@ impl Engine {
         )
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn prepare_publication_selection(
         &mut self,
         subject: &str,
@@ -364,7 +364,7 @@ impl Engine {
         })
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn finish_prepared_publication(
         &mut self,
         pending: PendingPublication,
@@ -378,7 +378,7 @@ impl Engine {
         result
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn finish_publication(
         &mut self,
         pending: PendingPublication,
@@ -391,7 +391,7 @@ impl Engine {
         PublicationResult::from_result(id, key, result)
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn read_publication(
         &mut self,
         subject: &str,
@@ -418,7 +418,7 @@ impl Engine {
             .transpose()
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn finish_publication_selection(
         &mut self,
         pending: PendingPublication,
@@ -522,12 +522,12 @@ impl Engine {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 const MAX_EVENT_PAYLOAD_BYTES: usize = 2_048;
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 const MAX_EVENT_RECORD_BYTES: usize = 4_096;
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 fn request_hash(action: &str, value: &str) -> String {
     let mut digest = DigestContext::new(&SHA256);
     digest.update(b"Ekdys publication request\0\x01");
@@ -538,14 +538,14 @@ fn request_hash(action: &str, value: &str) -> String {
     encode_hex(digest.finish().as_ref())
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PublicationInput<'a> {
     publish_version: u8,
     request: PublicationRequest<'a>,
 }
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 struct PublicationRequest<'a> {
     source: &'a str,
@@ -554,7 +554,7 @@ struct PublicationRequest<'a> {
     value: &'a str,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PublishedEvent {
@@ -564,7 +564,7 @@ struct PublishedEvent {
     payload: Value,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 impl PublishedEvent {
     fn parse(raw: &str) -> Result<Self, &'static str> {
         const ERROR: &str = "invalid_publication_output";
@@ -583,7 +583,7 @@ impl PublishedEvent {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredEvent {
@@ -596,7 +596,7 @@ struct StoredEvent {
     payload: Value,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 impl StoredEvent {
     fn open(
         record: ekdys_storage::Record,

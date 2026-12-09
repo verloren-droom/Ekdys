@@ -3,8 +3,6 @@ mod app;
 #[cfg(unix)]
 mod control;
 #[cfg(unix)]
-mod pipe_input;
-#[cfg(unix)]
 mod process_name;
 
 use ekdys_server::ServerError;

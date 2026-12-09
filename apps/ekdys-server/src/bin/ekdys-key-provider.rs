@@ -1,8 +1,7 @@
 //! One encrypted provider record, one request, one process lifetime.
 
 #[cfg(unix)]
-#[path = "../pipe_input.rs"]
-mod pipe_input;
+use ekdys_server::pipe_input;
 
 #[cfg(unix)]
 #[path = "../supply_io.rs"]

@@ -4,7 +4,7 @@
 use super::{Commit, Engine, Input, MAX_INTEGER, RequestControl};
 use serde::Serialize;
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 use {
     ekdys_core::{CallTicket, Capability},
     serde::Serializer,
@@ -12,15 +12,15 @@ use {
     zeroize::Zeroizing,
 };
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[path = "data/action.rs"]
 mod action;
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub(super) use action::StorageAction;
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[path = "data/transform.rs"]
 mod transform;
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub(super) use transform::PendingTransform;
 
 pub enum DispatchResult {
@@ -54,14 +54,14 @@ pub struct DataResult {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum Outcome {
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Read {
         operation: &'static str,
         revision: Option<String>,
         #[serde(serialize_with = "serialize_value")]
         value: Option<Zeroizing<String>>,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Range {
         operation: &'static str,
         revision: Option<String>,
@@ -71,7 +71,7 @@ pub enum Outcome {
         #[serde(serialize_with = "serialize_value")]
         value: Option<Zeroizing<String>>,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Committed {
         operation: &'static str,
         revision: String,
@@ -86,7 +86,7 @@ pub enum Outcome {
     },
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 fn serialize_value<S: Serializer>(
     value: &Option<Zeroizing<String>>,
     serializer: S,
@@ -102,12 +102,12 @@ impl DataResult {
         self.outcome
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn request_id(&self) -> u64 {
         self.id
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn project_reply(
         &mut self,
         project: impl FnOnce(&mut Zeroizing<String>) -> Result<(), &'static str>,
@@ -178,7 +178,7 @@ impl Engine {
 
     /// An authenticated account may use an explicitly selected application input.
     /// The ingress owns account authorization and rechecks it through RequestControl.
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn dispatch_authenticated_account_input(
         &mut self,
         account: &str,
@@ -206,9 +206,9 @@ impl Engine {
     ) -> Result<DataResult, &'static str> {
         let counter = match index {
             Some(index) => &mut self.highest_request[index],
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             None => &mut self.participant_request,
-            #[cfg(not(all(feature = "sqlcipher", unix)))]
+            #[cfg(not(feature = "sqlcipher"))]
             None => return Err("invalid_subject"),
         };
         let id = counter
@@ -216,7 +216,7 @@ impl Engine {
             .filter(|id| *id <= MAX_INTEGER)
             .ok_or("request_id_exhausted")?;
         *counter = id;
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         if let Some(request) = value.strip_prefix(ekdys_core::PLUGIN_API_REQUEST_PREFIX) {
             return Ok(self.dispatch_plugin_api(subject, id, request, control));
         }
@@ -239,9 +239,9 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> DataResult {
         let id = input.id;
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         let result = self.apply_data(subject, input, control);
-        #[cfg(not(all(feature = "sqlcipher", unix)))]
+        #[cfg(not(feature = "sqlcipher"))]
         let result = (|| {
             let view = self.view()?;
             self.validate_input_revisions(view, input.revision, input.input_revision)?;
@@ -254,7 +254,7 @@ impl Engine {
         }
     }
 
-    #[cfg(not(all(feature = "sqlcipher", unix)))]
+    #[cfg(not(feature = "sqlcipher"))]
     fn apply_data(
         &mut self,
         _subject: &str,
@@ -264,7 +264,7 @@ impl Engine {
         Err("storage_unsupported")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn apply_data(
         &mut self,
         subject: &str,
@@ -277,7 +277,7 @@ impl Engine {
         self.complete_data_selection(pending, evaluated, control, None)
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn finish_selected_data(
         &mut self,
         id: u64,
@@ -357,7 +357,7 @@ impl Engine {
         Ok(DataResult::new(id, outcome))
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn select_storage_action(
         &mut self,
         subject: &str,
@@ -374,7 +374,7 @@ impl Engine {
         StorageAction::parse(&raw)
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn serialize_storage_request(
         &self,
         subject: &str,
@@ -386,7 +386,7 @@ impl Engine {
             .expect("validated data request must serialize within its budget")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn serialize_data_input(
         &self,
         subject: &str,
@@ -415,10 +415,10 @@ impl Engine {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub(super) const MAX_DATA_BYTES: usize = 2_048;
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 fn text_record(
     record: Option<ekdys_storage::Record>,
     max_bytes: usize,
@@ -434,7 +434,7 @@ fn text_record(
     Ok((Some(record.revision), Some(Zeroizing::new(value))))
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 fn commit_write(
     pending: ekdys_storage::PendingWrite<'_>,
     host: &ekdys_core::Host,
@@ -453,7 +453,7 @@ fn commit_write(
     pending.commit(host)
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DataInput<'a> {
@@ -466,7 +466,7 @@ struct DataInput<'a> {
     request: DataRequest<'a>,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 struct RecordInput<'a> {
     #[serde(rename = "fileTransferLimit", skip_serializing_if = "Option::is_none")]
@@ -474,7 +474,7 @@ struct RecordInput<'a> {
     value: Option<&'a str>,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 struct DataRequest<'a> {
     id: u64,

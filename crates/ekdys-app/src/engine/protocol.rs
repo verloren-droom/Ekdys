@@ -49,14 +49,14 @@ impl ParsedRequest {
             .is_ok_and(|value| value["kind"] == "event")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn is_upload(&self) -> bool {
         self.parsed
             .as_ref()
             .is_ok_and(|value| value["kind"] == "upload")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub fn may_prepare_selection(
         &self,
         engine: &super::Engine,
@@ -72,7 +72,7 @@ impl ParsedRequest {
                 })
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         self.parsed.as_ref().map(|_| ()).map_err(|error| *error)
     }
@@ -90,7 +90,7 @@ pub(super) fn one<'de, D: de::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub(super) fn record_revision(text: &str) -> Option<u64> {
     if text.is_empty()
         || text.len() > 19

@@ -7,7 +7,7 @@ use super::{
 use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 use {
     super::{EvaluatedSelection, SelectionJob, data::StorageAction},
     ekdys_core::{CallTicket, Capability},
@@ -15,7 +15,7 @@ use {
     zeroize::Zeroizing,
 };
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 const CHUNK_BYTES: usize = 4_096;
 
 #[derive(Deserialize)]
@@ -112,18 +112,18 @@ pub struct UploadResult {
     rename_all_fields = "camelCase"
 )]
 enum Outcome {
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Staged {
         code: &'static str,
         next_offset: usize,
         total_bytes: usize,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Committed {
         code: &'static str,
         record_revision: String,
     },
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Cancelled {
         code: &'static str,
     },
@@ -136,7 +136,7 @@ enum Outcome {
 }
 
 impl UploadResult {
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn request_id(&self) -> u64 {
         self.id
     }
@@ -169,7 +169,7 @@ impl UploadResult {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 #[derive(PartialEq, Eq)]
 struct Target {
     record: String,
@@ -177,7 +177,7 @@ struct Target {
     total_bytes: usize,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 impl Target {
     fn from_action(action: StorageAction) -> Result<Self, &'static str> {
         match action {
@@ -195,7 +195,7 @@ impl Target {
     }
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 struct Selection {
     revision: u64,
     input_revision: u64,
@@ -203,7 +203,7 @@ struct Selection {
     value: Zeroizing<String>,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub(super) struct Upload {
     connection: u64,
     id: u64,
@@ -218,14 +218,14 @@ pub(super) struct Upload {
 
 pub(super) enum PreparedUpload {
     Complete(UploadResult),
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Evaluation {
         pending: PendingUpload,
         job: SelectionJob,
     },
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 enum UploadPhase {
     Begin {
         deadline: Instant,
@@ -236,7 +236,7 @@ enum UploadPhase {
     Commit(Upload),
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 pub struct PendingUpload {
     id: u64,
     upload_id: u64,
@@ -246,7 +246,7 @@ pub struct PendingUpload {
     phase: Box<UploadPhase>,
 }
 
-#[cfg(all(feature = "sqlcipher", unix))]
+#[cfg(feature = "sqlcipher")]
 impl PendingUpload {
     pub(super) fn request_id(&self) -> u64 {
         self.id
@@ -263,9 +263,9 @@ impl PendingUpload {
 // The append decoder can either stage a chunk immediately or pass the entire
 // candidate to the actor's completion step. The job owns only selector input.
 enum UploadStep {
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Complete(Outcome),
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     Evaluation {
         phase: Box<UploadPhase>,
         job: SelectionJob,
@@ -284,7 +284,7 @@ impl Engine {
         Ok(
             match self.prepare_upload(subject, subject_index, connection, parsed, control)? {
                 PreparedUpload::Complete(result) => result,
-                #[cfg(all(feature = "sqlcipher", unix))]
+                #[cfg(feature = "sqlcipher")]
                 PreparedUpload::Evaluation { pending, job } => {
                     let control = control.expect("upload preparation requires connection control");
                     let request = control.until(pending.deadline());
@@ -343,11 +343,11 @@ impl Engine {
         };
         let result = self.apply_upload(subject, subject_index, connection, request, control);
         Ok(match result {
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             Ok(UploadStep::Complete(outcome)) => {
                 PreparedUpload::Complete(UploadResult::new(id, upload_id, outcome))
             }
-            #[cfg(all(feature = "sqlcipher", unix))]
+            #[cfg(feature = "sqlcipher")]
             Ok(UploadStep::Evaluation { phase, job }) => PreparedUpload::Evaluation {
                 pending: PendingUpload {
                     id,
@@ -359,7 +359,7 @@ impl Engine {
                 },
                 job,
             },
-            #[cfg(not(all(feature = "sqlcipher", unix)))]
+            #[cfg(not(feature = "sqlcipher"))]
             Ok(step) => match step {},
             Err(code) => {
                 self.discard_upload_index(subject_index, connection);
@@ -368,7 +368,7 @@ impl Engine {
         })
     }
 
-    #[cfg(not(all(feature = "sqlcipher", unix)))]
+    #[cfg(not(feature = "sqlcipher"))]
     fn apply_upload(
         &mut self,
         _subject: &str,
@@ -396,7 +396,7 @@ impl Engine {
         Err("storage_unsupported")
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn apply_upload(
         &mut self,
         subject: &str,
@@ -521,7 +521,7 @@ impl Engine {
         }
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn take_upload(
         &mut self,
         index: usize,
@@ -535,7 +535,7 @@ impl Engine {
         Ok(upload)
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn finish_prepared_upload(
         &mut self,
         pending: PendingUpload,
@@ -619,7 +619,7 @@ impl Engine {
         }
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn commit_upload(
         &mut self,
         upload: Upload,
@@ -667,7 +667,7 @@ impl Engine {
         })
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn is_final_append(&self, subject: &str, connection: u64, request: &Value) -> bool {
         request["operation"] == "append"
             && self
@@ -680,7 +680,7 @@ impl Engine {
                 })
     }
 
-    #[cfg(all(feature = "sqlcipher", unix))]
+    #[cfg(feature = "sqlcipher")]
     fn check_upload(&self, upload: &Upload) -> Result<super::FileTransferLimit, &'static str> {
         let limit = super::file_limit(self.file_limit_reader.as_deref())?;
         limit.check(upload.target.total_bytes)?;
@@ -713,7 +713,7 @@ impl Engine {
     }
 
     pub fn prune_uploads(&mut self) {
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         for index in 0..self.uploads.len() {
             let invalid = self.uploads[index].as_ref().is_some_and(|upload| {
                 Instant::now() >= upload.deadline || self.check_upload(upload).is_err()
@@ -734,19 +734,19 @@ impl Engine {
     }
 
     fn discard_upload_index(&mut self, index: usize, connection: u64) {
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         if self.uploads[index]
             .as_ref()
             .is_some_and(|upload| upload.connection == connection)
         {
             self.uploads[index] = None;
         }
-        #[cfg(not(all(feature = "sqlcipher", unix)))]
+        #[cfg(not(feature = "sqlcipher"))]
         let _ = (index, connection);
     }
 
     pub fn clear_uploads(&mut self) {
-        #[cfg(all(feature = "sqlcipher", unix))]
+        #[cfg(feature = "sqlcipher")]
         for upload in &mut self.uploads {
             *upload = None;
         }

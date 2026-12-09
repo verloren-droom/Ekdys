@@ -20,6 +20,8 @@ Windows 与 Linux 沿现有桌面拖放入口接入会话附件。两端用同�
 
 顶层插件入口的长按／鼠标次键菜单加入启用、禁用和已受理视图声明的快捷动作。聊天插件声明创建群聊和好友申请，添加好友留在会话列表工具栏。macOS 的 Flutter 回归 81 项通过，覆盖启停、拒绝过期快捷动作、原拖动行为及附件加号。CLI 控件回归 19 项、SDK 90 项和聊天包验证通过。截图由 Flutter 实际渲染，使用合成会话和附件策略。 [客户端交互](../contracts/host/client-ui.md#管理页工作区与外壳贡献) · [控件契约](../contracts/host/widgets.md)
 
+共享 Engine 的事件操作移出 Unix 编译限制，存储、上传和发布按 `sqlcipher` 功能选择。CLI 图形握手接收已验证的审批存储，服务端和供钥程序共用匿名秘密输入适配。CLI 图形测试 14 项及实际审批通道 3 项、服务端签名与供钥相关 5 项及对端事件 2 项通过。启动组曾复现一秒 worker 交换超时，原期限单独复验通过。Windows x64 默认配置交叉检查、Linux x64／Android arm64／iOS arm64 模拟器的 `ekdys-core` 交叉检查，以及 macOS 上 SQLCipher 与媒体功能的编译检查通过。Windows 持续图形通道、服务监督、存储适配和实机运行仍待接入或验证。 [架构边界](../architecture/overview.md#技术实现与替换边界) · [平台矩阵](../clients/platforms.md)
+
 Linux 桌面插件的前台通知按钮已接入现有 Freedesktop 通知服务。通知仍由受信 CLI 按当前插件权限、动作和期限复核，并使用客户端生成的通用文案。512 MiB ARM64 Linux 虚拟机使用实际 D-Bus 与合成通知服务验证了服务发现、投递、点击、应用提醒与插件类别隔离、同类替换、在途上限、取消范围、超时清理和服务重新出现后的恢复。Linux Runner 通过交叉语法检查。Flutter 全套 209 项通过，包含真实 CLI 和 worker 的设备回归。桌面呈现及窗口交互待验。 [插件设备操作](../clients/platforms.md#插件设备操作) · [通知契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 GitHub Linux 客户端构建在依赖准备阶段耗尽 45 分钟。Rust 工具链安装、APT 索引刷新均已完成。APT 从运行器配置的 Ubuntu 区域镜像下载依赖时持续缓慢并多次重试，直到取消前才切到 Ubuntu 官方归档。构建任务改为仅使用当前任务内生成的 Ubuntu 官方 HTTPS 软件源，沿用 Ubuntu 归档签名校验，省略翻译索引和推荐包。Rust 工具链、索引和依赖安装各保留独立期限和阶段日志。 [失败的 Linux 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166)
