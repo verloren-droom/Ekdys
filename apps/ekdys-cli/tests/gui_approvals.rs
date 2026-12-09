@@ -290,9 +290,12 @@ fn local_storage_cleanup_is_limited_to_the_selected_installation_and_category() 
     workspace.lock_shared().unwrap();
     assert_eq!(gui.request(clear("data"))["code"], "plugin_storage_in_use");
     check(&mut gui, 35, 19);
+    workspace.unlock().unwrap();
     drop(workspace);
 
-    assert_eq!(gui.request(clear("cache"))["dataBytes"], 35);
+    let cleared = gui.request(clear("cache"));
+    assert_eq!(cleared["status"], "plugin_storage", "{cleared}");
+    assert_eq!(cleared["dataBytes"], 35);
     assert!(!cache.exists());
     symlink(&other_data, &cache).unwrap();
     assert_eq!(

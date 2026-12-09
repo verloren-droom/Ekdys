@@ -5,7 +5,7 @@ use ekdys_core::{JsonObject, Manifest};
 use ekdys_package::{Package, source::Origin};
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -30,7 +30,7 @@ pub(super) struct Library {
 }
 
 pub(super) struct WorkspaceLease {
-    _directory: File,
+    _directory: platform::WorkspaceLease,
 }
 
 const MAX_CATALOG_BYTES: usize = 4608;
@@ -348,10 +348,10 @@ mod tests {
     use super::*;
     use ring::rand::{SecureRandom, SystemRandom};
 
-    struct TestDirectory(PathBuf);
+    pub(super) struct TestDirectory(pub(super) PathBuf);
 
     impl TestDirectory {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let mut nonce = [0; 8];
             SystemRandom::new().fill(&mut nonce).unwrap();
             Self(std::env::temp_dir().join(format!("ekdys-library-{}", encode_hex(&nonce))))

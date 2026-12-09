@@ -98,7 +98,20 @@ pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> 
     Ok(directory)
 }
 
-pub(super) fn workspace_lease(path: &Path, exclusive: bool) -> Result<File, &'static str> {
+pub(super) struct WorkspaceLease(File);
+
+impl Drop for WorkspaceLease {
+    fn drop(&mut self) {
+        // A parallel Unix spawn can briefly hold a copy until exec even
+        // with O_CLOEXEC. Unlocking ends the lease before closing our copy.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn workspace_lease(
+    path: &Path,
+    exclusive: bool,
+) -> Result<WorkspaceLease, &'static str> {
     let directory = open_private_directory(path)?;
     let result = if exclusive {
         directory.try_lock()
@@ -106,7 +119,7 @@ pub(super) fn workspace_lease(path: &Path, exclusive: bool) -> Result<File, &'st
         directory.try_lock_shared()
     };
     result.map_err(|_| "plugin_library_busy")?;
-    Ok(directory)
+    Ok(WorkspaceLease(directory))
 }
 
 pub(super) fn retire(installed: &Path, retired: &Path, names: &[&str]) -> Result<(), &'static str> {
@@ -127,4 +140,24 @@ pub(super) fn retire(installed: &Path, retired: &Path, names: &[&str]) -> Result
     fs::remove_dir(retired)
         .and_then(|()| retirement.sync_all())
         .map_err(|_| "plugin_uninstall_cleanup_failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_workspace_releases_the_lock_even_while_a_descriptor_copy_exists() {
+        let parent = super::super::tests::TestDirectory::new();
+        private_directory(&parent.0).unwrap();
+        let workspace = workspace_lease(&parent.0, false).unwrap();
+        let inherited = workspace.0.try_clone().unwrap();
+        assert_eq!(
+            workspace_lease(&parent.0, true).err(),
+            Some("plugin_library_busy")
+        );
+        drop(workspace);
+        assert!(workspace_lease(&parent.0, true).is_ok());
+        drop(inherited);
+    }
 }

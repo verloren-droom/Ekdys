@@ -159,7 +159,12 @@ pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> 
     open_private_directory_with(path, &security)
 }
 
-pub(super) fn workspace_lease(path: &Path, exclusive: bool) -> Result<File, &'static str> {
+pub(super) type WorkspaceLease = File;
+
+pub(super) fn workspace_lease(
+    path: &Path,
+    exclusive: bool,
+) -> Result<WorkspaceLease, &'static str> {
     let directory = open_directory_lease(path, exclusive).map_err(directory_error)?;
     if !files::has_private_access(&directory) {
         return Err("plugin_library_private_required");
