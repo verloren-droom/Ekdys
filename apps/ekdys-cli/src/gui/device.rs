@@ -237,6 +237,7 @@ fn valid_result(capability: Capability, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ekdys_core::parse_json;
 
     const OP: Capability = Capability::LocationApproximate;
 

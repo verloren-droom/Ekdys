@@ -234,7 +234,7 @@ impl Outcome {
         if reply["status"] == "view"
             && let Some(previews) = &account.avatar_previews
             && reply.to_string().len() + previews.to_string().len() + 20
-                <= super::channel::MAX_RESPONSE
+                <= crate::gui_frames::MAX_RESPONSE
         {
             reply[avatar::PREVIEWS_FIELD] = previews.clone();
         }

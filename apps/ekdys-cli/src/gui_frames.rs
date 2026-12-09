@@ -1,11 +1,20 @@
 //! GUI control frame rules independent of the operating system pipe adapter.
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const MAX_REQUEST: usize = 4096;
+pub(crate) const MAX_REQUEST: usize = 4096;
 pub(crate) const MAX_RESPONSE: usize = 16_384;
 const MAX_CATALOG_RESPONSE: usize = 32_768;
+
+pub(crate) fn frame_length(prefix: [u8; 4], limit: usize) -> Result<usize, &'static str> {
+    let length = u32::from_be_bytes(prefix) as usize;
+    (1..=limit)
+        .contains(&length)
+        .then_some(length)
+        .ok_or("gui_frame_too_large")
+}
 
 pub(crate) fn receive(
     timeout: Duration,
@@ -21,21 +30,45 @@ pub(crate) fn receive(
     if !read(&mut prefix[1..], Some(deadline))? {
         return Err("gui_frame_truncated");
     }
-    let length = u32::from_be_bytes(prefix) as usize;
     let limit = if large_result {
         MAX_RESPONSE
     } else {
         MAX_REQUEST
     };
-    if length == 0 || length > limit {
-        return Err("gui_frame_too_large");
-    }
+    let length = frame_length(prefix, limit)?;
     let mut body = vec![0; length];
     if !read(&mut body, Some(deadline))? {
         return Err("gui_frame_truncated");
     }
     let text = String::from_utf8(body).map_err(|_| "gui_frame_invalid")?;
     Ok(Some((text, started)))
+}
+
+pub(crate) fn decode_request<T: DeserializeOwned>(
+    text: &str,
+    session: &str,
+    sequence: u64,
+) -> Result<(T, bool), &'static str> {
+    let Value::Object(mut fields) =
+        ekdys_core::parse_json(text).map_err(|_| "gui_request_invalid")?
+    else {
+        return Err("gui_request_invalid");
+    };
+    if !fields
+        .remove("session")
+        .is_some_and(|value| value.as_str() == Some(session))
+        || fields.remove("sequence").and_then(|value| value.as_u64()) != Some(sequence)
+    {
+        return Err("gui_request_stale");
+    }
+    let progress = match fields.remove("progress") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        _ => return Err("gui_request_invalid"),
+    };
+    let operation =
+        serde_json::from_value(Value::Object(fields)).map_err(|_| "gui_request_invalid")?;
+    Ok((operation, progress))
 }
 
 pub(crate) fn encode(value: &Value) -> Result<Vec<u8>, &'static str> {
@@ -59,6 +92,42 @@ pub(crate) fn encode(value: &Value) -> Result<Vec<u8>, &'static str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn request_envelope_rejects_replay_and_noncanonical_progress() {
+        #[derive(Debug, serde::Deserialize, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            operation: String,
+        }
+
+        let valid = r#"{"session":"current","sequence":2,"progress":true,"operation":"install"}"#;
+        assert_eq!(
+            decode_request(valid, "current", 2),
+            Ok((
+                Request {
+                    operation: "install".into()
+                },
+                true
+            ))
+        );
+        for (session, sequence) in [("other", 2), ("current", 3)] {
+            assert_eq!(
+                decode_request::<Request>(valid, session, sequence),
+                Err("gui_request_stale")
+            );
+        }
+        for invalid in [
+            r#"{"session":"current","sequence":2,"progress":false,"operation":"install"}"#,
+            r#"{"session":"current","session":"other","sequence":2,"operation":"install"}"#,
+            r#"{"session":"current","sequence":2,"operation":"install","extra":0}"#,
+        ] {
+            assert_eq!(
+                decode_request::<Request>(invalid, "current", 2),
+                Err("gui_request_invalid")
+            );
+        }
+    }
 
     #[test]
     fn prefix_and_body_use_one_deadline_after_the_first_byte() {

@@ -2,20 +2,21 @@
 pub mod account;
 mod approvals;
 pub use approvals::SharedDecisions;
-mod channel;
 mod device;
 use crate::plugin_library as library;
 pub mod request;
 mod updates;
 
 use crate::{
+    gui_channel::Channel,
+    gui_frames,
     host::{
         CallError, execute_authorized,
         widget::{QuoteSelection, WidgetSession, optional_string, present_object, supports_widget},
     },
     packages,
 };
-use ekdys_core::{Capability, Consent, Host, MAX_MANIFEST_BYTES, Manifest, parse_json};
+use ekdys_core::{Capability, Consent, Host, MAX_MANIFEST_BYTES, Manifest};
 use ekdys_executor::{Cancellation, ExecutionReport, WorkerCommand};
 use ekdys_package::{MAX_ARCHIVE_BYTES, MAX_SOURCE_BYTES, Package, source::Origin};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -158,26 +159,8 @@ enum Operation {
 }
 
 fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool), &'static str> {
-    let Value::Object(mut fields) = parse_json(text).map_err(|_| "gui_request_invalid")? else {
-        return Err("gui_request_invalid");
-    };
-    if fields
-        .remove("session")
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .as_deref()
-        != Some(session)
-        || fields.remove("sequence").and_then(|v| v.as_u64()) != Some(sequence)
-    {
-        return Err("gui_request_stale");
-    }
-    let progress = match fields.remove("progress") {
-        None => false,
-        Some(Value::Bool(true)) => true,
-        _ => return Err("gui_request_invalid"),
-    };
-    let operation =
-        serde_json::from_value(Value::Object(fields)).map_err(|_| "gui_request_invalid")?;
-    if text.len() > 4096
+    let (operation, progress) = gui_frames::decode_request(text, session, sequence)?;
+    if text.len() > gui_frames::MAX_REQUEST
         && !matches!(
             operation,
             Operation::Action(WidgetAction {
@@ -961,7 +944,7 @@ fn run_gui<'a>(
     path: Option<&Path>,
     keeper: Option<std::os::fd::BorrowedFd<'a>>,
 ) -> Result<(), CallError> {
-    let mut channel = channel::Channel::stdio()?;
+    let channel = Channel::stdio()?;
     let remembered = match keeper {
         None => None,
         Some(keeper) => {
@@ -1214,8 +1197,7 @@ fn run_gui<'a>(
                 } else {
                     input_deadline
                 };
-                let cancelled = || !channel.input_is_idle();
-                let control = crate::servers::Control::new(end, &cancelled);
+                let control = crate::server_profile::Control::new(end, &cancelled);
                 crate::server_profile::public_profile_response(
                     &body,
                     expected_origin.as_deref(),

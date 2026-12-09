@@ -1,5 +1,5 @@
 //! One approved HTTPS operation over an anonymous host channel.
-use super::channel::Channel;
+use crate::{gui_channel::Channel, gui_frames};
 use ekdys_core::{
     MAX_HTTPS_ARGUMENT_BYTES, MAX_JSON_BYTES, parse_json, valid_display_text, valid_display_title,
 };
@@ -250,26 +250,16 @@ impl Plan {
     }
 }
 
-fn read_exact(channel: &Channel, bytes: &mut [u8], deadline: Instant) -> Result<(), &'static str> {
-    if !channel.read(bytes, Some(deadline))? {
-        return Err("gui_frame_truncated");
-    }
-    Ok(())
-}
-
 fn read_frame(
     channel: &Channel,
     max: usize,
     deadline: Instant,
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let mut prefix = [0; 4];
-    read_exact(channel, &mut prefix, deadline)?;
-    let bytes = u32::from_be_bytes(prefix) as usize;
-    if !(1..=max).contains(&bytes) {
-        return Err("gui_frame_too_large");
-    }
+    channel.read_exact(&mut prefix, deadline)?;
+    let bytes = gui_frames::frame_length(prefix, max)?;
     let mut data = Zeroizing::new(vec![0; bytes]);
-    read_exact(channel, &mut data, deadline)?;
+    channel.read_exact(&mut data, deadline)?;
     Ok(data)
 }
 
@@ -634,7 +624,7 @@ pub fn run() -> Result<(), &'static str> {
     let mut prompt = control.value.take().map(Zeroizing::new);
     if control.excerpt == Some(true) {
         let mut first = [0; 4];
-        read_exact(&channel, &mut first, budget.deadline())?;
+        channel.read_exact(&mut first, budget.deadline())?;
         let source = read_frame(&channel, MAX_EXCERPT_BYTES, budget.deadline())?;
         append_excerpt(
             prompt.as_mut().ok_or(INVALID)?,

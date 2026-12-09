@@ -106,6 +106,10 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 ### Windows 安装与 Linux 构建（2026-12-09）
 
+Rust CLI 将帧长度、请求会话与顺序、补充数据读取移到共享层。Unix 管道只负责端点校验、非阻塞读写、等待和断线观察。通道先尝试 I/O，数据尚未到达或输出背压时再等待。macOS 定向验证 74 项通过，含同一帧的部分输入期限、写端背压、断线及保护审批流程。Windows x64 GNU 测试目标交叉检查通过。Windows 安装作业已加入共享帧层测试，图形运行仍依赖 Windows 通道和权限保管适配。 [通道契约](../contracts/host/client-ui.md#所有权与通道)
+
+同机 Debug CLI 用匿名管道交替测量改动前后各 6 批，每批在一个会话连续往返 20,000 次。请求为未配置插件库时的 `plugin_list`，每次核对受限回执，统计包含首样本。改动前后往返 p99 分别为 223.3 µs 和 204.3 µs，子进程 CPU 每请求为 32.2 µs 和 29.7 µs。该负载仅覆盖本地协议往返，完整插件、长时间运行并发和低配设备的性能资格按原计划验收。
+
 Rust 插件库的顺序、去重、读取、更新和卸载流程已从 Unix 图形桥接移到独立模块。提交 `112340d` 的 Windows x64 安装作业通过同一库的原生 NTFS 目录事务测试，覆盖独占选库、取消、顺序重读、替换和卸载。macOS 定向测试 99 项通过，含实际 CLI 的授权和存储回归。图形桥接仍需接入受控通道、工作区锁及权限保管。 [Windows 安装作业](https://github.com/verloren-droom/Ekdys/actions/runs/48243870977/job/148097385683) · [插件包来源](../contracts/host/package-sources.md)
 
 Linux 客户端构建曾在区域镜像下载系统依赖时耗尽 GitHub 任务时间。改用经 Ubuntu 归档签名验证的官方 HTTPS 源，分别限制索引更新和安装阶段，并关闭非必需下载。修复提交的 Linux 作业完成依赖准备、客户端打包及随包 CLI、worker 和 server 验证。 [原失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166) · [修复后的 Linux 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48222863879/job/148027187020)

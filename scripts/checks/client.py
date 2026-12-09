@@ -175,7 +175,7 @@ def main():
         if args.mode == 'check':
             run('rust-format', [cargo, 'fmt', '-p', 'ekdys-cli', '--', '--check'], selected=rust)
             run('rust-clippy', [cargo, 'clippy', '--locked', '-p', 'ekdys-cli', '--all-targets', '--', '-D', 'warnings'], selected=rust)
-            run('rust-gui', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--lib', 'gui::'], selected=rust)
+            run('rust-gui', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--lib', 'gui'], selected=rust)
             run('rust-servers', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--test', 'servers'], selected=rust)
             run('rust-build', [cargo, 'build', '--locked', '-p', 'ekdys-cli', '-p', 'ekdys-worker'], selected=rust)
         run('dart-format', [flutter.with_name('dart'), 'format', '--output=none', '--set-exit-if-changed',
