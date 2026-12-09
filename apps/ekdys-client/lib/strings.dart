@@ -621,6 +621,13 @@ final class ClientStrings {
   String get signIn => _text('signIn');
   String get account => _text('account');
   String get signOut => _text('signOut');
+  String get accountDelete => _text('accountDelete');
+  String get accountDeleteConfirm => _text('accountDeleteConfirm');
+  String get accountDeleteWarning => _text('accountDeleteWarning');
+  String accountDeleteTarget(String account) =>
+      _text('accountDeleteTarget').replaceAll('{account}', account);
+  String accountDeleteServer(String server) =>
+      _text('accountDeleteServer').replaceAll('{server}', server);
   String get user => _text('user');
   String get accountNickname => _text('accountNickname');
   String get accountNicknameHint => _text('accountNicknameHint');

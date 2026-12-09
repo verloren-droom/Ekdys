@@ -12,6 +12,10 @@ Windows 与 Linux 沿现有桌面拖放入口接入会话附件。两端用同�
 
 同一提交的 macOS 原生存储验收前七阶段通过，服务端库阶段耗时 188.585 秒，启动回归在剩余 60.155 秒时耗尽 270 秒总预算。CI 改为用同一套 `opt-level=3` 产物执行编译准备和验收，保留开发断言、溢出检查及源码行号。共享 TLS 测试夹具用 OpenSSL 一次生成密钥并签发证书，每套直连证书减少三次子进程，含中间证书的夹具减少四次。仍逐套生成身份并验证真实 TLS、证书链及撤销。本机 OpenSSL 3 用同一 CA、相同证书参数对照测试，每个方案各执行 18 次三张端证书签发，耗时中位数从 182.3 ms 降至 71.0 ms。原八阶段、串行用例、四次 Store 强制终止、十一项产物和业务期限继续适用。 [原生存储失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48281858232/job/148226231880) · [验证规范](verification.md#验证节奏)
 
+修复提交 `40047bb` 的 GitHub 产品检查与五端客户端构建均通过。macOS 原生存储验收报告总耗时 242.032 秒，八阶段、四次 Store 强制终止和十一项可执行产物均已核对。服务端库阶段耗时 160.148 秒。本机同配置验收曾在该阶段复现 worker 交换超时，完整请求已写入且一秒内未收到响应。该独立问题仍待查明。 [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48288533164) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/48288532865)
+
+账号注销界面以合成账号验证。入口随账号页正文滚动，确认弹窗展示服务器和稳定 ID，换号后旧确认失效。生产入口待服务端按账号清理、插件归属预检、不可复用 ID 及恢复验证接通后开放。聊天的群主转让前置条件与历史显示由插件负责。 [账号注销](../product/accounts.md#普通账号主动注销) · [聊天插件契约](../../plugins/chat-ts/docs/protocol.md#账号注销时的聊天数据)
+
 Linux 桌面插件的前台通知按钮已接入现有 Freedesktop 通知服务。通知仍由受信 CLI 按当前插件权限、动作和期限复核，并使用客户端生成的通用文案。512 MiB ARM64 Linux 虚拟机使用实际 D-Bus 与合成通知服务验证了服务发现、投递、点击、应用提醒与插件类别隔离、同类替换、在途上限、取消范围、超时清理和服务重新出现后的恢复。Linux Runner 通过交叉语法检查。Flutter 全套 209 项通过，包含真实 CLI 和 worker 的设备回归。桌面呈现及窗口交互待验。 [插件设备操作](../clients/platforms.md#插件设备操作) · [通知契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 GitHub Linux 客户端构建在依赖准备阶段耗尽 45 分钟。Rust 工具链安装、APT 索引刷新均已完成。APT 从运行器配置的 Ubuntu 区域镜像下载依赖时持续缓慢并多次重试，直到取消前才切到 Ubuntu 官方归档。构建任务改为仅使用当前任务内生成的 Ubuntu 官方 HTTPS 软件源，沿用 Ubuntu 归档签名校验，省略翻译索引和推荐包。Rust 工具链、索引和依赖安装各保留独立期限和阶段日志。 [失败的 Linux 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166)

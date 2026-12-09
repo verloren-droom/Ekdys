@@ -30,6 +30,7 @@ class AccountPanel extends StatefulWidget {
     this.onAnnouncements,
     this.announcementPending = false,
     this.onChangePassword,
+    this.onDeleteAccount,
     this.selectAvatar = selectAccountAvatar,
   });
 
@@ -42,6 +43,7 @@ class AccountPanel extends StatefulWidget {
   final VoidCallback? onAnnouncements;
   final bool announcementPending;
   final VoidCallback? onChangePassword;
+  final Future<void> Function()? onDeleteAccount;
   final Future<Uint8List?> Function() selectAvatar;
 
   @override
@@ -143,12 +145,119 @@ class _AccountPanelState extends State<AccountPanel>
 
   bool? _verified;
   bool _choosingAvatar = false;
+  bool _confirmingDeletion = false;
 
   bool _sameSession(String address, int? session) =>
       mounted &&
       widget.connection.session == session &&
       widget.connection.id == widget.owner &&
       widget.connection.origin == address;
+
+  Future<void> _confirmAccountDeletion(String address) async {
+    final owner = widget.owner;
+    final connection = widget.connection;
+    final session = connection.session;
+    if (session == null ||
+        widget.onDeleteAccount == null ||
+        _confirmingDeletion) {
+      return;
+    }
+    setState(() => _confirmingDeletion = true);
+    final s = widget.strings;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          final theme = Theme.of(context);
+          final colors = theme.colorScheme;
+          return AlertDialog(
+            scrollable: true,
+            title: Row(
+              spacing: 12,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.errorContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Icon(
+                      Icons.person_remove_outlined,
+                      size: 20,
+                      color: colors.onErrorContainer,
+                    ),
+                  ),
+                ),
+                Expanded(child: Text(s.accountDelete)),
+              ],
+            ),
+            content: SizedBox(
+              width: 370,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  Text(s.accountDeleteWarning),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          s.accountDeleteTarget(owner),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        Text(
+                          s.accountDeleteServer(address),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                key: const ValueKey('account-delete-confirm'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.error,
+                  foregroundColor: colors.onError,
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(s.accountDeleteConfirm),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed == true &&
+          widget.owner == owner &&
+          identical(widget.connection, connection) &&
+          _sameSession(address, session) &&
+          !connection.administrator &&
+          !connection.busy) {
+        await widget.onDeleteAccount?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _confirmingDeletion = false);
+    }
+  }
 
   Future<void> _changeAvatar(String address) async {
     final session = widget.connection.session;
@@ -407,6 +516,8 @@ class _AccountPanelState extends State<AccountPanel>
         size: 88,
         avatar: widget.connection.avatar,
       );
+      final canDelete =
+          !administrator && widget.onDeleteAccount != null && address != null;
       Widget accountButton({
         required String id,
         required String label,
@@ -676,6 +787,19 @@ class _AccountPanelState extends State<AccountPanel>
                 ],
               ),
             ),
+            if (canDelete)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const ValueKey('account-details-delete'),
+                  style: TextButton.styleFrom(foregroundColor: colors.error),
+                  onPressed: busy || _confirmingDeletion
+                      ? null
+                      : () => _confirmAccountDeletion(address),
+                  icon: const Icon(Icons.person_remove_outlined, size: 18),
+                  label: Text(s.accountDelete),
+                ),
+              ),
           ],
         ),
       );
