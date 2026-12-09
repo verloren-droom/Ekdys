@@ -5601,7 +5601,16 @@ void main() {
             return file;
           },
         );
-        await tester.pump();
+        for (
+          var attempt = 0;
+          attempt < 50 && confirm.evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
         await tester.pumpAndSettle();
         expect(confirm, findsOneWidget);
       }
@@ -5615,14 +5624,18 @@ void main() {
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
-      await operation;
+      await tester.runAsync(
+        () => operation.timeout(const Duration(seconds: 3)),
+      );
       expect(bridge.sent, isEmpty);
 
       await drop();
       expect(find.text('Send to Bob'), findsOneWidget);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
-      await operation;
+      await tester.runAsync(
+        () => operation.timeout(const Duration(seconds: 3)),
+      );
       expect(bridge.sent.single.$1, 'bob');
       expect(bridge.sent.single.$2, orderedEquals(bytes));
       expect(bridge.sent.single.$3, 'notes.TXT');
