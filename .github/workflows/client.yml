@@ -286,7 +286,7 @@ jobs:
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --test server_profile --test package_release --test package_updates
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::tests::
-            if ($LASTEXITCODE -ne 0) { throw 'Windows plugin library catalog transaction failed.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Windows plugin catalog transaction or workspace lease failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib gui_frames::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows GUI frame validation failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact

@@ -98,6 +98,17 @@ pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> 
     Ok(directory)
 }
 
+pub(super) fn workspace_lease(path: &Path, exclusive: bool) -> Result<File, &'static str> {
+    let directory = open_private_directory(path)?;
+    let result = if exclusive {
+        directory.try_lock()
+    } else {
+        directory.try_lock_shared()
+    };
+    result.map_err(|_| "plugin_library_busy")?;
+    Ok(directory)
+}
+
 pub(super) fn retire(installed: &Path, retired: &Path, names: &[&str]) -> Result<(), &'static str> {
     if fs::symlink_metadata(retired).is_ok() {
         return Err("plugin_uninstall_recovery_required");

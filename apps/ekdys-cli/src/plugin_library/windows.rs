@@ -1,8 +1,8 @@
 use super::{Catalog, INVALID, MAX_CATALOG_BYTES};
 use ekdys_core::encoding::encode_hex;
 use ekdys_private::files::{
-    self, PrivateSecurity, delete_owned, local_ntfs_path, open_directory, remove_private_file,
-    rename_owned,
+    self, PrivateSecurity, delete_owned, local_ntfs_path, open_directory, open_directory_lease,
+    remove_private_file, rename_owned,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
@@ -24,7 +24,7 @@ pub(super) struct Selection {
 impl Selection {
     pub(super) fn open(path: &Path) -> Result<Self, &'static str> {
         let security = PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?;
-        let root = private_directory_with(path, &security)?;
+        let root = open_private_directory_with(path, &security)?;
         let path = local_ntfs_path(&root).map_err(|_| UNAVAILABLE)?;
         Ok(Self {
             root,
@@ -133,6 +133,38 @@ fn private_directory_with(path: &Path, security: &PrivateSecurity) -> Result<Fil
         }
         Err(_) => Err(UNAVAILABLE),
     }
+}
+
+fn open_private_directory_with(
+    path: &Path,
+    security: &PrivateSecurity,
+) -> Result<File, &'static str> {
+    let directory = open_directory(path, false).map_err(directory_error)?;
+    if !security.owns(&directory) {
+        return Err("plugin_library_private_required");
+    }
+    Ok(directory)
+}
+
+fn directory_error(error: io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::InvalidData => "plugin_library_private_required",
+        io::ErrorKind::WouldBlock => "plugin_library_busy",
+        _ => UNAVAILABLE,
+    }
+}
+
+pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> {
+    let security = PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?;
+    open_private_directory_with(path, &security)
+}
+
+pub(super) fn workspace_lease(path: &Path, exclusive: bool) -> Result<File, &'static str> {
+    let directory = open_directory_lease(path, exclusive).map_err(directory_error)?;
+    if !files::has_private_access(&directory) {
+        return Err("plugin_library_private_required");
+    }
+    Ok(directory)
 }
 
 pub(super) fn private_directory(path: &Path) -> Result<File, &'static str> {

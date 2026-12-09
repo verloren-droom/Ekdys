@@ -528,8 +528,6 @@ impl Connection<'_> {
             .ok_or("plugin_update_stale")?;
         let selected =
             ekdys_core::encoding::parse_hex::<32>(digest).ok_or("plugin_update_stale")?;
-        self.library()?.installed_manifest(digest)?;
-        let _package_change = self.library()?.lock_package_change(digest)?;
         let library = self.library.as_ref().ok_or("plugin_library_unavailable")?;
         let hashes = [selected, *candidate.package.sha256()];
         library.replace(
@@ -648,29 +646,34 @@ impl Connection<'_> {
             Operation::PluginUninstall { ref sha256 } | Operation::PluginRevoke { ref sha256 } => {
                 let digest =
                     ekdys_core::encoding::parse_hex(sha256).ok_or("package_reference_invalid")?;
-                self.library()?.installed_manifest(sha256)?;
-                let _package_change = self.library()?.lock_package_change(sha256)?;
-                self.approvals.remove(&digest);
-                self.windows
-                    .retain(|_, runtime| runtime.package.sha256() != &digest);
-                if self
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.package.sha256() == &digest)
-                {
-                    self.active = None;
-                }
+                let library = self.library.as_ref().ok_or("plugin_library_unavailable")?;
+                let mut release_sessions = || {
+                    self.approvals.remove(&digest);
+                    self.windows
+                        .retain(|_, runtime| runtime.package.sha256() != &digest);
+                    if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.package.sha256() == &digest)
+                    {
+                        self.active = None;
+                    }
+                };
                 let uninstall = matches!(operation, Operation::PluginUninstall { .. });
                 if uninstall {
-                    forget_package_permissions(
-                        self.library()?,
-                        self.remembered.as_ref(),
-                        &[digest],
-                    )?;
-                    self.update = None;
-                    self.library()?.uninstall(sha256)?;
-                } else if let Some(store) = &self.remembered {
-                    store.update(&digest, &[])?;
+                    library.uninstall(sha256, || {
+                        release_sessions();
+                        forget_package_permissions(library, self.remembered.as_ref(), &[digest])?;
+                        self.update = None;
+                        Ok(())
+                    })?;
+                } else {
+                    library.installed_manifest(sha256)?;
+                    let _change = library.lock_package_change(sha256)?;
+                    release_sessions();
+                    if let Some(store) = &self.remembered {
+                        store.update(&digest, &[])?;
+                    }
                 }
                 Ok(json!({"status": "plugin_changed"}))
             }

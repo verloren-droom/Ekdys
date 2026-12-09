@@ -4,10 +4,8 @@ use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_core::{JsonObject, Manifest};
 use ekdys_package::{Package, source::Origin};
 use serde_json::{Value, json};
-#[cfg(unix)]
-use std::fs::File;
 use std::{
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
 };
 
@@ -21,9 +19,7 @@ mod platform;
 #[cfg(windows)]
 #[path = "plugin_library/windows.rs"]
 mod platform;
-#[cfg(unix)]
-use platform::open_private_directory;
-use platform::{Selection, private_directory};
+use platform::{Selection, open_private_directory, private_directory};
 
 const MAX_PACKAGES: usize = 64;
 
@@ -31,6 +27,10 @@ pub(super) struct Library {
     packages: PathBuf,
     retired: PathBuf,
     selection: Selection,
+}
+
+pub(super) struct WorkspaceLease {
+    _directory: File,
 }
 
 const MAX_CATALOG_BYTES: usize = 4608;
@@ -113,11 +113,8 @@ impl Library {
         read_catalog(&self.selection)
     }
 
-    #[cfg(unix)]
-    pub(super) fn lock_package_change(&self, digest: &str) -> Result<File, &'static str> {
-        let directory = open_installed_directory(&self.packages, digest)?;
-        directory.try_lock().map_err(|_| "plugin_library_busy")?;
-        Ok(directory)
+    pub(super) fn lock_package_change(&self, digest: &str) -> Result<WorkspaceLease, &'static str> {
+        workspace_lease(&self.packages, digest, true)
     }
 
     fn select(
@@ -252,6 +249,7 @@ impl Library {
         control.stage(packages::Stage::Verifying)?;
         let index = catalog.index(previous)?;
         let old = self.selected_manifest(previous)?;
+        let _change = self.lock_package_change(previous)?;
         packages::validate_candidate(&old, package.manifest())?;
         let digest = encode_hex(package.sha256());
         if digest == previous || catalog.packages.contains(&digest) {
@@ -267,10 +265,16 @@ impl Library {
             .map_err(|_| "plugin_update_cleanup_failed")
     }
 
-    pub(super) fn uninstall(&self, digest: &str) -> Result<(), &'static str> {
+    pub(super) fn uninstall(
+        &self,
+        digest: &str,
+        revoke: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
         let mut catalog = self.catalog()?;
         let index = catalog.index(digest)?;
         let manifest = self.selected_manifest(digest)?;
+        let _change = self.lock_package_change(digest)?;
+        revoke()?;
         catalog.packages.remove(index);
         self.select(&catalog, &|| Ok(()))?;
         self.retire(digest, &manifest)
@@ -309,29 +313,34 @@ fn read_catalog(target: &Selection) -> Result<Catalog, &'static str> {
     )
 }
 
-#[cfg(unix)]
-fn open_installed_directory(packages: &Path, digest: &str) -> Result<File, &'static str> {
+fn workspace_lease(
+    packages: &Path,
+    digest: &str,
+    exclusive: bool,
+) -> Result<WorkspaceLease, &'static str> {
     parse_hex::<32>(digest).ok_or("package_reference_invalid")?;
-    open_private_directory(&packages.join(digest))
+    let directory = platform::workspace_lease(&packages.join(digest), exclusive)?;
+    Ok(WorkspaceLease {
+        _directory: directory,
+    })
 }
 
-#[cfg(unix)]
 /// The native account process may open a current installation, while the GUI
 /// CLI retains exclusive ownership of catalog writes.
-pub(super) fn open_workspace(root: &Path, digest: &str) -> Result<(File, Package), &'static str> {
+pub(super) fn open_workspace(
+    root: &Path,
+    digest: &str,
+) -> Result<(WorkspaceLease, Package), &'static str> {
     if !root.is_absolute() || root.file_name().is_none() {
         return Err("plugin_library_path_invalid");
     }
     let target = Selection::open(root)?;
     let packages = root.join("packages");
     open_private_directory(&packages)?;
-    let directory = open_installed_directory(&packages, digest)?;
-    directory
-        .try_lock_shared()
-        .map_err(|_| "plugin_library_busy")?;
+    let lease = workspace_lease(&packages, digest, false)?;
     read_catalog(&target)?.index(digest)?;
     let package = Package::read_installed(&packages.join(digest), digest)?;
-    Ok((directory, package))
+    Ok((lease, package))
 }
 
 #[cfg(test)]
@@ -400,6 +409,7 @@ mod tests {
         assert_eq!(rows[0]["id"], "dev.example.zebra");
         assert_eq!(rows[1]["id"], "dev.example.alpha");
         let first = rows[0]["sha256"].as_str().unwrap();
+        let second = rows[1]["sha256"].as_str().unwrap();
         let cancelled_catalog = Catalog {
             version: 1,
             packages: Vec::new(),
@@ -446,6 +456,38 @@ mod tests {
             Package::from_parts(&manifest, "globalThis.handle = () => 1;".into()).unwrap();
         let digest = encode_hex(updated.sha256());
         let candidate = reopened.packages.join(&digest).join("plugin.json");
+        let (workspace, opened) = open_workspace(&directory.0, first).unwrap();
+        assert_eq!(opened.sha256(), old.sha256());
+        let second_workspace = open_workspace(&directory.0, first).unwrap().0;
+        let other_workspace = open_workspace(&directory.0, second).unwrap().0;
+        assert_eq!(
+            reopened.replace(first, &updated, &Origin::Local, &acquire, || panic!(
+                "busy workspace must prevent revocation"
+            )),
+            Err("plugin_library_busy")
+        );
+        assert!(!candidate.exists());
+        drop(workspace);
+        assert_eq!(
+            reopened.uninstall(first, || panic!("busy workspace must prevent revocation")),
+            Err("plugin_library_busy")
+        );
+        assert_eq!(reopened.list().unwrap(), list);
+        drop(second_workspace);
+        let change = reopened.lock_package_change(first).unwrap();
+        assert_eq!(
+            open_workspace(&directory.0, first).err(),
+            Some("plugin_library_busy")
+        );
+        assert_eq!(
+            reopened.lock_package_change(first).err(),
+            Some("plugin_library_busy")
+        );
+        assert!(open_workspace(&directory.0, second).is_ok());
+        drop(change);
+        let missing = directory.0.join("missing-library");
+        assert!(open_workspace(&missing, first).is_err());
+        assert!(!missing.exists());
         let stop_at_selection = || candidate.exists();
         let interrupted = packages::Control::new(&stop_at_selection);
         assert_eq!(
@@ -468,6 +510,7 @@ mod tests {
             .replace(first, &updated, &Origin::Local, &acquire, || Ok(()))
             .unwrap();
         assert!(reopened.selected(first).is_err());
+        drop(other_workspace);
         drop(reopened);
         let reopened = Library::open(&directory.0).unwrap();
         assert_eq!(reopened.list().unwrap()["plugins"][0]["sha256"], digest);
@@ -475,7 +518,7 @@ mod tests {
             reopened.list().unwrap()["plugins"][1]["id"],
             "dev.example.alpha"
         );
-        reopened.uninstall(&digest).unwrap();
+        reopened.uninstall(&digest, || Ok(())).unwrap();
         assert_eq!(
             reopened.list().unwrap()["plugins"]
                 .as_array()
@@ -483,9 +526,7 @@ mod tests {
                 .len(),
             1
         );
-        reopened
-            .uninstall(rows[1]["sha256"].as_str().unwrap())
-            .unwrap();
+        reopened.uninstall(second, || Ok(())).unwrap();
         assert_eq!(reopened.list().unwrap()["plugins"], json!([]));
     }
 }

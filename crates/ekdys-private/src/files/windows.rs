@@ -12,7 +12,7 @@ use std::{
     ptr::{null_mut, read_unaligned},
 };
 use windows_sys::Win32::{
-    Foundation::{HANDLE, INVALID_HANDLE_VALUE, LocalFree},
+    Foundation::{ERROR_SHARING_VIOLATION, HANDLE, INVALID_HANDLE_VALUE, LocalFree},
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION,
         AclSizeInformation, AddAccessAllowedAceEx,
@@ -26,12 +26,12 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
-        FILE_ALL_ACCESS, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
-        FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_WRITE_ATTRIBUTES, FileDispositionInfo, FileRenameInfo, GetFileInformationByHandle,
-        GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, OPEN_ALWAYS, READ_CONTROL,
-        SetFileInformationByHandle,
+        FILE_ADD_FILE, FILE_ALL_ACCESS, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
+        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FileDispositionInfo, FileRenameInfo,
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
+        OPEN_ALWAYS, READ_CONTROL, SetFileInformationByHandle,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION},
@@ -303,14 +303,39 @@ fn wide_path(path: &std::path::Path) -> io::Result<Vec<u16>> {
 }
 
 pub fn open_directory(path: &Path, deletable: bool) -> io::Result<File> {
+    open_directory_with_access(
+        path,
+        if deletable { DELETE } else { 0 },
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )
+}
+
+/// Nonblocking Windows directory lease. Readers admit other readers, while an
+/// exclusive owner admits only the DELETE access used to retire the directory.
+pub fn open_directory_lease(path: &Path, exclusive: bool) -> io::Result<File> {
+    let (access, share) = if exclusive {
+        (FILE_ADD_FILE, FILE_SHARE_DELETE)
+    } else {
+        (FILE_LIST_DIRECTORY, FILE_SHARE_READ)
+    };
+    open_directory_with_access(path, access, share).map_err(|error| {
+        if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+            io::ErrorKind::WouldBlock.into()
+        } else {
+            error
+        }
+    })
+}
+
+fn open_directory_with_access(path: &Path, access: u32, share: u32) -> io::Result<File> {
     let path = path.components().as_path();
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || super::is_reparse_point(&metadata) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let directory = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | if deletable { DELETE } else { 0 })
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | access)
+        .share_mode(share)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let metadata = directory.metadata()?;

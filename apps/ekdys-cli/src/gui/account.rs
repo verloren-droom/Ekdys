@@ -14,8 +14,8 @@ use ekdys_peer::{Traffic, TrafficSample};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::time::Instant;
-use std::{fs::File, path::Path};
 use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
@@ -55,7 +55,7 @@ pub enum Request {
 struct Active<'a> {
     runtime: Runtime<'a>,
     lease: Option<Zeroizing<[u8; 32]>>,
-    _installation: Option<File>,
+    _installation: Option<library::WorkspaceLease>,
 }
 
 #[derive(Default)]
@@ -252,7 +252,7 @@ impl Packages<'_> {
         self,
         path: Option<&str>,
         digest: &str,
-    ) -> Result<(Option<File>, Package), &'static str> {
+    ) -> Result<(Option<library::WorkspaceLease>, Package), &'static str> {
         match (self, path.map(Path::new)) {
             (Self::Registry(shares_connection), Some(path)) if path.is_absolute() => {
                 let package = Package::read(path)?;
