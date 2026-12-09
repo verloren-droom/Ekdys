@@ -239,8 +239,34 @@ fn selected_release_checks_directory_and_archive_then_recovers_after_rejections(
         origin,
         ekdys_package::source::Origin::SignedArchive { .. }
     ));
+    let (_, byte_len) =
+        ekdys_package::Package::read_installed_metadata(&installed, &expected_package).unwrap();
+    assert_eq!(byte_len, manifest.len() + package.source().len());
+    assert!(
+        ekdys_package::Package::read_installed_logo(&installed, &expected_package)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        ekdys_package::Package::read_installed(&installed, &expected_package)
+            .unwrap()
+            .sha256(),
+        package.sha256()
+    );
     #[cfg(windows)]
     {
+        let receipt = installed.join("source.json");
+        let read_receipt = || ekdys_private::files::read(&receipt, 4096, true);
+        let original_receipt = read_receipt().unwrap();
+        let other_name = library.join("收据硬链接");
+        fs::hard_link(&receipt, &other_name).unwrap();
+        assert_eq!(
+            read_receipt(),
+            Err(ekdys_private::files::ReadError::Permissions)
+        );
+        fs::remove_file(other_name).unwrap();
+        assert_eq!(read_receipt().unwrap(), original_receipt);
+
         let manifest = installed.join("plugin.json");
         let mut permissions = fs::metadata(&manifest).unwrap().permissions();
         assert!(permissions.readonly());

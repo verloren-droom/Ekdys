@@ -64,12 +64,11 @@ impl Package {
 
     /// Authenticate the catalog selection and the displayed resource without
     /// reading unrelated payloads or starting a plugin instance.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn read_installed_logo(
         path: &Path,
         expected: &str,
     ) -> Result<Option<Vec<u8>>, &'static str> {
-        use std::os::unix::fs::FileExt;
         Self::with_installed_source(path, expected, |directory, package| {
             let manifest = package.manifest;
             let Some((offset, entry)) = logo_entry(&manifest) else {
@@ -81,8 +80,7 @@ impl Package {
                 return Err("package_resources_missing");
             }
             let mut bytes = vec![0; entry.bytes];
-            file.read_exact_at(&mut bytes, offset as u64)
-                .map_err(|_| "package_unreadable")?;
+            files::read_range(file, offset as u64, &mut bytes).map_err(|_| "package_unreadable")?;
             let sha256 = parse_hex::<32>(&entry.sha256).ok_or("invalid_manifest")?;
             if digest(&SHA256, &bytes).as_ref() != sha256 {
                 return Err("package_resource_mismatch");
@@ -193,8 +191,8 @@ impl Package {
     }
 
     /// Only the host's private installation directory uses this entry point.
-    /// An older writable copy is sealed on its already verified descriptor.
-    #[cfg(unix)]
+    /// Validate the selected manifest on the same open descriptor.
+    #[cfg(any(unix, windows))]
     pub fn read_installed(directory: &Path, expected: &str) -> Result<Self, &'static str> {
         Self::with_installed_source(directory, expected, |directory, package| {
             package.load_resources(|limit| directory.read_bytes(PLUGIN_RESOURCES_FILE, limit))
@@ -202,7 +200,7 @@ impl Package {
     }
 
     /// Return verified catalog metadata without retaining the resource archive.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn read_installed_metadata(
         directory: &Path,
         expected: &str,
@@ -218,26 +216,18 @@ impl Package {
         })
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn with_installed_source<T>(
         path: &Path,
         expected: &str,
         inspect: impl FnOnce(&files::Directory, PackageSource) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let directory = files::Directory::open_private(path)?;
         let (file, metadata) = directory.open_regular(PLUGIN_MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
         let text = files::read_text(&file, &metadata, MAX_MANIFEST_BYTES)?;
         let package = PackageSource::from_directory(&directory, text, Some(expected))?;
         let result = inspect(&directory, package)?;
-        if metadata.nlink() != 1 || metadata.uid() != nix::unistd::geteuid().as_raw() {
-            return Err("package_manifest_protection_failed");
-        }
-        if metadata.mode() & 0o7777 != 0o400 {
-            file.set_permissions(std::fs::Permissions::from_mode(0o400))
-                .and_then(|()| file.sync_all())
-                .map_err(|_| "package_manifest_protection_failed")?;
-        }
+        files::validate_installed_manifest(&file, &metadata)?;
         Ok(result)
     }
 }

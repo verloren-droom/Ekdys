@@ -82,7 +82,7 @@ impl Directory {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(super) fn open_private(path: &Path) -> Result<Self, &'static str> {
         let directory = Self::open(path)?;
         directory.require_private()?;
@@ -238,7 +238,7 @@ fn read_bytes(file: &File, metadata: &Metadata, max: usize) -> Result<Vec<u8>, &
     Ok(bytes)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn verify_resource_file(
     directory: &Directory,
     resources: &[ekdys_core::PluginResource],
@@ -272,4 +272,48 @@ pub(super) fn verify_resource_file(
         Err(_) => Err("package_unreadable"),
         Ok(()) => Err("package_file_rejected"),
     }
+}
+
+#[cfg(unix)]
+pub(super) fn validate_installed_manifest(
+    file: &File,
+    metadata: &Metadata,
+) -> Result<(), &'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    const FAILED: &str = "package_manifest_protection_failed";
+    if metadata.nlink() != 1 || metadata.uid() != nix::unistd::geteuid().as_raw() {
+        return Err(FAILED);
+    }
+    if metadata.mode() & 0o7777 != 0o400 {
+        file.set_permissions(fs::Permissions::from_mode(0o400))
+            .and_then(|()| file.sync_all())
+            .map_err(|_| FAILED)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn validate_installed_manifest(
+    file: &File,
+    metadata: &Metadata,
+) -> Result<(), &'static str> {
+    use ekdys_private::files::{has_private_access, has_single_link};
+
+    (metadata.permissions().readonly() && has_private_access(file) && has_single_link(file))
+        .then_some(())
+        .ok_or("package_manifest_protection_failed")
+}
+
+#[cfg(unix)]
+pub(super) fn read_range(file: File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(output, offset)
+}
+
+#[cfg(windows)]
+pub(super) fn read_range(mut file: File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(output)
 }

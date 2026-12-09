@@ -37,21 +37,19 @@ pub use windows::{PrivateSecurity, has_private_access, has_single_link};
 /// Open a public regular file with no final symbolic link or reparse point.
 /// The caller owns the read budget and any verification of the bytes.
 pub fn open_public(path: &Path) -> Result<(File, Metadata), ReadError> {
-    open_regular(path, regular_file)
+    open_regular(path, false, regular_file)
 }
 
 /// Read one regular file, validating the path and the opened object.
 pub fn read(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, ReadError> {
-    if private && !cfg!(unix) {
-        return Err(ReadError::Unsupported);
-    }
     let read_limit = limit.checked_add(1).ok_or(ReadError::Invalid)?;
-    let (file, metadata) = open_regular(path, |meta| validate(meta, limit, private))?;
+    let (file, metadata) = open_regular(path, private, |meta| validate(meta, limit))?;
     read_verified(&file, &metadata, read_limit, private)
 }
 
 fn open_regular(
     path: &Path,
+    #[cfg_attr(not(windows), allow(unused_variables))] private: bool,
     validate: impl Fn(&Metadata) -> Result<(), ReadError>,
 ) -> Result<(File, Metadata), ReadError> {
     if !cfg!(unix) && !cfg!(windows) {
@@ -69,7 +67,12 @@ fn open_regular(
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        if private {
+            // Keep the validated file stable throughout a confidential read.
+            options.share_mode(FILE_SHARE_READ);
+        }
     }
     let file = options.open(path).map_err(open_error)?;
     let metadata = file.metadata().map_err(|_| ReadError::Unavailable)?;
@@ -96,32 +99,21 @@ fn regular_file(metadata: &Metadata) -> Result<(), ReadError> {
     Ok(())
 }
 
-fn validate(metadata: &Metadata, limit: usize, private: bool) -> Result<(), ReadError> {
+fn validate(metadata: &Metadata, limit: usize) -> Result<(), ReadError> {
     regular_file(metadata)?;
     if metadata.len() > limit as u64 {
         return Err(ReadError::Invalid);
-    }
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(ReadError::Permissions);
-        }
-    }
-    #[cfg(not(unix))]
-    if private {
-        return Err(ReadError::Unsupported);
     }
     Ok(())
 }
 
 /// Borrow a regular file after validating the same open object.
 /// The caller retains the handle for any subsequent synchronization.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn read_opened(file: &File, limit: usize, private: bool) -> Result<Vec<u8>, ReadError> {
     let read_limit = limit.checked_add(1).ok_or(ReadError::Invalid)?;
     let metadata = file.metadata().map_err(|_| ReadError::Unavailable)?;
-    validate(&metadata, limit, private)?;
+    validate(&metadata, limit)?;
     read_verified(file, &metadata, read_limit, private)
 }
 
@@ -142,7 +134,28 @@ fn read_verified(
             Ok(bytes)
         };
     }
+    validate_private(file, metadata)?;
     read_private(file, metadata.len() as usize, read_limit)
+}
+
+#[cfg(unix)]
+fn validate_private(_: &File, metadata: &Metadata) -> Result<(), ReadError> {
+    use std::os::unix::fs::PermissionsExt;
+    (metadata.permissions().mode() & 0o077 == 0)
+        .then_some(())
+        .ok_or(ReadError::Permissions)
+}
+
+#[cfg(windows)]
+fn validate_private(file: &File, _: &Metadata) -> Result<(), ReadError> {
+    (has_private_access(file) && has_single_link(file))
+        .then_some(())
+        .ok_or(ReadError::Permissions)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn validate_private(_: &File, _: &Metadata) -> Result<(), ReadError> {
+    Err(ReadError::Unsupported)
 }
 
 fn read_private(
