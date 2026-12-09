@@ -1,0 +1,25 @@
+name: Build signed Windows client release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Client build run for the selected stable tag
+        type: string
+        required: true
+      candidate_sha256:
+        description: Independently reviewed SHA-256 of the Windows signing input ZIP
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  signed-windows:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+    uses: verloren-droom/Ekdys/.github/workflows/client-windows-sign.yml@main
+    with:
+      source_run: ${{ inputs.source_run }}
+      candidate_sha256: ${{ inputs.candidate_sha256 }}

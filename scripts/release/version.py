@@ -5,6 +5,7 @@ import re
 import tomllib
 
 from scripts import ROOT
+from scripts.ekdys_tools.client_metadata import read_client_version
 
 
 VERSION = r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}'
@@ -13,10 +14,9 @@ VERSION = r'(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}'
 def product_version(root=ROOT):
     with (root / 'Cargo.toml').open('rb') as source:
         version = tomllib.load(source)['workspace']['package']['version']
-    client = re.search(r'^version: ([^+\s]+)\+[0-9]+\s*$',
-                       (root / 'apps/ekdys-client/pubspec.yaml').read_text(), re.M)
+    client_version, _ = read_client_version(root / 'apps/ekdys-client')
     sdk = json.loads((root / 'sdk/ts/package.json').read_text())['version']
-    if not re.fullmatch(VERSION, version) or client is None or client[1] != version or sdk != version:
+    if not re.fullmatch(VERSION, version) or client_version != version or sdk != version:
         raise ValueError('Client, native and SDK product versions must agree.')
     return version
 

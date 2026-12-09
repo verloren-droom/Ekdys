@@ -90,6 +90,10 @@ M1 Pro 上 Release 帧编码每种方式保留 100 个样本。6,357,056 B 重�
 
 Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版本与目标架构、本地包检查对目录联接的拒绝，以及隔离适配完成前的 worker 拒绝状态。Windows 2025 已编译两项程序，本次任务修复构建信息校验对检出换行格式的依赖。图形运行时资格见[平台矩阵](../clients/platforms.md#客户端目标矩阵)。 [MSVC 构建记录](https://github.com/verloren-droom/Ekdys/actions/runs/47770788457/job/146466638992)
 
+### Windows 正式安装包签名（2026-12-08）
+
+正式签名入口兼容 Windows PowerShell 5.1 和 PowerShell 7，使用当前用户证书库中按 SHA-256 选定的发布证书。签名前核验代码签名证书链和随包程序摘要，验签后交付带时间戳的安装 EXE。macOS 上使用 PowerShell 解析器验证语法，定向验证了非 Windows 拒绝、证书指纹、自签名证书拒绝和摘要回写。Windows PowerShell 5.1 与正式签名证书的实机签验待完成。完整工作区检查复现 worker 监督用例超时，同一用例按原期限单独通过。 [签名命令](updates.md#windows-签名归档)
+
 ### Windows 插件更新查询（2026-12-08）
 
 随包 CLI 支持查询无安装收据的构建目录。候选来源与包校验复用 Unix 实现。Unix 用同一目录句柄读取包和验证安装收据，Windows 遇到收据路径会在联网前拒绝。macOS 定向检查 89 项通过。Windows x64 GNU CLI、worker 和测试程序交叉构建通过，包库的 Windows 严格 Clippy 检查通过。CLI 的 Windows 严格 Clippy 仍受 executor 和 update 库的既有未使用代码告警阻塞。安装工作流已加入随包 CLI 回归，待 Windows 原生运行。完整工作区检查复现 peer 异步插件测试的 worker 请求校验超时，同一用例按原期限单独复验通过。 [更新查询命令](../contracts/host/package-sources.md#终端使用)

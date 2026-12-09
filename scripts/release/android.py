@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from scripts.release.stable import draft, gh, stage_android, tagged_commit
+from scripts.release.stable import default_branch, draft, gh, stage_android, tagged_commit
 from scripts.release.version import VERSION, validate_tag
 
 
@@ -23,12 +23,13 @@ def select(run_id, rebuild_version=None):
         raise ValueError('Select an Android candidate run for the current stable tag revision.')
     if rebuild_version:
         tag = validate_tag(rebuild_version)
+        branch = default_branch()
         if (os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
-                or os.environ.get('GITHUB_REF') != 'refs/heads/main'
-                or run['event'] != 'workflow_dispatch' or run['head_branch'] != 'main'
+                or os.environ.get('GITHUB_REF') != f'refs/heads/{branch}'
+                or run['event'] != 'workflow_dispatch' or run['head_branch'] != branch
                 or os.environ.get('GITHUB_SHA') != commit
                 or draft(tag, allow_published=True)['draft']):
-            raise ValueError('Select a manual Android rebuild on the same main revision for a published stable version.')
+            raise ValueError('Select a manual Android rebuild on the same default-branch revision for a published stable version.')
     else:
         tag = run['head_branch']
         if not re.fullmatch('v' + VERSION, tag or '') or tagged_commit(tag) != commit:

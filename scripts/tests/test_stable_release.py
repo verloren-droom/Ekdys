@@ -155,12 +155,17 @@ class StableReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'candidate job did not succeed'):
                 android.select('123')
 
-    def test_android_rebuild_requires_manual_same_main_revision_and_published_release(self):
+    def test_android_rebuild_requires_manual_same_default_branch_revision_and_published_release(self):
         repository, tag, commit = 'owner/repo', f'v{version.product_version()}', 'a' * 40
-        run = dict(path='.github/workflows/client-android-release.yml', head_branch='main',
+        branch = 'release/default'
+        event_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(event_directory.cleanup)
+        event = Path(event_directory.name) / 'event.json'
+        event.write_text(json.dumps({'repository': {'default_branch': branch}}))
+        run = dict(path='.github/workflows/client-android-release.yml', head_branch=branch,
                    head_sha=commit, status='completed', conclusion='success', event='workflow_dispatch',
                    head_repository={'full_name': repository})
-        env = dict(GITHUB_REPOSITORY=repository, GITHUB_REF='refs/heads/main',
+        env = dict(GITHUB_REPOSITORY=repository, GITHUB_REF=f'refs/heads/{branch}', GITHUB_EVENT_PATH=str(event),
                    GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=commit)
         with (patch.dict('os.environ', env), patch.object(android, 'gh', side_effect=lambda *args: json.dumps(
                 {'jobs': [dict(name='candidate', conclusion='success')]} if '/jobs?' in args[-1] else run).encode()),
@@ -173,7 +178,7 @@ class StableReleaseTests(unittest.TestCase):
                 android.select('123', tag)
             release.return_value = {'draft': False}
             run['head_sha'] = 'b' * 40
-            with self.assertRaisesRegex(ValueError, 'same main revision'):
+            with self.assertRaisesRegex(ValueError, 'same default-branch revision'):
                 android.select('123', tag)
 
     def test_apple_release_stages_a_disk_image_and_ios_archive_from_the_same_run(self):
@@ -214,8 +219,10 @@ class StableReleaseTests(unittest.TestCase):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
         run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='workflow_dispatch',
                    status='completed', conclusion='success', head_repository={'full_name': repository})
+        jobs = [{'name': name, 'conclusion': 'success'} for name in client_archives.APPLE_BUILD_JOBS]
+        replies = [json.dumps(run), json.dumps({'jobs': jobs}), json.dumps(run)]
         with (patch.dict('os.environ', {'GITHUB_REPOSITORY': repository}),
-              patch.object(client_archives, 'gh', return_value=json.dumps(run).encode()),
+              patch.object(client_archives, 'gh', side_effect=replies),
               patch.object(client_archives, 'tagged_commit', return_value=commit) as selected):
             self.assertEqual(client_archives.source_run('123'), (tag, commit))
             selected.return_value = 'b' * 40
@@ -257,6 +264,41 @@ class StableReleaseTests(unittest.TestCase):
                         client_archives.stage_preview(run, directory, platform)
                     upload.assert_not_called()
 
+    def test_windows_signing_selects_only_the_requested_stable_tag_and_commit(self):
+        repository, tag, commit = 'owner/repo', f'v{version.product_version()}', 'a' * 40
+        run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit,
+                   event='workflow_dispatch', status='completed', conclusion='failure',
+                   head_repository={'full_name': repository})
+        jobs = [dict(name='windows client', conclusion='success'),
+                dict(name='android', conclusion='failure')]
+
+        def result(*args):
+            return json.dumps({'jobs': jobs} if '/jobs?' in args[-1] else run).encode()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'outputs'
+            env = dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY=repository, GITHUB_REF_TYPE='tag',
+                       GITHUB_REF_NAME=tag, GITHUB_SHA=commit, CLIENT_RUN='123', GITHUB_OUTPUT=str(output))
+            with (patch.dict('os.environ', env), patch.object(client_archives, 'gh', side_effect=result),
+                  patch.object(client_archives, 'tagged_commit', return_value=commit),
+                  patch('sys.argv', ['client_archives', 'select-windows-signing'])):
+                client_archives.main()
+                self.assertEqual(output.read_text().splitlines(),
+                                 [f'commit={commit}', 'artifact=Ekdys-windows-x64-preview-setup'])
+                with patch.dict('os.environ', {'GITHUB_SHA': 'b' * 40}):
+                    with self.assertRaisesRegex(ValueError, 'selected stable tag and commit'):
+                        client_archives.main()
+                run['head_branch'] = 'v9.8.7'
+                with self.assertRaisesRegex(ValueError, 'selected stable tag and commit'):
+                    client_archives.main()
+                run['head_branch'] = tag
+                for overall, windows in [('failure', 'failure'), ('success', 'skipped')]:
+                    run['conclusion'] = overall
+                    jobs[0]['conclusion'] = windows
+                    with self.subTest(overall=overall, windows=windows), self.assertRaisesRegex(
+                            ValueError, 'requested client archives'):
+                        client_archives.main()
+
     def test_completed_apple_builds_can_stage_when_another_platform_failed(self):
         repository, tag, commit = 'owner/repo', 'v0.1.1', 'a' * 40
         run = dict(path='.github/workflows/client.yml', head_branch=tag, head_sha=commit, event='push',
@@ -281,20 +323,25 @@ class StableReleaseTests(unittest.TestCase):
         self.assertTrue(auto_version.new_version(tags, '0.10.1'))
         self.assertTrue(auto_version.new_version(['client-preview-1'], '0.1.1'))
 
-    def test_automatic_tag_requires_all_checks_on_current_main(self):
-        commit = 'a' * 40
-        runs = [{'path': path, 'head_sha': commit, 'head_branch': 'main', 'conclusion': 'success', 'id': index + 1}
+    def test_automatic_tag_requires_all_checks_on_the_current_default_branch(self):
+        commit, branch = 'a' * 40, 'release/current+stable'
+        event_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(event_directory.cleanup)
+        event = Path(event_directory.name) / 'event.json'
+        event.write_text(json.dumps({'repository': {'default_branch': branch}}))
+        runs = [{'path': path, 'head_sha': commit, 'head_branch': branch, 'conclusion': 'success', 'id': index + 1}
                 for index, path in enumerate(sorted(auto_version.CHECKS))]
         tags = []
 
         def reply(*args):
             endpoint = args[-1]
-            if endpoint.endswith('git/ref/heads/main'):
+            if endpoint.endswith('git/ref/heads/release/current%2Bstable'):
                 return json.dumps({'object': {'sha': commit}}).encode()
             if '/tags?' in endpoint:
                 return json.dumps([tags]).encode()
+            self.assertIn('branch=release%2Fcurrent%2Bstable', endpoint)
             return json.dumps([{'workflow_runs': runs}]).encode()
-        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo'}),
+        with (patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_EVENT_PATH': str(event)}),
               patch.object(auto_version.subprocess, 'check_output', return_value=commit),
               patch.object(auto_version, 'product_version', return_value='0.2.0'),
               patch.object(auto_version, 'gh', side_effect=reply)):
@@ -302,6 +349,9 @@ class StableReleaseTests(unittest.TestCase):
             tags.append({'name': 'v0.2.0', 'commit': {'sha': commit}})
             self.assertIsNone(auto_version.plan())
             self.assertEqual(auto_version.plan(allow_existing=True), ('v0.2.0', commit, True))
+            runs[0]['head_branch'] = 'other-branch'
+            self.assertIsNone(auto_version.plan(allow_existing=True))
+            runs[0]['head_branch'] = branch
             runs[0]['conclusion'] = 'failure'
             self.assertIsNone(auto_version.plan(allow_existing=True))
 
@@ -357,6 +407,42 @@ class StableReleaseTests(unittest.TestCase):
                   patch.object(stable, 'gh') as gh):
                 stable.upload_assets('v0.1.1', [asset])
                 gh.assert_not_called()
+
+    def test_stable_release_dispatch_and_manual_selection_share_the_default_branch(self):
+        tag, commit, branch = 'v0.2.0', 'a' * 40, 'release/default'
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / 'event.json'
+            event.write_text(json.dumps({'repository': {'default_branch': branch}}))
+            asset = Path(directory) / 'asset.zip'
+            asset.write_bytes(b'fixture')
+            existing = dict(name=asset.name, state='uploaded', size=asset.stat().st_size,
+                            digest='sha256:' + file_sha256(asset))
+            env = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_PATH=str(event), GITHUB_REF=f'refs/heads/{branch}')
+            with (patch.dict('os.environ', env), patch.object(stable, 'tagged_commit', return_value=commit) as lookup,
+                  patch.object(stable, 'draft', return_value={'assets': [existing]}),
+                  patch.object(stable, 'publication_ready', return_value=True),
+                  patch.object(stable, 'gh') as gh):
+                stable.upload_assets(tag, [asset], schedule=True)
+                gh.assert_called_once_with('workflow', 'run', 'stable-release.yml', '--ref', branch, '-f', f'version={tag}')
+                self.assertEqual(stable.context(tag), (tag, commit))
+                with patch.dict('os.environ', {'GITHUB_REF': 'refs/heads/main'}):
+                    with self.assertRaisesRegex(ValueError, 'from the default branch'):
+                        stable.context(tag)
+                arguments = ['stable', 'publish', '--sdk', directory, '--tag', tag, '--commit', commit]
+                with patch('sys.argv', arguments), patch.object(stable, 'publish') as publish:
+                    stable.main()
+                    publish.assert_called_once_with(Path(directory), tag)
+                    lookup.return_value = 'b' * 40
+                    with patch('sys.stderr'), self.assertRaises(SystemExit) as failure:
+                        stable.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    publish.assert_called_once()
+
+    def test_empty_linux_tag_uses_the_selected_release_tag(self):
+        with (patch('sys.argv', ['stable', 'stage-linux', 'signed-client', '--tag', '']),
+              patch.object(stable, 'stage_linux') as stage):
+            stable.main()
+        stage.assert_called_once_with(Path('signed-client'), None)
 
     def test_published_release_accepts_signed_supplement_without_redispatch(self):
         with tempfile.TemporaryDirectory() as directory:

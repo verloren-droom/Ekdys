@@ -26,7 +26,7 @@
 
 ### 正式签名材料与接入点
 
-签名私钥、证书容器、口令及服务凭据由发布方留在专用签名环境。签名阶段消费已经构建并核对摘要的候选。发布任务使用独立选定的公共签名身份验证已签产物，并计算签名后的最终摘要。CI 的预览任务无需接触正式签名材料。
+签名私钥、证书容器、口令及服务凭据由发布方留在专用签名环境。签名阶段消费已经构建并核对摘要的候选。从客户端工作流选择归档时，发布工具要求对应平台构建作业成功，跳过的作业不能提供候选。发布任务使用独立选定的公共签名身份验证已签产物，并计算签名后的最终摘要。CI 的预览任务无需接触正式签名材料。
 
 | 对象 | 发布方准备 | 正式流程接入点 |
 | --- | --- | --- |
@@ -53,13 +53,19 @@ Linux 和 Windows 共用 Flutter 资源、CLI、worker 和构建信息的装配�
 
 ### Windows 签名归档
 
-在 Windows 签名机的当前用户证书存储 `My` 中准备受信的代码签名证书及可用私钥，安装 Windows SDK 和 Inno Setup，并在 PowerShell 7 中运行签名入口。使用 CI 制品 `signing/` 内的输入 ZIP，从受信的构建记录独立取得它的 SHA-256，从签名材料取得证书 SHA-256。
+在 Windows 签名机的当前用户证书库 `Cert:\CurrentUser\My` 配置由受信 CA 签发的代码签名证书及可用私钥，并准备 Windows SDK 的 `signtool.exe` 和 Inno Setup 的 `ISCC.exe`。从受信的构建记录取得 CI 制品 `signing/` 内原始 ZIP 的 SHA-256，从发布证书取得证书 SHA-256，然后用 Windows PowerShell 5.1 或 PowerShell 7 从仓库根目录运行。
 
 ```powershell
-pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateSha256 $archiveSha256 -CertificateSha256 $certSha256 -Output signed-windows
+.\scripts\build\windows_signed.ps1 `
+  -Candidate $candidateZip -CandidateSha256 $archiveSha256 `
+  -CertificateSha256 $certSha256 -ExpectedVersion $releaseVersion -Output signed-windows
 ```
 
-脚本为客户端、CLI、worker 和最终安装 EXE 写入 Authenticode 签名及 RFC 3161 时间戳，更新随包 CLI 和 worker 的签后摘要，验签后输出安装 EXE、公开证书和 `SHA256SUMS`。可用 `-InstallerCompiler` 指定 `ISCC.exe`。 [签名入口](../../scripts/build/windows_signed.ps1)
+脚本先核对证书指纹、代码签名用途和 Windows 信任链，再为客户端、CLI、worker 和最终安装 EXE 添加 Authenticode 签名及 RFC 3161 时间戳。验签通过后输出安装 EXE、公开证书和 `SHA256SUMS`。可用 `-SignTool` 和 `-InstallerCompiler` 指定工具路径。 [正式签名脚本](../../scripts/build/windows_signed.ps1)
+
+也可在稳定标签运行 [Windows 签名候选工作流](../../.github/workflows/client-windows-release.yml)，填写已通过 Windows 安装验证的 `source_run` 和独立核对的 `candidate_sha256`。签名机注册到 `ekdys-release-signers` 组并使用 `ekdys-windows-x64` 标签。允许组运行 `verloren-droom/Ekdys/.github/workflows/client-windows-sign.yml@refs/heads/main`，在 `client-production` 环境的 Variables 中设置公开的 `WINDOWS_CERT_SHA256`。证书私钥由签名机的当前用户证书存储或它接入的签名设备保管。工作流核对标签、源码提交及输入摘要，签名并验签后上传 EXE 和回执到 Actions。公开发行须完成 [Windows x64 正式版验收](../clients/platforms.md#windows-x64-正式版验收)。
+
+如需用 GitHub 托管的 Windows Runner，可选 Microsoft Artifact Signing。为发布环境配置 GitHub OIDC 联合身份、公开信任证书配置及 `Artifact Signing Certificate Profile Signer` 角色，签名任务通过短期令牌调用服务。私钥由服务保管，仓库只配置公开标识。该服务接入独立于本仓库目前的证书存储签名工作流。 [Microsoft 签名集成](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations) · [官方 GitHub Action](https://github.com/azure/artifact-signing-action)
 
 ### macOS 正式构建自动化
 
@@ -96,7 +102,7 @@ pwsh -File scripts/build/windows_signed.ps1 -Candidate $candidateZip -CandidateS
 
 客户端与独立 CLI 归档使用 `v<版本>` 产品 Release，服务端独立使用 `server-v<版本>` Release。两种标签指向同一版本的源码提交。正式客户端检查更新仅选择已公开的稳定版本，按版本数字顺序比较。带预览序号的构建也可检查后续预览及同版正式发行。更新器按标签版本和实际目标查找适用安装包，并核对附件 ID、状态、大小及 SHA-256。确认下载后可查看进度、速度，或暂停、继续及取消。查到同版时仅显示检查结果。
 
-客户端与ekdys-cli版本分别来自pubspec和本次实际构建CLI的`update build-info`，元数据构建时生成并嵌入。未提供随包CLI的平台仅显示客户端行。产品版本和客户端构建号由构建配置提供。
+客户端版本和构建号来自 `pubspec.yaml`。打包时生成并嵌入构建元数据，核对随包 CLI 的版本和适用目标。未提供随包 CLI 的平台仅显示客户端行。开发包构建、安装验证和制品上传共用客户端构建配置中的文件名。
 
 | 更新对象 | 更新入口与安装单位 |
 | --- | --- |
@@ -167,15 +173,15 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项�
 
 ### 客户端产品发行
 
-已核验的客户端安装包及回执暂存到产品草稿。五个平台的安装包齐备后，从 `main` 调度 [稳定版发布](../../.github/workflows/stable-release.yml)。macOS 使用 DMG，Windows 使用安装 EXE，Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，核对附件和 GitHub 摘要，将各平台回执并入 `latest.json` 后清除暂存回执。签发的 Linux 条目在 `signed_receipt` 保留精确的签名前文本，`signature` 为原始签名的十六进制值。预览 Release 使用同名清单。也可在 `main` 手动选择 `version` 重跑。
+已核验的客户端安装包及回执暂存到产品草稿。五个平台的安装包齐备后，在 GitHub 仓库默认分支调度 [稳定版发布](../../.github/workflows/stable-release.yml)。macOS 使用 DMG，Windows 使用安装 EXE，Linux 可使用预览归档或离线签发归档。工作流从选定标签构建 SDK，核对附件和 GitHub 摘要，将各平台回执并入 `latest.json` 后清除暂存回执。签发的 Linux 条目在 `signed_receipt` 保留精确的签名前文本，`signature` 为原始签名的十六进制值。预览 Release 使用同名清单。也可在默认分支手动选择 `version` 重跑。
 
 [Linux GTK 客户端签发](../../.github/workflows/client-linux-release.yml)使用同版本标签的候选。签发者提供候选运行编号、独立确认的 SHA-256 和原 `artifact.json` 的离线 Ed25519 签名。在 `release-publication` 环境配置 `LINUX_RELEASE_PUBLIC_KEY`，核验后将资产追加到产品 Release。重复上传时核对现有资源大小和 SHA-256。
 
-已公开的同版 Android 重建可在 `main` 手动运行候选流程并填写 `version`，随后在同一提交手动运行签名流程，填写候选运行编号和同一版本。签名产物留在 Actions 供核验，回执记录重建提交。
+已公开的同版 Android 重建可在默认分支手动运行候选流程并填写 `version`，随后在同一提交手动运行签名流程，填写候选运行编号和同一版本。签名产物留在 Actions 供核验，回执记录重建提交。
 
 ### 产品版本自动化
 
-[Create release for a new product version](../../.github/workflows/version-release.yml) 在 main 的 Product checks、Flutter client builds and previews、Documentation 均通过同一当前提交后，读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流；同一标签仍指向当前已通过检查的 main 提交时，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
+[Create release for a new product version](../../.github/workflows/version-release.yml) 等待默认分支的 Product checks、Flutter client builds and previews、Documentation 在同一当前提交上通过，再读取 Cargo、pubspec、SDK 的产品版本，与远端已有正式版本标签进行数字比较。新版本自动创建 `v<版本>` 标签及发行草稿，显式调度标签上的构建流程（GitHub 工作流令牌创建标签不会触发普通 push 工作流）。相同或更低的版本不创建重复标签。已有标签不改写，签发、保护环境和发布门槛继续适用。创建或调度返回失败时可重跑该工作流。如果同一标签仍指向默认分支上已通过检查的当前提交，核对远端状态后继续创建缺失草稿、调度缺失的工作流。
 
 工作流配置的本地验证与 GitHub 实际运行分别登记。保护环境、正式离线签发、GitHub 端发布、Apple 平台签名及 Windows 运行时适配分别验收。
 

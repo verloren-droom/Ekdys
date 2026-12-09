@@ -48,12 +48,21 @@ def tagged_commit(tag):
     return obj['sha']
 
 
+def default_branch():
+    with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as event_file:
+        event = json.load(event_file)
+    branch = event['repository']['default_branch']
+    if not isinstance(branch, str) or not branch:
+        raise ValueError('The GitHub workflow event must identify the default branch.')
+    return branch
+
+
 def context(tag=None):
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise ValueError('Stable publication belongs to a protected GitHub Actions workflow.')
-    if tag:
-        if os.environ.get('GITHUB_REF') != 'refs/heads/main' or not re.fullmatch('v' + VERSION, tag):
-            raise ValueError('Select a stable version tag from main.')
+    if tag is not None:
+        if os.environ.get('GITHUB_REF') != f'refs/heads/{default_branch()}' or not re.fullmatch('v' + VERSION, tag):
+            raise ValueError('Select a stable version tag from the default branch.')
         return tag, tagged_commit(tag)
     if os.environ.get('GITHUB_REF_TYPE') != 'tag':
         raise ValueError('Stable publication requires a selected GitHub Actions version tag.')
@@ -79,7 +88,7 @@ def draft(tag, *, create=False, allow_published=False):
         server = tag.startswith('server-')
         title = f'Ekdys Server {tag.removeprefix("server-")}' if server else f'Ekdys {tag}'
         notes = (f'服务端部署包和原生签名更新。\n\n[快速部署](https://github.com/'
-                 f'{os.environ["GITHUB_REPOSITORY"]}/blob/main/apps/ekdys-server/README.md#快速部署)'
+                 f'{os.environ["GITHUB_REPOSITORY"]}/blob/{tag.removeprefix("server-")}/apps/ekdys-server/README.md#快速部署)'
                  if server else release_notes(tag))
         try:
             gh('release', 'create', tag, '--verify-tag', '--draft', '--title', title, '--notes', notes)
@@ -117,7 +126,7 @@ def upload_assets(tag, paths, *, schedule=False, allow_published=False):
     if schedule and publication_ready(tag, {
         name for name, asset in confirmed.items() if asset['state'] == 'uploaded'
     }):
-        gh('workflow', 'run', 'stable-release.yml', '--ref', 'main', '-f', f'version={tag}')
+        gh('workflow', 'run', 'stable-release.yml', '--ref', default_branch(), '-f', f'version={tag}')
 
 
 def refresh_latest(tag, release_id):
@@ -287,13 +296,17 @@ def main():
     final.add_argument('--commit', required=True)
     args = parser.parse_args()
     if args.command == 'stage-linux':
-        stage_linux(args.directory, args.tag)
+        stage_linux(args.directory, args.tag or None)
     else:
-        if (os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REF') != 'refs/heads/main'
-                or not re.fullmatch('v' + VERSION, args.tag or '') or not re.fullmatch(r'[0-9a-f]{40}', args.commit or '')
-                or tagged_commit(args.tag) != args.commit):
-            parser.error('Publication must select an unchanged stable version tag from main.')
-        publish(args.sdk, args.tag)
+        if not re.fullmatch(r'[0-9a-f]{40}', args.commit):
+            parser.error('Publication requires the verified source commit.')
+        try:
+            tag, commit = context(args.tag)
+        except ValueError as error:
+            parser.error(str(error))
+        if commit != args.commit:
+            parser.error('The stable version tag no longer selects the verified source commit.')
+        publish(args.sdk, tag)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,103 @@
+name: Sign Windows client release candidate
+
+on:
+  workflow_call:
+    inputs:
+      source_run:
+        description: Client build run for the selected stable tag
+        type: string
+        required: true
+      candidate_sha256:
+        description: Independently reviewed SHA-256 of the Windows signing input ZIP
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  select:
+    if: github.repository == 'verloren-droom/Ekdys' && github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.build.outputs.commit }}
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: build
+        name: Select a verified build for the stable tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT_RUN: ${{ inputs.source_run }}
+        run: python3 -m scripts.release.client_archives select-windows-signing
+
+  signing:
+    needs: select
+    runs-on:
+      group: ekdys-release-signers
+      labels: ekdys-windows-x64
+    environment: client-production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: ${{ needs.select.outputs.artifact }}
+          path: ${{ runner.temp }}/ekdys-windows-input-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Sign and verify the Windows installer
+        shell: pwsh
+        env:
+          CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_COMMIT: ${{ needs.select.outputs.commit }}
+          WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
+        run: |
+          $identity = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $inputDir = Join-Path $env:RUNNER_TEMP "ekdys-windows-input-$identity"
+          $output = Join-Path $env:RUNNER_TEMP "ekdys-windows-signed-$identity"
+          $candidate = @(Get-ChildItem -LiteralPath (Join-Path $inputDir 'signing') -File -Filter '*.zip')
+          if ($candidate.Count -ne 1 -or $env:WINDOWS_CERT_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Select exactly one Windows signing input ZIP and configure WINDOWS_CERT_SHA256.'
+          }
+          & ./scripts/build/windows_signed.ps1 -Candidate $candidate[0].FullName `
+            -CandidateSha256 $env:CANDIDATE_SHA256 -CertificateSha256 $env:WINDOWS_CERT_SHA256 `
+            -ExpectedVersion ($env:GITHUB_REF_NAME.Substring(1)) -Output $output
+          $installers = @(Get-ChildItem -LiteralPath $output -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Signing must produce exactly one Windows installer.' }
+          $installer = $installers[0]
+          [ordered]@{
+            artifact = $installer.Name
+            bytes = $installer.Length
+            sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            tag = $env:GITHUB_REF_NAME
+            source_revision = $env:SOURCE_COMMIT
+            source_run = $env:SOURCE_RUN
+            candidate_sha256 = $env:CANDIDATE_SHA256
+            certificate_sha256 = $env:WINDOWS_CERT_SHA256
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'package.json') -Encoding utf8
+          "WINDOWS_SIGNED_OUTPUT=$output" >> $env:GITHUB_ENV
+      - name: Upload the signed installer and receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ekdys-windows-x64-release-candidate
+          path: ${{ env.WINDOWS_SIGNED_OUTPUT }}/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove temporary inputs and outputs from the signing machine
+        if: always()
+        shell: pwsh
+        run: |
+          $identity = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          foreach ($kind in 'input', 'signed') {
+            $path = Join-Path $env:RUNNER_TEMP "ekdys-windows-$kind-$identity"
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+          }

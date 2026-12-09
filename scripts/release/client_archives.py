@@ -7,12 +7,13 @@ import re
 import shutil
 import tempfile
 
+from scripts.ekdys_tools.client_artifacts import preview_artifact_name
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.release.stable import (
     client_assets, draft, gh, tagged_commit, upload_assets,
 )
 from scripts.release.stage_client_preview import read_candidate
-from scripts.release.version import VERSION, product_version
+from scripts.release.version import VERSION, product_version, validate_tag
 
 
 APPLE_SIGNING = {'macos': 'ad-hoc', 'ios': 'unsigned'}
@@ -31,12 +32,19 @@ def source_run(run_id, required_jobs=APPLE_BUILD_JOBS):
             or not re.fullmatch('v' + VERSION, tag or '') or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or tagged_commit(tag) != commit):
         raise ValueError('Select a completed client build for this repository and an unchanged stable tag.')
-    if run['conclusion'] != 'success':
-        jobs = json.loads(gh('api', f'repos/{repository}/actions/runs/{run_id}/jobs?per_page=100'))['jobs']
-        succeeded = {job['name'] for job in jobs if job['conclusion'] == 'success'}
-        if not required_jobs <= succeeded:
-            raise ValueError('The selected run must build the requested client archives successfully.')
+    # An overall success can include skipped platform jobs.
+    jobs = json.loads(gh('api', f'repos/{repository}/actions/runs/{run_id}/jobs?per_page=100'))['jobs']
+    succeeded = {job['name'] for job in jobs if job['conclusion'] == 'success'}
+    if not required_jobs <= succeeded:
+        raise ValueError('The selected run must build the requested client archives successfully.')
     return tag, commit
+
+
+def windows_signing_source(run_id, expected_tag, expected_commit):
+    tag, commit = source_run(run_id, {'windows client'})
+    if (tag, commit) != (expected_tag, expected_commit):
+        raise ValueError('Windows signing requires the build for the selected stable tag and commit.')
+    return commit
 
 
 def stage(run_id, source, downloads):
@@ -80,6 +88,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('select')
+    commands.add_parser('select-windows-signing')
     publish = commands.add_parser('stage')
     publish.add_argument('source', type=Path)
     publish.add_argument('downloads', type=Path)
@@ -94,6 +103,13 @@ def main():
         _, commit = source_run(run_id)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'commit={commit}\n')
+    elif args.command == 'select-windows-signing':
+        if os.environ.get('GITHUB_REF_TYPE') != 'tag':
+            parser.error('Windows signing requires a selected stable tag.')
+        tag = validate_tag(os.environ['GITHUB_REF_NAME'])
+        commit = windows_signing_source(run_id, tag, os.environ['GITHUB_SHA'])
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            output.write(f'commit={commit}\nartifact={preview_artifact_name("windows")}\n')
     elif args.command == 'stage':
         stage(run_id, args.source, args.downloads)
     else:

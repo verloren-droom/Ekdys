@@ -17,6 +17,7 @@ from scripts import ROOT
 from scripts.checks.client import APP, EVIDENCE
 from scripts.ekdys_tools.android_runtime import ABI, android_toolchain, verify_runtime
 from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION
+from scripts.ekdys_tools.client_metadata import read_client_version
 from scripts.ekdys_tools.checksums import file_sha256
 
 
@@ -41,8 +42,8 @@ def verify_apk(apk, sdk, readelf, expected_signer, runtime, work):
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", manifest, re.M)
     config = (APP / 'android/app/build.gradle.kts').read_text()
     expected_id = re.search(r'^\s*applicationId = "([^"]+)"\s*$', config, re.M)[1]
-    version = re.search(r'^version: (\d+\.\d+\.\d+)\+(\d+)\s*$', (APP / 'pubspec.yaml').read_text(), re.M)
-    if not package or package.groups() != (expected_id, str(max(1, int(version[2]))), version[1]):
+    version, build = read_client_version(APP)
+    if not package or package.groups() != (expected_id, str(max(1, int(build))), version):
         raise ValueError('The final APK has unexpected package or version metadata.')
     if 'application-debuggable' in manifest or not re.search(rf"^native-code: '{ABI}'\s*$", manifest, re.M):
         raise ValueError(f'Expected a non-debuggable APK with only {ABI} libraries.')

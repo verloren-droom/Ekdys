@@ -10,6 +10,7 @@ from scripts.ekdys_tools.client_artifacts import (
     FLUTTER_REVISION, PREVIEW_ASSETS,
     artifact_receipt, check_host_assets, preview_artifact_name, verify_windows_archive, versioned_client_asset,
 )
+from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, write_client_metadata
 from scripts.release.stage_client_preview import stage
 from scripts.release.version import product_version
 from tests.support.windows_client import windows_archive
@@ -86,6 +87,23 @@ class ClientPreviewTests(unittest.TestCase):
             git.return_value = 'b' * 40
             with self.assertRaisesRegex(RuntimeError, 'SDK identity mismatch'):
                 client_ci.prepare_flutter(sdk, 'darwin')
+
+    def test_packaged_metadata_uses_pubspec_and_rejects_mismatched_runtime_identity(self):
+        app = self.output.with_name('client')
+        (app / 'assets').mkdir(parents=True)
+        (app / 'pubspec.yaml').write_text('name: ekdys_client\nversion: 2.4.6+17\n')
+        cli = dict(version='2.4.6', target='x86_64-pc-windows-msvc', flavor='reference')
+        runtime = {name: 'b' * 64 for name in RUNTIME_PROGRAMS}
+        write_client_metadata(app, cli, runtime=runtime)
+        metadata = app / 'assets/build-info.json'
+        valid = metadata.read_bytes()
+        self.assertEqual(json.loads(valid)['client'],
+                         {'version': '2.4.6', 'build': '17', 'target': cli['target']})
+        with self.assertRaisesRegex(ValueError, 'must match the client'):
+            write_client_metadata(app, {**cli, 'version': '2.4.5'}, runtime=runtime)
+        with self.assertRaisesRegex(ValueError, 'must match the client'):
+            write_client_metadata(app, cli, client_target='x86_64-unknown-linux-gnu', runtime=runtime)
+        self.assertEqual(metadata.read_bytes(), valid)
 
     def test_stages_one_package_per_platform(self):
         with patch('scripts.release.stage_client_preview.file_sha256', wraps=file_sha256) as digest:
