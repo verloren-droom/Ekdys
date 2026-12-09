@@ -1,4 +1,4 @@
-import { attachmentPageParts, parseAttachmentPage, parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import {
   attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentFile,
   MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_PARTS, SMALL_ATTACHMENT_BYTES, type AttachmentFile, type AttachmentReference,
@@ -103,7 +103,16 @@ export function selectBatch(command: BatchCommand, conversation: string) {
 }
 
 function readPage(record: RecordInput | undefined, batch: Batch, file: AttachmentFile, part: number): string[] {
-  return parseAttachmentPage(record?.value ?? null, batch.generation, file.bytes, part, batch.pageParts ?? 4);
+  if (record?.value == null) return [];
+  const page = object(parseJsonValue(record.value));
+  const { generation, owner, parts } = page;
+  const hasOwner = Object.hasOwn(page, "owner");
+  if (!exact(page, "generation", "parts", ...(hasOwner ? ["owner"] : [])) ||
+      !positiveSequence(generation) || !Array.isArray(parts) ||
+      (hasOwner && !identifier(owner))) invalid();
+  if (generation !== batch.generation) return [];
+  if (hasOwner && owner !== batch.sender) invalid();
+  return validateAttachmentPageParts(parts, file.bytes, part, batch.pageParts ?? 4);
 }
 
 function pageComplete(record: RecordInput | undefined, batch: Batch, file: AttachmentFile, lastPart: number): boolean {
@@ -172,7 +181,7 @@ export function stageBatch(
       (part + incoming.length === attachmentPartCount(file.bytes) && (format === "txt" || format === "csv" || format === "json"))) {
     checkFile({ ...file, parts });
   }
-  return reply(receipt, { generation: batch.generation, parts });
+  return reply(receipt, { generation: batch.generation, owner: sender, parts });
 }
 
 export function commitBatch<Sender extends string>(

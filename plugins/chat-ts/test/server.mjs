@@ -621,6 +621,15 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   assert.throws(() => write(1, 0));
   assert.throws(publish);
   assert.equal(write(0, 0).status, "staged");
+  const firstPage = `batch:${groupKey}:1:0:0`;
+  const page = JSON.parse(records.get(firstPage));
+  assert.equal(page.owner, a);
+  records.set(firstPage, JSON.stringify({ ...page, owner: b }));
+  assert.throws(() => write(0, 1));
+  const { owner: _owner, ...beforeOwnershipTracking } = page;
+  records.set(firstPage, JSON.stringify(beforeOwnershipTracking));
+  assert.equal(write(0, 0).status, "staged");
+  records.set(firstPage, JSON.stringify(page));
   fileTransferLimit = "1";
   assert.equal(write(0, 1).status, "attachment_too_large");
   assert.throws(() => writePage(0, 0));

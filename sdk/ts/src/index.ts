@@ -83,6 +83,7 @@ export {
   attachmentPartCount,
   isAttachmentPart,
   parseAttachmentPage,
+  validateAttachmentPageParts,
 } from "./attachment.js";
 export {
   WIDGET_VERSION,

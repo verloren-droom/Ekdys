@@ -52,11 +52,16 @@ export function parseAttachmentPage(
     throw new Error("invalid_attachment_page");
   }
   if (record.generation !== generation) return [];
+  return validateAttachmentPageParts(record.parts, bytes, part, pageParts);
+}
+
+/** Validate the already decoded parts of a record owned by the caller's storage schema. */
+export function validateAttachmentPageParts(parts: unknown[], bytes: number, part: number, pageParts: number): string[] {
   if (pageParts !== 4 && pageParts !== WIDGET_ATTACHMENT_PAGE_PARTS) throw new Error("invalid_attachment_page");
   const start = part - part % pageParts;
-  if (record.parts.length > pageParts ||
-      !record.parts.every((data, offset) => isAttachmentPart(data, bytes, start + offset))) {
+  if (parts.length > pageParts ||
+      !parts.every((data, offset) => isAttachmentPart(data, bytes, start + offset))) {
     throw new Error("invalid_attachment_page");
   }
-  return record.parts as string[];
+  return parts as string[];
 }
