@@ -9,17 +9,24 @@ import 'selected_file.dart';
 import 'local_image.dart' show LocalImageFormat, maxLocalImageBytes;
 
 final class LocalAttachment {
-  const LocalAttachment.metadata(this.name, this.size) : bytes = null;
+  LocalAttachment.metadata(this.name, this.size);
 
   LocalAttachment.fromBytes(Uint8List data, this.name)
-    : bytes = data,
+    : _bytes = data,
       size = data.length;
 
   final String? name;
   final int size;
-  final Uint8List? bytes;
+  Uint8List? _bytes;
+  Uint8List? get bytes => _bytes;
 
-  void clear() => bytes?.fillRange(0, size, 0);
+  Uint8List? takeBytes() {
+    final bytes = _bytes;
+    _bytes = null;
+    return bytes;
+  }
+
+  void clear() => takeBytes()?.fillRange(0, size, 0);
 }
 
 const _channel = MethodChannel('app.ekdys/client');
@@ -36,7 +43,8 @@ const _fileTypes = {
   'm4a': ('audio/mp4', 'com.apple.m4a-audio'),
   'mp4': ('video/mp4', 'public.mpeg-4'),
 };
-String attachmentExtension(String name) => name.split('.').last.toLowerCase();
+String attachmentExtension(String name) =>
+    name.substring(name.lastIndexOf('.') + 1).toLowerCase();
 LocalImageFormat? attachmentImageFormat(String? name) => name == null
     ? LocalImageFormat.png
     : name.contains('.')
@@ -132,6 +140,34 @@ final class AttachmentClipboard {
   );
 }
 
+Future<LocalAttachment> readAttachmentFile(
+  XFile file, {
+  required int maxBytes,
+  required List<String> formats,
+  bool imagesOnly = false,
+}) async {
+  final name = checkedAttachmentName(file.name);
+  final extension = attachmentExtension(name);
+  final image = _imageTypes[extension]?.$3;
+  if (!name.contains('.') ||
+      (image == null && (imagesOnly || !_fileTypes.containsKey(extension))) ||
+      !formats.contains(image?.name ?? extension)) {
+    return LocalAttachment.metadata(name, await file.length());
+  }
+  try {
+    final bytes = await readSelectedFile(
+      file,
+      limit: image != null && maxBytes > maxLocalImageBytes
+          ? maxLocalImageBytes
+          : maxBytes,
+      error: 'attachment_file_size',
+    );
+    return LocalAttachment.fromBytes(bytes, name);
+  } on FormatException {
+    return LocalAttachment.metadata(name, await file.length());
+  }
+}
+
 Future<List<LocalAttachment>> selectAttachmentFiles({
   required int maxBytes,
   required int maxCount,
@@ -197,24 +233,14 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   final files = <LocalAttachment>[];
   try {
     for (final file in selected) {
-      final name = checkedAttachmentName(file.name);
-      final extension = attachmentExtension(name);
-      if (!name.contains('.') || !supported.containsKey(extension)) {
-        files.add(LocalAttachment.metadata(name, await file.length()));
-        continue;
-      }
-      try {
-        final bytes = await readSelectedFile(
+      files.add(
+        await readAttachmentFile(
           file,
-          limit: attachmentImageFormat(name) != null
-              ? maxLocalImageBytes
-              : maxBytes,
-          error: 'attachment_file_size',
-        );
-        files.add(LocalAttachment.fromBytes(bytes, name));
-      } on FormatException {
-        files.add(LocalAttachment.metadata(name, await file.length()));
-      }
+          formats: formats,
+          maxBytes: maxBytes,
+          imagesOnly: imagesOnly,
+        ),
+      );
     }
     return files;
   } catch (_) {

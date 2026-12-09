@@ -92,6 +92,7 @@ Future<T> withLocalImageCodec<T>(
   }
 }
 
+/// Previews the original in place. The caller retains ownership of its bytes.
 Future<({Uint8List bytes, ui.Image? thumbnail})> prepareAttachmentImage(
   Uint8List source,
   int maxBytes, {
@@ -105,7 +106,7 @@ Future<({Uint8List bytes, ui.Image? thumbnail})> prepareAttachmentImage(
     sourceFormat,
     side: 96,
   );
-  return (bytes: Uint8List.fromList(source), thumbnail: thumbnail);
+  return (bytes: source, thumbnail: thumbnail);
 }
 
 Future<ui.Image?> tryAttachmentImagePreview(

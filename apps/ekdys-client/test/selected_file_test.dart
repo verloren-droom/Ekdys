@@ -1,22 +1,60 @@
 import 'dart:async';
 
+import 'package:ekdys_client/local_attachment.dart';
 import 'package:ekdys_client/selected_file.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _SelectedFile extends XFile {
-  _SelectedFile(this.stream) : super('selected.json');
+  _SelectedFile(this.stream, {String name = 'selected.json'}) : super(name);
   final Stream<Uint8List> stream;
+  int reads = 0;
 
   @override
   Future<int> length() async => 2;
   @override
-  Stream<Uint8List> openRead([int? start, int? end]) => stream;
+  Stream<Uint8List> openRead([int? start, int? end]) {
+    reads++;
+    return stream;
+  }
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('attachment reads start only after checking format and size', () async {
+    final file = _SelectedFile(
+      Stream.value(Uint8List.fromList([1, 2])),
+      name: 'note.TXT',
+    );
+    for (final (formats, budget) in [
+      (['pdf'], 2),
+      (['txt'], 1),
+    ]) {
+      final unavailable = await readAttachmentFile(
+        file,
+        maxBytes: budget,
+        formats: formats,
+      );
+      expect(unavailable.name, 'note.TXT');
+      expect(unavailable.size, 2);
+      expect(unavailable.bytes, isNull);
+      expect(file.reads, 0);
+    }
+    final source = await readAttachmentFile(
+      file,
+      maxBytes: 2,
+      formats: ['txt'],
+    );
+    final original = source.bytes!;
+    expect(source.takeBytes(), same(original));
+    source.clear();
+    expect(original, [1, 2]);
+    expect(source.takeBytes(), isNull);
+    expect(file.reads, 1);
+    original.fillRange(0, original.length, 0);
+  });
 
   test('native profile selection preserves cancellation, rejection and the byte budget', () async {
     const channel = MethodChannel('app.ekdys/client');

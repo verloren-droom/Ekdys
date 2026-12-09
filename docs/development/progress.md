@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+Windows 与 Linux 沿现有桌面拖放入口接入会话附件。两端用同一套路径类型规则，Flutter 复用文件选择的读取预算、插件格式策略、收件人和发送确认。发送候选接收校验后原缓冲的所有权，省去一次整附件拷贝，取消和会话失效时继续清零。Windows x64、Linux ARM64 原生适配交叉检查及合成路径类型检查通过。细化的 Flutter 测试已进入两端客户端作业，实际 Explorer／Wayland／X11 拖放待对应桌面验收。 [客户端契约](../contracts/host/client-ui.md#交互与失效) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
+
 Linux 桌面插件的前台通知按钮已接入现有 Freedesktop 通知服务。通知仍由受信 CLI 按当前插件权限、动作和期限复核，并使用客户端生成的通用文案。512 MiB ARM64 Linux 虚拟机使用实际 D-Bus 与合成通知服务验证了服务发现、投递、点击、应用提醒与插件类别隔离、同类替换、在途上限、取消范围、超时清理和服务重新出现后的恢复。Linux Runner 通过交叉语法检查。Flutter 全套 209 项通过，包含真实 CLI 和 worker 的设备回归。桌面呈现及窗口交互待验。 [插件设备操作](../clients/platforms.md#插件设备操作) · [通知契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 GitHub Linux 客户端构建在依赖准备阶段耗尽 45 分钟。Rust 工具链安装、APT 索引刷新均已完成。APT 从运行器配置的 Ubuntu 区域镜像下载依赖时持续缓慢并多次重试，直到取消前才切到 Ubuntu 官方归档。构建任务改为仅使用当前任务内生成的 Ubuntu 官方 HTTPS 软件源，沿用 Ubuntu 归档签名校验，省略翻译索引和推荐包。Rust 工具链、索引和依赖安装各保留独立期限和阶段日志。 [失败的 Linux 构建](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166)

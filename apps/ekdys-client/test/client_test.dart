@@ -249,8 +249,11 @@ ThemeLibrary? _chatScreenshotTheme() => screenshotDirectory.isEmpty
       );
 
 class _ImageWorkspaceBridge extends _WorkspaceBridge {
-  _ImageWorkspaceBridge(this.bytes, {this.attachmentBytes = const {}})
-    : super(conversation: true);
+  _ImageWorkspaceBridge(
+    this.bytes, {
+    this.attachmentBytes = const {},
+    PluginAttachments? imageControls,
+  }) : super(conversation: true, imageControls: imageControls);
 
   final Uint8List bytes;
   final Map<String, Uint8List> attachmentBytes;
@@ -5436,7 +5439,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       const text = 'Meeting notes\nBring the release checklist.\n';
       final bytes = Uint8List.fromList(utf8.encode(text));
-      final bridge = _ImageWorkspaceBridge(bytes);
       const policy = (
         read: 'read-attachment',
         send: 'send-attachment',
@@ -5455,6 +5457,7 @@ void main() {
         pageUpload: false,
         formats: ['png'],
       );
+      final bridge = _ImageWorkspaceBridge(bytes);
       bridge.show('alice', attachments: policy);
       await loadScreenshotFonts(tester);
       final root = GlobalKey();
@@ -5538,6 +5541,76 @@ void main() {
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a dropped attachment path uses the current recipient confirmation',
+    (tester) async {
+      mockKeyboardPresence(false);
+      final directory = Directory.systemTemp.createTempSync('ekdys-drop-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/notes.TXT')
+        ..writeAsStringSync('Synthetic release notes.');
+      final bytes = file.readAsBytesSync();
+      const policy = (
+        read: 'read-attachment',
+        send: 'send-attachment',
+        label: 'Add attachment',
+        maxBytes: 4096,
+        maxCount: 1,
+        pageUpload: false,
+        formats: ['txt'],
+      );
+      final bridge = _ImageWorkspaceBridge(bytes, imageControls: policy);
+      await tester.pumpWidget(EkdysClient(bridge: bridge));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-page-alice')));
+      await tester.pumpAndSettle();
+
+      final target = find.byWidgetPredicate(
+        (widget) =>
+            widget is FileDropTarget && widget.kind == FileDropKind.attachment,
+      );
+      final confirm = find.byKey(const ValueKey('confirm-attachment-batch'));
+      Future<void> drop() async {
+        final callback = tester.widget<FileDropTarget>(target).onPathDropped!;
+        await tester.runAsync(() async {
+          unawaited(
+            Future<void>.sync(() => callback(file.absolute.path, false)),
+          );
+          for (
+            var attempt = 0;
+            attempt < 100 && confirm.evaluate().isEmpty;
+            attempt++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+        });
+        await tester.pumpAndSettle();
+        expect(confirm, findsOneWidget);
+      }
+
+      await drop();
+      expect(find.text('Send to Alice'), findsOneWidget);
+      expect(find.text('notes.TXT'), findsOneWidget);
+      expect(bridge.sent, isEmpty);
+      bridge.show('bob', attachments: policy);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(bridge.sent, isEmpty);
+
+      await drop();
+      expect(find.text('Send to Bob'), findsOneWidget);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(bridge.sent.single.$1, 'bob');
+      expect(bridge.sent.single.$2, orderedEquals(bytes));
+      expect(bridge.sent.single.$3, 'notes.TXT');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -5802,7 +5875,7 @@ void main() {
         source.length,
         sourceFormat: LocalImageFormat.jpeg,
       );
-      expect(prepared.bytes, orderedEquals(source));
+      expect(prepared.bytes, same(source));
       expect(prepared.thumbnail?.width, 96);
       prepared.thumbnail?.dispose();
       final preview = await decodeAttachmentImage(
@@ -5831,7 +5904,7 @@ void main() {
           sourceFormat: LocalImageFormat.png,
         );
         expect(selected.thumbnail, isNull);
-        expect(selected.bytes, orderedEquals(source));
+        expect(selected.bytes, same(source));
       });
     },
   );

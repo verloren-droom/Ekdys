@@ -6,29 +6,20 @@
 #include <memory>
 #include <string>
 
+#include "../../desktop/file_drop_types.h"
+
 namespace {
 
 constexpr guint kDropTimeoutMs = 2000;
 
 struct Region {
-  std::string kind;
+  file_drop::Kind kind;
   double x, y, width, height;
 
   bool Contains(int left, int top) const {
     return left >= x && left < x + width && top >= y && top < y + height;
   }
 };
-
-bool Accepts(const std::string& kind, const std::string& path, bool directory) {
-  if (directory) return kind == "plugin";
-  g_autofree gchar* folded = g_ascii_strdown(path.c_str(), path.size());
-  if (kind == "serverProfile") return g_str_has_suffix(folded, ".json");
-  if (kind == "theme")
-    return g_str_has_suffix(folded, "/theme.json") ||
-           g_str_has_suffix(folded, ".zip");
-  return g_str_has_suffix(folded, ".tar.gz") ||
-         g_str_has_suffix(folded, ".tgz");
-}
 
 class FileDrop : public std::enable_shared_from_this<FileDrop> {
  public:
@@ -151,9 +142,8 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
         fl_value_get_type(fl_value_get_list_value(args, 2)) !=
             FL_VALUE_TYPE_INT)
       return false;
-    const std::string kind = fl_value_get_string(kind_value);
-    if (kind != "plugin" && kind != "theme" && kind != "serverProfile")
-      return false;
+    const auto kind = file_drop::ParseKind(fl_value_get_string(kind_value));
+    if (kind == file_drop::Kind::invalid) return false;
     double coordinates[4]{};
     for (size_t index = 0; index < 4; ++index) {
       auto* value = fl_value_get_list_value(args, index + 3);
@@ -216,7 +206,8 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
                           (directory || type == G_FILE_TYPE_REGULAR) &&
                           region != self->regions_.end() &&
                           region->second.Contains(self->x_, self->y_) &&
-                          Accepts(region->second.kind, self->path_, directory);
+                          file_drop::Accepts(region->second.kind, self->path_,
+                                             directory, '/');
     if (accepted) {
       g_autoptr(FlValue) values = fl_value_new_map();
       fl_value_set_string_take(values, "id", fl_value_new_int(self->id_));

@@ -4,20 +4,12 @@
 
 #include <cmath>
 #include <memory>
-#include <string_view>
 
 #include <flutter/standard_method_codec.h>
 
 #include "utf8.h"
 
 namespace {
-
-bool HasSuffix(std::wstring_view path, std::wstring_view suffix) {
-  if (path.size() < suffix.size()) return false;
-  return CompareStringOrdinal(path.data() + path.size() - suffix.size(),
-                              static_cast<int>(suffix.size()), suffix.data(),
-                              static_cast<int>(suffix.size()), TRUE) == CSTR_EQUAL;
-}
 
 std::wstring LocalPath(IDataObject* data) {
   if (!data) return {};
@@ -79,7 +71,9 @@ FileDrop::FileDrop(HWND window, flutter::BinaryMessenger* messenger)
       regions_.erase(id);
       if (highlighted_ == id) Highlight(0);
     } else {
-      const auto* kind = std::get_if<std::string>(&(*values)[1]);
+      const auto* name = std::get_if<std::string>(&(*values)[1]);
+      const auto kind =
+          name ? file_drop::ParseKind(*name) : file_drop::Kind::invalid;
       const auto* x = std::get_if<double>(&(*values)[3]);
       const auto* y = std::get_if<double>(&(*values)[4]);
       const auto* width = std::get_if<double>(&(*values)[5]);
@@ -87,12 +81,11 @@ FileDrop::FileDrop(HWND window, flutter::BinaryMessenger* messenger)
       const auto within_window = [](const double* value) {
         return value && std::isfinite(*value) && *value >= 0 && *value <= 32768;
       };
-      if (id > 0 && kind &&
-          (*kind == "plugin" || *kind == "theme" || *kind == "serverProfile") &&
+      if (id > 0 && kind != file_drop::Kind::invalid &&
           within_window(x) && within_window(y) && within_window(width) &&
           within_window(height) && *width > 0 && *height > 0 &&
           (regions_.size() < 64 || regions_.find(id) != regions_.end())) {
-        regions_[id] = {*kind, *x, *y, *width, *height};
+        regions_[id] = {kind, *x, *y, *width, *height};
       }
     }
     result->Success();
@@ -156,16 +149,7 @@ int64_t FileDrop::Match(POINTL point) const {
     const auto& region = entry->second;
     if (x < region.x || x >= region.x + region.width ||
         y < region.y || y >= region.y + region.height) continue;
-    if (region.kind == "plugin" &&
-        (directory || HasSuffix(path_, L".tar.gz") || HasSuffix(path_, L".tgz"))) {
-      return entry->first;
-    }
-    if (region.kind == "theme" && !directory &&
-        (HasSuffix(path_, L"\\theme.json") || HasSuffix(path_, L".zip"))) {
-      return entry->first;
-    }
-    if (region.kind == "serverProfile" && !directory &&
-        HasSuffix(path_, L".json")) {
+    if (file_drop::Accepts(region.kind, path_, directory, L'\\')) {
       return entry->first;
     }
   }

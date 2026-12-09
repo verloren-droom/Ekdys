@@ -111,6 +111,10 @@ def main():
         # Flutter's analyze command kills its language server without waiting
         # for exit. The Dart CLI joins the analyzer before completing.
         run([dart, '--suppress-analytics', 'analyze', '--fatal-infos'], APP)
+    if args.platform in ('linux', 'windows'):
+        run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
+             '--name', 'attachment reads start|a dropped attachment path',
+             'test/selected_file_test.dart', 'test/client_test.dart'], APP)
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'

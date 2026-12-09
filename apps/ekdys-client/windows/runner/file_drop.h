@@ -10,6 +10,8 @@
 #include <map>
 #include <string>
 
+#include "../../desktop/file_drop_types.h"
+
 class FileDrop final : public IDropTarget {
  public:
   static FileDrop* Register(HWND window, flutter::BinaryMessenger* messenger);
@@ -27,7 +29,7 @@ class FileDrop final : public IDropTarget {
 
  private:
   struct Region {
-    std::string kind;
+    file_drop::Kind kind;
     double x, y, width, height;
   };
 

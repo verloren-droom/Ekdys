@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
@@ -306,7 +307,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             label: label,
             name: name,
             size: prepared.bytes.length,
-            bytes: prepared.bytes,
+            bytes: source.takeBytes(),
             thumbnail: prepared.thumbnail,
             error: null,
           );
@@ -316,7 +317,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
           label: label,
           name: name,
           size: raw.length,
-          bytes: Uint8List.fromList(raw),
+          bytes: source.takeBytes(),
           thumbnail: null,
           error: null,
         );
@@ -1969,7 +1970,10 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                   child: content,
                 )
               : content;
-          if (!conversation || view.attachments?.formats.isNotEmpty != true) {
+          final attachments = view.attachments;
+          if (!conversation ||
+              attachments == null ||
+              attachments.formats.isEmpty) {
             return surface;
           }
           return FileDropTarget(
@@ -1982,18 +1986,29 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             onDropped: (files, name) async {
               if (files case {'file': final Uint8List bytes}
                   when files.length == 1) {
+                final source = LocalAttachment.fromBytes(bytes, name);
                 try {
-                  await _offerAttachments(
-                    view,
-                    () async => [LocalAttachment.fromBytes(bytes, name)],
-                  );
+                  await _offerAttachments(view, () async => [source]);
                 } finally {
-                  bytes.fillRange(0, bytes.length, 0);
+                  source.clear();
                 }
               } else if (mounted && identical(bridge.view, view)) {
                 _attachmentError();
               }
             },
+            onPathDropped: (path, directory) =>
+                _offerAttachments(view, () async {
+                  if (directory) {
+                    throw const FormatException('attachment_selection_invalid');
+                  }
+                  return [
+                    await readAttachmentFile(
+                      XFile(path),
+                      maxBytes: attachments.maxBytes,
+                      formats: attachments.formats,
+                    ),
+                  ];
+                }),
             child: surface,
           );
         },
