@@ -5549,6 +5549,10 @@ void main() {
     'a dropped attachment path uses the current recipient confirmation',
     (tester) async {
       mockKeyboardPresence(false);
+      tester.view.physicalSize = const Size(1100, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final directory = Directory.systemTemp.createTempSync('ekdys-drop-');
       addTearDown(() => directory.deleteSync(recursive: true));
       final file = File('${directory.path}/notes.TXT')
@@ -5574,22 +5578,25 @@ void main() {
             widget is FileDropTarget && widget.kind == FileDropKind.attachment,
       );
       final confirm = find.byKey(const ValueKey('confirm-attachment-batch'));
-      Future<void>? operation;
+      late Future<void> operation;
       Future<void> drop() async {
-        final callback = tester.widget<FileDropTarget>(target).onPathDropped!;
+        final region = tester.widget<FileDropTarget>(target);
+        expect(region.enabled, isTrue);
         await tester.runAsync(() async {
           operation = Future<void>.sync(
-            () => callback(file.absolute.path, false),
+            () => region.onPathDropped!(file.absolute.path, false),
           );
-          for (
-            var attempt = 0;
-            attempt < 100 && confirm.evaluate().isEmpty;
-            attempt++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-            await tester.pump(const Duration(milliseconds: 20));
-          }
         });
+        for (
+          var attempt = 0;
+          attempt < 100 && confirm.evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
         await tester.pumpAndSettle();
         expect(confirm, findsOneWidget);
       }
@@ -5603,7 +5610,9 @@ void main() {
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
-      await tester.runAsync(() => operation!);
+      await tester.runAsync(
+        () => operation.timeout(const Duration(seconds: 3)),
+      );
       await tester.pumpAndSettle();
       expect(bridge.sent, isEmpty);
 
@@ -5611,7 +5620,9 @@ void main() {
       expect(find.text('Send to Bob'), findsOneWidget);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
-      await tester.runAsync(() => operation!);
+      await tester.runAsync(
+        () => operation.timeout(const Duration(seconds: 3)),
+      );
       await tester.pumpAndSettle();
       expect(bridge.sent.single.$1, 'bob');
       expect(bridge.sent.single.$2, orderedEquals(bytes));
