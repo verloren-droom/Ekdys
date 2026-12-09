@@ -108,7 +108,9 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 插件库在更新和卸载内部持有精确摘要的独占租约，直到目录选择及旧包回收完成。持有共享租约的同一插件可同时有多个工作区，另一个插件可独立打开。租约冲突在发布候选或撤销许可前拒绝，最后一个工作区释放后可以继续更新。Unix 保留原目录锁，Windows 用 NTFS 目录句柄实现；工作区打开缺失库时不会创建目录。macOS 本地 CLI 单元和保护审批集成测试共 70 项通过，Windows x64 GNU 交叉检查通过。原生 Windows 事务由客户端安装作业验收，图形启动和审批保管仍需接入。 [租约契约](../contracts/host/package-sources.md#客户端插件更新)
 
-提交 `eae0cac` 的五端客户端作业均通过。Windows x64 原生作业验证同包租约冲突、不同包并行读取及释放后恢复事务。Ubuntu 产品作业的保护审批测试在模拟工作区关闭后立即清缓存时返回异常。Unix 工作区释放现显式解锁，并用保留的描述符副本验证锁立即释放。测试夹具也显式结束其自己持有的锁。修正后 macOS 定向验证 71 项通过，Ubuntu 产品作业复验另记。 [五端客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/48257862288) · [Ubuntu 原失败](https://github.com/verloren-droom/Ekdys/actions/runs/48257862501/job/148143956583)
+提交 `eae0cac` 的五端客户端作业均通过。Windows x64 原生作业验证同包租约冲突、不同包并行读取及释放后恢复事务。Ubuntu 产品作业的保护审批测试在模拟工作区关闭后立即清缓存时返回异常。Unix 工作区释放现显式解锁，并用保留的描述符副本验证锁立即释放。测试夹具也显式结束其自己持有的锁。 [五端客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/48257862288) · [Ubuntu 原失败](https://github.com/verloren-droom/Ekdys/actions/runs/48257862501/job/148143956583)
+
+修正提交 `950da13` 的 macOS 定向验证 71 项通过，五端客户端作业及 Ubuntu、macOS 常规产品作业通过。同轮独立 macOS SQLCipher 恢复作业在 WSS 空闲上传用例收到 `request_expired`，预期为 `upload_missing`，待按原一秒上传期限核对清理与追加请求的处理次序。 [客户端复验](https://github.com/verloren-droom/Ekdys/actions/runs/48260406726) · [产品复验](https://github.com/verloren-droom/Ekdys/actions/runs/48260406769) · [原生存储日志](https://github.com/verloren-droom/Ekdys/actions/runs/48260406769/job/148152704287)
 
 Rust CLI 将帧长度、请求会话与顺序、补充数据读取移到共享层。Unix 管道只负责端点校验、非阻塞读写、等待和断线观察。通道先尝试 I/O，数据尚未到达或输出背压时再等待。macOS 定向验证 74 项通过，含同一帧的部分输入期限、写端背压、断线及保护审批流程。Windows x64 GNU 测试目标交叉检查通过。Windows 安装作业已加入共享帧层测试，图形运行仍依赖 Windows 通道和权限保管适配。 [通道契约](../contracts/host/client-ui.md#所有权与通道)
 
