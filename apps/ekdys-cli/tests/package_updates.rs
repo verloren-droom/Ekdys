@@ -53,14 +53,13 @@ fn expect_rejection(output: Output, diagnostic: &str) {
 #[test]
 fn check_build_directory_rejects_receipts_and_recovers_without_writing() {
     let path = std::env::temp_dir().join(format!("Ekdys 插件更新 {}", std::process::id()));
-    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    let builder = {
-        let mut builder = builder;
-        builder.mode(0o700);
-        builder
-    };
-    builder.create(&path).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    #[cfg(windows)]
+    ekdys_private::files::PrivateSecurity::current_user()
+        .unwrap()
+        .create_directory(&path)
+        .unwrap();
     let directory = Scratch(path);
     let package = &directory.0;
     let check_directory = || check(package, None);
@@ -101,22 +100,14 @@ fn check_build_directory_rejects_receipts_and_recovers_without_writing() {
     );
     fs::write(&script, source).unwrap();
 
-    #[cfg(unix)]
-    let (regular_diagnostic, link_diagnostic) =
-        ("package_receipt_invalid", "package_file_rejected");
-    #[cfg(windows)]
-    let (regular_diagnostic, link_diagnostic) = (
-        "package_operation_unavailable",
-        "package_operation_unavailable",
-    );
     fs::write(&receipt, "{}").unwrap();
-    expect_rejection(check_directory(), regular_diagnostic);
+    expect_rejection(check_directory(), "package_receipt_invalid");
     assert_eq!(fs::read_to_string(&receipt).unwrap(), "{}");
     fs::remove_file(&receipt).unwrap();
 
     let missing = package.join("missing.json");
     link_file(missing, &receipt).unwrap();
-    expect_rejection(check_directory(), link_diagnostic);
+    expect_rejection(check_directory(), "package_file_rejected");
     assert!(fs::symlink_metadata(&receipt).unwrap().is_symlink());
     fs::remove_file(&receipt).unwrap();
 

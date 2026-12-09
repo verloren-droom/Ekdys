@@ -27,6 +27,13 @@ pub fn is_reparse_point(metadata: &Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{PrivateSecurity, has_private_access, has_single_link};
+
 /// Open a public regular file with no final symbolic link or reparse point.
 /// The caller owns the read budget and any verification of the bytes.
 pub fn open_public(path: &Path) -> Result<(File, Metadata), ReadError> {

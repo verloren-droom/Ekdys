@@ -2,7 +2,7 @@
 use super::Control;
 use crate::https;
 use rustls::ClientConfig;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::path::Path;
 use std::{net::Ipv4Addr, sync::Arc};
 impl https::Control for Control<'_> {
@@ -33,7 +33,7 @@ pub(super) fn error(error: &'static str) -> &'static str {
         other => other,
     }
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn configuration(path: &Path) -> Result<Arc<ClientConfig>, &'static str> {
     let bytes =
         ekdys_private::files::read(path, 65536, false).map_err(|_| "package_roots_invalid")?;

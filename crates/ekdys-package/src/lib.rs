@@ -11,7 +11,7 @@ use std::{borrow::Cow, fmt, path::Path};
 mod archive;
 mod files;
 pub use archive::MAX_ARCHIVE_BYTES;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod publication;
 pub mod release;
 pub mod source;
@@ -22,7 +22,7 @@ const INSTALL_RECEIPT_FILE: &str = "source.json";
 /// Owns the parsed manifest, exact source and fingerprint, without runtime grants.
 pub struct Package {
     manifest: Manifest,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     manifest_text: String,
     source: String,
     resources: Vec<u8>,
@@ -145,12 +145,12 @@ impl Package {
         if !directory.has_install_receipt()? {
             return Ok((package, Origin::Local));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let origin = Origin::read_receipt(&directory, &encode_hex(package.sha256()))?;
             Ok((package, origin))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         Err("package_operation_unavailable")
     }
 
@@ -245,7 +245,7 @@ impl Package {
 /// Parsed manifest and entry point. Their fingerprint selects the resource declarations.
 struct PackageSource {
     manifest: Manifest,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     text: String,
     source: String,
     sha256: [u8; 32],
@@ -279,7 +279,7 @@ impl PackageSource {
         let sha256 = fingerprint(&text, &source);
         Ok(Self {
             manifest,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             text: text.into_owned(),
             source,
             sha256,
@@ -312,7 +312,7 @@ impl PackageSource {
         }
         Ok(Package {
             manifest: self.manifest,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             manifest_text: self.text,
             source: self.source,
             resources,

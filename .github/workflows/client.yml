@@ -358,7 +358,65 @@ jobs:
           Assert-EkdysCliRejected 'package_reference_mismatch' @('inspect', '--json', '--sha256', $wrongSha256, $fixture)
           Assert-EkdysCliRejected 'package_reference_mismatch' @('inspect', '--json', '--archive', '--sha256', $wrongSha256, '--archive-sha256', $archiveSha256, $archive)
           Assert-EkdysCliRejected 'package_reference_mismatch' @('package', 'verify', $fixture, $wrongSha256)
-          Assert-EkdysCliRejected 'package_operation_unavailable' @('package', 'install', '--help')
+          $help = & $cli package install --help
+          if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch 'package install local') {
+            throw 'The installed Windows CLI did not expose package installation.'
+          }
+          $library = Join-Path $env:RUNNER_TEMP 'Ekdys 插件安装回归'
+          New-Item -ItemType Directory -Path $library | Out-Null
+          $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl = [Security.AccessControl.DirectorySecurity]::new()
+          $acl.SetOwner($user)
+          $acl.SetAccessRuleProtection($true, $false)
+          $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+          Set-Acl -LiteralPath $library -AclObject $acl
+          $folderInstall = Join-Path $library '从目录安装'
+          $archiveInstall = Join-Path $library '从归档安装'
+          try {
+            $shared = Join-Path $library '其他用户可读'
+            New-Item -ItemType Directory -Path $shared | Out-Null
+            $sharedAcl = Get-Acl -LiteralPath $shared
+            $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+            $sharedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $everyone, 'ReadAndExecute', 'Allow'))
+            Set-Acl -LiteralPath $shared -AclObject $sharedAcl
+            Assert-EkdysCliRejected 'package_destination_private_required' @('package', 'install', 'local', $fixture, (Join-Path $shared '拒绝'), $fingerprint)
+            $linkedParent = Join-Path $env:RUNNER_TEMP 'Ekdys 插件安装链接'
+            New-Item -ItemType Junction -Path $linkedParent -Target $library | Out-Null
+            try {
+              Assert-EkdysCliRejected 'package_destination_invalid' @('package', 'install', 'local', $fixture, (Join-Path $linkedParent '拒绝'), $fingerprint)
+            } finally {
+              [System.IO.Directory]::Delete($linkedParent)
+            }
+            if ((Test-Path -LiteralPath (Join-Path $shared '拒绝')) -or
+                (Test-Path -LiteralPath (Join-Path $library '拒绝'))) {
+              throw 'Rejected Windows install created a candidate.'
+            }
+            Assert-EkdysCliRejected 'package_reference_mismatch' @('package', 'install', 'local', $fixture, $folderInstall, $wrongSha256)
+            if (Test-Path -LiteralPath $folderInstall) { throw 'Digest rejection left an install candidate.' }
+            $output = & $cli package install local $fixture $folderInstall $fingerprint
+            if ($LASTEXITCODE -ne 0 -or $output -cne 'package_published') { throw 'Could not install the plugin directory.' }
+            $output = & $cli package install local $archive $archiveInstall $fingerprint --archive $archiveSha256
+            if ($LASTEXITCODE -ne 0 -or $output -cne 'package_published') { throw 'Could not install the plugin archive.' }
+            Assert-EkdysCliRejected 'package_destination_exists' @('package', 'install', 'local', $fixture, $folderInstall, $fingerprint)
+            foreach ($destination in @($folderInstall, $archiveInstall)) {
+              $output = & $cli package verify $destination $fingerprint
+              if ($LASTEXITCODE -ne 0 -or $output -cne 'package_verified' -or
+                  !(Get-Item -LiteralPath (Join-Path $destination 'plugin.json')).IsReadOnly -or
+                  (Test-Path -LiteralPath (Join-Path $destination 'plugin.pending'))) {
+                throw 'Installed plugin bytes or publication state are incorrect.'
+              }
+              $origin = Get-Content -LiteralPath (Join-Path $destination 'source.json') -Raw | ConvertFrom-Json
+              if ($origin.sha256 -cne $fingerprint) { throw 'Installed plugin receipt differs from admitted bytes.' }
+              $updates = & $cli package check-update $destination --sha256 $fingerprint | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $updates.status -cne 'plugin_update_unavailable') {
+                throw 'The installed CLI could not read its selected package and receipt.'
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $library -Force -Recurse
+          }
           $invalidArchive = Join-Path $env:RUNNER_TEMP 'Ekdys damaged archive.tar.gz'
           [System.IO.File]::WriteAllBytes($invalidArchive, [byte[]](0x1f, 0x8b, 8, 0))
           Assert-EkdysCliRejected 'package_archive_invalid' @('inspect', '--json', '--archive', $invalidArchive)

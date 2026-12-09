@@ -398,9 +398,9 @@ const PACKAGE_DIGEST_HELP: &str = "PACKAGE_SHA256 identifies the manifest and sc
 fn package_command(args: &[OsString]) -> Result<(), &'static str> {
     if matches!(args, [help] if help == "--help")
         || matches!(args, [command, help] if help == "--help" && (command == "fingerprint" || command == "verify"
-            || command == "check-update" || (cfg!(unix) && command == "install")))
+            || command == "check-update" || (cfg!(any(unix, windows)) && command == "install")))
     {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         const PLATFORM_HELP: &str = "ekdys-cli package install local SOURCE_DIR NEW_DEST PACKAGE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST PACKAGE_SHA256 --archive ARCHIVE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n\
@@ -409,7 +409,7 @@ fn package_command(args: &[OsString]) -> Result<(), &'static str> {
              GitHub requires a full 40-character lowercase commit; no .git suffix or URL query.\n\
              NEW_DEST must not exist; its parent must be private and owned by the current user.\n\
              Install writes the verified files to NEW_DEST. Enabling a plugin and granting permissions are separate actions.\n";
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         const PLATFORM_HELP: &str = "";
         return write_stdout(format_args!(
             "{PACKAGE_INSPECTION_HELP}{PLATFORM_HELP}{PACKAGE_DIGEST_HELP}"
@@ -455,9 +455,9 @@ fn package_command(args: &[OsString]) -> Result<(), &'static str> {
         [command, path, options @ ..] if command == "verify" => {
             verify_signed_package(Path::new(path), options)?;
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         [command, ..] if command == "install" => return package_install_command(args),
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         [command, ..] if command == "install" => {
             return Err("package_operation_unavailable");
         }
@@ -518,7 +518,7 @@ fn package_argument(value: &OsStr) -> Result<&str, &'static str> {
     value.to_str().ok_or("package_arguments_invalid")
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn package_install_command(args: &[OsString]) -> Result<(), &'static str> {
     use ekdys_cli::packages::{self, Control};
     use ekdys_package::source::Github;

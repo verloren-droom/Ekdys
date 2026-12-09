@@ -108,30 +108,14 @@ pub fn install_github(
         return Err("package_address_rejected");
     }
     control.check()?;
-    let roots =
-        ekdys_private::files::read(roots, 65536, false).map_err(|_| "package_roots_invalid")?;
-    let package = acquire_github(source, address, &roots, expected, control)?;
+    let config = https::configuration(roots)?;
+    let package = acquire_github_files(source, address, &config, Some(expected), control)?;
     package.publish_new(
         destination,
         &Origin::Github(source.clone()),
         expected,
         &|| control.check(),
     )
-}
-
-fn acquire_github(
-    source: &Github,
-    address: Ipv4Addr,
-    roots: &[u8],
-    expected: &str,
-    control: &Control<'_>,
-) -> Result<Package, &'static str> {
-    if !is_public_ipv4(address) {
-        return Err("package_address_rejected");
-    }
-    control.check()?;
-    let config = crate::https::configuration(roots, None).map_err(https::error)?;
-    acquire_github_files(source, address, &config, Some(expected), control)
 }
 
 /// Download one public built tar.gz at a fixed GitHub commit, then authenticate,

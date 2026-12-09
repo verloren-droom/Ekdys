@@ -1,4 +1,4 @@
-//! Bounded package reads; a Unix directory handle owns both entry lookups.
+//! Bounded package reads against a held installation directory.
 
 #[cfg(windows)]
 use ekdys_private::files::{FILE_FLAG_OPEN_REPARSE_POINT, is_reparse_point};
@@ -12,7 +12,7 @@ pub(super) struct Directory {
     #[cfg(unix)]
     file: File,
     #[cfg(windows)]
-    _directory_guard: File,
+    file: File,
     #[cfg(not(unix))]
     path: std::path::PathBuf,
 }
@@ -72,7 +72,7 @@ impl Directory {
                 return Err("package_directory_rejected");
             }
             Ok(Self {
-                _directory_guard: directory,
+                file: directory,
                 path: path.into(),
             })
         }
@@ -98,6 +98,13 @@ impl Directory {
             return Err("package_destination_private_required");
         }
         Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn require_private(&self) -> Result<(), &'static str> {
+        ekdys_private::files::has_private_access(&self.file)
+            .then_some(())
+            .ok_or("package_destination_private_required")
     }
 
     pub(super) fn has_install_receipt(&self) -> Result<bool, &'static str> {

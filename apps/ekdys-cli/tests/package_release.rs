@@ -1,4 +1,4 @@
-//! Verify the same synthetic publisher record with the built or installed CLI.
+//! Verify and install a synthetic publisher release with the built or installed CLI.
 use ekdys_core::encoding::encode_hex;
 use ring::{
     digest::{SHA256, digest},
@@ -6,7 +6,7 @@ use ring::{
 };
 use serde_json::{Value, json};
 #[cfg(unix)]
-use std::os::unix::fs::symlink as link_file;
+use std::os::unix::fs::{DirBuilderExt, symlink as link_file};
 #[cfg(windows)]
 use std::os::windows::fs::symlink_file as link_file;
 use std::{
@@ -42,20 +42,25 @@ fn verify(
     expected: &str,
     sequence: &str,
 ) -> Output {
-    let cli = std::env::var_os("EKDYS_TEST_INSTALLED_CLI").map_or_else(
-        || PathBuf::from(env!("CARGO_BIN_EXE_ekdys-cli")),
-        PathBuf::from,
-    );
-    Command::new(cli)
-        .args(["package", "verify"])
+    cli()
+        .arg("verify")
         .arg(artifact)
         .args(archive.then_some("--archive"))
         .arg("--release")
         .arg(record)
         .args([signature, public_key, expected, sequence])
-        .stdin(Stdio::null())
         .output()
         .unwrap()
+}
+
+fn cli() -> Command {
+    let cli = std::env::var_os("EKDYS_TEST_INSTALLED_CLI").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_ekdys-cli")),
+        PathBuf::from,
+    );
+    let mut command = Command::new(cli);
+    command.arg("package").stdin(Stdio::null());
+    command
 }
 
 fn expect_result(output: Output, diagnostic: Option<&str>) {
@@ -176,6 +181,76 @@ fn selected_release_checks_directory_and_archive_then_recovers_after_rejections(
     fs::write(directory.join("plugin.js"), program).unwrap();
     expect_result(check(&archive, true, &signature, &selected, "7"), None);
     expect_result(check(&directory, false, &signature, &selected, "7"), None);
+
+    let library = root.0.join("已验发布");
+    #[cfg(unix)]
+    fs::DirBuilder::new().mode(0o700).create(&library).unwrap();
+    #[cfg(windows)]
+    ekdys_private::files::PrivateSecurity::current_user()
+        .unwrap()
+        .create_directory(&library)
+        .unwrap();
+    let installed = library.join("插件");
+    let candidate = ekdys_package::Package::read(&directory).unwrap();
+    assert_eq!(
+        candidate.publish_new(
+            &installed,
+            &ekdys_package::source::Origin::Local,
+            &expected_package,
+            &|| {
+                if installed.join("plugin.pending").exists() {
+                    Err("package_cancelled")
+                } else {
+                    Ok(())
+                }
+            },
+        ),
+        Err("package_cancelled")
+    );
+    assert!(
+        !installed.exists(),
+        "cancelled publication left a candidate"
+    );
+    let install = |sequence: &str| {
+        cli()
+            .args(["install", "local"])
+            .arg(&archive)
+            .arg(&installed)
+            .arg("--release")
+            .arg(&record_path)
+            .args([&signature, &public, &selected, sequence])
+            .output()
+            .unwrap()
+    };
+    expect_result(install("8"), Some("package_release_sequence_mismatch"));
+    assert!(!installed.exists());
+    let published = install("7");
+    assert!(published.status.success(), "{published:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&published.stdout).trim_end(),
+        "package_published"
+    );
+    assert!(published.stderr.is_empty());
+    expect_result(check(&installed, false, &signature, &selected, "7"), None);
+    expect_result(install("7"), Some("package_destination_exists"));
+    let (package, origin) = ekdys_package::Package::read_for_update(&installed, None).unwrap();
+    assert_eq!(encode_hex(package.sha256()), expected_package);
+    assert!(matches!(
+        origin,
+        ekdys_package::source::Origin::SignedArchive { .. }
+    ));
+    #[cfg(windows)]
+    {
+        let manifest = installed.join("plugin.json");
+        let mut permissions = fs::metadata(&manifest).unwrap().permissions();
+        assert!(permissions.readonly());
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows file attributes leave the ACL intact"
+        )]
+        permissions.set_readonly(false);
+        fs::set_permissions(&manifest, permissions).unwrap();
+    }
     assert_eq!(fs::read_to_string(record_path).unwrap(), raw);
     assert_eq!(fs::read(archive).unwrap(), archive_bytes);
     assert!(!directory.join("source.json").exists());

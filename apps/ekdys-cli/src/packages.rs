@@ -1,10 +1,10 @@
 //! Trusted package acquisition; no hooks, execution, account state or grants.
 
 mod https;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod install;
 mod updates;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use install::{
     ArchiveDigests, install_archive, install_github, install_github_archive, install_local,
     install_signed_archive,

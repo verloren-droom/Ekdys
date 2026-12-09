@@ -61,13 +61,17 @@ CLI 目录的 `catalog.json` 按安装顺序保存最多 64 个精确包摘要�
 
 ## 发布、失败与对账
 
-Windows CLI 可用 `inspect`、`package fingerprint` 和 `package verify` 检查公开本地包。读取固定包文件时持有最终目录句柄，拒绝目录和文件的重解析点，并沿共享包解析核对字节上限和资源摘要。祖先路径由调用方选择。`inspect --json` 返回详细结果，`package verify` 核对独立提供的预期摘要。目录和归档共用校验入口，归档先核对压缩字节，再核对包摘要。任何拒绝均只输出固定诊断，并以失败状态退出。受保护的安装目录和发布事务使用下述 Unix 适配。
+Unix 和 Windows CLI 共用 `inspect`、`package fingerprint`、`package verify` 和 `package install` 的包校验。`inspect --json` 返回详细结果，`package verify` 核对独立提供的预期摘要。归档先核对压缩字节，再核对包摘要。Windows 持有最终目录句柄，拒绝目录和固定文件的重解析点。祖先路径由调用方选择。拒绝时输出固定诊断并以失败状态退出。
 
-目标必须是不存在的新目录，其既有父目录必须归当前有效用户所有且无组／其他用户权限；最终父目录链接拒绝。发布owner持有父目录句柄与协作独占lease，用相对系统调用创建 `0700` 私有目录。已安装的 `plugin.json` 创建为 `0400`，脚本和来源收据使用 `0600`。现有目录、空目录、文件或链接均不覆盖，也不采用既有失败候选。父目录祖先及相同OS身份的恶意修改不是完整安装安全边界。
+目标必须是不存在的新目录，最终父目录由当前系统用户所有，不得是链接或允许其他普通用户访问。已有目录、文件、链接和失败候选均拒绝覆盖。祖先路径由受信操作者选择，同一系统身份及 Windows 系统管理员仍属于本地信任边界。
 
-发布顺序为：写脚本、写公开`source.json`收据、写原始`plugin.pending`，逐文件sync并同步目录；控制复核后以不覆盖的原子硬链接生成`plugin.json`，再移除pending并同步目录和父目录。Android 通过禁止覆盖的原子改名发布清单。插件执行环境仅接收已校验的脚本快照，宿主不提供写包文件或设置清单字段的能力。读取托管安装时按目录选定的 SHA-256 复核清单和脚本；曾经可写且字节一致的清单仅在验证原文件句柄、所有者和链接数后收紧为只读。最终manifest是可加载的发布点，之前不向普通load暴露一对完整插件包文件；不是整个目录原子出现或多owner原子部署事务。source.json记录版本、原选择摘要和来源坐标。收据不授予信任、不参与执行摘要、不证明全局最新。已有load不依赖该旁文件。
+Unix 发布持有父目录句柄与协作独占锁，经相对系统调用创建 `0700` 目录。安装清单使用 `0400`，脚本和来源收据使用 `0600`。
 
-提交前失败／取消仅回收本次独占创建的文件。发布者最多保留四个文件句柄，回收前以句柄对照对应名称的设备号和 inode，已被替换的名称保留。最后核对目录身份，移除空候选并同步；失败不能扫描或删除未知项。清理失败显式返回`package_publication_cleanup_failed`。最终manifest已可见后的unlink／sync失败返回`package_publication_unknown`并保留候选，不回滚、不自动重试。强制终止可留下不完整目录；重新调用拒绝已存在目标，受信操作者先按独立摘要检查，再选择新目录或显式处理自己确认的候选。当前没有自动恢复journal或垃圾回收扫描。
+Windows 目标位于本机 NTFS 卷。父目录 ACL 只允许当前用户、LocalSystem 或内置 Administrators 组，最终父目录重解析点会被拒绝。发布者保持已核对的父目录和新目录打开，新建目录与文件显式指定当前用户为所有者，并设置当前用户独占 ACL。文件以独占创建模式写入并同步。控制复核后，通过暂存清单的句柄改名为 `plugin.json`，禁止替换目标，再设置只读并同步清单。现有 Windows 测试覆盖目录与归档的安装和验读，卷级断电恢复仍需要专项验证。
+
+先写脚本、可选资源、公开 `source.json` 收据和原始 `plugin.pending`。Unix 逐文件同步并同步目录，复核控制后以不覆盖的硬链接生成 `plugin.json`，再移除暂存名，同步目录和父目录。Android 通过禁止覆盖的原子改名发布清单。最终清单是可加载的发布点，候选目录在此前已经存在。插件执行环境仅接收已校验的脚本快照。读取托管安装时按目录选定的 SHA-256 复核清单和脚本。Unix 上曾经可写且字节一致的清单仅在验证原文件句柄、所有者和链接数后收紧为只读。`source.json` 记录格式版本、包摘要及来源坐标，供检查更新，执行摘要和运行权限由各自的宿主校验确定。
+
+提交前失败或取消仅回收本次独占创建的对象，最多持有四个文件句柄。Unix 回收前以句柄核对名称对应的设备号和 inode，移除空候选目录后同步。Windows 通过所持句柄标记文件和空候选目录删除。回收失败返回 `package_publication_cleanup_failed`。Unix 发布后移除暂存名或同步失败，或 Windows 尝试提交后无法确认最终状态时，返回 `package_publication_unknown` 并保留候选。不完整目录、结果未知和已完成但丢失成功输出的候选都需先按独立摘要核对。重试必须选择新目录，或由操作者显式处理其已确认的候选。
 
 成功输出`package_published`，只表示公开字节与来源收据已完成此处同步，不选择server部署、写入授权、请求同意、启动worker或恢复grant。终端输出失败仍保留已发布包；不得重试覆盖。`package verify DIR SHA256`重新按独立预期核对字节，仅输出`package_verified`，不证明先前断电的持久顺序、来源收据真实性或最新版本。要使用该目录，操作者显式沿既有组合预检、停机包发布和扩权重确认流程选择它。
 
@@ -105,7 +109,7 @@ ekdys-cli package check-update PACKAGE_DIR [--sha256 PACKAGE_SHA256]
 
 `install`统一新目录发布，`local`／`github`明确来源。安装时 `--archive` 明确选择 tar.gz 与独立归档摘要，`--release` 明确选择签名 tar.gz 与独立发布记录，两项互斥。`verify` 可检查目录或显式标记为 `--archive` 的 tar.gz，`--release` 从已认证的独立发布记录取得预期摘要。命令按明确指定的格式处理。`package --help` 列出适用语法。非法／缺失／冲突参数返回静态 `package_arguments_invalid` 及帮助入口，Windows 上尚不可用的包操作返回 `package_operation_unavailable`。
 
-Unix 和 Windows 上均可对声明 GitHub `repository` 的构建目录运行 `ekdys-cli package check-update PACKAGE_DIR`。命令只读，返回当前状态或候选提交、版本及包摘要。Unix 对含 `source.json` 的目录同时核对私有安装收据和当前包。Windows 对存在收据路径的目录在联网前返回 `package_operation_unavailable`。服务端部署仍通过管理员确认的签名计划发布。
+Unix 和 Windows 上均可对声明 GitHub `repository` 的构建或安装目录运行 `ekdys-cli package check-update PACKAGE_DIR`。命令只读，返回当前状态或候选提交、版本及包摘要。存在 `source.json` 时，联网前核对目录及单硬链接收据的所有权和访问权限，并比对当前包摘要。服务端部署仍通过管理员确认的签名计划发布。
 
 调用方可用 `--sha256` 传入此前检查所得的精确包摘要。命令在联网前核对所读包字节，摘要不匹配时返回 `package_reference_mismatch`，由调用方重新检查目录。
 

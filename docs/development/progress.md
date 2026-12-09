@@ -104,6 +104,12 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 随包 CLI 支持用独立选择的发布记录核验插件目录和 tar.gz 归档。发布记录、归档及公开服务器配置共用公开文件打开规则。macOS 定向检查 99 项通过，覆盖中文路径、签名和摘要不匹配、发布序号、撤销、超限、链接拒绝及修正后的重验。Windows x64 CLI、worker 和测试程序交叉构建通过，安装工作流已加入随包 CLI 的同组验证，待原生运行。完整工作区检查再次在 peer 异步插件测试超时，本次诊断为 worker 响应校验阶段。该项单独复验通过，整套超时原因待确认。 [核验命令](../contracts/host/package-sources.md#终端使用)
 
+### Windows 安装与 Linux 构建（2026-12-09）
+
+Linux 客户端构建曾在区域镜像下载系统依赖时耗尽 GitHub 任务时间。改用经 Ubuntu 归档签名验证的官方 HTTPS 源，分别限制索引更新和安装阶段，并关闭非必需下载。修复提交的 Linux 作业完成依赖准备、客户端打包及随包 CLI、worker 和 server 验证。 [原失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166) · [修复后的 Linux 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48222863879/job/148027187020)
+
+Windows 随包 CLI 接入已核验插件的私有 NTFS 目录发布及安装收据读取，复用目录、归档、独立发布记录与 GitHub 固定坐标的现有校验。安装工作流覆盖中文路径、目录和归档、签名、摘要不匹配、父目录 ACL 及重解析点拒绝、拒绝覆盖及重新读取收据。正式图形插件库继续取决于受控 CLI 通道、目录选择事务与授权保管。 [包来源契约](../contracts/host/package-sources.md#发布失败与对账) · [Windows 验收](../clients/platforms.md#windows-x64-正式版验收)
+
 ### 桌面安装包（2026-12-07）
 
 Windows 的「设置 → 连接」接入共享服务器配置页。公开 JSON 可经系统选择器或拖放导入，也可手动配置。离线校验、保存与恢复、连接检查及服务发现使用同一份 Rust 实现。一次性命令经匿名 stdin 接收公开字节，启动前比对随包 CLI 摘要。macOS 定向检查 109 项通过，覆盖公开输入边界、角色和部署校验、TLS 拒绝及服务发现。Windows x64 的 CLI、worker、测试和拖放编译单元交叉构建通过，随包 CLI 和 Flutter 设置原生回归已接入安装验证。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
