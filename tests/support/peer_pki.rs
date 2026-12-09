@@ -99,75 +99,58 @@ impl Pki {
             request(
                 "-new",
                 &[
+                    "-CA",
+                    "root.pem",
+                    "-CAkey",
+                    "root.key",
                     "-keyout",
                     "intermediate.key",
                     "-out",
-                    "intermediate.csr",
+                    "intermediate.pem",
                     "-subj",
                     "/CN=synthetic-intermediate",
+                    "-days",
+                    "2",
+                    "-addext",
+                    "basicConstraints=critical,CA:TRUE,pathlen:0",
+                    "-addext",
+                    "keyUsage=critical,keyCertSign,cRLSign",
                 ],
             );
-            fs::write(path.join("ca.ext"), "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n").unwrap();
-            run(&[
-                "x509",
-                "-req",
-                "-sha256",
-                "-in",
-                "intermediate.csr",
-                "-CA",
-                "root.pem",
-                "-CAkey",
-                "root.key",
-                "-CAcreateserial",
-                "-out",
-                "intermediate.pem",
-                "-days",
-                "2",
-                "-extfile",
-                "ca.ext",
-            ]);
         }
-        fs::write(path.join("leaf.ext"),"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:peer.ekdys.test\n").unwrap();
+        let (issuer_certificate, issuer_key) = if intermediate {
+            ("intermediate.pem", "intermediate.key")
+        } else {
+            ("root.pem", "root.key")
+        };
         let mut chain = Vec::new();
         let mut keys = Vec::new();
         for n in 0..3 {
             request(
                 "-new",
                 &[
+                    "-CA",
+                    issuer_certificate,
+                    "-CAkey",
+                    issuer_key,
                     "-keyout",
                     &format!("{n}.key"),
                     "-out",
-                    &format!("{n}.csr"),
+                    &format!("{n}.pem"),
                     "-subj",
                     &format!("/CN=synthetic-peer-{n}"),
+                    "-days",
+                    "2",
+                    "-addext",
+                    "basicConstraints=critical,CA:FALSE",
+                    "-addext",
+                    "keyUsage=critical,digitalSignature",
+                    "-addext",
+                    "extendedKeyUsage=serverAuth,clientAuth",
+                    "-addext",
+                    "subjectAltName=DNS:peer.ekdys.test",
                 ],
             );
-            run(&[
-                "x509",
-                "-req",
-                "-sha256",
-                "-in",
-                &format!("{n}.csr"),
-                "-CA",
-                if intermediate {
-                    "intermediate.pem"
-                } else {
-                    "root.pem"
-                },
-                "-CAkey",
-                if intermediate {
-                    "intermediate.key"
-                } else {
-                    "root.key"
-                },
-                "-CAcreateserial",
-                "-out",
-                &format!("{n}.pem"),
-                "-days",
-                "2",
-                "-extfile",
-                "leaf.ext",
-            ]);
             let mut certificates = fs::read(path.join(format!("{n}.pem"))).unwrap();
             if intermediate {
                 certificates.extend(fs::read(path.join("intermediate.pem")).unwrap());

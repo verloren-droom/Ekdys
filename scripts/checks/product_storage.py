@@ -288,6 +288,7 @@ def main():
                *(ROOT / "apps/ekdys-worker/src").rglob("*.rs"),
                *(ROOT / "apps/ekdys-worker/macos").glob("*"),
                ROOT / "tests/support/process.rs",
+               ROOT / "tests/support/peer_pki.rs", ROOT / "tests/fixtures/tls/openssl.cnf",
                *(ROOT / "apps/ekdys-server/tests").rglob("*.rs"),
                *(ROOT / "tests/fixtures/plugins/storage-js").glob("*"),
                *(ROOT / "crates").rglob("*.rs"), *(ROOT / "crates").glob("*/Cargo.toml"),
