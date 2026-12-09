@@ -3519,6 +3519,20 @@ void main() {
       );
       final plus = find.byKey(const ValueKey('plugin-send-attachment'));
       final strings = ClientStrings.resolve(const Locale('en'));
+      final menuItems = find.byWidgetPredicate(
+        (widget) => widget is PopupMenuItem<VoidCallback>,
+      );
+      void expectMenu(List<String> expected) {
+        expect(
+          tester
+              .widgetList<Text>(
+                find.descendant(of: menuItems, matching: find.byType(Text)),
+              )
+              .map((text) => text.data),
+          orderedEquals(expected),
+        );
+      }
+
       Future<void> open({bool secondary = false}) async {
         if (secondary) {
           await tester.tap(
@@ -3532,9 +3546,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tester.tap(entry);
+      await tester.tap(find.byKey(const ValueKey('navigation-settings')));
       await tester.pumpAndSettle();
       await open(secondary: true);
+      expectMenu([strings.pinNavigation, strings.enablePlugin]);
       expect(custom, findsNothing);
       expect(
         find.descendant(of: toggle, matching: find.text(strings.enablePlugin)),
@@ -3551,6 +3566,13 @@ void main() {
       expect(plus, findsOneWidget);
 
       await open();
+      expectMenu([
+        strings.pinNavigation,
+        strings.disablePlugin,
+        'Create group',
+        'Friend requests',
+      ]);
+      expect(find.byKey(const ValueKey('navigation-plugins')), findsOneWidget);
       expect(
         find.descendant(of: toggle, matching: find.text(strings.disablePlugin)),
         findsOneWidget,
@@ -3572,6 +3594,12 @@ void main() {
       expect(connection.actions, ['create-group']);
 
       await open(secondary: true);
+      expectMenu([
+        strings.pinNavigation,
+        strings.disablePlugin,
+        'Create group',
+        'Friend requests',
+      ]);
       await tester.tap(custom);
       await tester.pumpAndSettle();
       expect(connection.actions, ['create-group', 'requests']);
@@ -3602,6 +3630,7 @@ void main() {
       expect(bridge.status, BridgeStatus.disconnected);
       expect(plus, findsNothing);
       await open(secondary: true);
+      expectMenu([strings.pinNavigation, strings.enablePlugin]);
       expect(custom, findsNothing);
       expect(
         find.descendant(of: toggle, matching: find.text(strings.enablePlugin)),
