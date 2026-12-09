@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ekdys_client/local_attachment.dart';
 import 'package:ekdys_client/selected_file.dart';
@@ -54,6 +55,24 @@ void main() {
     expect(source.takeBytes(), isNull);
     expect(file.reads, 1);
     original.fillRange(0, original.length, 0);
+  });
+
+  test('attachment reads start from an actual desktop file path', () async {
+    final directory = await Directory.systemTemp.createTemp('ekdys-drop-');
+    try {
+      final file = File('${directory.path}${Platform.pathSeparator}notes.TXT');
+      await file.writeAsString('Fixture');
+      final selected = await readAttachmentFile(
+        XFile(file.path),
+        maxBytes: 7,
+        formats: ['txt'],
+      );
+      expect(selected.name, 'notes.TXT');
+      expect(selected.bytes, 'Fixture'.codeUnits);
+      selected.clear();
+    } finally {
+      await directory.delete(recursive: true);
+    }
   });
 
   test('native profile selection preserves cancellation, rejection and the byte budget', () async {

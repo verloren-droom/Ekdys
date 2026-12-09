@@ -248,6 +248,20 @@ ThemeLibrary? _chatScreenshotTheme() => screenshotDirectory.isEmpty
         '{"active":1,"themes":[{"id":1,"theme":{"name":"Preview","fontFamily":"Preview"}}]}',
       );
 
+class _DroppedFile extends Fake implements File {
+  _DroppedFile(this.path, this.bytes);
+
+  @override
+  final String path;
+  final Uint8List bytes;
+
+  @override
+  Future<int> length() async => bytes.length;
+
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) => Stream.value(bytes);
+}
+
 class _ImageWorkspaceBridge extends _WorkspaceBridge {
   _ImageWorkspaceBridge(
     this.bytes, {
@@ -5553,11 +5567,8 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final directory = Directory.systemTemp.createTempSync('ekdys-drop-');
-      addTearDown(() => directory.deleteSync(recursive: true));
-      final file = File('${directory.path}/notes.TXT')
-        ..writeAsStringSync('Synthetic release notes.');
-      final bytes = file.readAsBytesSync();
+      final bytes = Uint8List.fromList(utf8.encode('Synthetic release notes.'));
+      final file = _DroppedFile(File('notes.TXT').absolute.path, bytes);
       const policy = (
         read: 'read-attachment',
         send: 'send-attachment',
@@ -5582,21 +5593,15 @@ void main() {
       Future<void> drop() async {
         final region = tester.widget<FileDropTarget>(target);
         expect(region.enabled, isTrue);
-        await tester.runAsync(() async {
-          operation = Future<void>.sync(
-            () => region.onPathDropped!(file.absolute.path, false),
-          );
-        });
-        for (
-          var attempt = 0;
-          attempt < 100 && confirm.evaluate().isEmpty;
-          attempt++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 15)),
-          );
-          await tester.pump(const Duration(milliseconds: 25));
-        }
+        operation = IOOverrides.runZoned(
+          () =>
+              Future<void>.sync(() => region.onPathDropped!(file.path, false)),
+          createFile: (path) {
+            expect(path, file.path);
+            return file;
+          },
+        );
+        await tester.pump();
         await tester.pumpAndSettle();
         expect(confirm, findsOneWidget);
       }
@@ -5610,20 +5615,14 @@ void main() {
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => operation.timeout(const Duration(seconds: 3)),
-      );
-      await tester.pumpAndSettle();
+      await operation;
       expect(bridge.sent, isEmpty);
 
       await drop();
       expect(find.text('Send to Bob'), findsOneWidget);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => operation.timeout(const Duration(seconds: 3)),
-      );
-      await tester.pumpAndSettle();
+      await operation;
       expect(bridge.sent.single.$1, 'bob');
       expect(bridge.sent.single.$2, orderedEquals(bytes));
       expect(bridge.sent.single.$3, 'notes.TXT');
