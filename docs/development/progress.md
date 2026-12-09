@@ -106,7 +106,7 @@ Windows 构建任务编译同一工作区的 CLI 和 worker，检查 CLI 的版�
 
 ### Windows 安装与 Linux 构建（2026-12-09）
 
-Rust 插件库的顺序、去重、读取、更新和卸载流程已从 Unix 图形桥接移到独立模块。Windows x64 原生测试使用同一库及 NTFS 目录事务，覆盖独占选库、取消、顺序重读、替换和卸载。图形桥接仍需接入受控通道、工作区锁及权限保管。 [插件包来源](../contracts/host/package-sources.md)
+Rust 插件库的顺序、去重、读取、更新和卸载流程已从 Unix 图形桥接移到独立模块。提交 `112340d` 的 Windows x64 安装作业通过同一库的原生 NTFS 目录事务测试，覆盖独占选库、取消、顺序重读、替换和卸载。macOS 定向测试 99 项通过，含实际 CLI 的授权和存储回归。图形桥接仍需接入受控通道、工作区锁及权限保管。 [Windows 安装作业](https://github.com/verloren-droom/Ekdys/actions/runs/48243870977/job/148097385683) · [插件包来源](../contracts/host/package-sources.md)
 
 Linux 客户端构建曾在区域镜像下载系统依赖时耗尽 GitHub 任务时间。改用经 Ubuntu 归档签名验证的官方 HTTPS 源，分别限制索引更新和安装阶段，并关闭非必需下载。修复提交的 Linux 作业完成依赖准备、客户端打包及随包 CLI、worker 和 server 验证。 [原失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48105997481/job/147617778166) · [修复后的 Linux 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48222863879/job/148027187020)
 
