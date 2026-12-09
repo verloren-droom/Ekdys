@@ -5574,11 +5574,12 @@ void main() {
             widget is FileDropTarget && widget.kind == FileDropKind.attachment,
       );
       final confirm = find.byKey(const ValueKey('confirm-attachment-batch'));
+      Future<void>? operation;
       Future<void> drop() async {
         final callback = tester.widget<FileDropTarget>(target).onPathDropped!;
         await tester.runAsync(() async {
-          unawaited(
-            Future<void>.sync(() => callback(file.absolute.path, false)),
+          operation = Future<void>.sync(
+            () => callback(file.absolute.path, false),
           );
           for (
             var attempt = 0;
@@ -5602,11 +5603,15 @@ void main() {
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
+      await tester.runAsync(() => operation!);
+      await tester.pumpAndSettle();
       expect(bridge.sent, isEmpty);
 
       await drop();
       expect(find.text('Send to Bob'), findsOneWidget);
       await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => operation!);
       await tester.pumpAndSettle();
       expect(bridge.sent.single.$1, 'bob');
       expect(bridge.sent.single.$2, orderedEquals(bytes));
