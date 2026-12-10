@@ -143,14 +143,12 @@ impl PasswordClient {
 }
 
 #[derive(Clone)]
-#[cfg(unix)]
 pub struct PasswordServer {
     pub(super) config: Arc<ServerConfig>,
     pub(super) source: Ipv4Addr,
     additional_source: Option<Ipv4Addr>,
 }
 
-#[cfg(unix)]
 impl PasswordServer {
     pub(super) fn new(
         chain: &[u8],

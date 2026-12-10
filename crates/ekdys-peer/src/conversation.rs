@@ -201,7 +201,6 @@ pub(crate) fn run<T>(
     // determines effects/unknown. Failed TLS completion is always unknown.
     result
 }
-#[cfg(unix)]
 impl Listener {
     pub fn converse<T>(
         &self,
@@ -222,7 +221,7 @@ impl Listener {
         &self,
         control: &Control<'_>,
         admits_source: impl Fn(std::net::IpAddr) -> bool,
-    ) -> Result<(TcpStream, Option<admission::Permit>), &'static str> {
+    ) -> Result<(tcp::Stream, Option<admission::Permit>), &'static str> {
         if let Some(live) = control.live {
             control.check()?;
             live.wait();
@@ -237,15 +236,17 @@ impl Listener {
         &self,
         control: &Control<'_>,
         admits_source: impl Fn(std::net::IpAddr) -> bool,
-    ) -> Result<(TcpStream, Option<admission::Permit>), &'static str> {
+    ) -> Result<(tcp::Stream, Option<admission::Permit>), &'static str> {
         loop {
             control.check()?;
-            match self.0.accept() {
+            match self.accept(control) {
                 Ok((socket, remote)) => {
                     if admits_source(remote.ip())
                         && let Ok(permit) = self.permit(remote.ip())
                     {
-                        return Ok((socket, permit));
+                        let stream =
+                            tcp::from_socket(socket).map_err(|_| "peer_transport_failed")?;
+                        return Ok((stream, permit));
                     }
                 }
                 Err(error)
@@ -254,9 +255,9 @@ impl Listener {
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
                     ) =>
                 {
-                    socket::wait_listener(&self.0, control)?
+                    self.wait(control)?
                 }
-                Err(_) => return Err("peer_accept_failed"),
+                Err(_) => return Err(control.check().err().unwrap_or("peer_accept_failed")),
             }
         }
     }

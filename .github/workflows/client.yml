@@ -125,6 +125,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "channel=$channel" >> $env:GITHUB_OUTPUT
           "target=$target" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.platform == 'windows'
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Generate Windows Rust test fixtures
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          npm --prefix sdk/ts ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix sdk/ts run build:fixtures
+          exit $LASTEXITCODE
       - name: Verify Windows worker process isolation
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -217,6 +230,8 @@ jobs:
           toolchain=$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')
           rustup run "$toolchain" cargo test --release --locked --target x86_64-unknown-linux-gnu \
             --target-dir "$linux_build/rust" -p ekdys-cli --test server_profile
+          rustup run "$toolchain" cargo test --release --locked --target x86_64-unknown-linux-gnu \
+            --target-dir "$linux_build/rust" -p ekdys-peer --test listener
           cd "$GITHUB_WORKSPACE/apps/ekdys-client"
           receipt=$(mktemp)
           cp assets/build-info.json "$receipt"
@@ -293,6 +308,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib net::listener::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness test failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
+            if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
           } finally {
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
           }

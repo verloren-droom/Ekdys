@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 ekdys-core.workspace = true
 ekdys-protection.workspace = true
-ekdys-executor.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ring = "=0.17.14"
@@ -19,6 +18,7 @@ httparse = "=1.10.1"
 unicode-segmentation = "=1.13.3"
 
 [target.'cfg(unix)'.dependencies]
+ekdys-executor.workspace = true
 nix = { workspace = true, features = ["fs", "net", "poll", "socket"] }
 
 [target.'cfg(windows)'.dependencies]

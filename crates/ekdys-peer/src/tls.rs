@@ -33,7 +33,6 @@ impl<'a, 'b> Stream<'a, 'b> {
         verify(&self.connection, expected)
     }
 
-    #[cfg(unix)]
     pub(super) fn authenticate_server_only(&mut self) -> Result<(), &'static str> {
         self.handshake()?;
         if !valid_transport(&self.connection) || self.connection.peer_certificates().is_some() {
@@ -76,7 +75,6 @@ impl<'a, 'b> Stream<'a, 'b> {
             .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
             .map_err(|_| "account_channel_binding_failed")
     }
-    #[cfg(unix)]
     pub(super) fn write_file_block(&mut self, bytes: &[u8]) -> io::Result<()> {
         // Batch complete TLS records into a bounded vectored TCP write.
         self.connection.set_buffer_limit(Some(bytes.len() + 1024));

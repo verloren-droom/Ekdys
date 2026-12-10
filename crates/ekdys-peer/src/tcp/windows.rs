@@ -1,9 +1,10 @@
+pub(crate) use mio::net::TcpListener as Listener;
 pub(crate) use mio::net::TcpStream as IoStream;
 use mio::{Events, Interest, Poll, Token, net::TcpStream};
 use std::{
     io,
     net::{Shutdown, SocketAddr, SocketAddrV4},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// One owned socket and its readiness queue. Mio creates it non-inheritable
@@ -14,6 +15,35 @@ pub struct Stream {
     events: Events,
 }
 
+pub(crate) fn prepare_pending(socket: &IoStream) -> io::Result<()> {
+    socket.set_nodelay(true)
+}
+
+pub(crate) fn bind(address: SocketAddrV4) -> io::Result<Listener> {
+    Listener::bind(address.into())
+}
+
+/// Register one uniquely owned socket for this connection lifetime.
+pub(crate) fn from_socket(mut socket: IoStream) -> io::Result<Stream> {
+    let poll = Poll::new()?;
+    poll.registry().register(
+        &mut socket,
+        Token(0),
+        Interest::READABLE | Interest::WRITABLE,
+    )?;
+    Ok(Stream {
+        socket,
+        poll,
+        events: Events::with_capacity(2),
+    })
+}
+
+pub(crate) fn from_pending(socket: IoStream) -> io::Result<Stream> {
+    // Mio binds an event source to its original poll for the source lifetime.
+    // The pool has deregistered it. Move the same OS socket into a fresh source.
+    from_socket(TcpStream::from_std(socket.into()))
+}
+
 pub fn connect(
     address: SocketAddrV4,
     deadline: Instant,
@@ -22,18 +52,7 @@ pub fn connect(
 ) -> Result<Stream, &'static str> {
     check()?;
     let result = (|| {
-        let poll = Poll::new()?;
-        let mut socket = TcpStream::connect(address.into())?;
-        poll.registry().register(
-            &mut socket,
-            Token(0),
-            Interest::READABLE | Interest::WRITABLE,
-        )?;
-        let mut stream = Stream {
-            socket,
-            poll,
-            events: Events::with_capacity(2),
-        };
+        let mut stream = from_socket(TcpStream::connect(address.into())?)?;
         loop {
             stream.wait(true, deadline, check)?;
             if let Some(error) = stream.socket.take_error()? {
@@ -91,7 +110,7 @@ impl Stream {
             }
             match self.poll.poll(
                 &mut self.events,
-                Some(remaining.min(Duration::from_millis(25))),
+                Some(remaining.min(super::CANCEL_REVIEW_INTERVAL)),
             ) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 result => result?,

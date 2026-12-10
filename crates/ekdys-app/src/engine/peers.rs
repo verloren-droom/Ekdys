@@ -2,9 +2,6 @@
 //! It cannot import grants or select storage/management from remote JSON.
 use super::*;
 use ekdys_peer::events::{Access, Route};
-#[cfg(unix)]
-use ekdys_peer::{Control, Service};
-#[cfg(unix)]
 use std::sync::atomic::AtomicBool;
 
 impl Engine {
@@ -36,40 +33,22 @@ impl Engine {
         Ok(commit.receipt())
     }
 
-    #[cfg(unix)]
-    pub fn serve_peer_event(
+    /// The selected ingress owns its connection and supplies the original
+    /// currentness check. The Engine only owns the event budget and commit.
+    pub fn peer_event_operation(
         &mut self,
-        service: &mut Service<'_>,
         subject: &str,
+        raw: &str,
         access: Access,
-        network: &Control<'_>,
         current: &dyn Fn() -> Result<(), &'static str>,
-    ) -> Result<(), &'static str> {
-        access.check(Route::Peer)?;
-        current()?;
-        if !service.has_scope(ekdys_peer::events::SCOPE) {
-            return Err("peer_scope_mismatch");
-        }
-        let release = || {
-            network.check_release()?;
-            current()
-        };
-        let bounded = network.with_limit(16_384);
-        service.respond(&bounded.with_release(&release), |request| {
-            let raw = std::str::from_utf8(request).map_err(|_| "invalid_input")?;
-            let closed = AtomicBool::new(false);
-            let shutdown = AtomicBool::new(false);
-            let deadline = Instant::now() + REQUEST_TIMEOUT;
-            let guard = || {
-                network.check()?;
-                current()
-            };
-            let control =
-                RequestControl::new(&closed, deadline, &shutdown, deadline).with_commit(&guard);
-            let result = self.event_operation(subject, raw, Route::Peer, access, &control)?;
-            control.check_commit().map_err(|_| "event_result_unknown")?;
-            let bytes = serde_json::to_vec(&result).map_err(|_| "event_result_unknown")?;
-            Ok(Zeroizing::new(bytes))
-        })
+    ) -> Result<Value, &'static str> {
+        let closed = AtomicBool::new(false);
+        let shutdown = AtomicBool::new(false);
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let control =
+            RequestControl::new(&closed, deadline, &shutdown, deadline).with_commit(current);
+        let result = self.event_operation(subject, raw, Route::Peer, access, &control)?;
+        control.check_commit().map_err(|_| "event_result_unknown")?;
+        Ok(result)
     }
 }

@@ -1,5 +1,8 @@
 //! One caller-owned IPv4 connection; shared by peer exchange, package HTTPS and SMTP.
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 #[cfg(unix)]
 #[path = "tcp/unix.rs"]
@@ -8,8 +11,10 @@ mod platform;
 #[path = "tcp/windows.rs"]
 mod platform;
 
-pub(crate) use platform::IoStream;
+pub(crate) use platform::{IoStream, Listener, bind, from_pending, from_socket, prepare_pending};
 pub use platform::{Stream, connect};
+
+pub(crate) const CANCEL_REVIEW_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Destination policy for package downloads and SMTP submission. LAN transports have separate rules.
 pub fn is_public_ipv4(address: Ipv4Addr) -> bool {

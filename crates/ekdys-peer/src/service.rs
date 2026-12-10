@@ -1,14 +1,15 @@
 //! Bounded pre-dispatch admission. No remote failure can replay domain work.
-use crate::{Connection, Control, Listener, Pairing, PasswordServer, ServerConnection, tls};
-use nix::{
-    errno::Errno,
-    poll::{PollFd, PollFlags, PollTimeout, poll},
-};
+use crate::{Connection, Control, Listener, Pairing, PasswordServer, ServerConnection, tcp, tls};
+#[cfg(unix)]
+#[path = "service/unix.rs"]
+mod readiness;
+#[cfg(windows)]
+#[path = "service/windows.rs"]
+mod readiness;
 use std::{
     cell::Cell,
     io::{self, Read, Write},
-    net::{Ipv4Addr, Shutdown, TcpStream},
-    os::fd::AsFd,
+    net::{Ipv4Addr, Shutdown},
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -103,8 +104,9 @@ impl Transport {
 }
 struct Pending {
     _permit: Option<crate::admission::Permit>,
-    socket: Option<TcpStream>,
+    socket: Option<tcp::IoStream>,
     connection: Option<Connection>,
+    readiness: readiness::Registration,
     accepted: Instant,
     deadline: Instant,
     client: ClientAdmission,
@@ -165,15 +167,7 @@ impl<'a> Service<'a> {
         if deadline <= now || deadline.duration_since(now) > Duration::from_secs(seconds) {
             return Err("peer_service_deadline_invalid");
         }
-        let control = Control {
-            deadline,
-            cancelled,
-            receive_limit: crate::MAX_PAYLOAD_BYTES,
-            before_release: None,
-            traffic: None,
-            live: None,
-            idle_wakeup: None,
-        };
+        let control = Control::until(deadline, cancelled);
         control.check()?;
         Ok(control)
     }
@@ -319,7 +313,7 @@ impl<'a> Service<'a> {
             let network = control
                 .with_limit(limit)
                 .with_deadline(pending.accepted + crate::EXCHANGE_TIMEOUT);
-            let socket = pending.socket.take().expect("admitted socket");
+            let socket = self.open_session(&mut pending)?;
             let connection = pending.connection.take().expect("admitted TLS");
             let mut entered = false;
             let dispatch = |conversation: &mut crate::Conversation<'_, '_>| {
@@ -470,7 +464,7 @@ impl<'a> Service<'a> {
             let network = control
                 .with_limit(crate::MAX_PAYLOAD_BYTES)
                 .with_deadline(pending.accepted + connection_limit);
-            let socket = pending.socket.take().expect("admitted socket");
+            let socket = self.open_session(&mut pending)?;
             let connection = pending.connection.take().expect("admitted TLS");
             let mut entered = false;
             let mut once = |request: &[u8]| {
@@ -534,10 +528,19 @@ impl<'a> Service<'a> {
             }
         }
     }
+    fn open_session(&mut self, pending: &mut Pending) -> Result<tcp::Stream, &'static str> {
+        tcp::from_pending(pending.socket.take().expect("admitted socket")).map_err(|_| {
+            self.stats.rejected += 1;
+            "peer_transport_failed"
+        })
+    }
+
     fn reject(&mut self, index: usize) -> Result<(), &'static str> {
         let mut pending = self.pending.remove(index);
         self.stats.rejected += 1;
-        pending.close()
+        let listener = self.listener.as_ref().ok_or("peer_service_closed")?;
+        let detached = readiness::detach(listener, &mut pending);
+        pending.close().and(detached)
     }
     /// Only the account owner can confirm that this exchange passed its credential checks.
     pub fn finish_management_admission(
@@ -587,12 +590,14 @@ impl<'a> Service<'a> {
             let listener = self.listener.as_ref().ok_or("peer_service_closed")?;
             // Bound accepts per service and pending TLS memory. A full pool
             // waits on those sockets/expiry, without accepting and busy-dropping.
+            let mut rearm_listener = false;
             for _ in 0..Self::MAX_PENDING {
                 if self.pending.len() >= Self::MAX_PENDING || !self.admission_available() {
                     break;
                 }
-                match listener.0.accept() {
+                match listener.accept(control) {
                     Ok((socket, address)) => {
+                        rearm_listener = true;
                         self.stats.accepted = self.stats.accepted.saturating_add(1);
                         let Ok(permit) = listener.permit(address.ip()) else {
                             self.stats.policy_rejected =
@@ -623,11 +628,7 @@ impl<'a> Service<'a> {
                             close(&socket)?;
                             continue;
                         }
-                        if socket
-                            .set_nonblocking(true)
-                            .and_then(|()| socket.set_nodelay(true))
-                            .is_err()
-                        {
+                        if tcp::prepare_pending(&socket).is_err() {
                             self.stats.rejected += 1;
                             close(&socket)?;
                             return Err("peer_transport_failed");
@@ -652,6 +653,7 @@ impl<'a> Service<'a> {
                             _permit: permit,
                             socket: Some(socket),
                             connection: Some(connection),
+                            readiness: readiness::Registration::default(),
                             accepted,
                             deadline: (accepted + Self::CONNECTION_TIMEOUT).min(control.deadline),
                             client: ClientAdmission {
@@ -661,11 +663,14 @@ impl<'a> Service<'a> {
                         });
                         self.stats.pending_peak = self.stats.pending_peak.max(self.pending.len());
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        rearm_listener = false;
+                        break;
+                    }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                         control.check()?;
                     }
-                    Err(_) => return Err("peer_accept_failed"),
+                    Err(_) => return Err(control.check().err().unwrap_or("peer_accept_failed")),
                 }
             }
             let mut index = 0;
@@ -702,6 +707,9 @@ impl<'a> Service<'a> {
                     }
                     Ok(())
                 })();
+                if quantum.read != IO_QUANTUM || quantum.write != IO_QUANTUM {
+                    pending.readiness.progressed();
+                }
                 if progressed.is_err_and(|e: io::Error| {
                     !matches!(
                         e.kind(),
@@ -729,6 +737,8 @@ impl<'a> Service<'a> {
                         continue;
                     };
                     pending.client = client;
+                    let listener = self.listener.as_ref().ok_or("peer_service_closed")?;
+                    readiness::detach(listener, pending)?;
                     return Ok(self.pending.remove(index));
                 }
                 index += 1;
@@ -739,56 +749,27 @@ impl<'a> Service<'a> {
             {
                 return Err("peer_admission_exhausted");
             }
-            self.wait(control)?;
-        }
-    }
-    fn wait(&self, control: &Control<'_>) -> Result<(), &'static str> {
-        control.check()?;
-        let mut descriptors = Vec::with_capacity(Self::MAX_PENDING + 1);
-        if self.pending.len() < Self::MAX_PENDING && self.admission_available() {
-            let listener = self.listener.as_ref().ok_or("peer_service_closed")?;
-            descriptors.push(PollFd::new(listener.0.as_fd(), PollFlags::POLLIN));
-        }
-        let mut deadline = control.deadline;
-        for pending in &self.pending {
-            deadline = deadline.min(pending.deadline);
-            let connection = pending.connection.as_ref().expect("pending TLS");
-            let events = PollFlags::POLLIN
-                | if connection.wants_write() {
-                    PollFlags::POLLOUT
-                } else {
-                    PollFlags::empty()
-                };
-            descriptors.push(PollFd::new(
-                pending.socket.as_ref().expect("pending socket").as_fd(),
-                events,
-            ));
-        }
-        let remaining = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(25));
-        let timeout = PollTimeout::try_from(remaining.as_millis().max(1))
-            .map_err(|_| "peer_listen_failed")?;
-        let result = poll(&mut descriptors, timeout);
-        control.check()?;
-        if descriptors
-            .iter()
-            .any(|p| p.revents().is_some_and(|f| f.contains(PollFlags::POLLNVAL)))
-        {
-            return Err("peer_listen_failed");
-        }
-        match result {
-            Ok(_) | Err(Errno::EINTR) => Ok(()),
-            Err(_) => Err("peer_listen_failed"),
+            let accepting = self.pending.len() < Self::MAX_PENDING && self.admission_available();
+            let listener = self.listener.as_mut().ok_or("peer_service_closed")?;
+            readiness::wait(
+                listener,
+                &mut self.pending,
+                accepting,
+                rearm_listener,
+                control,
+            )?;
         }
     }
     /// Explicitly release every pending socket and listener. Inspect stats after
     /// closing to reconcile all accepts, including unused handshakes.
     pub fn close(&mut self) -> Result<(), &'static str> {
-        self.listener.take();
+        let listener = self.listener.take();
         let mut failed = false;
         for mut pending in self.pending.drain(..) {
             self.stats.rejected += 1;
+            if let Some(listener) = &listener {
+                failed |= readiness::detach(listener, &mut pending).is_err();
+            }
             failed |= pending.close().is_err();
         }
         if failed {
@@ -803,7 +784,7 @@ impl Drop for Service<'_> {
         let _ = self.close();
     }
 }
-fn close(socket: &TcpStream) -> Result<(), &'static str> {
+fn close(socket: &tcp::IoStream) -> Result<(), &'static str> {
     match socket.shutdown(Shutdown::Both) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(()),
@@ -811,7 +792,7 @@ fn close(socket: &TcpStream) -> Result<(), &'static str> {
     }
 }
 struct Quantum<'a> {
-    socket: &'a mut TcpStream,
+    socket: &'a mut tcp::IoStream,
     read: usize,
     write: usize,
 }

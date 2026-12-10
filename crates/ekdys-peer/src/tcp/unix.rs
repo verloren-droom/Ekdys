@@ -5,14 +5,32 @@ use nix::{
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::socket::{AddressFamily, SockFlag, SockType, SockaddrIn, socket},
 };
+pub(crate) use std::net::TcpListener as Listener;
 pub(crate) use std::net::TcpStream as IoStream;
 pub use std::net::TcpStream as Stream;
 use std::{
     io,
     net::{Shutdown, SocketAddrV4, TcpStream},
     os::fd::{AsFd, AsRawFd},
-    time::{Duration, Instant},
+    time::Instant,
 };
+
+pub(crate) fn prepare_pending(socket: &IoStream) -> io::Result<()> {
+    socket.set_nonblocking(true)?;
+    socket.set_nodelay(true)
+}
+
+pub(crate) fn bind(address: SocketAddrV4) -> io::Result<Listener> {
+    let socket = Listener::bind(address)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+pub(crate) fn from_socket(socket: IoStream) -> io::Result<Stream> {
+    Ok(socket)
+}
+
+pub(crate) use from_socket as from_pending;
 
 // std's Darwin TCP constructors set SO_NOSIGPIPE; converting an OwnedFd does
 // not. Reuse nix's existing typed option macro, including its bool ABI, rather
@@ -109,7 +127,7 @@ fn wait_connected(
         if remaining.is_zero() {
             return Err(failed);
         }
-        let window = remaining.min(Duration::from_millis(25));
+        let window = remaining.min(super::CANCEL_REVIEW_INTERVAL);
         let timeout = PollTimeout::try_from(window.as_millis().max(1)).map_err(|_| failed)?;
         let ready = poll(&mut descriptors, timeout);
         check()?;

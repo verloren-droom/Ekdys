@@ -11,26 +11,12 @@ use std::{
 };
 #[cfg(unix)]
 use std::{
-    net::TcpListener,
     os::fd::{AsFd, BorrowedFd},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 #[cfg(unix)]
-pub(super) fn wait_listener(
-    listener: &TcpListener,
-    control: &Control<'_>,
-) -> Result<(), &'static str> {
-    wait(listener.as_fd(), PollFlags::POLLIN, control).map_err(|error| {
-        control.check().err().unwrap_or_else(|| match error.kind() {
-            io::ErrorKind::TimedOut => "peer_deadline_exceeded",
-            _ => "peer_listen_failed",
-        })
-    })
-}
-
-#[cfg(unix)]
-fn wait(fd: BorrowedFd<'_>, event: PollFlags, control: &Control<'_>) -> io::Result<()> {
+pub(super) fn wait(fd: BorrowedFd<'_>, event: PollFlags, control: &Control<'_>) -> io::Result<()> {
     control.check().map_err(io::Error::other)?;
     let idle = control
         .live
@@ -47,7 +33,7 @@ fn wait(fd: BorrowedFd<'_>, event: PollFlags, control: &Control<'_>) -> io::Resu
         Some(descriptors) => (descriptors.as_mut_slice(), remaining),
         None => (
             network.as_mut_slice(),
-            remaining.min(Duration::from_millis(25)),
+            remaining.min(tcp::CANCEL_REVIEW_INTERVAL),
         ),
     };
     let timeout = PollTimeout::try_from(remaining.as_millis().max(1))

@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::peer_pki as pki;
 use ekdys_peer::{
     Control, Listener,
-    events::{Access, Route, SCOPE},
+    events::{self, Access, Route, SCOPE},
 };
 
 #[test]
@@ -61,12 +61,14 @@ fn server_and_tls_peer_share_original_request_floor_state_and_extension_owner() 
             let stopped = || false;
             let network = Control::new(Instant::now(), &stopped);
             let mut service = ekdys_peer::Service::new(listener, pki.pair(1, 0, SCOPE), &network);
-            let result = engine.serve_peer_event(
+            let result = events::respond(
                 &mut service,
-                "subject:1",
                 Access::ServerAndPeer,
                 &network,
                 &|| Ok(()),
+                |raw, access, current| {
+                    engine.peer_event_operation("subject:1", raw, access, current)
+                },
             );
             service.close().unwrap();
             result

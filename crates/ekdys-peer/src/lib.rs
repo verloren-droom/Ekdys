@@ -7,9 +7,7 @@ pub mod tcp;
 // One explicitly selected peer, one approved byte exchange, no plugin authority.
 // Trust and cancellation belong to the local caller; a peer cannot supply them.
 mod conversation;
-#[cfg(unix)]
 mod file_transfer;
-#[cfg(unix)]
 pub use file_transfer::{
     COMPRESSIBLE_FILE_SCOPE, FILE_TRANSFER_SCOPE, FileContent, FilePrefix, FileProgress,
     FileTransfer, FileTransfers, file_candidate_error,
@@ -18,23 +16,21 @@ mod local_input;
 mod password_transport;
 pub use conversation::Conversation;
 pub use password_transport::PasswordClient;
-#[cfg(unix)]
 pub use password_transport::PasswordServer;
+mod listener;
 mod revocation;
-#[cfg(unix)]
 mod service;
+pub use listener::Listener;
 mod socket;
 mod tls;
 mod traffic;
 pub use traffic::{Traffic, TrafficSample};
 
 pub use revocation::{MAX_REVOCATION_BYTES, Revocations};
-#[cfg(unix)]
 pub use service::{AdmissionStats, ClientAdmission, Service};
 
 use ekdys_core::{encoding::parse_hex, valid_plugin_id};
 use ring::digest::{SHA256, digest};
-#[cfg(unix)]
 use rustls::ServerConnection;
 use rustls::{
     ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig,
@@ -43,8 +39,6 @@ use rustls::{
     server::{NoServerSessionStorage, WebPkiClientVerifier},
     sign::{CertifiedKey, SingleCertAndKey},
 };
-#[cfg(unix)]
-use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::{
     io::{IoSlice, Read, Write},
     net::{Ipv4Addr, SocketAddrV4},
@@ -446,94 +440,6 @@ impl Pairing {
             Err(_) if released => Err("peer_exchange_unknown"),
             Err(error) => Err(current.err().unwrap_or(error)),
         }
-    }
-}
-
-/// A single explicitly enabled listener, consumed on its first accepted socket.
-#[cfg(unix)]
-pub struct Listener(TcpListener, Option<admission::Admission>);
-#[cfg(unix)]
-impl std::os::fd::AsFd for Listener {
-    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-        std::os::fd::AsFd::as_fd(&self.0)
-    }
-}
-#[cfg(unix)]
-impl Listener {
-    pub fn bind(address: SocketAddrV4, control: &Control<'_>) -> Result<Self, &'static str> {
-        validate_address(address, true)?;
-        control.check()?;
-        let listener = TcpListener::bind(address).map_err(|_| "peer_listen_failed")?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|_| "peer_listen_failed")?;
-        control.check()?;
-        Ok(Self(listener, None))
-    }
-    pub fn with_admission(mut self, admission: admission::Admission) -> Self {
-        self.1 = Some(admission);
-        self
-    }
-
-    fn permit(
-        &self,
-        ip: std::net::IpAddr,
-    ) -> Result<Option<admission::Permit>, admission::Rejection> {
-        let std::net::IpAddr::V4(ip) = ip else {
-            return Err(admission::Rejection::Address);
-        };
-        self.1.as_ref().map(|owner| owner.acquire(ip)).transpose()
-    }
-    pub fn local_addr(&self) -> Result<SocketAddrV4, &'static str> {
-        match self.0.local_addr().map_err(|_| "peer_listen_failed")? {
-            SocketAddr::V4(address) => Ok(address),
-            _ => Err("peer_address_invalid"),
-        }
-    }
-    pub fn exchange(
-        self,
-        pairing: Pairing,
-        payload: &[u8],
-        control: &Control<'_>,
-    ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-        validate_payload(payload, control)?;
-        let connection =
-            ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
-        drop(self);
-        pairing.exchange(
-            stream,
-            Connection::Server(connection),
-            false,
-            payload,
-            control,
-            None,
-        )
-    }
-
-    /// One authenticated request, dispatched only to the caller-selected owner.
-    /// Authentication and the fixed scope precede callback delivery.
-    pub fn respond(
-        &self,
-        pairing: Pairing,
-        control: &Control<'_>,
-        response: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str>,
-    ) -> Result<(), &'static str> {
-        let connection =
-            ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
-        let mut response = Some(response);
-        let mut once = |request: &[u8]| response.take().ok_or("peer_protocol_rejected")?(request);
-        pairing
-            .exchange(
-                stream,
-                Connection::Server(connection),
-                false,
-                &[],
-                control,
-                Some(&mut once),
-            )
-            .map(|_| ())
     }
 }
 

@@ -128,12 +128,14 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         ready(&mut channel, listener.local_addr()?)?;
         let endpoint = service.insert(peers::Service::new(listener, pairing, &network));
         for _ in 0..count {
-            engine.serve_peer_event(
+            peers::events::respond(
                 endpoint,
-                "subject:peer",
                 peers::events::Access::ServerAndPeer,
                 &network,
                 &|| network.check(),
+                |raw, access, current| {
+                    engine.peer_event_operation("subject:peer", raw, access, current)
+                },
             )?;
             engine.settle_extensions(channel.deadline, &cancelled)?;
         }

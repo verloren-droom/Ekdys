@@ -10,6 +10,8 @@
 
 各端共享宿主协议、权限语义、状态和行为样例，系统能力由目标平台分别验证。
 
+共享直连传输在 Windows、macOS、Linux、Android 和 iOS 目标使用同一套 TLS、来源准入、会话期限和文件传输逻辑。接入等待由本机适配实现。Windows CLI 的直连命令仍需要受保护的本机批准与取消通道。Linux 与 Windows 的原生传输回归已接入构建作业，移动端实际设备另验。 [直连契约](../contracts/host/peer-connections.md)
+
 安装/启用/首次使用的能力申请与权限管理共享 [同意语义](../security/permissions.md)，受信界面与 OS 授权分别适配；普通页面按钮和一次系统批准不能代替所有业务授权。平台无法提供所需可信交互时，不声明对应敏感能力可用。
 
 统一账号通过服务端本地管理 CLI 和 `ekdys-cli` 提供认证。macOS 和 Android 的图形客户端已接入普通账号登录、邮箱注册及管理员入口。macOS 已完成本机局域网实测，Android arm64 已完成构建和部分真机流程，管理操作待真机验收。CLI 的加密服务器登记还提供默认目标、插件覆盖及受限设备管理。各入口的认证模式和验证范围见[客户端契约](../contracts/host/client-ui.md#服务器配置与登录)和[账号契约](../contracts/host/accounts.md)。
