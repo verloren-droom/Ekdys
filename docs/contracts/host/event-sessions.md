@@ -20,11 +20,11 @@
 
 同日新增公开请求入队前期限及借用取消接线，增量已完成 **Reviewed（上述受限范围）**，实际回归及评审见[进度](../../development/progress.md)的E-REQUEST-LIFECYCLE-01和E-EVENT-RECOVERY-LOAD-01；唯一共用停止条件、错误顺序与提交边界见[公开请求寿命与取消](events.md#公开请求寿命与取消)，不扩展后台任务、其他平台或完整隔离资格。
 
-独立 `ekdys-server` 可执行程序仅监听 IPv4 回环。HTTPS 与 WSS 共享一个端口，只接受 TLS 1.3；证书链和私钥从外部文件注入，客户端正常验证 CA、localhost 主机名及有效期，禁止证书忽略开关、明文回退。程序不创建 CA、不修改系统信任。TLS 终止在受信程序；服务器及获准第一方处理器可见合成正文，这不是 E2EE。
+独立 `ekdys-server` 的 `--serve-config` 绑定单个 RFC 1918 私网 IPv4，省略指定地址时由系统路由选择。`--serve` 的内部监督和受限启动使用 IPv4 回环。HTTPS 与 WSS 共享一个端口，只接受 TLS 1.3。部署提供证书链和私钥，客户端验证 CA、有效期及所选名称或 IP SAN。TLS 在受信服务进程终止，服务器和获准处理器可见它们处理的应用正文。 [启动配置](../../development/local-servers.md#标准服务端启动配置)
 
 监听owner独占非阻塞listener及连接线程集合。Unix无待接连接时等待listener可读事件；等待上限仅用于停机复核，不是新连接的最小等待，也不刷新握手／HTTP／会话期限。就绪提示之后仍由原非阻塞accept判断，EINTR回到原停机检查，等待错误关闭listener并显式join连接。其他平台保持其现有有界适配，不能从Unix通过外推资格。并发上限8及每秒8次准入保持，超额连接直接关闭，不建立等待队列；已认证连接仍沿原owner收发，释放槽位后新合法连接可重新准入。限流不保证持续攻击下新连接的公平性或公网抗DDoS能力。
 
-Unix二进制入口在任何秘密读取、worker或listener之前，显式把本进程`RLIMIT_CORE`软／硬限额设为零并复核；失败沿固定`process_core_dump_unavailable`及退出1拒绝，不继续装配。宿主入口复用同一适配，限制与系统诊断边界见[数据保护](../../security/data-protection.md)。TLS原始私钥文件缓冲由`Zeroizing`保证解析成功和失败路径释放时防优化擦除，解析后密钥继续由原TLS配置持有；不承诺全部运行时内存或系统持久副本均已擦除。
+二进制入口在任何秘密读取、worker或listener之前关闭本机进程转储。Unix把`RLIMIT_CORE`软／硬限额设置并复核为零，保留固定错误`process_core_dump_unavailable`；Windows 设置并复核 WER 不含堆数据和崩溃／挂起快照标志，失败返回`process_dump_protection_unavailable`。入口按平台保持失败关闭，宿主入口复用同一执行层适配。此控制不覆盖管理员特权捕获、外部调试或已交付数据；限制与系统诊断边界见[数据保护](../../security/data-protection.md)。TLS原始私钥文件缓冲由`Zeroizing`保证解析成功和失败路径释放时防优化擦除，解析后密钥继续由原TLS配置持有；不承诺全部运行时内存或系统持久副本均已擦除。
 
 Unix启动入口先检查模式和路径参数，再解析 `EKDYS_SERVER_PORT`；正常启动接收 `--serve [--authorization-state STATE_FILE EXPECTED_STATE_HASH] CERT_PEM KEY_PEM CREDENTIALS_JSON CHECKPOINT_JSON TRUSTED_BOOTSTRAP_KEY EXPECTED_CONFIGURATION_HASH WORKER_EXECUTABLE APP_PACKAGE [EXTENSION_PACKAGE]`，其中状态选项必须紧跟模式，是否必需由下文签名`authorizationState`字段决定，不能由操作者省略来绕过；包目录由操作者显式提供，不使用编译时源码目录或固定安装位置。无`--serve`的旧路径形式及缺少检查点的旧接口明确usage拒绝，可选扩展及包准入规则见[事件契约](events.md)。仅变量未设置时默认0，0表示由OS分配回环端口，显式值按Rust u16整数解析且不能溢出。非法编码、空值、非数字或越界明确返回 `invalid_port`，不回显值、不静默转为0；错误发生在读取凭据、请求能力同意及初始化应用worker之前。配置修正后由新的启动流程重新验证，不缓存前次值。端口语法有效不表示可绑定、证书可信或服务已经就绪，绑定结果仍由网络适配报告。
 

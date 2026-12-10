@@ -1,6 +1,5 @@
 fn main() -> std::process::ExitCode {
-    #[cfg(unix)]
-    if let Err(error) = ekdys_executor::disable_core_dumps() {
+    if let Err(error) = ekdys_executor::disable_process_dumps() {
         eprintln!("{error}");
         return std::process::ExitCode::from(78);
     }

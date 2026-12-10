@@ -6,12 +6,15 @@
 #[allow(unsafe_code)]
 mod environment;
 #[allow(unsafe_code)]
+mod error_reporting;
+#[allow(unsafe_code)]
 mod isolation;
 #[allow(unsafe_code)]
 mod process;
 #[allow(unsafe_code)]
 mod setup;
 
+pub use error_reporting::disable_error_reporting;
 pub use isolation::admit_current_worker;
 pub use process::WorkerProcess;
 pub use setup::prepare_worker_image;

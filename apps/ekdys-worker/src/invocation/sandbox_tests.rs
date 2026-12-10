@@ -29,7 +29,7 @@ fn native_boundary() {
         "--nocapture",
     ];
     assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), expected);
-    ekdys_executor::disable_core_dumps().unwrap();
+    ekdys_executor::disable_process_dumps().unwrap();
     std::env::set_current_dir("/").unwrap();
     super::limits::apply().unwrap();
     let request = ekdys_executor::read_request(io::stdin().lock()).unwrap();

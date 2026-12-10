@@ -1,13 +1,21 @@
 //! Explicit executable startup protection, never a library-loading side effect.
 
+#[cfg(unix)]
 use nix::sys::resource::{Resource, getrlimit, setrlimit};
 
-/// Disable ordinary Unix core files before the executable reads arguments,
-/// accepts secrets or starts threads/VMs. Both soft and hard limits are zero,
-/// inherited by children and verified after the change. This does not protect
-/// against privileged inspection, other OS crash-reporting systems or already
-/// exported secrets. Applications embedding the library must explicitly opt in.
-pub fn disable_core_dumps() -> Result<(), &'static str> {
+/// Disable OS process dumps before an executable reads arguments, accepts
+/// secrets or starts threads/VMs. Unix sets and verifies both core limits at
+/// zero. Windows disables WER heap/crash/hang snapshots and verifies the flags.
+/// Applications embedding the library must explicitly opt in.
+pub fn disable_process_dumps() -> Result<(), &'static str> {
+    #[cfg(unix)]
+    return disable_unix_core_dumps();
+    #[cfg(windows)]
+    return disable_windows_error_snapshots();
+}
+
+#[cfg(unix)]
+fn disable_unix_core_dumps() -> Result<(), &'static str> {
     setrlimit(Resource::RLIMIT_CORE, 0, 0).map_err(|_| "process_core_dump_unavailable")?;
     let limits = getrlimit(Resource::RLIMIT_CORE).map_err(|_| "process_core_dump_unavailable")?;
     if limits != (0, 0) {
@@ -16,7 +24,13 @@ pub fn disable_core_dumps() -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+fn disable_windows_error_snapshots() -> Result<(), &'static str> {
+    ekdys_windows_worker::disable_error_reporting()
+        .map_err(|_| "process_dump_protection_unavailable")
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use nix::errno::Errno;
@@ -27,8 +41,8 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    const CHILD: &str = "core_dump::tests::core_dump_child";
-    const MODE: &str = "EKDYS_TEST_CORE_DUMP_MODE";
+    const CHILD: &str = "process_dumps::tests::core_dump_child";
+    const MODE: &str = "EKDYS_TEST_PROCESS_DUMP_MODE";
 
     struct OwnedChild(Child);
 
@@ -101,9 +115,9 @@ mod tests {
         );
         match std::env::var(MODE).as_deref() {
             Ok("disable") => {
-                disable_core_dumps().unwrap();
+                disable_process_dumps().unwrap();
                 assert_eq!(getrlimit(Resource::RLIMIT_CORE).unwrap(), (0, 0));
-                disable_core_dumps().unwrap();
+                disable_process_dumps().unwrap();
                 run_child("inherited");
             }
             Ok("inherited") => {
@@ -112,7 +126,7 @@ mod tests {
                 // Privileged execution is outside this fixture's qualification.
                 assert_eq!(setrlimit(Resource::RLIMIT_CORE, 1, 1), Err(Errno::EPERM));
                 assert_eq!(getrlimit(Resource::RLIMIT_CORE).unwrap(), (0, 0));
-                disable_core_dumps().unwrap();
+                disable_process_dumps().unwrap();
             }
             _ => panic!("core-limit fixture requires its parent-selected mode"),
         }

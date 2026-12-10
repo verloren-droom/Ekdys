@@ -2,13 +2,13 @@
 //! A separate process is not an OS sandbox or a process-tree resource limit.
 
 #[cfg(unix)]
-mod core_dump;
-#[cfg(unix)]
 mod identity;
 #[cfg(unix)]
 mod launch;
 #[cfg(unix)]
 pub mod local_channel;
+#[cfg(any(unix, windows))]
+mod process_dumps;
 mod protocol;
 mod report;
 #[cfg(any(unix, windows))]
@@ -30,11 +30,11 @@ use std::{
 };
 
 #[cfg(unix)]
-pub use core_dump::disable_core_dumps;
-#[cfg(unix)]
 pub use identity::check_worker_identity;
 #[cfg(unix)]
 pub use launch::{with_descriptor_setup, with_launch};
+#[cfg(any(unix, windows))]
+pub use process_dumps::disable_process_dumps;
 pub use protocol::{
     InvocationMode, MAX_FRAME_BYTES, MAX_REQUEST_FRAME_BYTES, MAX_SOURCE_BYTES, Request, Response,
     read_interaction, read_request, require_eof, write_interaction, write_response,

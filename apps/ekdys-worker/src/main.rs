@@ -10,7 +10,7 @@ use std::{
 
 #[cfg(unix)]
 fn run() -> Result<(), &'static str> {
-    ekdys_executor::disable_core_dumps()?;
+    ekdys_executor::disable_process_dumps()?;
     // The executor sets / before exec on macOS; enforce it here as well for
     // direct invocation. This entry cannot protect another launcher's pre-main.
     std::env::set_current_dir("/").map_err(|_| "worker_directory_unavailable")?;
@@ -22,6 +22,7 @@ fn run() -> Result<(), &'static str> {
 
 #[cfg(windows)]
 fn run() -> Result<(), &'static str> {
+    ekdys_executor::disable_process_dumps()?;
     ekdys_windows_worker::admit_current_worker().map_err(|_| "worker_limits_unavailable")?;
     if std::env::args_os().nth(1).is_some() {
         return Err("worker_arguments_invalid");

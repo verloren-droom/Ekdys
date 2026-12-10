@@ -5,8 +5,7 @@ use ekdys_cli::host::CallError;
 use std::{io, process::ExitCode};
 
 fn main() -> ExitCode {
-    #[cfg(unix)]
-    if let Err(error) = ekdys_executor::disable_core_dumps() {
+    if let Err(error) = ekdys_executor::disable_process_dumps() {
         let _ = CallError::from(error).write_diagnostic(io::stderr().lock());
         return ExitCode::FAILURE;
     }

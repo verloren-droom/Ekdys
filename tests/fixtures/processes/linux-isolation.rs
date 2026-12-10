@@ -71,7 +71,7 @@ fn main() {
     }
     assert!(arguments.is_empty());
     let parent_pid = nix::unistd::getppid();
-    ekdys_executor::disable_core_dumps().unwrap();
+    ekdys_executor::disable_process_dumps().unwrap();
     limits::apply().unwrap();
     // Read no action until the exact production isolation has been installed.
     if linux_sandbox::apply().is_err() {

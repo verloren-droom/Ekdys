@@ -22,7 +22,7 @@ mod manual_chat;
 use serde_json::{Value, json};
 
 #[test]
-#[ignore = "manual loopback fixture with a private output directory"]
+#[ignore = "manual LAN fixture with a private output directory"]
 fn temporary_administrator() {
     let exe = PathBuf::from(std::env::var_os("EKDYS_TEST_CLI").expect("explicit CLI"));
     assert!(exe.is_absolute() && exe.is_file());
@@ -31,7 +31,7 @@ fn temporary_administrator() {
     let parent = socket.parent().unwrap();
     let directory = fs::symlink_metadata(parent).unwrap();
     assert!(parent.is_absolute() && directory.is_dir() && directory.mode() & 0o077 == 0);
-    ekdys_executor::disable_core_dumps().expect("protect test secrets");
+    ekdys_executor::disable_process_dumps().expect("protect test secrets");
     let seconds = std::env::var("EKDYS_TEST_ADMIN_SECONDS").map_or(3600, |seconds| {
         seconds.parse::<u16>().expect("valid test duration")
     });
@@ -46,10 +46,10 @@ fn temporary_administrator() {
 }
 
 fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, user_mailbox: &str) {
-    let local: Ipv4Addr = std::env::var("EKDYS_TEST_LOCAL_ADDRESS")
-        .unwrap_or_else(|_| Ipv4Addr::LOCALHOST.to_string())
-        .parse()
-        .unwrap();
+    let local = std::env::var("EKDYS_TEST_LOCAL_ADDRESS")
+        .ok()
+        .map(|address| address.parse::<Ipv4Addr>().expect("exact IPv4"));
+    let local = ekdys_server::net::Config::resolve_bind_address(local).expect("valid fixture IPv4");
     assert!(local.is_loopback() || local.is_private());
     let additional_source = std::env::var("EKDYS_TEST_ADDITIONAL_CHAT_SOURCE")
         .ok()

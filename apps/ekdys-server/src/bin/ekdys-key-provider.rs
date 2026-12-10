@@ -584,7 +584,7 @@ fn run_arguments(arguments: &[std::ffi::OsString]) -> Result<(), &'static str> {
 
 fn main() -> ExitCode {
     #[cfg(unix)]
-    let result = ekdys_executor::disable_core_dumps().and_then(|()| run());
+    let result = ekdys_executor::disable_process_dumps().and_then(|()| run());
     #[cfg(not(unix))]
     let result: Result<(), &'static str> = Err("provider_record_unsupported");
     if let Err(error) = result {
