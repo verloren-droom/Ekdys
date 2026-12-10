@@ -196,7 +196,14 @@ fn remembered_approval_survives_restart_and_revocation_rejects_old_ciphertext() 
         .output()
         .unwrap();
     assert!(!no_keeper.status.success());
-    assert!(no_keeper.stdout.is_empty());
+    let mut refusal = no_keeper.stdout.as_slice();
+    let length = u32::from_be_bytes(refusal[..4].try_into().unwrap()) as usize;
+    refusal = &refusal[4..];
+    assert_eq!(refusal.len(), length);
+    assert_eq!(
+        serde_json::from_slice::<Value>(refusal).unwrap(),
+        json!({"status":"error", "code":"gui_permission_state_unavailable"})
+    );
     assert_eq!(no_keeper.stderr, b"gui_permission_state_unavailable\n");
 
     let mut gui = spawn(&library, &allowed);
