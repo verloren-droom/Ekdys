@@ -38,6 +38,11 @@ impl Socket {
     }
 
     fn write_available(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        {
+            self.io_timeout(true)?;
+            self.platform.write(bytes)
+        }
         #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "aix"))))]
         {
             use nix::sys::socket::{MsgFlags, send};
@@ -50,7 +55,7 @@ impl Socket {
             send(self.tcp.as_raw_fd(), bytes, flags)
                 .map_err(|error| io::Error::from_raw_os_error(error as i32))
         }
-        #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
+        #[cfg(any(target_vendor = "apple", target_os = "aix", not(any(unix, windows))))]
         {
             // Apple send flags alone do not bound a blocked write in the
             // native regression. Keep its short blocking timeout adapter.
@@ -89,6 +94,11 @@ impl Write for Socket {
                     }
                     #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "aix"))))]
                     self.wait_writable()?;
+                    #[cfg(windows)]
+                    {
+                        let timeout = self.io_timeout(true)?.min(POLL);
+                        self.platform.wait(true, timeout)?;
+                    }
                 }
                 result => return result,
             }
@@ -96,6 +106,9 @@ impl Write for Socket {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        #[cfg(windows)]
+        return self.platform.flush();
+        #[cfg(not(windows))]
         self.tcp.flush()
     }
 }

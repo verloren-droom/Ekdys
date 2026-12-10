@@ -53,23 +53,8 @@ fn login_request(fixture: &Fixture, input: LoginInput) -> LoginResponse {
     thread::scope(|scope| {
         let owner = scope.spawn(move || {
             let deadline = Instant::now() + HANDSHAKE_TIME;
-            let socket = Socket {
-                tcp: server,
-                #[cfg(any(not(unix), target_os = "aix"))]
-                applied_read_timeout: None,
-                #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
-                applied_write_timeout: None,
-                timeout_updates: (0, 0),
-                #[cfg(test)]
-                write_blocked: None,
-                deadline,
-                write_deadline: deadline,
-                poll: HANDSHAKE_TIME,
-                shutdown: shared.shutdown.clone(),
-                close: None,
-                #[cfg(unix)]
-                wakeup: None,
-            };
+            let socket =
+                Socket::new(server, deadline, HANDSHAKE_TIME, shared.shutdown.clone()).unwrap();
             let mut tls =
                 StreamOwned::new(ServerConnection::new(shared.tls.clone()).unwrap(), socket);
             let head = read_head(&mut tls).unwrap();

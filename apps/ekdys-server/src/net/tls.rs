@@ -48,15 +48,26 @@ pub(super) fn secret_file(path: &Path, private: bool) -> Result<Vec<u8>, &'stati
     })
 }
 
+type OutboundQueue = (
+    crate::queue::Sender<zeroize::Zeroizing<String>>,
+    crate::queue::Receiver<zeroize::Zeroizing<String>>,
+);
+
+#[cfg(windows)]
+mod windows;
+
 pub(super) struct Socket {
+    #[cfg(windows)]
+    platform: windows::Socket,
+    #[cfg(not(windows))]
     pub(super) tcp: TcpStream,
     // The connection's sole I/O owner also owns its socket options. Retain only
     // the last successfully applied values, never an authorization/deadline.
-    #[cfg(any(not(unix), target_os = "aix"))]
+    #[cfg(any(target_os = "aix", not(any(unix, windows))))]
     pub(super) applied_read_timeout: Option<Duration>,
-    #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
+    #[cfg(any(target_vendor = "apple", target_os = "aix", not(any(unix, windows))))]
     pub(super) applied_write_timeout: Option<Duration>,
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub(super) timeout_updates: (usize, usize),
     #[cfg(test)]
     pub(super) write_blocked: Option<std::sync::mpsc::SyncSender<()>>,
@@ -69,6 +80,65 @@ pub(super) struct Socket {
     pub(super) wakeup: Option<crate::queue::Notification<zeroize::Zeroizing<String>>>,
 }
 impl Socket {
+    pub(super) fn new(
+        tcp: TcpStream,
+        deadline: Instant,
+        poll: Duration,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        #[cfg(windows)]
+        let platform = windows::Socket::new(tcp)?;
+        #[cfg(not(windows))]
+        tcp.set_nonblocking(false)?;
+        Ok(Self {
+            #[cfg(windows)]
+            platform,
+            #[cfg(not(windows))]
+            tcp,
+            #[cfg(any(target_os = "aix", not(any(unix, windows))))]
+            applied_read_timeout: None,
+            #[cfg(any(target_vendor = "apple", target_os = "aix", not(any(unix, windows))))]
+            applied_write_timeout: None,
+            #[cfg(all(test, not(windows)))]
+            timeout_updates: (0, 0),
+            #[cfg(test)]
+            write_blocked: None,
+            deadline,
+            write_deadline: deadline,
+            poll,
+            shutdown,
+            close: None,
+            #[cfg(unix)]
+            wakeup: None,
+        })
+    }
+
+    /// Bind one connection-owned outbound mailbox to TCP readiness before publishing its sender.
+    pub(super) fn outbound_queue(
+        &mut self,
+        capacity: usize,
+        metrics: crate::queue::QueueMetrics,
+    ) -> io::Result<OutboundQueue> {
+        self.io_timeout(false)?;
+        #[cfg(unix)]
+        {
+            let (outbound, inbox, wakeup) =
+                crate::queue::bounded_notified(capacity, metrics, self.deadline, || {
+                    self.io_timeout(false).is_err()
+                })?;
+            self.wakeup = Some(wakeup);
+            Ok((outbound, inbox))
+        }
+        #[cfg(windows)]
+        {
+            let (outbound, mut inbox) = crate::queue::bounded(capacity, metrics);
+            inbox.set_readable_signal(self.platform.outbound_signal()?);
+            Ok((outbound, inbox))
+        }
+        #[cfg(not(any(unix, windows)))]
+        Ok(crate::queue::bounded(capacity, metrics))
+    }
+
     /// Wait only when rustls needs actual TCP bytes. Its buffered plaintext and
     /// tungstenite's partial frames stay with their original owners on WouldBlock.
     #[cfg(unix)]
@@ -169,6 +239,7 @@ impl Socket {
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "deadline"))
     }
 
+    #[cfg(not(windows))]
     fn read_available(&mut self, out: &mut [u8]) -> io::Result<usize> {
         #[cfg(all(unix, not(target_os = "aix")))]
         {
@@ -182,7 +253,7 @@ impl Socket {
             recv(self.tcp.as_raw_fd(), out, MsgFlags::MSG_DONTWAIT)
                 .map_err(|error| io::Error::from_raw_os_error(error as i32))
         }
-        #[cfg(any(not(unix), target_os = "aix"))]
+        #[cfg(any(target_os = "aix", not(any(unix, windows))))]
         {
             let timeout = self.io_timeout(false)?;
             if self.applied_read_timeout != Some(timeout) {
@@ -217,7 +288,28 @@ impl Read for Socket {
             }
             return result;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        loop {
+            self.io_timeout(false)?;
+            match self.platform.read(out) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let timeout = self.io_timeout(false)?;
+                    let timeout = if self.platform.outbound_enabled() {
+                        timeout
+                    } else {
+                        timeout.min(POLL)
+                    };
+                    let readable = self.platform.wait(false, timeout)?;
+                    self.io_timeout(false)?;
+                    if !readable && self.platform.outbound_enabled() {
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                }
+                result => return result,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         self.read_available(out)
     }
 }

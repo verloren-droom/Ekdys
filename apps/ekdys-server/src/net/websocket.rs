@@ -6,10 +6,6 @@ use super::{
     session::{BindError, ConnectionBinding},
     tls::{POLL, Tls, WRITE_TIME},
 };
-#[cfg(not(unix))]
-use crate::queue::bounded;
-#[cfg(unix)]
-use crate::queue::bounded_notified;
 use crate::{Command, limits::MAX_OUTBOUND_MESSAGE_BYTES};
 use std::{
     io::{self, Cursor, Read, Write},
@@ -257,20 +253,12 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
     });
     ws.get_mut().tls.sock.deadline = expires;
     ws.get_mut().tls.sock.poll = POLL;
-    #[cfg(unix)]
-    let (outbound, inbox) = {
-        let (outbound, inbox, wakeup) = bounded_notified(
-            8,
-            shared.outbound_metrics.clone(),
-            ws.get_ref().tls.sock.deadline,
-            || shared.shutdown.load(Ordering::Acquire) || close.load(Ordering::Acquire),
-        )
+    let (outbound, inbox) = ws
+        .get_mut()
+        .tls
+        .sock
+        .outbound_queue(8, shared.outbound_metrics.clone())
         .map_err(|_| "outbound_notification_failed")?;
-        ws.get_mut().tls.sock.wakeup = Some(wakeup);
-        (outbound, inbox)
-    };
-    #[cfg(not(unix))]
-    let (outbound, inbox) = bounded(8, shared.outbound_metrics.clone());
     if let Err(error) = shared.bus.try_send(Command::Connect {
         subject,
         connection,

@@ -60,6 +60,9 @@ struct Timed<T> {
     enqueued: Instant,
 }
 
+#[cfg(windows)]
+type ReadableSignal = Arc<dyn Fn() + Send + Sync>;
+
 struct State<T> {
     values: VecDeque<Timed<T>>,
     reserved: usize,
@@ -70,6 +73,8 @@ struct State<T> {
     receiver_alive: bool,
     wake_pending: bool,
     readable_watchers: Watchers,
+    #[cfg(windows)]
+    readable_signal: Option<ReadableSignal>,
     capacity_watchers: Watchers,
     #[cfg(unix)]
     notification: Option<Arc<UnixStream>>,
@@ -184,6 +189,8 @@ pub fn bounded<T>(capacity: usize, metrics: QueueMetrics) -> (Sender<T>, Receive
             receiver_alive: true,
             wake_pending: false,
             readable_watchers: Watchers::default(),
+            #[cfg(windows)]
+            readable_signal: None,
             capacity_watchers: Watchers::default(),
             #[cfg(unix)]
             notification: None,
@@ -323,7 +330,14 @@ impl<T> Sender<T> {
         mut state: MutexGuard<'_, State<T>>,
         value: T,
     ) -> Result<(), TrySendError<T>> {
-        let notify = state.values.is_empty() && state.read_waiters != 0;
+        let was_empty = state.values.is_empty();
+        let notify = was_empty && state.read_waiters != 0;
+        #[cfg(windows)]
+        let signal = if was_empty {
+            state.readable_signal.clone()
+        } else {
+            None
+        };
         let mut metrics = self.0.metrics.0.lock().expect("queue metrics poisoned");
         state.values.push_back(Timed {
             value,
@@ -348,6 +362,10 @@ impl<T> Sender<T> {
         drop(state);
         if notify {
             self.0.ready.notify_one();
+        }
+        #[cfg(windows)]
+        if let Some(signal) = signal {
+            signal();
         }
         // A socket wake can immediately schedule its reader. Finish publishing
         // and release both locks before it can contend for the queue predicate.
@@ -431,7 +449,17 @@ impl<T> Drop for Sender<T> {
             // writer so the connection observes EOF when the last sender exits.
             state.notification.take();
         }
+        #[cfg(windows)]
+        let signal = if disconnected {
+            state.readable_signal.take()
+        } else {
+            None
+        };
         drop(state);
+        #[cfg(windows)]
+        if let Some(signal) = signal {
+            signal();
+        }
         if disconnected {
             self.0.ready.notify_all();
         }
@@ -439,6 +467,14 @@ impl<T> Drop for Sender<T> {
 }
 
 impl<T> Receiver<T> {
+    #[cfg(windows)]
+    pub(crate) fn set_readable_signal(&mut self, signal: impl Fn() + Send + Sync + 'static) {
+        let mut state = self.0.state.lock().expect("queue state poisoned");
+        // The outbound mailbox is configured before its sender is published.
+        debug_assert!(state.values.is_empty() && state.senders == 1);
+        state.readable_signal = Some(Arc::new(signal));
+    }
+
     /// A backpressured connection must resume for either outbound data or input
     /// capacity. Both registrations share their queue's predicate lock, and a
     /// retained one-shot wake covers a change before the actual wait begins.
@@ -562,6 +598,8 @@ impl<T> Drop for Receiver<T> {
             state.receiver_alive = false;
             state.readable_watchers.notify();
             state.capacity_watchers.notify();
+            #[cfg(windows)]
+            state.readable_signal.take();
             #[cfg(unix)]
             state.notification.take();
             let mut metrics = self.0.metrics.0.lock().expect("queue metrics poisoned");

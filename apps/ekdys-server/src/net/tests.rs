@@ -34,8 +34,9 @@ mod inbound_tests;
 mod login_tests;
 #[cfg(unix)]
 mod shutdown_tests;
-mod socket_timeouts;
 #[cfg(unix)]
+mod socket_timeouts;
+#[cfg(any(unix, windows))]
 mod wakeup_tests;
 
 struct Fixture {
@@ -349,23 +350,13 @@ fn socket_deadline_is_absolute_and_shutdown_interrupts() {
     let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (tcp, _) = listener.accept().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
-    let mut socket = Socket {
+    let mut socket = Socket::new(
         tcp,
-        #[cfg(any(not(unix), target_os = "aix"))]
-        applied_read_timeout: None,
-        #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
-        applied_write_timeout: None,
-        timeout_updates: (0, 0),
-        #[cfg(test)]
-        write_blocked: None,
-        deadline: Instant::now() + Duration::from_millis(30),
-        write_deadline: Instant::now() + Duration::from_secs(1),
-        poll: Duration::from_secs(1),
-        shutdown: shutdown.clone(),
-        close: None,
-        #[cfg(unix)]
-        wakeup: None,
-    };
+        Instant::now() + Duration::from_millis(30),
+        Duration::from_secs(1),
+        shutdown.clone(),
+    )
+    .unwrap();
     let started = Instant::now();
     assert!(socket.read(&mut [0]).is_err());
     assert!(started.elapsed() < Duration::from_millis(250));

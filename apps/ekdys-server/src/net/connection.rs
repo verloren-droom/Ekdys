@@ -68,30 +68,11 @@ fn logout_session(head: &Head, sessions: &Mutex<Sessions>) -> Result<bool, &'sta
 }
 
 pub(super) fn connection(tcp: TcpStream, shared: Arc<Shared>) -> Result<(), &'static str> {
-    // Some Unix targets inherit the listener's nonblocking mode on accept.
-    tcp.set_nonblocking(false)
-        .map_err(|_| "socket_configuration_failed")?;
     tcp.set_nodelay(true)
         .map_err(|_| "socket_configuration_failed")?;
     let deadline = Instant::now() + HANDSHAKE_TIME;
-    let socket = Socket {
-        tcp,
-        #[cfg(any(not(unix), target_os = "aix"))]
-        applied_read_timeout: None,
-        #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
-        applied_write_timeout: None,
-        #[cfg(test)]
-        timeout_updates: (0, 0),
-        #[cfg(test)]
-        write_blocked: None,
-        deadline,
-        write_deadline: deadline,
-        poll: HANDSHAKE_TIME,
-        shutdown: shared.shutdown.clone(),
-        close: None,
-        #[cfg(unix)]
-        wakeup: None,
-    };
+    let socket = Socket::new(tcp, deadline, HANDSHAKE_TIME, shared.shutdown.clone())
+        .map_err(|_| "socket_configuration_failed")?;
     let started = Instant::now();
     let handshake: Result<_, &'static str> = (|| {
         let mut tls = StreamOwned::new(

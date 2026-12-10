@@ -24,6 +24,8 @@
 
 监听owner独占非阻塞listener及连接线程集合。Unix无待接连接时等待listener可读事件；等待上限仅用于停机复核，不是新连接的最小等待，也不刷新握手／HTTP／会话期限。就绪提示之后仍由原非阻塞accept判断，EINTR回到原停机检查，等待错误关闭listener并显式join连接。其他平台保持其现有有界适配，不能从Unix通过外推资格。并发上限8及每秒8次准入保持，超额连接直接关闭，不建立等待队列；已认证连接仍沿原owner收发，释放槽位后新合法连接可重新准入。限流不保证持续攻击下新连接的公平性或公网抗DDoS能力。
 
+认证 WebSocket 的连接 owner 持有 TLS 套接字、出站队列接收端与就绪通知。Unix 使用非阻塞通知描述符，Windows 将 Mio 唤醒器与 TCP 注册到同一个等待器。队列发送端只发布可读信号，消息及断开状态仍由原接收端读取。Windows 套接字使用非阻塞读写。两端的就绪事件只提示复核，原连接取消、绝对期限和有界队列规则共同适用。
+
 二进制入口在任何秘密读取、worker或listener之前关闭本机进程转储。Unix把`RLIMIT_CORE`软／硬限额设置并复核为零，保留固定错误`process_core_dump_unavailable`；Windows 设置并复核 WER 不含堆数据和崩溃／挂起快照标志，失败返回`process_dump_protection_unavailable`。入口按平台保持失败关闭，宿主入口复用同一执行层适配。此控制不覆盖管理员特权捕获、外部调试或已交付数据；限制与系统诊断边界见[数据保护](../../security/data-protection.md)。TLS原始私钥文件缓冲由`Zeroizing`保证解析成功和失败路径释放时防优化擦除，解析后密钥继续由原TLS配置持有；不承诺全部运行时内存或系统持久副本均已擦除。
 
 Unix启动入口先检查模式和路径参数，再解析 `EKDYS_SERVER_PORT`；正常启动接收 `--serve [--authorization-state STATE_FILE EXPECTED_STATE_HASH] CERT_PEM KEY_PEM CREDENTIALS_JSON CHECKPOINT_JSON TRUSTED_BOOTSTRAP_KEY EXPECTED_CONFIGURATION_HASH WORKER_EXECUTABLE APP_PACKAGE [EXTENSION_PACKAGE]`，其中状态选项必须紧跟模式，是否必需由下文签名`authorizationState`字段决定，不能由操作者省略来绕过；包目录由操作者显式提供，不使用编译时源码目录或固定安装位置。无`--serve`的旧路径形式及缺少检查点的旧接口明确usage拒绝，可选扩展及包准入规则见[事件契约](events.md)。仅变量未设置时默认0，0表示由OS分配回环端口，显式值按Rust u16整数解析且不能溢出。非法编码、空值、非数字或越界明确返回 `invalid_port`，不回显值、不静默转为0；错误发生在读取凭据、请求能力同意及初始化应用worker之前。配置修正后由新的启动流程重新验证，不缓存前次值。端口语法有效不表示可绑定、证书可信或服务已经就绪，绑定结果仍由网络适配报告。

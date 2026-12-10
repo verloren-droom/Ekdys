@@ -1,5 +1,5 @@
 use super::*;
-use crate::queue::{QueueMetrics, Receiver, Sender, bounded_notified};
+use crate::queue::{QueueMetrics, Receiver, Sender};
 use std::{
     net::TcpListener,
     sync::mpsc::{self, TryRecvError},
@@ -17,31 +17,17 @@ fn connection() -> (
     let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (tcp, _) = listener.accept().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    let (outbound, inbox, wakeup) =
-        bounded_notified(8, QueueMetrics::default(), deadline, || false).unwrap();
-    (
-        Socket {
-            tcp,
-            #[cfg(any(not(unix), target_os = "aix"))]
-            applied_read_timeout: None,
-            #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
-            applied_write_timeout: None,
-            timeout_updates: (0, 0),
-            #[cfg(test)]
-            write_blocked: None,
-            deadline,
-            write_deadline: deadline,
-            // Deliberately distinguish a ready queue from the old timeout path
-            // without relying on a scheduler meeting the production 25ms poll.
-            poll: Duration::from_secs(2),
-            shutdown: Arc::new(AtomicBool::new(false)),
-            close: Some(Arc::new(AtomicBool::new(false))),
-            wakeup: Some(wakeup),
-        },
-        peer,
-        outbound,
-        inbox,
+    // Keep the control window long enough to distinguish an advisory wake from a timer.
+    let mut socket = Socket::new(
+        tcp,
+        deadline,
+        Duration::from_secs(2),
+        Arc::new(AtomicBool::new(false)),
     )
+    .unwrap();
+    socket.close = Some(Arc::new(AtomicBool::new(false)));
+    let (outbound, inbox) = socket.outbound_queue(8, QueueMetrics::default()).unwrap();
+    (socket, peer, outbound, inbox)
 }
 
 #[test]
