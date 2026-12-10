@@ -88,6 +88,25 @@ void main() {
     }
   });
 
+  test('native custody uses the executable selected by the launcher', () async {
+    final executable = File(Platform.resolvedExecutable).absolute;
+    final runtime = CliConnection(
+      custody: PluginRuntimeCustody.owned,
+      executable: executable.path,
+      pluginDirectory: executable.parent.path,
+    );
+    addTearDown(runtime.dispose);
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      fail('A different executable must be rejected before launching.');
+    });
+
+    final other = '${executable.parent.path}${Platform.pathSeparator}other-cli';
+    await runtime.connect(other);
+    expect(runtime.status, RuntimeStatus.failed);
+    expect(runtime.error, 'gui_runtime_unavailable');
+    expect(runtime.processId, isNull);
+  });
+
   test(
     'macOS reuses the GUI handshake and next sequence after parking',
     () async {

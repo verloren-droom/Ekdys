@@ -22,6 +22,35 @@ void main() {
       ? false
       : 'Requires explicitly selected CLI and built test package.';
 
+  test(
+    'a rejected library reports its startup error and allows a fresh launch',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'ekdys-runtime-startup-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final blocked = File('${directory.path}${Platform.pathSeparator}library');
+      await blocked.writeAsString('synthetic non-directory');
+      final runtime = CliConnection(pluginDirectory: blocked.path);
+      addTearDown(() async {
+        await runtime.close();
+        runtime.dispose();
+      });
+
+      await runtime.connect(cli);
+      expect(runtime.status, RuntimeStatus.failed);
+      expect(runtime.error, 'plugin_library_unavailable');
+      expect(runtime.capabilities, isEmpty);
+      expect(runtime.processId, isNull);
+      await blocked.delete();
+
+      await runtime.connect(cli);
+      expect(runtime.status, RuntimeStatus.ready);
+      expect(runtime.capabilities, {'widget.echo', 'plugin.library'});
+    },
+    skip: skip,
+  );
+
   test('large archive installation reports progress and verifies package boundaries and digests', () async {
     final directory = await Directory.systemTemp.createTemp(
       'ekdys-install-test-',

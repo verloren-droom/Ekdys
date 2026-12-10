@@ -148,6 +148,9 @@ class CliConnection extends ChangeNotifier {
     _changed();
     try {
       if (generation != _generation || _disposed) return;
+      if (systemCustody && executable != this.executable) {
+        throw const CliOperationError('gui_runtime_unavailable');
+      }
       if (verifyInstalledExecutable) {
         final installed = await BundledCliCommand.locate(executable);
         if (installed == null) {

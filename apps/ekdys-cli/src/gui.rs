@@ -983,18 +983,35 @@ pub fn run_shared(
     keeper: std::os::fd::BorrowedFd<'_>,
 ) -> Result<(), CallError> {
     let channel = Channel::stdio()?;
-    let remembered = match SharedDecisions::new(library, keeper) {
-        Ok(store) => store,
-        Err(code) => {
-            // Only the stable refusal code is public. No session or capabilities were issued.
-            channel.send(
-                &json!({"status": "error", "code":code}),
-                Instant::now() + REQUEST_TIMEOUT,
-            )?;
-            return Err(code.into());
-        }
-    };
+    let remembered =
+        SharedDecisions::new(library, keeper).map_err(|code| reject_startup(&channel, code))?;
     run_gui(channel, worker, Some(library), Some(remembered))
+}
+
+fn reject_startup(channel: &Channel, code: &'static str) -> CallError {
+    // The launcher has proved custody of the channel. No session was issued.
+    channel
+        .send(
+            &json!({"status": "error", "code": code}),
+            Instant::now() + REQUEST_TIMEOUT,
+        )
+        .err()
+        .unwrap_or(code)
+        .into()
+}
+
+fn open_library(
+    path: Option<&Path>,
+    has_approval_custody: bool,
+) -> Result<Option<library::Library>, &'static str> {
+    let library = path.map(library::Library::open).transpose()?;
+    if !has_approval_custody
+        && let Some(library) = &library
+        && library.requires_approval_custody()?
+    {
+        return Err("gui_permission_state_unavailable");
+    }
+    Ok(library)
 }
 
 fn run_gui(
@@ -1003,16 +1020,8 @@ fn run_gui(
     path: Option<&Path>,
     remembered: Option<impl ApprovalStore>,
 ) -> Result<(), CallError> {
-    let library = path.map(library::Library::open).transpose()?;
-    if remembered.is_none()
-        && library
-            .as_ref()
-            .map(library::Library::requires_approval_custody)
-            .transpose()?
-            .unwrap_or(false)
-    {
-        return Err("gui_permission_state_unavailable".into());
-    }
+    let library =
+        open_library(path, remembered.is_some()).map_err(|code| reject_startup(&channel, code))?;
     let mut capabilities = vec!["widget.echo"];
     if library.is_some() {
         capabilities.push("plugin.library");
