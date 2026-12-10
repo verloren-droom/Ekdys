@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
+from scripts.ekdys_tools import server_client
 from scripts.tests import provider_exchange
 from scripts.tests import test_subjects as subjects
 
@@ -164,11 +165,11 @@ class SealedAuthorizationFlowTests(unittest.TestCase):
             configuration_file = directory / "credentials.json"
             checkpoint_file = directory / "checkpoint/current.json"
             try:
-                alice_cookie = subjects._login(server.origin, context, alice_token)
-                bob_cookie = subjects._login(server.origin, context, bob_token)
-                left = subjects._WebSocket(server.origin, context, alice_cookie)
+                alice_cookie = server_client.login(server.origin, context, alice_token)
+                bob_cookie = server_client.login(server.origin, context, bob_token)
+                left = server_client.WebSocket(server.origin, context, alice_cookie)
                 owners.callback(left.close)
-                right = subjects._WebSocket(server.origin, context, bob_cookie)
+                right = server_client.WebSocket(server.origin, context, bob_cookie)
                 owners.callback(right.close)
                 self.send_and_observe(left, right, alice, "synthetic before encrypted restriction", 0)
                 self.send_and_observe(right, left, bob, "synthetic peer before encrypted restriction", 0)
@@ -209,11 +210,11 @@ class SealedAuthorizationFlowTests(unittest.TestCase):
                 self.assertEqual(restarted._request("start extension"), "control_rejected policy_denied")
                 self.assert_approval_rejected_by_policy(restarted)
                 self.assertEqual(restarted.metrics()["accepted"], 0)
-                left = subjects._WebSocket(restarted.origin, context,
-                                          subjects._login(restarted.origin, context, alice_token))
+                left = server_client.WebSocket(restarted.origin, context,
+                                          server_client.login(restarted.origin, context, alice_token))
                 owners.callback(left.close)
-                right = subjects._WebSocket(restarted.origin, context,
-                                           subjects._login(restarted.origin, context, bob_token))
+                right = server_client.WebSocket(restarted.origin, context,
+                                           server_client.login(restarted.origin, context, bob_token))
                 owners.callback(right.close)
                 self.assertEqual(left.snapshot["view"]["items"], [])
                 self.send_and_observe(left, right, alice, "synthetic after encrypted policy restart", 0)

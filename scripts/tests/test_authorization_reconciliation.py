@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from scripts.ekdys_tools import server_client
 from scripts.tests import test_authorization_state as durable
 
 
@@ -85,7 +86,7 @@ class AuthorizationReconciliationFlowTests(durable._AuthorizationStateFixture):
                 self.send_and_observe(left, right, alice, "synthetic after capability restriction", 1)
 
                 server.control("revoke credential " + alice)
-                left.stream.settimeout(subjects.IO_SECONDS)
+                left.stream.settimeout(server_client.IO_SECONDS)
                 try:
                     remaining = left.stream.recv(1)
                 except ConnectionResetError:

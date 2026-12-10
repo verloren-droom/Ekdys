@@ -114,7 +114,8 @@ class AuthorizationAuditFlowTests(durable._AuthorizationStateFixture):
         # mode; it must leave the current real business connection usable.
         with tempfile.TemporaryDirectory(prefix="ekdys-volatile-audit-") as temporary, ExitStack() as owners:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
+            self.lan_address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, self.lan_address)
             entries = [("subject:alice", secrets.token_hex(32)), ("subject:bob", secrets.token_hex(32))]
             configuration = self.create_configuration(entries, secrets.token_bytes(32))
             server = subjects.SubjectFlowTests.start_server(self, directory, configuration)

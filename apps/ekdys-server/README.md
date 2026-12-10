@@ -39,7 +39,7 @@ mkdir -m 700 ekdys-server && tar -xzf "$archive" -C ekdys-server
 
 ### 3. 启动服务
 
-设置配置文件的绝对路径 `startup_file` 和独立核对的 `startup_sha256`。默认监听 `127.0.0.1`。
+设置配置文件的绝对路径 `startup_file` 和独立核对的 `startup_sha256`。配置省略 `bindAddress` 时，默认只监听系统选出的 RFC 1918 私网 IPv4 地址；需要固定其他接口时，在受信配置中指定该地址。TLS 证书须包含对应 IP SAN。
 
 ```sh
 cd ekdys-server

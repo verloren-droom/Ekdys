@@ -78,7 +78,7 @@ def main():
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    print("Workspace checks passed for Rust, the TypeScript SDK, plugin builds, CLI fixtures, tool tests, loopback TLS, and documentation.")
+    print("Workspace checks passed for Rust, the TypeScript SDK, plugin builds, CLI fixtures, tool tests, LAN TLS, and documentation.")
     return 0
 
 

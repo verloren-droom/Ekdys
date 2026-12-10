@@ -10,7 +10,7 @@
 
 ## 标准服务端启动配置
 
-标准回环服务可把原 `--serve` 的固定选择保存为文件一次复用。命令使用独立保存的配置文件 SHA‑256。
+标准服务可把原 `--serve` 的固定选择保存为文件一次复用。命令使用独立保存的配置文件 SHA‑256。
 
 ```sh
 ekdys-server --serve-config startup.json EXPECTED_SHA256
@@ -29,7 +29,7 @@ ekdys-server --serve-config startup.json EXPECTED_SHA256
 }
 ```
 
-这个文件只放路径与公开校验值。`application` 填实际选定的服务端插件包目录。可显式提供 `bindAddress` 绑定单个 RFC 1918 私网 IPv4，省略使用 127.0.0.1。私网监听要求 TLS 叶证书包含该 IP SAN，并使用该 IP 与端口验证 HTTP Host。系统从文件所在目录解析相对路径。可选的 `extension` 指定扩展包，SQLCipher 构建可加 `"storage":{"reference":"reference/storage.json","sha256":"…" }`。文件须为私有普通文件，先核对完整字节的独立 SHA‑256，再解析封闭字段。服务仍执行原管理员证明、插件准入、权限同意与密钥输入。涉及持久授权、独立当前状态或受保护供钥的启动使用下文的原入口。
+这个文件只放路径与公开校验值。`application` 填实际选定的服务端插件包目录。省略 `bindAddress` 时，服务端通过本地 IPv4 路由选择取得默认出站接口的源地址，并仅接受 RFC 1918 私网地址后绑定该单一地址；路由查询不会发送 UDP 数据。无可用私网路由时启动失败，不回退到通配或回环监听。管理员可在受信启动配置中显式指定单个 RFC 1918 私网 IPv4 地址来选择其他接口，也可显式使用 `127.0.0.1` 仅供本机访问。服务不会监听 `0.0.0.0`。私网监听要求 TLS 叶证书包含该 IP SAN，并使用该 IP 与端口验证 HTTP Host。系统从文件所在目录解析相对路径。可选的 `extension` 指定扩展包，SQLCipher 构建可加 `"storage":{"reference":"reference/storage.json","sha256":"…" }`。文件须为私有普通文件，先核对完整字节的独立 SHA‑256，再解析封闭字段。服务仍执行原管理员证明、插件准入、权限同意与密钥输入。涉及持久授权、独立当前状态或受保护供钥的启动使用下文的原入口。
 
 各插件的部署示例见[插件目录](../../plugins/README.md)。
 

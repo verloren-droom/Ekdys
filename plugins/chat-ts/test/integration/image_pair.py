@@ -10,6 +10,7 @@ import time
 
 from acceptance import ROOT, administrator, check_profile, control, executable
 from scripts.build.plugin import package_files, package_sha256
+from scripts.ekdys_tools.server_fixture import default_lan_address
 
 
 def main():
@@ -26,12 +27,13 @@ def main():
     package = ROOT / "plugins/chat-ts/dist/server"
     files = package_files(package.with_name("client"))
     digest = package_sha256(files["plugin.json"], files["plugin.js"])
+    address = str(default_lan_address())
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="ekdys-images-", dir="/tmp") as root:
         directory = Path(root) / "admin"
         directory.mkdir()
         with administrator(directory, executable(args.startup_test), cli, worker, package,
-                           "127.0.0.1", 480, mailbox="admin@example.test", chat_probe=native) as (endpoint, _, owner):
+                           address, 480, mailbox="admin@example.test", chat_probe=native) as (endpoint, _, owner):
             library, = Path(root).glob("ekdys-admin-cli-*/client/installed")
             sender = control(endpoint, b"c")
             recipient = control(endpoint, b"1")

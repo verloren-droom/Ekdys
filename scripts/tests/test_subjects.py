@@ -7,164 +7,21 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import ssl
 import subprocess
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlsplit
 
 from scripts import ROOT
-from scripts.ekdys_tools import server_fixture
+from scripts.ekdys_tools import server_client, server_fixture
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir
 
 
 SERVER = cargo_target_dir(os.environ) / "debug/ekdys-server"
 WORKER = cargo_target_dir(os.environ) / "debug/ekdys-worker"
-MAX_HTTP_BYTES = 8192
-MAX_FRAME_BYTES = 24576
-IO_SECONDS = 3
-
-
-def _remaining(deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise AssertionError("subject_flow_io_deadline")
-    return remaining
-
-
-def _read_exact(stream, count, deadline):
-    data = bytearray()
-    while len(data) < count:
-        stream.settimeout(_remaining(deadline))
-        part = stream.recv(count - len(data))
-        if not part:
-            raise AssertionError("subject_flow_incomplete_frame")
-        data.extend(part)
-    return bytes(data)
-
-
-def _read_head(stream, deadline):
-    data = bytearray()
-    while not data.endswith(b"\r\n\r\n"):
-        if len(data) == MAX_HTTP_BYTES:
-            raise AssertionError("subject_flow_http_limit")
-        data.extend(_read_exact(stream, 1, deadline))
-    lines = bytes(data).decode("ascii").split("\r\n")
-    headers = {}
-    for line in lines[1:-2]:
-        name, separator, value = line.partition(":")
-        if not separator or name.lower() in headers:
-            raise AssertionError("subject_flow_invalid_http_header")
-        headers[name.lower()] = value.strip()
-    return lines[0], headers
-
-
-def _connect(origin, context, deadline):
-    address = urlsplit(origin)
-    if address.scheme != "https" or address.hostname != "localhost" or address.port is None:
-        raise AssertionError("subject_flow_origin_not_loopback")
-    tcp = socket.create_connection(("127.0.0.1", address.port), timeout=_remaining(deadline))
-    try:
-        tcp.settimeout(_remaining(deadline))
-        return context.wrap_socket(tcp, server_hostname="localhost")
-    except BaseException:
-        tcp.close()
-        raise
-
-
-def _request(origin, context, method, path, body=b"", extra=()):
-    deadline = time.monotonic() + IO_SECONDS
-    authority = urlsplit(origin).netloc
-    headers = [f"Host: {authority}", f"Content-Length: {len(body)}", *extra]
-    request = (f"{method} {path} HTTP/1.1\r\n" + "\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
-    with _connect(origin, context, deadline) as stream:
-        stream.settimeout(_remaining(deadline))
-        stream.sendall(request)
-        status, headers = _read_head(stream, deadline)
-        size = int(headers.get("content-length", "0"))
-        if not 0 <= size <= 1024:
-            raise AssertionError("subject_flow_http_body_limit")
-        if size:
-            _read_exact(stream, size, deadline)
-        return status, headers
-
-
-def _login(origin, context, token):
-    status, headers = _request(origin, context, "POST", "/session",
-                               json.dumps({"credential": token}).encode(),
-                               ("Content-Type: application/json",))
-    if status != "HTTP/1.1 200 OK":
-        raise AssertionError("subject_flow_login_failed")
-    cookie = headers["set-cookie"].partition(";")[0]
-    if not cookie.startswith("__Host-ekdys_session="):
-        raise AssertionError("subject_flow_cookie_missing")
-    return cookie
-
-
-class _WebSocket:
-    """One bounded test connection; the server remains the sole identity owner."""
-    def __init__(self, origin, context, cookie):
-        self.stream = None
-        deadline = time.monotonic() + IO_SECONDS
-        stream = _connect(origin, context, deadline)
-        try:
-            key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
-            stream.settimeout(_remaining(deadline))
-            stream.sendall((f"GET /ws HTTP/1.1\r\nHost: {urlsplit(origin).netloc}\r\n"
-                            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-                            f"Sec-WebSocket-Key: {key}\r\nCookie: {cookie}\r\n\r\n").encode("ascii"))
-            status, headers = _read_head(stream, deadline)
-            expected = base64.b64encode(hashlib.sha1(
-                (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()).decode("ascii")
-            if status != "HTTP/1.1 101 Switching Protocols" or headers.get("sec-websocket-accept") != expected:
-                raise AssertionError("subject_flow_upgrade_failed")
-            self.stream = stream
-            self.snapshot = self.read_json()
-            if self.snapshot.get("kind") != "snapshot" or self.snapshot.get("version") != 1:
-                raise AssertionError("subject_flow_initial_snapshot_missing")
-        except BaseException:
-            stream.close()
-            self.stream = None
-            raise
-
-    def close(self):
-        if self.stream is not None:
-            self.stream.close()
-            self.stream = None
-
-    def send(self, value):
-        payload = json.dumps(value, separators=(",", ":")).encode()
-        if len(payload) > 16384:
-            raise AssertionError("subject_flow_client_frame_limit")
-        mask = secrets.token_bytes(4)
-        header = bytes((0x81, 0x80 | len(payload))) if len(payload) < 126 else bytes((0x81, 0xfe)) + len(payload).to_bytes(2, "big")
-        self.stream.settimeout(IO_SECONDS)
-        self.stream.sendall(header + mask + bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload)))
-
-    def read_json(self):
-        deadline = time.monotonic() + IO_SECONDS
-        first, second = _read_exact(self.stream, 2, deadline)
-        if first != 0x81 or second & 0x80:
-            raise AssertionError("subject_flow_unexpected_server_frame")
-        size = second & 0x7f
-        if size == 126:
-            size = int.from_bytes(_read_exact(self.stream, 2, deadline), "big")
-        elif size == 127:
-            size = int.from_bytes(_read_exact(self.stream, 8, deadline), "big")
-        if size > MAX_FRAME_BYTES:
-            raise AssertionError("subject_flow_server_frame_limit")
-        return json.loads(_read_exact(self.stream, size, deadline))
-
-    def receive_snapshot(self):
-        value = self.read_json()
-        if value.get("kind") != "snapshot":
-            raise AssertionError("subject_flow_expected_snapshot")
-        self.snapshot = value
-        return value
 
 
 @dataclass(frozen=True)
@@ -233,9 +90,16 @@ class SubjectFlowTests(unittest.TestCase):
                 "phase": "ready", "root": configuration.trusted_key,
                 "hash": configuration.administrator.configuration_hash,
             })
+        address = self.lan_address
+        config = server_fixture.write_lan_startup_config(
+            directory, WORKER, (server_fixture.REFERENCE_APPLICATION_PACKAGE,
+                                server_fixture.REFERENCE_EXTENSION_PACKAGE),
+            configuration.trusted_key, configuration.administrator.configuration_hash, address,
+        )
         server_process = server_fixture.ServerProcess(
             SERVER, WORKER, directory,
             bootstrap_credentials=(configuration.tokens, configuration.trusted_key, configuration.administrator),
+            startup_config=config, expected_address=address,
         )
         self.addCleanup(server_process.close)
         server_process.control("stop extension")
@@ -290,14 +154,14 @@ class SubjectFlowTests(unittest.TestCase):
 
     def assert_cookie_rejected(self, origin, context, cookie):
         key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
-        status, _ = _request(origin, context, "GET", "/ws", extra=(
+        status, _ = server_client.request(origin, context, "GET", "/ws", extra=(
             "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13",
             f"Sec-WebSocket-Key: {key}", f"Cookie: {cookie}",
         ))
         self.assertEqual(status, "HTTP/1.1 401 Unauthorized")
 
     def assert_credential_rejected(self, origin, context, token):
-        status, _ = _request(origin, context, "POST", "/session",
+        status, _ = server_client.request(origin, context, "POST", "/session",
                              json.dumps({"credential": token}).encode(),
                              ("Content-Type: application/json",))
         self.assertEqual(status, "HTTP/1.1 401 Unauthorized")
@@ -387,7 +251,8 @@ class SubjectFlowTests(unittest.TestCase):
         self.assertEqual(restricted.administrator.startup_approvals, 3)
         with tempfile.TemporaryDirectory(prefix="ekdys-authorization-ceiling-") as temporary, ExitStack() as owners:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
+            self.lan_address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, self.lan_address)
             context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
             context.minimum_version = ssl.TLSVersion.TLSv1_3
             server = self.start_server(directory, original)
@@ -402,11 +267,11 @@ class SubjectFlowTests(unittest.TestCase):
             try:
                 server.control("start extension")
                 server.control("stop extension")
-                alice_cookie = _login(server.origin, context, alice_token)
-                bob_cookie = _login(server.origin, context, bob_token)
-                left = _WebSocket(server.origin, context, alice_cookie)
+                alice_cookie = server_client.login(server.origin, context, alice_token)
+                bob_cookie = server_client.login(server.origin, context, bob_token)
+                left = server_client.WebSocket(server.origin, context, alice_cookie)
                 owners.callback(left.close)
-                right = _WebSocket(server.origin, context, bob_cookie)
+                right = server_client.WebSocket(server.origin, context, bob_cookie)
                 owners.callback(right.close)
                 self.send_and_observe(left, right, alice, "synthetic alice before capability policy", 0)
                 self.send_and_observe(right, left, bob, "synthetic bob before capability policy", 0)
@@ -465,9 +330,9 @@ class SubjectFlowTests(unittest.TestCase):
                 self.assertEqual(restarted._request("start extension"), "control_rejected policy_denied")
                 self.assert_approval_rejected_by_policy(restarted)
                 self.assertEqual(restarted.metrics()["accepted"], 0)
-                left = _WebSocket(restarted.origin, context, _login(restarted.origin, context, alice_token))
+                left = server_client.WebSocket(restarted.origin, context, server_client.login(restarted.origin, context, alice_token))
                 owners.callback(left.close)
-                right = _WebSocket(restarted.origin, context, _login(restarted.origin, context, bob_token))
+                right = server_client.WebSocket(restarted.origin, context, server_client.login(restarted.origin, context, bob_token))
                 owners.callback(right.close)
                 self.assertEqual(left.snapshot["view"]["items"], [])
                 self.assertEqual(right.snapshot["requestFloor"], 0)
@@ -497,7 +362,8 @@ class SubjectFlowTests(unittest.TestCase):
             directory = Path(temporary)
             credential_file = directory / "credentials.json"
             checkpoint_file = directory / "checkpoint/current.json"
-            server_fixture.certificates(directory)
+            self.lan_address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, self.lan_address)
             context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
             context.minimum_version = ssl.TLSVersion.TLSv1_3
             pending_file = directory / ".unowned-publication.pending"
@@ -583,7 +449,7 @@ class SubjectFlowTests(unittest.TestCase):
                                      (1, False, b"", b"credential_checkpoint_pending\n"))
 
             def observe_closed(connection):
-                connection.stream.settimeout(IO_SECONDS)
+                connection.stream.settimeout(server_client.IO_SECONDS)
                 try:
                     remaining = connection.stream.recv(1)
                 except ConnectionResetError:
@@ -604,11 +470,11 @@ class SubjectFlowTests(unittest.TestCase):
                                                      configuration.administrator.configuration_hash),
                                      "control_rejected credential_checkpoint_pending")
                 self.write_checkpoint(directory, original)
-                alice_cookie = _login(server.origin, context, alice_token)
-                bob_cookie = _login(server.origin, context, bob_token)
-                left = _WebSocket(server.origin, context, alice_cookie)
+                alice_cookie = server_client.login(server.origin, context, alice_token)
+                bob_cookie = server_client.login(server.origin, context, bob_token)
+                left = server_client.WebSocket(server.origin, context, alice_cookie)
                 owners.callback(left.close)
-                right = _WebSocket(server.origin, context, bob_cookie)
+                right = server_client.WebSocket(server.origin, context, bob_cookie)
                 owners.callback(right.close)
                 self.send_and_observe(left, right, alice, "synthetic alice before durable publication", 0)
                 self.send_and_observe(right, left, bob, "synthetic bob before durable publication", 0)
@@ -722,7 +588,8 @@ class SubjectFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ekdys-credential-updates-") as temporary, ExitStack() as owners:
             directory = Path(temporary)
             credential_file = directory / "credentials.json"
-            server_fixture.certificates(directory)
+            self.lan_address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, self.lan_address)
             context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
             context.minimum_version = ssl.TLSVersion.TLSv1_3
             server = self.start_server(directory, original)
@@ -747,7 +614,7 @@ class SubjectFlowTests(unittest.TestCase):
                 # The current server drops a revoked transport without a WS
                 # Close handshake. Observe real EOF/reset before our owner closes
                 # its local stream; neither observation proves the server's join.
-                connection.stream.settimeout(IO_SECONDS)
+                connection.stream.settimeout(server_client.IO_SECONDS)
                 try:
                     remaining = connection.stream.recv(1)
                 except ConnectionResetError:
@@ -757,11 +624,11 @@ class SubjectFlowTests(unittest.TestCase):
                 connection.close()
 
             try:
-                alice_cookie = _login(server.origin, context, alice_token)
-                bob_cookie = _login(server.origin, context, bob_token)
-                left = _WebSocket(server.origin, context, alice_cookie)
+                alice_cookie = server_client.login(server.origin, context, alice_token)
+                bob_cookie = server_client.login(server.origin, context, bob_token)
+                left = server_client.WebSocket(server.origin, context, alice_cookie)
                 owners.callback(left.close)
-                right = _WebSocket(server.origin, context, bob_cookie)
+                right = server_client.WebSocket(server.origin, context, bob_cookie)
                 owners.callback(right.close)
                 self.send_and_observe(left, right, alice, "synthetic alice before policy update", 0)
                 self.send_and_observe(right, left, bob, "synthetic bob before policy update", 0)
@@ -878,17 +745,18 @@ class SubjectFlowTests(unittest.TestCase):
         self.assertNotEqual(revoked.administrator.public_key, restored.administrator.public_key)
         with tempfile.TemporaryDirectory(prefix="ekdys-subject-flow-") as temporary, ExitStack() as owners:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
+            self.lan_address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, self.lan_address)
             context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
             context.minimum_version = ssl.TLSVersion.TLSv1_3
             server = self.start_server(directory, original)
             process = server.process
             try:
-                alice_cookie = _login(server.origin, context, alice_token)
-                bob_cookie = _login(server.origin, context, bob_token)
-                left = _WebSocket(server.origin, context, alice_cookie)
+                alice_cookie = server_client.login(server.origin, context, alice_token)
+                bob_cookie = server_client.login(server.origin, context, bob_token)
+                left = server_client.WebSocket(server.origin, context, alice_cookie)
                 owners.callback(left.close)
-                right = _WebSocket(server.origin, context, bob_cookie)
+                right = server_client.WebSocket(server.origin, context, bob_cookie)
                 owners.callback(right.close)
                 self.assertEqual(left.snapshot["requestFloor"], 0)
                 self.assertEqual(right.snapshot["requestFloor"], 0)
@@ -919,8 +787,8 @@ class SubjectFlowTests(unittest.TestCase):
                 left.close()
                 self.assert_cookie_rejected(server.origin, context, alice_cookie)
                 self.send_and_observe(right, None, bob, "synthetic bob survives alice revoke", 1)
-                replacement_cookie = _login(server.origin, context, alice_token)
-                left = _WebSocket(server.origin, context, replacement_cookie)
+                replacement_cookie = server_client.login(server.origin, context, alice_token)
+                left = server_client.WebSocket(server.origin, context, replacement_cookie)
                 owners.callback(left.close)
                 self.assertEqual(left.snapshot["requestFloor"], 2)
                 self.assertEqual(left.snapshot["view"], right.snapshot["view"])
@@ -948,8 +816,8 @@ class SubjectFlowTests(unittest.TestCase):
                 for cookie in (alice_cookie, replacement_cookie, bob_cookie):
                     self.assert_cookie_rejected(current.origin, context, cookie)
                 self.assert_credential_rejected(current.origin, context, alice_token)
-                current_bob_cookie = _login(current.origin, context, bob_token)
-                current_right = _WebSocket(current.origin, context, current_bob_cookie)
+                current_bob_cookie = server_client.login(current.origin, context, bob_token)
+                current_right = server_client.WebSocket(current.origin, context, current_bob_cookie)
                 owners.callback(current_right.close)
                 self.assertEqual(current_right.snapshot["requestFloor"], 0)
                 self.assertEqual(current_right.snapshot["view"]["items"], [])
@@ -973,8 +841,8 @@ class SubjectFlowTests(unittest.TestCase):
                 for cookie in (alice_cookie, replacement_cookie, bob_cookie, current_bob_cookie):
                     self.assert_cookie_rejected(restarted.origin, context, cookie)
                 self.assert_credential_rejected(restarted.origin, context, alice_token)
-                restarted_bob_cookie = _login(restarted.origin, context, bob_token)
-                restarted_right = _WebSocket(restarted.origin, context, restarted_bob_cookie)
+                restarted_bob_cookie = server_client.login(restarted.origin, context, bob_token)
+                restarted_right = server_client.WebSocket(restarted.origin, context, restarted_bob_cookie)
                 owners.callback(restarted_right.close)
                 self.assertEqual(restarted_right.snapshot["requestFloor"], 0)
                 self.assertEqual(restarted_right.snapshot["view"]["items"], [])
@@ -1003,11 +871,11 @@ class SubjectFlowTests(unittest.TestCase):
                 # Keep the ordinary eight-accept window unchanged for all prior
                 # stale material checks and the four fresh TLS connections.
                 time.sleep(1.05)
-                new_alice_cookie = _login(recovered.origin, context, next_alice_token)
-                new_bob_cookie = _login(recovered.origin, context, bob_token)
-                new_left = _WebSocket(recovered.origin, context, new_alice_cookie)
+                new_alice_cookie = server_client.login(recovered.origin, context, next_alice_token)
+                new_bob_cookie = server_client.login(recovered.origin, context, bob_token)
+                new_left = server_client.WebSocket(recovered.origin, context, new_alice_cookie)
                 owners.callback(new_left.close)
-                new_right = _WebSocket(recovered.origin, context, new_bob_cookie)
+                new_right = server_client.WebSocket(recovered.origin, context, new_bob_cookie)
                 owners.callback(new_right.close)
                 self.assertEqual(new_left.snapshot["requestFloor"], 0)
                 self.assertEqual(new_right.snapshot["requestFloor"], 0)

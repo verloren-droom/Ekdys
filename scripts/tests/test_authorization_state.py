@@ -13,6 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from scripts.ekdys_tools import server_client
 from scripts.tests import provider_exchange
 from scripts.tests import test_sealed_authorization as sealed
 from scripts.tests import test_subjects as subjects
@@ -106,8 +107,8 @@ class _AuthorizationStateFixture(unittest.TestCase):
         return context
 
     def open_subject(self, owners, server, context, token):
-        cookie = subjects._login(server.origin, context, token)
-        websocket = subjects._WebSocket(server.origin, context, cookie)
+        cookie = server_client.login(server.origin, context, token)
+        websocket = server_client.WebSocket(server.origin, context, cookie)
         owners.callback(websocket.close)
         return cookie, websocket
 
@@ -369,11 +370,11 @@ class AuthorizationStateFlowTests(_AuthorizationStateFixture):
                 configuration = restricted
                 published_configuration = self.file_state(directory / "credentials.json")
                 published_checkpoint = self.file_state(directory / "checkpoint/current.json")
-                left_cookie = subjects._login(server.origin, context, configuration.tokens[0])
-                right_cookie = subjects._login(server.origin, context, configuration.tokens[1])
-                left = subjects._WebSocket(server.origin, context, left_cookie)
+                left_cookie = server_client.login(server.origin, context, configuration.tokens[0])
+                right_cookie = server_client.login(server.origin, context, configuration.tokens[1])
+                left = server_client.WebSocket(server.origin, context, left_cookie)
                 connections.callback(left.close)
-                right = subjects._WebSocket(server.origin, context, right_cookie)
+                right = server_client.WebSocket(server.origin, context, right_cookie)
                 connections.callback(right.close)
                 self.send_and_observe(left, right, "subject:alice", "synthetic before durable lock", 0)
                 decision = self.prepare(server, "lock authorization", state_hash)
@@ -405,8 +406,8 @@ class AuthorizationStateFlowTests(_AuthorizationStateFixture):
                 state_hash = self.unlock(restarted, state_hash, path)
                 self.approve_and_start(restarted)
                 state_hash = restarted.state_hash
-                fresh = subjects._WebSocket(restarted.origin, context,
-                                           subjects._login(restarted.origin, context, configuration.tokens[0]))
+                fresh = server_client.WebSocket(restarted.origin, context,
+                                           server_client.login(restarted.origin, context, configuration.tokens[0]))
                 connections.callback(fresh.close)
                 self.assertEqual(fresh.snapshot["view"]["items"], [])
                 self.send_and_observe(fresh, None, "subject:alice", "synthetic after durable lock recovery", 0)
@@ -563,8 +564,8 @@ class AuthorizationStateFlowTests(_AuthorizationStateFixture):
                 self.approve_and_start(server)
                 state_hash = server.state_hash
                 context = self.tls_context(directory)
-                websocket = subjects._WebSocket(server.origin, context,
-                                               subjects._login(server.origin, context, configuration.tokens[0]))
+                websocket = server_client.WebSocket(server.origin, context,
+                                               server_client.login(server.origin, context, configuration.tokens[0]))
                 connections.callback(websocket.close)
                 self.send_and_observe(websocket, None, "subject:alice", "synthetic before failed lock commit", 0)
                 before = self.file_state(path)

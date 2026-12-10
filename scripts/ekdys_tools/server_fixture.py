@@ -1,4 +1,4 @@
-"""Owned synthetic server fixtures for certificate-validated IPv4 loopback tests.
+"""Owned synthetic server fixtures for certificate-validated private IPv4 tests.
 
 These helpers provision reference credentials; they grant no installed-client or
 formal account qualification and expose no browser UI or browser driver.
@@ -6,12 +6,14 @@ formal account qualification and expose no browser UI or browser driver.
 from dataclasses import dataclass, field
 from pathlib import Path
 import hashlib
+import ipaddress
 import json
 import os
 import queue
 import secrets
 import selectors
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -29,6 +31,20 @@ OPENSSL_EC_REQUEST = (
     "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt", "ec_param_enc:named_curve", "-nodes",
 )
 MAX_BOOTSTRAP_PAYLOAD_BYTES = 4096
+RFC1918_NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
+
+def default_lan_address():
+    """Read the default IPv4 route source without sending a datagram."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect(("1.1.1.1", 9))
+            address = ipaddress.IPv4Address(route.getsockname()[0])
+    except (OSError, ValueError):
+        raise RuntimeError("server_lan_address_unavailable") from None
+    if not any(address in network for network in RFC1918_NETWORKS):
+        raise RuntimeError("server_lan_address_unavailable")
+    return address
 
 
 def cleanup_process_group(process):
@@ -59,9 +75,14 @@ def cleanup_process_group(process):
 
 
 def certificates(directory, bind_address=None):
-    """Create disposable CA/leaf files with restrictive permissions."""
+    """Create disposable CA/leaf files valid for the selected private address."""
     config = directory / "server.ext"
-    alternative = "DNS:localhost" if bind_address is None else f"IP:{bind_address}"
+    alternative = "DNS:localhost"
+    if bind_address is not None:
+        address = ipaddress.IPv4Address(bind_address)
+        if not any(address in network for network in RFC1918_NETWORKS):
+            raise RuntimeError("server_lan_address_invalid")
+        alternative = f"IP:{address}"
     config.write_text(f"subjectAltName={alternative}\nextendedKeyUsage=serverAuth\n"
                       "keyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n"
                       "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n")
@@ -89,6 +110,33 @@ def certificates(directory, bind_address=None):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for path in directory.iterdir():
         path.chmod(0o600)
+
+
+def write_lan_startup_config(directory, worker, packages, trusted_key, configuration_hash,
+                             address, *, storage=None):
+    """Exercise the server's default bind selection with one permitted test source."""
+    application, *extensions = packages
+    config = {
+        "certificate": "server.pem",
+        "privateKeyFile": "server.key",
+        "configuration": "credentials.json",
+        "checkpoint": "checkpoint/current.json",
+        "bootstrapPublicKey": trusted_key,
+        "configurationSha256": configuration_hash,
+        "worker": str(worker.resolve()),
+        "application": str(application.resolve()),
+        "networkPolicy": {"allow": [str(address)], "deny": [],
+                          "maxConnections": 8, "maxPerIp": 8},
+    }
+    if extensions:
+        config["extension"] = str(extensions[0].resolve())
+    if storage is not None:
+        config["storage"] = storage
+    data = json.dumps(config, separators=(",", ":")).encode("utf-8")
+    # An independently supplied digest pins this config across launch.
+    with tempfile.NamedTemporaryFile(dir=directory, prefix="startup-", suffix=".json", delete=False) as target:
+        target.write(data)
+    return Path(target.name), hashlib.sha256(data).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -298,7 +346,7 @@ class ServerProcess:
     def __init__(self, server, worker, directory, *, bootstrap_credentials=None, authorization_state=None,
                  startup_credentials=None, startup_provider_key=None,
                  packages=(REFERENCE_APPLICATION_PACKAGE, REFERENCE_EXTENSION_PACKAGE),
-                 startup_consents=(), startup_config=None, bind_address=None):
+                 startup_consents=(), startup_config=None, expected_address=None):
         started = time.monotonic()
         self.process = None
         self.lines = queue.Queue(maxsize=128)
@@ -363,11 +411,19 @@ class ServerProcess:
                 self.process.stdin.flush()
             self.process.stdin.write(b"yes\n" * administrator.startup_approvals)
             self.process.stdin.flush()
-            authority = bind_address or "localhost"
+            authority = str(expected_address or "localhost")
+            prefix = f"ready {authority}:"
             for _ in range(8):
                 ready = self.line(timeout=30)
-                if ready.startswith(f"ready {authority}:"):
-                    break
+                if not ready.startswith("ready "):
+                    continue
+                if not ready.startswith(prefix):
+                    raise RuntimeError("server_ready_address_mismatch")
+                port = ready.removeprefix(prefix)
+                if (not port.isascii() or not port.isdecimal() or len(port) > 5
+                        or not 0 < int(port) <= 65535):
+                    raise RuntimeError("server_ready_port_invalid")
+                break
             else:
                 raise RuntimeError("server_start_failed")
             self.origin = "https://" + ready.removeprefix("ready ")

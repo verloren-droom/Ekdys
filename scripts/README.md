@@ -23,6 +23,7 @@
 | 客户端构建与验证 | `python3 -m scripts.checks.client --help` · [客户端指南](../apps/ekdys-client/README.md#构建与检查) |
 | 原生存储 | `python3 -m scripts.checks.product_storage --help` · [原生依赖与验收](../docs/development/verification.md) |
 | 执行与容量测量 | `python3 -m scripts.benchmarks.execution --help` · `python3 -m scripts.benchmarks.capacity --help` · [性能基线](../docs/development/verification.md#性能基线) |
+| 默认局域网下的双会话性能 | `python3 -m scripts.benchmarks.server_lan --help` · [局域网会话测量](../docs/development/verification.md#局域网会话测量) |
 
 工作区检查的插件验证阶段构建 SDK 和 TypeScript 夹具，用同一批产物运行接口与处理器测试，再执行第一方插件的构建和随包测试。使用自定义 `CARGO_TARGET_DIR` 时，Rust 构建和集成测试使用同一个目标目录。相对路径从仓库根目录解析。
 

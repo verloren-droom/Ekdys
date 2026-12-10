@@ -10,7 +10,12 @@ const { origin, root, subjects, credentials } = JSON.parse(readFileSync(0, "utf8
 const endpoint = new URL(origin);
 assert.equal(origin, `https://${endpoint.host}`);
 assert.match(endpoint.port, /^[1-9][0-9]{0,4}$/u);
-assert.ok(["localhost", "127.0.0.1"].includes(endpoint.hostname));
+const address = endpoint.hostname.split(".").map(Number);
+assert.equal(address.length, 4);
+assert.ok(address.every(octet => Number.isInteger(octet) && octet >= 0 && octet <= 255));
+assert.ok(address[0] === 10 ||
+  address[0] === 172 && address[1] >= 16 && address[1] <= 31 ||
+  address[0] === 192 && address[1] === 168);
 const ca = readFileSync(root, "utf8");
 const socketUrl = new URL("/ws", origin);
 socketUrl.protocol = "wss:";

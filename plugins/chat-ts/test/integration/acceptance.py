@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from scripts import ROOT
 from scripts.ekdys_tools.processes import cleanup_process_group
+from scripts.ekdys_tools.server_fixture import RFC1918_NETWORKS, default_lan_address
 
 import server as chat
 from registration import check_profile, control, probe
@@ -73,11 +74,10 @@ PUBLIC_ACCOUNT_FIELDS = (
     "id", "origin", "address", "certificate", "roots", "crls", "crl_sha256",
     "account_authority", "account_deployment",
 )
-LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 def valid_sources(local, additional):
-    network = next((net for net in LAN_NETWORKS if local in net), None)
+    network = next((net for net in RFC1918_NETWORKS if local in net), None)
     if additional is None:
         return local.is_loopback or network is not None
     return network is not None and additional != local and additional in network
@@ -209,6 +209,9 @@ def administrator(directory, startup, cli, worker, package, address, seconds, *,
             stop_admin(child, socket_path)
         elif cleanup_process_group(child):
             raise RuntimeError("administrator_fixture_descendants_outlived_owner")
+    finally:
+        child.stdout.close()
+        child.stderr.close()
 
 
 def serve(destination, bins, cli, startup, native_probe, node, *,
@@ -478,8 +481,8 @@ def main():
             launch.add_argument("--diagnostics", action="store_true", help="also start the isolated chat terminal fixture")
             launch.add_argument("--stop-at", type=datetime.fromisoformat, metavar="ISO-8601",
                                 help="absolute cutoff with time zone, within the next hour")
-        launch.add_argument("--local-address", type=ipaddress.IPv4Address, default=ipaddress.IPv4Address("127.0.0.1"),
-                            help="IPv4 address of the Mac running the server and administrator client")
+        launch.add_argument("--local-address", type=ipaddress.IPv4Address,
+                            help="override the default LAN address with a selected local IPv4 address")
         launch.add_argument("--chat-source", type=ipaddress.IPv4Address,
                             help="one additional exact RFC 1918 IPv4 for ordinary account, registration and chat")
         launch.add_argument("--administrator-mailbox", default="admin@example.test",
@@ -516,14 +519,18 @@ def main():
     if args.smtp_endpoint is not None:
         smtp = (args.smtp_endpoint.resolve(strict=True), args.smtp_roots.resolve(strict=True))
     bins = args.bin_dir.resolve(strict=True)
-    if not valid_sources(args.local_address, args.chat_source):
+    try:
+        local_address = args.local_address or default_lan_address()
+    except RuntimeError as error:
+        parser.error(str(error))
+    if not valid_sources(local_address, args.chat_source):
         parser.error("select loopback or a private LAN address; an additional client must be distinct and in the same private range")
     for name in ("ekdys-server", "ekdys-worker"):
         executable(bins / name)
     with acceptance_instance() if args.action == "serve" else nullcontext():
         serve(directory, bins, executable(bins / "ekdys-cli"), executable(args.startup_test),
               executable(args.account_probe), executable(args.node), preflight=args.action == "preflight",
-              local_address=str(args.local_address), chat_source=args.chat_source,
+              local_address=str(local_address), chat_source=args.chat_source,
               mailbox=args.administrator_mailbox, smtp=smtp, stop_at=stop_at, diagnostics=getattr(args, "diagnostics", False))
 
 

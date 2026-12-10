@@ -60,6 +60,9 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Resolved, &'static str> {
         parse_json(std::str::from_utf8(bytes).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
     if !value.is_object()
         || value
+            .get("bindAddress")
+            .is_some_and(|address| !address.is_string())
+        || value
             .get("networkPolicy")
             .is_some_and(|policy| !policy.is_object())
         || value
@@ -72,10 +75,6 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Resolved, &'static str> {
         return Err(INVALID);
     }
     let config: Config = serde_json::from_value(value).map_err(|_| INVALID)?;
-    let bind = config.bind_address.unwrap_or(Ipv4Addr::LOCALHOST);
-    if bind != Ipv4Addr::LOCALHOST && (!bind.is_private() || bind.octets()[3] == 255) {
-        return Err(INVALID);
-    }
     let path = |value: &str| {
         if value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
             return Err(INVALID);
@@ -111,6 +110,14 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Resolved, &'static str> {
     if let Some(rules) = &config.network_policy {
         rules.validate()?;
     }
+    let bind =
+        ekdys_server::net::Config::resolve_bind_address(config.bind_address).map_err(|error| {
+            if config.bind_address.is_some() {
+                INVALID
+            } else {
+                error
+            }
+        })?;
     Ok((arguments, bind, config.network_policy))
 }
 
@@ -120,7 +127,7 @@ mod tests {
 
     #[test]
     fn standard_configuration_resolves_paths_and_refuses_other_fields_or_shapes() {
-        let raw = br#"{"certificate":"tls/cert.pem","privateKeyFile":"tls/key.pem",
+        let raw = br#"{"bindAddress":"127.0.0.1","certificate":"tls/cert.pem","privateKeyFile":"tls/key.pem",
                   "configuration":"credentials.json","checkpoint":"checkpoint/current.json",
                   "bootstrapPublicKey":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "configurationSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -150,6 +157,42 @@ mod tests {
         ] {
             let invalid = format!("{{{field},{}", &text[1..]);
             assert_eq!(resolve(invalid.as_bytes(), directory), Err(INVALID));
+        }
+    }
+
+    #[test]
+    fn listener_configuration_rejects_wildcard_public_and_link_local_addresses() {
+        let raw = br#"{"bindAddress":"127.0.0.1","certificate":"tls/cert.pem","privateKeyFile":"tls/key.pem",
+                  "configuration":"credentials.json","checkpoint":"checkpoint/current.json",
+                  "bootstrapPublicKey":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configurationSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "worker":"/bin/worker","application":"plugins/example/dist/server"}"#;
+        let mut value = serde_json::from_slice::<serde_json::Value>(raw).unwrap();
+        value["bindAddress"] = serde_json::Value::Null;
+        assert_eq!(
+            resolve(&serde_json::to_vec(&value).unwrap(), Path::new("/test")),
+            Err(INVALID)
+        );
+        for address in [
+            "0.0.0.0",
+            "8.8.8.8",
+            "169.254.1.1",
+            "192.0.2.1",
+            "224.0.0.1",
+            "255.255.255.255",
+        ] {
+            value["bindAddress"] = address.into();
+            assert_eq!(
+                resolve(&serde_json::to_vec(&value).unwrap(), Path::new("/test")),
+                Err(INVALID),
+                "{address} must not create an exposed listener"
+            );
+        }
+        for address in ["127.0.0.1", "10.0.0.8", "172.16.2.3", "192.168.1.5"] {
+            value["bindAddress"] = address.into();
+            let (_, selected, _) =
+                resolve(&serde_json::to_vec(&value).unwrap(), Path::new("/test")).unwrap();
+            assert_eq!(selected, address.parse::<Ipv4Addr>().unwrap());
         }
     }
 }

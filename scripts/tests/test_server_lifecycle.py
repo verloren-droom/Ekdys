@@ -429,10 +429,31 @@ class ServerProcessLifecycleTests(unittest.TestCase):
         self.assertIn("application_execution", metrics)
         self.assertEqual(metrics["accepted"], 0)
         context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
         opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
         with opener.open(server_process.origin + "/health", timeout=3) as response:
             self.assertEqual(response.status, 200)
             self.assertLessEqual(len(response.read(1025)), 1024)
+
+    @staticmethod
+    def start_lan(server, directory, address, material=None):
+        if material is None:
+            credentials = directory / "credentials.json"
+            material = server_fixture.create_credentials_file(credentials, server)
+            _, trust, administrator = material
+            server_fixture.initialize_credentials_checkpoint(
+                server, credentials, directory / "checkpoint/current.json",
+                trust, administrator.configuration_hash,
+            )
+        _, trust, administrator = material
+        packages = (server_fixture.REFERENCE_APPLICATION_PACKAGE, server_fixture.REFERENCE_EXTENSION_PACKAGE)
+        config = server_fixture.write_lan_startup_config(
+            directory, WORKER, packages, trust, administrator.configuration_hash, address,
+        )
+        return server_fixture.ServerProcess(
+            server, WORKER, directory, bootstrap_credentials=material,
+            startup_config=config, expected_address=address,
+        )
 
     def assert_process_group_gone(self, process):
         with self.assertRaises(ProcessLookupError, msg="server left a member of its owned process group alive"):
@@ -442,8 +463,9 @@ class ServerProcessLifecycleTests(unittest.TestCase):
         self.require_executables()
         with tempfile.TemporaryDirectory(prefix="ekdys-authorization-lock-test-") as temporary:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
-            server_process = server_fixture.ServerProcess(SERVER, WORKER, directory)
+            address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, address)
+            server_process = self.start_lan(SERVER, directory, address)
             process = server_process.process
             try:
                 self.assert_healthy(server_process, directory)
@@ -494,7 +516,8 @@ class ServerProcessLifecycleTests(unittest.TestCase):
         self.require_executables()
         with tempfile.TemporaryDirectory(prefix="ekdys-lifecycle-test-") as temporary:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
+            address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, address)
             diagnostic = directory / "server-error.txt"
             launcher = directory / "limited-server.py"
             # The limit applies only to this disposable child, before exec.
@@ -524,7 +547,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
                 return state
 
             retained_policy = policy_state()
-            server_process = server_fixture.ServerProcess(launcher, WORKER, directory, bootstrap_credentials=material)
+            server_process = self.start_lan(launcher, directory, address, material)
             process = server_process.process
             connections = []
             try:
@@ -533,10 +556,12 @@ class ServerProcessLifecycleTests(unittest.TestCase):
                 # The health connection must not consume this burst's fixed
                 # accept window or leave an owner awaiting its next join pass.
                 time.sleep(1.05)
-                port = urlsplit(server_process.origin).port
-                self.assertIsNotNone(port)
+                endpoint = urlsplit(server_process.origin)
+                self.assertEqual(endpoint.hostname, str(address))
+                self.assertIsNotNone(endpoint.port)
+                target = (endpoint.hostname, endpoint.port)
                 for _ in range(7):
-                    connections.append(socket.create_connection(("127.0.0.1", port), timeout=1))
+                    connections.append(socket.create_connection(target, timeout=1))
                 accepted_deadline = time.monotonic() + 1
                 while True:
                     network = server_process.metrics()["network"]
@@ -552,7 +577,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
                     process.stdin.flush()
                 for _ in range(2):
                     try:
-                        connections.append(socket.create_connection(("127.0.0.1", port), timeout=1))
+                        connections.append(socket.create_connection(target, timeout=1))
                     except OSError:
                         # Dropping the listener can reject a connect already
                         # racing with the fatal accept. The exit is checked below.
@@ -575,7 +600,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "^server_control_closed$"):
                     server_process.line(timeout=.1)
                 with self.assertRaises(OSError):
-                    with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    with socket.create_connection(target, timeout=1):
                         self.fail("failed server kept accepting connections")
                 for connection in connections:
                     connection.settimeout(1)
@@ -596,7 +621,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
 
             # Recovery reuses the same independently retained material and
             # initialized checkpoint instead of provisioning another identity.
-            recovered = server_fixture.ServerProcess(SERVER, WORKER, directory, bootstrap_credentials=material)
+            recovered = self.start_lan(SERVER, directory, address, material)
             recovered_process = recovered.process
             try:
                 self.assert_healthy(recovered, directory)
@@ -617,20 +642,23 @@ class ServerProcessLifecycleTests(unittest.TestCase):
         self.require_executables()
         with tempfile.TemporaryDirectory(prefix="ekdys-terminal-test-") as temporary, ExitStack() as cleanup:
             directory = Path(temporary)
-            server_fixture.certificates(directory)
+            address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, address)
             credentials = directory / "credentials.json"
             _, trusted_key, administrator = server_fixture.create_credentials_file(credentials, SERVER)
             checkpoint = directory / "checkpoint/current.json"
             server_fixture.initialize_credentials_checkpoint(SERVER, credentials, checkpoint, trusted_key,
                                                             administrator.configuration_hash)
+            config, digest = server_fixture.write_lan_startup_config(
+                directory, WORKER, (server_fixture.REFERENCE_APPLICATION_PACKAGE,
+                                    server_fixture.REFERENCE_EXTENSION_PACKAGE),
+                trusted_key, administrator.configuration_hash, address,
+            )
             master_descriptor, slave_descriptor = os.openpty()
             master = cleanup.enter_context(os.fdopen(master_descriptor, "wb", buffering=0))
             slave = cleanup.enter_context(os.fdopen(slave_descriptor, "rb", buffering=0))
             process = subprocess.Popen(
-                [str(SERVER), "--serve", str(directory / "server.pem"), str(directory / "server.key"),
-                 str(credentials), str(checkpoint), trusted_key, administrator.configuration_hash, str(WORKER),
-                 str(server_fixture.REFERENCE_APPLICATION_PACKAGE),
-                 str(server_fixture.REFERENCE_EXTENSION_PACKAGE)],
+                [str(SERVER), "--serve-config", str(config), digest],
                 cwd=ROOT, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 start_new_session=True, env={**os.environ, "EKDYS_SERVER_PORT": "0"},
             )
@@ -670,7 +698,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
             self.assertEqual(output_reader.line(timeout=5), "control_authenticated")
             master.write(b"yes\n" * 4)
             for _ in range(8):
-                if output_reader.line(timeout=30).startswith("ready localhost:"):
+                if output_reader.line(timeout=30).startswith(f"ready {address}:"):
                     break
             else:
                 self.fail("terminal server did not become ready")

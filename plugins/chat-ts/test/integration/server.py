@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Run the real, disposable loopback chat service with synthetic subjects."""
+"""Run the disposable LAN chat service with synthetic subjects."""
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -13,7 +12,8 @@ import time
 
 from scripts import ROOT
 from scripts.ekdys_tools.server_fixture import (
-    ServerProcess, certificates, create_credentials_file, initialize_credentials_checkpoint,
+    ServerProcess, certificates, create_credentials_file, default_lan_address,
+    initialize_credentials_checkpoint, write_lan_startup_config,
 )
 
 USERS = ("a" * 32, "b" * 32)
@@ -23,7 +23,8 @@ CONSOLE_SECONDS = 840
 
 
 def prepare(directory, server, worker, package):
-    certificates(directory)
+    address = default_lan_address()
+    certificates(directory, address)
     subprocess.run(
         ["openssl", "ca", "-batch", "-config", "ca.conf", "-gencrl",
          "-crldays", "1", "-out", "crl.pem"],
@@ -51,29 +52,19 @@ def prepare(directory, server, worker, package):
         server, directory / "credentials.json", directory / "checkpoint" / "current.json",
         trust, control.configuration_hash,
     )
-    config = directory / "startup.json"
-    data = json.dumps({
-        "certificate": "server.pem",
-        "privateKeyFile": "server.key",
-        "configuration": "credentials.json",
-        "checkpoint": "checkpoint/current.json",
-        "bootstrapPublicKey": trust,
-        "configurationSha256": control.configuration_hash,
-        "worker": str(worker),
-        "application": str(package),
-        "storage": {"reference": str(reference), "sha256": digest},
-    }).encode("utf-8")
-    with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as target:
-        target.write(data)
-    return (config, hashlib.sha256(data).hexdigest()), root, material
+    config = write_lan_startup_config(
+        directory, worker, (package,), trust, control.configuration_hash, address,
+        storage={"reference": str(reference), "sha256": digest},
+    )
+    return config, root, material, address
 
 
-def start(directory, server, worker, package, config, root, material, *, create):
+def start(directory, server, worker, package, config, root, material, address, *, create):
     packages = (package,)
     prompt = ServerProcess._approval_prompt("approve app", allow=True, packages=packages)
     process = ServerProcess(
         server, worker, directory, bootstrap_credentials=material, packages=packages,
-        startup_consents=(prompt,), startup_config=config,
+        startup_consents=(prompt,), startup_config=config, expected_address=address,
     )
     try:
         for command in STORAGE_APPROVALS:
@@ -135,8 +126,7 @@ def publish_profile(directory, process, output):
     profile = {
         "id": "ekdys-chat-test",
         "origin": process.origin,
-        "address": (process.origin.removeprefix("https://").partition(":")[0]
-                    .replace("localhost", "127.0.0.1")),
+        "address": process.origin.removeprefix("https://").partition(":")[0],
         "certificate": hashlib.sha256(leaf_der).hexdigest(),
         "crl_sha256": hashlib.sha256(crl).hexdigest(),
         "roots": roots.read_text("ascii"),
@@ -167,8 +157,8 @@ def main():
     package = ROOT / "plugins" / "chat-ts" / "dist" / "server"
     with tempfile.TemporaryDirectory(prefix="ekdys-chat-test-") as path:
         directory = Path(path).resolve()
-        config, root, material = prepare(directory, server, worker, package)
-        process = start(directory, server, worker, package, config, root, material, create=True)
+        material = prepare(directory, server, worker, package)
+        process = start(directory, server, worker, package, *material, create=True)
         try:
             if args.interactive:
                 publish_profile(directory, process, args.profile_out)
@@ -187,7 +177,7 @@ def main():
                     raise RuntimeError("chat_moderation_update_invalid")
                 client(args.node, "send", process, directory)
                 process.shutdown()
-                process = start(directory, server, worker, package, config, root, material, create=False)
+                process = start(directory, server, worker, package, *material, create=False)
                 if moderation(process, {"operation": "policy"}) != {
                     "terms": ["spam"], "muted": [], "retractMinutes": 5,
                     "formats": ["png", "txt", "csv", "json", "m4a", "mp4", "jpeg"],

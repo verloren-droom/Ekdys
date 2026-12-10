@@ -1,4 +1,4 @@
-//! Optional loopback TLS transport. Each bounded connection has one I/O owner.
+//! TLS transport on one selected IPv4 address. Each connection has one I/O owner.
 //!
 //! The listener owns connection threads; protocol parsing, sessions and TLS I/O
 //! remain private adapters behind the existing `Net` API.
@@ -53,6 +53,60 @@ pub struct Config {
 }
 
 impl Config {
+    /// Accept only an explicitly selected loopback or RFC1918 IPv4 address.
+    fn validate_bind_address(bind: std::net::Ipv4Addr) -> Result<(), &'static str> {
+        if bind == std::net::Ipv4Addr::LOCALHOST || bind.is_private() {
+            Ok(())
+        } else {
+            Err("listener_address_invalid")
+        }
+    }
+
+    /// Use the selected private address, or ask the IPv4 routing table which
+    /// local address it would use for LAN egress. UDP connect performs only a
+    /// local route lookup and sends no datagram. Binding still uses the exact
+    /// returned address, never a wildcard listener.
+    pub fn resolve_bind_address(
+        configured: Option<std::net::Ipv4Addr>,
+    ) -> Result<std::net::Ipv4Addr, &'static str> {
+        Self::select_bind_address(configured, Self::default_lan_address)
+    }
+
+    fn select_bind_address(
+        configured: Option<std::net::Ipv4Addr>,
+        route_source: impl FnOnce() -> Result<std::net::Ipv4Addr, &'static str>,
+    ) -> Result<std::net::Ipv4Addr, &'static str> {
+        let bind = match configured {
+            Some(bind) => bind,
+            None => {
+                let bind = route_source()?;
+                if !bind.is_private() {
+                    return Err("listener_address_unavailable");
+                }
+                bind
+            }
+        };
+        Self::validate_bind_address(bind)?;
+        Ok(bind)
+    }
+
+    fn default_lan_address() -> Result<std::net::Ipv4Addr, &'static str> {
+        use std::net::{Ipv4Addr, UdpSocket};
+
+        let route = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .map_err(|_| "listener_address_unavailable")?;
+        route
+            .connect((Ipv4Addr::new(1, 1, 1, 1), 9))
+            .map_err(|_| "listener_address_unavailable")?;
+        let std::net::SocketAddr::V4(address) = route
+            .local_addr()
+            .map_err(|_| "listener_address_unavailable")?
+        else {
+            return Err("listener_address_unavailable");
+        };
+        Ok(*address.ip())
+    }
+
     /// Prepare startup credentials once, before consent or application execution.
     /// The returned configuration owns no paths and opens no listener.
     pub fn load(
@@ -62,6 +116,7 @@ impl Config {
         key: &Path,
         credentials: BootstrapCredentials,
     ) -> Result<Self, &'static str> {
+        Self::validate_bind_address(bind)?;
         let certificate_bytes = secret_file(cert, false)?;
         let tls = {
             let key_bytes = Zeroizing::new(secret_file(key, true)?);
@@ -278,5 +333,68 @@ impl Net {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod bind_tests {
+    use super::Config;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn listener_address_policy_accepts_loopback_or_rfc1918_addresses_only() {
+        for address in [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(10, 0, 0, 8),
+            Ipv4Addr::new(172, 16, 2, 3),
+            Ipv4Addr::new(192, 168, 1, 5),
+            // The final octet alone cannot identify a directed broadcast
+            // without the interface's subnet prefix.
+            Ipv4Addr::new(192, 168, 1, 255),
+        ] {
+            assert_eq!(Config::validate_bind_address(address), Ok(()), "{address}");
+        }
+
+        for address in [
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(169, 254, 1, 1),
+            Ipv4Addr::new(192, 0, 2, 1),
+            Ipv4Addr::new(224, 0, 0, 1),
+            Ipv4Addr::BROADCAST,
+        ] {
+            assert_eq!(
+                Config::validate_bind_address(address),
+                Err("listener_address_invalid"),
+                "{address} must not be used for a server listener"
+            );
+        }
+    }
+
+    #[test]
+    fn omitted_bind_address_uses_the_route_source_and_rejects_nonprivate_routes() {
+        let selected = || Ok(Ipv4Addr::new(192, 168, 1, 8));
+        assert_eq!(
+            Config::select_bind_address(None, selected),
+            Ok(Ipv4Addr::new(192, 168, 1, 8))
+        );
+
+        let nonprivate = || Ok(Ipv4Addr::new(8, 8, 8, 8));
+        assert_eq!(
+            Config::select_bind_address(None, nonprivate),
+            Err("listener_address_unavailable")
+        );
+
+        let loopback = || Ok(Ipv4Addr::LOCALHOST);
+        assert_eq!(
+            Config::select_bind_address(None, loopback),
+            Err("listener_address_unavailable")
+        );
+
+        let explicit = || panic!("an explicit bind address must not inspect the route");
+        assert_eq!(
+            Config::select_bind_address(Some(Ipv4Addr::LOCALHOST), explicit),
+            Ok(Ipv4Addr::LOCALHOST)
+        );
     }
 }
