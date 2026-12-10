@@ -20,6 +20,7 @@ use ekdys_server::{
     engine::{Engine, Evaluation, PreparedPlugins, StartupAuthorization, application_capability},
     net::{Config, Net, SessionControl},
     queue::{QueueMetrics, bounded},
+    startup_config,
 };
 #[cfg(test)]
 use std::sync::mpsc;
@@ -47,7 +48,6 @@ mod package_publication;
 mod persistent_authorization;
 mod protected_credentials;
 mod startup;
-mod startup_config;
 mod startup_publication;
 mod startup_retirement;
 #[cfg(all(feature = "sqlcipher", unix))]
@@ -447,9 +447,8 @@ fn startup_provider_argument(
     Ok(provider)
 }
 
-pub(super) fn run() -> Result<(), ServerError> {
-    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    if matches!(arguments.as_slice(), [mode] if mode == "--help-account-plugins") {
+pub(super) fn run(arguments: &[std::ffi::OsString]) -> Result<(), ServerError> {
+    if matches!(arguments, [mode] if mode == "--help-account-plugins") {
         return write_stdout(format_args!(
             "ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION [--announcements FILE] \
              [--registration MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE] \
@@ -458,16 +457,16 @@ pub(super) fn run() -> Result<(), ServerError> {
         )).map_err(ServerError::from);
     }
     let (arguments, mut account_plugins) =
-        if let Some((account, app)) = accounts::plugin_application::split(&arguments)? {
+        if let Some((account, app)) = accounts::plugin_application::split(arguments)? {
             (app, Some(accounts::plugin_application::prepare(account)?))
         } else {
-            (arguments.as_slice(), None)
+            (arguments, None)
         };
     // Keep the rich original error (including worker diagnostics) across the
     // current-state envelope; the envelope never remaps a successful cleanup.
     let mut failure = None;
     let result = ekdys_server::current::input::run(arguments, |args| {
-        run_arguments(args.to_vec(), &mut account_plugins).map_err(|error| {
+        run_arguments(args, &mut account_plugins).map_err(|error| {
             let code = error.code();
             failure = Some(error);
             code
@@ -493,20 +492,29 @@ pub(super) fn run() -> Result<(), ServerError> {
     result
 }
 fn run_arguments(
-    arguments: Vec<std::ffi::OsString>,
+    arguments: &[std::ffi::OsString],
     account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
 ) -> Result<(), ServerError> {
-    let (arguments, bind, network_rules) = if arguments
-        .first()
-        .is_some_and(|mode| mode == "--serve-config")
+    if let [mode, parameters @ ..] = arguments
+        && mode == "--serve-config"
     {
         if ekdys_server::current::files::active().is_some() {
             return Err("startup_config_current_binding_unsupported".into());
         }
-        startup_config::load(&arguments[1..])?
-    } else {
-        (arguments, std::net::Ipv4Addr::LOCALHOST, None)
-    };
+        let [path, expected] = parameters else {
+            return Err("startup_config_invalid".into());
+        };
+        let selection = startup_config::Selection::load(Path::new(path), expected)?;
+        let startup = startup::Arguments::from_selection(&selection.paths, &selection.trust)?;
+        return run_startup(
+            startup,
+            selection.bind,
+            selection.network_policy,
+            account_plugins,
+            #[cfg(feature = "media")]
+            &mut None,
+        );
+    }
     #[cfg(feature = "media")]
     let (arguments, mut media) = if arguments
         .first()
@@ -519,7 +527,7 @@ fn run_arguments(
             return Err("current_binding_required".into());
         }
         let endpoint = accounts::plugin_media::prepare(&arguments[1..8])?;
-        (arguments[8..].to_vec(), Some(endpoint))
+        (&arguments[8..], Some(endpoint))
     } else {
         (arguments, None)
     };
@@ -530,10 +538,8 @@ fn run_arguments(
     {
         return Err("media_feature_required".into());
     }
-    let result = run_configured(
-        arguments,
-        bind,
-        network_rules,
+    let result = run_command(
+        arguments.to_vec(),
         account_plugins,
         #[cfg(feature = "media")]
         &mut media,
@@ -554,10 +560,8 @@ fn run_arguments(
     }
     result
 }
-fn run_configured(
+fn run_command(
     mut arguments: Vec<std::ffi::OsString>,
-    bind: std::net::Ipv4Addr,
-    network_rules: Option<ekdys_peer::admission::Rules>,
     account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
     #[cfg(feature = "media")] media: &mut Option<
         ekdys_server::accounts::users::PluginMediaEndpoint,
@@ -681,6 +685,25 @@ fn run_configured(
         return Err(USAGE.into());
     };
     let startup = startup::Arguments::parse(mode, parameters, provider)?;
+    run_startup(
+        startup,
+        std::net::Ipv4Addr::LOCALHOST,
+        None,
+        account_plugins,
+        #[cfg(feature = "media")]
+        media,
+    )
+}
+
+fn run_startup(
+    startup: startup::Arguments<'_>,
+    bind: std::net::Ipv4Addr,
+    network_rules: Option<ekdys_peer::admission::Rules>,
+    account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
+    #[cfg(feature = "media")] media: &mut Option<
+        ekdys_server::accounts::users::PluginMediaEndpoint,
+    >,
+) -> Result<(), ServerError> {
     let certificate = startup.certificate;
     let private_key = startup.private_key;
     let credentials_file = startup.configuration;

@@ -21,6 +21,7 @@ pub const MAX_BOOTSTRAP_BYTES: usize = 8192;
 pub const MAX_PAYLOAD_BYTES: usize = 4096;
 
 /// A public signing root and current payload digest supplied independently.
+#[derive(Clone)]
 pub struct BootstrapTrust {
     root: [u8; 32],
     configuration_hash: [u8; 32],

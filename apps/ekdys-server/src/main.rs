@@ -6,7 +6,7 @@ mod control;
 mod process_name;
 
 use ekdys_server::ServerError;
-use std::{io, process::ExitCode};
+use std::{ffi::OsString, io, process::ExitCode};
 
 fn main() -> ExitCode {
     if let Err(error) = run() {
@@ -29,13 +29,13 @@ fn run() -> Result<(), ServerError> {
     if args.first().is_some_and(|a| a == "update") {
         return ekdys_update::run(&args[1..], io::stdout().lock()).map_err(ServerError::from);
     }
-    serve()
+    serve(&args)
 }
 
 #[cfg(unix)]
-fn serve() -> Result<(), ServerError> {
+fn serve(args: &[OsString]) -> Result<(), ServerError> {
     let running = ekdys_update::Running::acquire().map_err(ServerError::from)?;
-    let result = app::run();
+    let result = app::run(args);
     match (result, running.finish(Ok(()))) {
         (result, Ok(())) => result,
         (Err(error), Err(_)) if error.code().contains("unknown") => {
@@ -46,6 +46,6 @@ fn serve() -> Result<(), ServerError> {
 }
 
 #[cfg(not(unix))]
-fn serve() -> Result<(), ServerError> {
+fn serve(_: &[OsString]) -> Result<(), ServerError> {
     Err("control_unsupported".into())
 }

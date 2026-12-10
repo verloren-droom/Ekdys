@@ -31,6 +31,7 @@ const STARTUP_USAGE: &str = concat!(
 );
 
 enum TrustInput<'a> {
+    Selected(&'a BootstrapTrust),
     Supplied {
         root: &'a OsStr,
         hash: &'a OsStr,
@@ -114,7 +115,44 @@ impl<'a> Arguments<'a> {
         match &self.trust {
             TrustInput::Protected { .. } => true,
             TrustInput::Supplied { state, .. } => state.is_some(),
+            TrustInput::Selected(_) => false,
         }
+    }
+
+    pub(super) fn from_selection(
+        paths: &'a ekdys_server::startup_config::Paths,
+        trust: &'a BootstrapTrust,
+    ) -> Result<Self, &'static str> {
+        #[cfg(not(feature = "sqlcipher"))]
+        if paths.storage.is_some() {
+            return Err("storage_feature_required");
+        }
+        Ok(Self {
+            certificate: &paths.certificate,
+            private_key: &paths.private_key,
+            configuration: &paths.configuration,
+            checkpoint: &paths.checkpoint,
+            operation: Operation::Serve {
+                worker: &paths.worker,
+                packages: PackagePaths {
+                    application: &paths.application,
+                    extension: paths.extension.as_deref(),
+                },
+            },
+            #[cfg(feature = "sqlcipher")]
+            storage: paths
+                .storage
+                .as_ref()
+                .map(|storage| StorageInput::Supplied {
+                    path: &storage.path,
+                    hash: &storage.sha256,
+                }),
+            #[cfg(feature = "sqlcipher")]
+            storage_copy: None,
+            protected_storage: false,
+            provider: None,
+            trust: TrustInput::Selected(trust),
+        })
     }
 
     pub fn parse(
@@ -338,6 +376,7 @@ impl<'a> Arguments<'a> {
 
     pub fn prepare(&self) -> Result<Prepared, &'static str> {
         let (trust, expected_state, mut key, protected_id, storage_unlock) = match &self.trust {
+            TrustInput::Selected(trust) => ((*trust).clone(), None, None, None, None),
             TrustInput::Supplied { root, hash, state } => (
                 BootstrapTrust::from_hex(
                     root.to_str().ok_or("invalid_bootstrap_key")?,

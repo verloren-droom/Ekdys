@@ -315,8 +315,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
-            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib net::listener::tests::
-            if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness test failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib -- net::listener::tests:: startup_config::tests::
+            if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness or startup configuration test failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
             if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
           } finally {

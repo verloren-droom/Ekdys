@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+服务端将受信启动配置解析从 Unix 可执行程序移到共享库。正式启动直接使用配置选定的路径、引导信任、监听地址及准入规则。macOS ARM64 的配置单元测试和四项默认私网 IPv4 生命周期回归通过，覆盖 TLS 校验、控制终端和监听故障后收尾。Windows x64 GNU 交叉检查通过，配置单元测试已接入 Windows 原生作业。Windows 可执行服务仍需控制、监督及 SQLCipher 文件适配。 [启动配置](local-servers.md#标准服务端启动配置) · [服务端平台范围](../clients/platforms.md#服务端部署矩阵)
+
 客户端启动契约统一了原生选定 CLI 的路径核对与握手前的固定错误回执。本机 14 项 Flutter 桥接回归通过，覆盖拒绝错误路径、无效插件库和修正后恢复。Rust CLI 的 Clippy、Windows x64 GNU 目标检查和文档检查通过。前一提交的 Android、iOS、macOS 与 Linux 客户端作业通过，产品检查通过。Windows 原生 WER、隔离、构建和插件存储回归通过，安装后的 CLI 以状态 1 退出。Windows 运行器在退出时从专属诊断管道读取有限字节，仅转交识别出的固定启动错误。该诊断待 Windows 安装作业复验。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/48508119330) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48508119439)
 
 2026-12-10，共享直连库的单次交换、密码端点、有界 TLS 接入、事件响应和文件流均已接入 Windows 就绪适配。接入池在 Unix 使用栈上描述符数组，在 Windows 复用监听器的 Mio 队列。认证后的连接退出接入队列，由单会话接管。Rust 1.99.1 的 macOS ARM64 通过 27 项库测试及 6 项真实 TLS 夹具，覆盖取消、满池和许可回收、连续事件、密码端点及两种文件传输。Windows x64 GNU、Linux ARM64 musl、Android ARM64 及 iOS ARM64 模拟器的共享库与调用方通过交叉检查。Windows 与 Linux 的原生回归已加入构建作业，实跑及同负载资源比较待验。 [直连契约](../contracts/host/peer-connections.md) · [平台矩阵](../clients/platforms.md)
@@ -28,7 +30,7 @@ Android CLI 子进程的原生退出观察失败时，现在会终止子进程�
 
 Windows CLI 的本地插件存储现在复用共享路径预算，按安装摘要选择 `data.enc`／`cache.enc`，使用当前用户私有 ACL、无 reparse point 目录／文件及单硬链接核验，统计仅读取文件元数据；清理只删除所选固定文件。相同包摘要范围、固定文件名和错误行为与 Unix 适配共用。Windows 目标的 CLI 及对应原生测试夹具已通过交叉编译，Windows 专项清理用例已加入安装验收作业，等待原生运行。原有 Unix 清理用例通过。 [存储契约](../contracts/host/client-ui.md#交互与失效) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
 
-服务端受信启动配置省略 `bindAddress` 时，绑定 IPv4 路由选出的单个 RFC 1918 地址。路由无可用私网源地址时拒绝启动。显式配置可指定私网地址或 `127.0.0.1`。macOS ARM64 的绑定策略和配置回归共 4 项通过。真实局域网生命周期和账号会话回归共 8 项通过。聊天集成使用证书 IP SAN 和客户端验证，经同一私网地址完成收发与 SQLCipher 重启恢复。Windows x64 GNU 交叉检查实际编译了锁定的 `mio 1.2.5`。Windows 原生及跨设备局域网联调另行取证。 [启动配置](../../apps/ekdys-server/src/app/startup_config.rs) · [验证规范](verification.md#验证节奏)
+服务端受信启动配置省略 `bindAddress` 时，绑定 IPv4 路由选出的单个 RFC 1918 地址。路由无可用私网源地址时拒绝启动。显式配置可指定私网地址或 `127.0.0.1`。macOS ARM64 的绑定策略和配置回归共 4 项通过。真实局域网生命周期和账号会话回归共 8 项通过。聊天集成使用证书 IP SAN 和客户端验证，经同一私网地址完成收发与 SQLCipher 重启恢复。Windows x64 GNU 交叉检查实际编译了锁定的 `mio 1.2.5`。Windows 原生及跨设备局域网联调另行取证。 [启动配置](../../apps/ekdys-server/src/startup_config.rs) · [验证规范](verification.md#验证节奏)
 
 macOS ARM64 同机私网双会话测量使用优化级别 3 的开发构建。600 轮中完成全部 1,200 次 Ping 和 600 次消息交付。Ping p99 为 12.489 ms。两发送方交付 p99 分别为 23.651 ms 和 35.167 ms，最大值分别为 124.138 ms 和 216.099 ms。8 个样本超过 25 ms，测量失败。最高样本在客户端发起前已迟到 110.923 ms，另有样本的主要耗时出现在客户端写完至接收回执之间。进程树最大采样 RSS 为 11,264 KiB。原始结果保存在 `.cache/performance/server-lan-600-20261210.json`。按固定到达时刻计量的先前 120 轮中也有一个 46.992 ms 样本。 [局域网会话测量](verification.md#局域网会话测量)
 

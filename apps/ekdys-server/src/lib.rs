@@ -25,6 +25,7 @@ mod private_file;
 #[cfg(unix)]
 pub mod provider;
 pub mod queue;
+pub mod startup_config;
 pub use ekdys_app::timing;
 
 pub use ekdys_app::CallError as ServerError;
