@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'bridge/account_connection.dart';
+import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'theme/theme_assets.dart';
@@ -26,11 +26,12 @@ Future<void> main() async {
     ),
   );
   final preferences = PresentationPreferences.load(languagesReady: languages);
+  final cli = _localExecutable();
   final (
     _,
     library,
     settings,
-    executable,
+    (executable, custody),
     pluginDirectory,
     accountAvailable,
     screenPrivacy,
@@ -38,8 +39,11 @@ Future<void> main() async {
     languages,
     themes,
     preferences,
-    _nativeExecutable(),
-    support.then(_pluginDirectory),
+    cli,
+    (
+      support,
+      cli,
+    ).wait.then((paths) => _pluginDirectory(paths.$1, paths.$2.$1)),
     AccountConnection.nativeAvailable(),
     preferences.then(
       (settings) => ScreenPrivacy.restore(settings.screenPrivacy),
@@ -48,7 +52,8 @@ Future<void> main() async {
   final bridge = ClientBridge(
     connection: CliConnection(
       pluginDirectory: pluginDirectory,
-      systemCustody: Platform.isMacOS || Platform.isAndroid,
+      custody: custody,
+      verifyInstalledExecutable: executable != null,
       executable: executable,
     ),
   );
@@ -73,19 +78,23 @@ Future<Directory?> _applicationSupport() async {
   }
 }
 
-Future<String?> _nativeExecutable() async {
+Future<(String?, PluginRuntimeCustody)> _localExecutable() async {
   try {
-    return await const MethodChannel('app.ekdys/client')
-        .invokeMethod<String>('cliExecutable');
-  } on PlatformException {
-    return null;
-  } on MissingPluginException {
-    return null;
+    final native = await BundledCliProcess.launchInfo();
+    if (native != null) return native;
+    final bundled = await CliConnection.locateBundledExecutable();
+    if (bundled != null) {
+      return (bundled, PluginRuntimeCustody.none);
+    }
+  } on Exception {
+    // A native launcher refusal must not fall back to the unprotected launcher.
+    return (null, PluginRuntimeCustody.none);
   }
+  return (null, PluginRuntimeCustody.none);
 }
 
-Future<String?> _pluginDirectory(Directory? support) async {
-  if (!CliConnection.supported || support == null) return null;
+Future<String?> _pluginDirectory(Directory? support, String? executable) async {
+  if (executable == null || support == null) return null;
   try {
     await support.create(recursive: true);
     return '${support.path}${Platform.pathSeparator}plugin-library';

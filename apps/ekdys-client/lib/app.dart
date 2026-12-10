@@ -1344,7 +1344,7 @@ class _EkdysClientState extends State<EkdysClient> {
 
   Future<void> _addPlugin(BuildContext context, ClientStrings s) async {
     if (bridge.library.localInspector == null &&
-        CliConnection.supported &&
+        bridge.runtime.executable != null &&
         bridge.runtime.status != RuntimeStatus.ready) {
       await bridge.start();
     }

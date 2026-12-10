@@ -17,6 +17,78 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test(
+    'bundled CLI discovery selects the executable present beside the app',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'ekdys-cli-location-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final prefix = '${directory.path}${Platform.pathSeparator}';
+      final extensionless = File('${prefix}ekdys-cli');
+      final windowsExecutable = File('${prefix}ekdys-cli.exe');
+
+      await windowsExecutable.writeAsString('synthetic executable');
+      expect(
+        await CliConnection.locateBundledExecutable(directory),
+        windowsExecutable.path,
+      );
+
+      await windowsExecutable.delete();
+      await extensionless.writeAsString('synthetic executable');
+      expect(
+        await CliConnection.locateBundledExecutable(directory),
+        extensionless.path,
+      );
+    },
+  );
+
+  test(
+    'native launcher reports a usable path and custody capability',
+    () async {
+      expect(await BundledCliProcess.launchInfo(), isNull);
+      final path = File(Platform.resolvedExecutable).absolute.path;
+      for (final (mode, expected) in [
+        ('owned', PluginRuntimeCustody.owned),
+        ('resumable', PluginRuntimeCustody.resumable),
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'launchInfo');
+          return [path, mode];
+        });
+        expect(await BundledCliProcess.launchInfo(), (path, expected));
+      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => ['relative', 'owned'],
+      );
+      await expectLater(BundledCliProcess.launchInfo(), throwsFormatException);
+      messenger.setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(code: 'gui_runtime_unavailable');
+      });
+      await expectLater(
+        BundledCliProcess.launchInfo(),
+        throwsA(isA<PlatformException>()),
+      );
+    },
+  );
+
+  test('native custody requires the private plugin directory', () async {
+    final executable = File(Platform.resolvedExecutable).absolute.path;
+    for (final custody in [
+      PluginRuntimeCustody.owned,
+      PluginRuntimeCustody.resumable,
+    ]) {
+      final runtime = CliConnection(custody: custody, executable: executable);
+      addTearDown(runtime.dispose);
+      await runtime.connect(executable);
+      expect(runtime.status, RuntimeStatus.failed);
+      expect(runtime.error, 'gui_runtime_unavailable');
+      expect(runtime.processId, isNull);
+      await runtime.close();
+    }
+  });
+
+  test(
     'macOS reuses the GUI handshake and next sequence after parking',
     () async {
       final hello = {
@@ -76,7 +148,8 @@ void main() {
       CliConnection connection() {
         final runtime = CliConnection(
           pluginDirectory: '/library',
-          systemCustody: true,
+          custody: PluginRuntimeCustody.resumable,
+          executable: File(Platform.resolvedExecutable).absolute.path,
         );
         addTearDown(runtime.dispose);
         return runtime;
@@ -102,7 +175,6 @@ void main() {
       expect(watches, 2);
       expect(reads, 3);
     },
-    skip: !Platform.isMacOS,
   );
 
   test(
@@ -165,7 +237,7 @@ void main() {
       });
       final connection = CliConnection(
         pluginDirectory: '/library',
-        systemCustody: true,
+        custody: PluginRuntimeCustody.owned,
       );
       connection.addListener(() {
         if (connection.status == RuntimeStatus.connecting) {
@@ -178,6 +250,5 @@ void main() {
       expect(connection.processId, isNull);
       expect(connection.status, RuntimeStatus.disconnected);
     },
-    skip: !CliConnection.supported,
   );
 }

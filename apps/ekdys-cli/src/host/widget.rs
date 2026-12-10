@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use super::CallError;
 
-#[cfg(any(unix, all(windows, test)))]
+#[cfg(any(unix, windows))]
 pub(crate) fn supports_widget(manifest: &ekdys_core::Manifest) -> bool {
     (manifest.implicit_presentation()
         || manifest

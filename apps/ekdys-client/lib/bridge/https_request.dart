@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../bounded_json.dart';
+import 'bundled_cli_command.dart';
 import 'frames.dart';
 
 const httpsRequestOperation = 'client.https.request';
@@ -81,8 +82,9 @@ class HttpsRequestSession {
     return Process.start(
       executable,
       const ['request'],
-      workingDirectory: '/',
+      workingDirectory: File(executable).parent.path,
       includeParentEnvironment: false,
+      environment: bundledCliEnvironment,
     );
   }
 
@@ -159,8 +161,7 @@ class HttpsRequestCall {
   ]) async {
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(package) ||
         executable == null ||
-        !File(executable).isAbsolute ||
-        !(Platform.isMacOS || Platform.isLinux)) {
+        !File(executable).isAbsolute) {
       return {'status': 'unavailable'};
     }
     if (excerpt != null &&

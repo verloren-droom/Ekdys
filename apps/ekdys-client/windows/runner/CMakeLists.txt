@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "desktop_tray.cpp"
   "file_drop.cpp"
   "keyboard_presence.cpp"
+  "plugin_runtime.cpp"
   "main.cpp"
   "utf8.cpp"
   "win32_window.cpp"

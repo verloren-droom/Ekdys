@@ -111,7 +111,6 @@ impl Package {
     }
 
     /// Size of the exact package payload kept by a pending local update.
-    #[cfg(unix)]
     pub fn byte_len(&self) -> usize {
         self.manifest_text.len() + self.source.len() + self.resources.len()
     }

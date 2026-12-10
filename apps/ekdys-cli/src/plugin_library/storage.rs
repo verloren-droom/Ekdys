@@ -1,6 +1,6 @@
 //! Usage and explicit cleanup of private files owned by a selected package.
 
-use super::Library;
+use super::{Library, MAX_STORAGE_FILE_BYTES, StorageKind};
 use ekdys_core::encoding::parse_hex;
 use nix::{
     errno::Errno,
@@ -13,29 +13,6 @@ use std::{fs::File, os::unix::fs::MetadataExt};
 const UNAVAILABLE: &str = "plugin_storage_unavailable";
 const INVALID: &str = "plugin_storage_invalid";
 const UNKNOWN: &str = "plugin_storage_clear_unknown";
-// Keep the full receipt exact in clients, including an optional cached package.
-const MAX_FILE_BYTES: u64 = (9_007_199_254_740_991
-    - 2 * (ekdys_core::MAX_MANIFEST_BYTES as u64
-        + ekdys_package::MAX_SOURCE_BYTES as u64
-        + ekdys_core::MAX_PLUGIN_RESOURCES_BYTES as u64))
-    / 2;
-
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum StorageKind {
-    Data,
-    Cache,
-}
-
-impl StorageKind {
-    fn file(self) -> &'static str {
-        match self {
-            Self::Data => "data.enc",
-            Self::Cache => "cache.enc",
-        }
-    }
-}
-
 impl Library {
     /// The caller verifies the installed package and takes its change lock for cleanup.
     pub(crate) fn plugin_storage(
@@ -102,7 +79,7 @@ fn record_bytes(directory: &File, name: &str) -> Result<Option<u64>, &'static st
     }
     u64::try_from(entry.st_size)
         .ok()
-        .filter(|size| *size <= MAX_FILE_BYTES)
+        .filter(|size| *size <= MAX_STORAGE_FILE_BYTES)
         .map(Some)
         .ok_or(INVALID)
 }

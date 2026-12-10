@@ -145,6 +145,8 @@ jobs:
           RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
           RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
         run: |
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --lib error_reporting::tests::
+          if ($LASTEXITCODE -ne 0) { throw 'Windows process dump reporting protection failed.' }
           rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --test boundary
           if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
       - name: Prepare Linux dependencies
@@ -239,6 +241,9 @@ jobs:
           cp "$linux_build/bundle/data/flutter_assets/assets/build-info.json" assets/build-info.json
           "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
             --plain-name 'public CLI' test/runtime_panel_test.dart
+          "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
+            --concurrency=1 "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
+            test/bridge_process_test.dart
       - name: Verify Windows install, launch, and uninstall
         if: matrix.platform == 'windows'
         env:
@@ -302,6 +307,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows plugin catalog transaction or workspace lease failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::storage_windows::tests::
+            if ($LASTEXITCODE -ne 0) { throw 'Windows encrypted plugin storage ownership or cleanup failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib gui_frames::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows GUI frame validation failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
@@ -542,6 +549,13 @@ jobs:
             if (![EkdysWindow]::FitsMonitorWorkArea($window)) {
               throw 'The initial Ekdys window extends outside its monitor work area.'
             }
+            $childQuery = "ParentProcessId = $($app.Id) AND Name = 'ekdys-cli.exe'"
+            Wait-EkdysWindowState {
+              $children = @(Get-CimInstance Win32_Process -Filter $childQuery)
+              $children.Count -eq 1 -and $children[0].ExecutablePath -ieq $cli
+            } 'The installed client did not start its bundled CLI.'
+            $runtimeChild = Get-CimInstance Win32_Process -Filter $childQuery
+            $runtime = Get-Process -Id $runtimeChild.ProcessId
             # Exercise the native minimized state and the hidden state used by the tray.
             foreach ($command in 6, 0) {
               if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
@@ -560,6 +574,8 @@ jobs:
                 [EkdysWindow]::IsWindowVisible($window) -and ![EkdysWindow]::IsIconic($window)
               } 'Reopening Ekdys did not restore the existing window.'
             }
+            $runtime.Refresh()
+            if ($runtime.HasExited) { throw 'The installed CLI session ended during window reuse.' }
             # Seed the same current-user value the app writes when startup is enabled.
             [Microsoft.Win32.Registry]::SetValue($startupKey, $startupName, $startupCommand, 'String')
             $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
@@ -568,6 +584,9 @@ jobs:
             }
             if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
               throw 'The Windows installer did not close the running Ekdys app cleanly.'
+            }
+            if (!$runtime.WaitForExit(5000)) {
+              throw 'Closing the installed client left its bundled CLI running.'
             }
             $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
             $process = Start-Process -FilePath $uninstaller.FullName -Wait -PassThru -ArgumentList @(

@@ -111,6 +111,8 @@ def main():
         # Flutter's analyze command kills its language server without waiting
         # for exit. The Dart CLI joins the analyzer before completing.
         run([dart, '--suppress-analytics', 'analyze', '--fatal-infos'], APP)
+        run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
+             'test/bundled_cli_process_test.dart'], APP)
     if args.platform in ('linux', 'windows'):
         run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
              '--name', 'attachment reads start|a dropped attachment path',

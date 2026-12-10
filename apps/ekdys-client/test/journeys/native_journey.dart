@@ -341,7 +341,7 @@ Future<void> main() async {
   try {
     if (Platform.environment['EKDYS_TEST_WORKSPACE_WINDOWS'] == '1') {
       await frames();
-      await bridge.start(CliConnection.bundledExecutable);
+      await bridge.start((await CliConnection.locateBundledExecutable())!);
       final resources =
           '${File(Platform.resolvedExecutable).parent.parent.path}/Resources';
       await chatJourney(resources, bridge.runtime.processId, windowsOnly: true);
@@ -411,7 +411,7 @@ Future<void> main() async {
     await snapshot('EKDYS_EMPTY_IMAGE');
     final executable = File(Platform.resolvedExecutable);
     final resources = '${executable.parent.parent.path}/Resources';
-    await bridge.start(CliConnection.bundledExecutable);
+    await bridge.start((await CliConnection.locateBundledExecutable())!);
     if (control('search-plugins') != null) {
       throw StateError('empty_search_shown');
     }

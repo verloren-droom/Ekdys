@@ -10,14 +10,14 @@ pub use install::{
     install_signed_archive,
 };
 pub use updates::check_directory_update;
-#[cfg(any(unix, all(windows, test)))]
+#[cfg(any(unix, windows))]
 pub(crate) use updates::validate_candidate;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use updates::{check_server_update, check_update};
 
 use ekdys_core::encoding::parse_hex;
 use ekdys_core::{GithubSource, MAX_MANIFEST_BYTES, PLUGIN_RESOURCES_FILE};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use ekdys_package::source::Origin;
 use ekdys_package::{MAX_SOURCE_BYTES, Package, source::Github};
 use ekdys_peer::tcp::first_public_ipv4;
@@ -36,9 +36,9 @@ pub(crate) enum Stage {
     Script,
     Resources,
     Verifying,
-    #[cfg(any(unix, all(windows, test)))]
+    #[cfg(any(unix, windows))]
     Installing,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Starting,
 }
 
@@ -66,7 +66,7 @@ impl<'a> Control<'a> {
         Self::until(Instant::now() + ACQUISITION_TIMEOUT, cancelled)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn with_progress(mut self, progress: Option<Progress<'a>>) -> Self {
         self.progress = progress;
         self
@@ -87,7 +87,7 @@ impl<'a> Control<'a> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 /// Acquire an immutable package from the fixed GitHub hosts. The GUI
 /// supervises the CLI request, including time spent in the OS resolver.
 pub(crate) fn acquire_github_for_client(

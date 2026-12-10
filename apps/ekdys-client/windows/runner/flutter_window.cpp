@@ -31,6 +31,8 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
+  plugin_runtime_ = std::make_unique<PluginRuntime>(
+      GetHandle(), flutter_controller_->engine()->messenger());
   client_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "app.ekdys/client",
@@ -107,6 +109,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  plugin_runtime_.reset();
   keyboard_.reset();
   if (file_drop_) {
     file_drop_->Unregister();
@@ -136,6 +139,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     keyboard_->Refresh();
   }
   if (tray_ && tray_->HandleMessage(message, wparam, lparam)) return 0;
+  if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

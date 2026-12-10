@@ -3,6 +3,9 @@
 #[cfg(unix)]
 #[path = "gui_channel/unix.rs"]
 mod platform;
+#[cfg(windows)]
+#[path = "gui_channel/windows.rs"]
+mod platform;
 
 use crate::gui_frames;
 use serde_json::Value;
@@ -39,9 +42,12 @@ impl Channel {
         timeout: Duration,
         large_result: bool,
     ) -> Result<Option<(String, Instant)>, &'static str> {
-        gui_frames::receive(timeout, large_result, |buffer, deadline| {
-            self.read(buffer, deadline)
-        })
+        gui_frames::receive(
+            timeout,
+            large_result,
+            |prefix| self.0.read_prefix(prefix),
+            |buffer, deadline| self.read(buffer, Some(deadline)),
+        )
     }
 
     pub(crate) fn read_text(

@@ -1,6 +1,6 @@
 # 实施进度与证据台账
 
-更新于 2026-12-09。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-10。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
@@ -8,7 +8,39 @@
 
 2026-12-10，共享直连库的单次交换、密码端点、有界 TLS 接入、事件响应和文件流均已接入 Windows 就绪适配。接入池在 Unix 使用栈上描述符数组，在 Windows 复用监听器的 Mio 队列。认证后的连接退出接入队列，由单会话接管。Rust 1.99.1 的 macOS ARM64 通过 27 项库测试及 6 项真实 TLS 夹具，覆盖取消、满池和许可回收、连续事件、密码端点及两种文件传输。Windows x64 GNU、Linux ARM64 musl、Android ARM64 及 iOS ARM64 模拟器的共享库与调用方通过交叉检查。Windows 与 Linux 的原生回归已加入构建作业，实跑及同负载资源比较待验。 [直连契约](../contracts/host/peer-connections.md) · [平台矩阵](../clients/platforms.md)
 
+本机工作区验收通过，包括实际 QuickJS worker 超时退出和新调用恢复，日志为 `.cache/platform-peer-workspace-serial-20261210.log`。同次优化开发构建经默认私网 TLS 完成 600 轮、1,200 次 Ping 和 600 次消息交付。Ping p99 为 19.292 ms，两发送方交付 p99 分别为 22.696 ms 和 27.034 ms，最大值分别为 157.301 ms 和 118.782 ms。8 个样本超过 25 ms，未达标。最高样本从写完到收到回执用时 145.733 ms，进程树采样峰值 RSS 为 7,360 KiB。原始结果为 `.cache/performance/server-lan-peer-followup-600-20261210.json`。 [性能验收](verification.md#局域网会话测量)
+
+局域网基准在完整负载结束后读取原有管理指标及最慢的三个 worker 执行报告。分段基线记录 600 次派发累计 6.070 秒，601 次应用执行（含一次初始化）累计 5.979 秒。Actor 排队、广播和网络写入的最大值分别为 2.882、0.478 和 0.819 ms。最慢 worker 调用为 65.088 ms，父端观察到 spawn 返回与首响应之间相隔 64.259 ms。子端独立记录从入口至求值结束为 1.689 ms。两套检查点需要同一时钟锚点才能继续区分子进程入口前与宿主未被调度的时段。 [基准入口](../../scripts/benchmarks/server_lan.py) · [时钟对照记录](history/server.md#worker入口前长尾与重定位格式对照)
+
+同一 worker 镜像的两次对照运行均完成 600 轮及全部请求，分别有 9 和 17 次交付超过 25 ms。跳过空就绪周期的重复探测在逆序复测出现一次回执读取超时。将 stderr 的设备打开交给子进程启动动作后，全部请求成功，交付最大值为 124.228 ms，15 次超过 25 ms，进程树 CPU 时间为 4.342 秒，两次对照分别为 4.210 和 4.148 秒。后一候选的执行器原生测试、Clippy、Linux musl 交叉检查和真实 worker 协议测试通过。两项候选均已撤回，独立报告保留在 `.cache/worker-readiness-paired-20261210/`。 [性能验收](verification.md#局域网会话测量)
+
 2026-12-10，服务端网络库的监听适配统一拥有创建、接收和就绪等待。Unix 描述符创建保护集中于适配层，Windows 持有 Mio 1.2.5 就绪队列和监听套接字，连接就绪后立即接收，停止检查沿原 25 ms 周期。Mio 版本和功能由工作区依赖统一维护。macOS ARM64 的 70 项网络回归通过，包含连续接入、停止后拒绝 bind／accept 及恢复。Rust 1.99.1 的 Windows x64 GNU 库与测试、Linux ARM64 musl 库、Android ARM64 NDK 26.3 库、iOS ARM64 模拟器库交叉检查通过。Windows 原生监听回归已加入客户端作业，尚未运行。Windows 服务端启动监督和加密持久化仍待接入，本次没有测量 Windows 性能。 [监听器](../../apps/ekdys-server/src/net/listener.rs) · [平台矩阵](../clients/platforms.md#服务端部署矩阵)
+
+同一工作区的完整默认验收通过，包含 Rust 工作区测试、SDK 90 项测试、工具脚本 246 项测试、CLI 夹具、Clippy 和文档。局域网迁移遗漏的授权审计夹具已补齐实际地址和证书 SAN。日志保存在 `.cache/platform-listener-workspace-20261210.log`。SQLCipher 专项、严格负载及原生图形预检继续按下文各自结果判断。
+
+2026-12-10，Unix TLS 事件服务的监听、消息边界、响应编码与交付复核由 `ekdys-peer` 持有。共享 Engine 执行原请求号、权限、修订和提交检查。本机两项事件回归通过，覆盖真实回环 TLS、共用请求号及失效前后恢复。Android 与 macOS 客户端按原生启动器报告的能力选择受控启动和交接，缺少私有插件库时拒绝启动。Flutter 桥接回归 11 项通过，包含真实 CLI 与 worker。 [对端事件契约](../contracts/host/peer-connections.md#共同事件操作) · [客户端桥接契约](../contracts/host/client-ui.md#交互与失效)
+
+Rust 1.99.1 在 macOS ARM64 工作区完成 Android ARM64 默认配置的 CLI、worker 和服务端链接，使用 NDK 26.3、API 24。Linux ARM64 musl 的相同组件通过 Release 交叉检查，Windows x64 GNU 默认配置通过交叉检查。修正 `nix` 中只适用于 macOS 的套接字常量后，共享 Engine 通过 iOS ARM64 模拟器目标检查。Android 当次未连接真机，Windows 原生运行、原生服务端监督、Windows 加密存储与 iOS 隔离插件宿主仍待接入或验收。 [平台矩阵](../clients/platforms.md) · [nix 补丁说明](../../vendor/nix/PATCH.md)
+
+Android CLI 子进程的原生退出观察失败时，现在会终止子进程并继续执行 join 回收。客户端按安装目录实际存在的 CLI 文件选择启动名称，并对已发现的随包二进制使用构建回执摘要核对，不再按 Windows 单独启用摘要校验。macOS 两个 Flutter 桥接回归文件共 12 项通过。跨平台构建脚本已加入 Android、Windows、Linux 和 iOS 的随包 CLI 启动、交接和通道回归，尚未由这些目标构建作业复验。本机没有连接 Android 设备，Android 原生流程和等待失败分支尚未在真机验证。 [Android 进程适配](../../apps/ekdys-client/android/app/src/main/kotlin/com/benfach/ekdys/client/PluginRuntime.kt) · [客户端启动入口](../../apps/ekdys-client/lib/main.dart) · [跨平台构建](../../scripts/build/client_ci.py)
+
+Windows CLI 的本地插件存储现在复用共享路径预算，按安装摘要选择 `data.enc`／`cache.enc`，使用当前用户私有 ACL、无 reparse point 目录／文件及单硬链接核验，统计仅读取文件元数据；清理只删除所选固定文件。相同包摘要范围、固定文件名和错误行为与 Unix 适配共用。Windows 目标的 CLI 及对应原生测试夹具已通过交叉编译，Windows 专项清理用例已加入安装验收作业，等待原生运行。原有 Unix 清理用例通过。 [存储契约](../contracts/host/client-ui.md#交互与失效) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
+
+服务端受信启动配置省略 `bindAddress` 时，绑定 IPv4 路由选出的单个 RFC 1918 地址。路由无可用私网源地址时拒绝启动。显式配置可指定私网地址或 `127.0.0.1`。macOS ARM64 的绑定策略和配置回归共 4 项通过。真实局域网生命周期和账号会话回归共 8 项通过。聊天集成使用证书 IP SAN 和客户端验证，经同一私网地址完成收发与 SQLCipher 重启恢复。Windows x64 GNU 交叉检查实际编译了锁定的 `mio 1.2.5`。Windows 原生及跨设备局域网联调另行取证。 [启动配置](../../apps/ekdys-server/src/app/startup_config.rs) · [验证规范](verification.md#验证节奏)
+
+macOS ARM64 同机私网双会话测量使用优化级别 3 的开发构建。600 轮中完成全部 1,200 次 Ping 和 600 次消息交付。Ping p99 为 12.489 ms。两发送方交付 p99 分别为 23.651 ms 和 35.167 ms，最大值分别为 124.138 ms 和 216.099 ms。8 个样本超过 25 ms，测量失败。最高样本在客户端发起前已迟到 110.923 ms，另有样本的主要耗时出现在客户端写完至接收回执之间。进程树最大采样 RSS 为 11,264 KiB。原始结果保存在 `.cache/performance/server-lan-600-20261210.json`。按固定到达时刻计量的先前 120 轮中也有一个 46.992 ms 样本。 [局域网会话测量](verification.md#局域网会话测量)
+
+真实 QuickJS worker 的 3 项协议回归在 macOS ARM64 通过。新增用例确认 JS 看不到文件、进程、模块加载及网络全局接口，超时返回 VM 的固定错误，执行器观察到响应结束并完成清理。后续调用没有读到上一轮的合成标记。此回归的证据范围为 JS 能力和进程生命周期。macOS App Sandbox 签发产物与 Linux 系统调用过滤沿各自验收入口取证。 [Worker 契约](../contracts/host/worker.md)
+
+macOS 原生监督预检在普通开发构建和优化开发构建中均触及原有 30 秒就绪期限。诊断确认了恢复与维护以及 9 个原生聊天操作成功，超时点在其后、管理员测试夹具发布就绪回执之前。未归因的耗时继续保留。超时结束时现在显式关闭测试子进程的诊断管道。 [聊天验收](../../plugins/chat-ts/test/integration/README.md#半小时手工验收)
+
+执行层的进程转储保护现已按目标 OS 收口，Unix 保持 `RLIMIT_CORE=0` 的设置与回读，Windows 在读取进程参数前设置并回读 WER 的无堆／无 crash／hang snapshot 标志。CLI、Server、JS worker 与可选 media worker 入口共用同一函数，删除 Windows GUI 管道重复设置。Windows x64 GNU CLI／worker／Server及原生插件存储测试编译通过。Windows WER 真机回读、插件存储运行及 installer CI 的新测试尚未执行。 [进程入口](../../crates/ekdys-executor/src/process_dumps.rs) · [Worker 契约](../contracts/host/worker.md)
+
+Windows Flutter 运行器接入当前用户私有的继承管道，异步交付读写和退出回执。运行器持有并回收 CLI 进程树，CLI 继续负责授权及隔离 worker。Windows x64 的运行器及桥接入口通过交叉语法检查，CLI、worker 和服务端通过 Rust 目标检查。安装作业检查安装目录内 CLI 的启动、窗口复用和关闭回收。完整插件流程、Windows 性能及长期会话待原生实测。 [客户端契约](../contracts/host/client-ui.md#平台与验证)
+
+Windows 存储回归使用合成目录和文件字节，只验证私有 ACL、固定路径统计、同账号相同摘要及类别隔离、硬链接拒绝和定向删除；本机未运行该 Windows 测试，需等待已接入的 Windows 验收作业。CLI 当前没有把客户端插件业务写入 `data.enc`／`cache.enc` 的可用接口，因此没有新增本地业务明文写入或解密通路。固定扩展名与私有 ACL 不能代替未来记录 writer 对认证加密封套和独立密钥的执行。 [插件存储契约](../contracts/host/client-ui.md#管理页工作区与外壳贡献)
+
+同一 macOS ARM64 主机以 Debug 产物交替比较空插件库 `plugin_list` 往返，每个版本 12 批、24,000 次请求。复测中位延迟由 57.292 µs 降至 52.791 µs，RSS 中位数由 5.812 MiB 降至 5.641 MiB，p99 由 222.667 µs 升至 228.542 µs，握手由 7.348 ms 升至 7.771 ms。上一轮 p99 由 244.917 µs 升至 399.250 µs。跨轮结果仍有差异，长期多会话、移动设备资源与性能无回退要求仍待验。 [性能基线](verification.md#性能基线)
 
 Windows 与 Linux 沿现有桌面拖放入口接入会话附件。两端用同一套路径类型规则，Flutter 复用文件选择的读取预算、插件格式策略、收件人和发送确认。发送候选接收校验后原缓冲的所有权，省去一次整附件拷贝，取消和会话失效时继续清零。Windows x64、Linux ARM64 原生适配交叉检查及合成路径类型检查通过。细化的 Flutter 测试已进入两端客户端作业，实际 Explorer／Wayland／X11 拖放待对应桌面验收。 [客户端契约](../contracts/host/client-ui.md#交互与失效) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
 

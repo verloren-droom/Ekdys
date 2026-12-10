@@ -45,6 +45,7 @@ void main() {
         final runtime = CliConnection(
           executable: path,
           pluginDirectory: blocked.path,
+          verifyInstalledExecutable: true,
         );
         addTearDown(runtime.dispose);
         await runtime.connect(path);
@@ -214,7 +215,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      EkdysClient(bridge: ClientBridge(), accountAvailable: true),
+      EkdysClient(
+        bridge: ClientBridge(connection: _PublicProfileRuntime()),
+        accountAvailable: true,
+      ),
     );
     await tester.tap(find.byKey(const ValueKey('navigation-settings')));
     await tester.pumpAndSettle();
@@ -637,7 +641,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final bridge =
         ClientBridge(
-            connection: CliConnection(pluginDirectory: '/test/installed'),
+            connection: _PublicProfileRuntime()
+              ..status = RuntimeStatus.disconnected,
           )
           ..status = BridgeStatus.active
           ..plugin = 'dev.test.account-workspace'

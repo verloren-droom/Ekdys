@@ -19,15 +19,17 @@ pub(crate) fn frame_length(prefix: [u8; 4], limit: usize) -> Result<usize, &'sta
 pub(crate) fn receive(
     timeout: Duration,
     large_result: bool,
-    mut read: impl FnMut(&mut [u8], Option<Instant>) -> Result<bool, &'static str>,
+    read_prefix: impl FnOnce(&mut [u8; 4]) -> Result<usize, &'static str>,
+    mut read: impl FnMut(&mut [u8], Instant) -> Result<bool, &'static str>,
 ) -> Result<Option<(String, Instant)>, &'static str> {
     let mut prefix = [0; 4];
-    if !read(&mut prefix[..1], None)? {
+    let received = read_prefix(&mut prefix)?;
+    if received == 0 {
         return Ok(None);
     }
     let started = Instant::now();
     let deadline = started + timeout;
-    if !read(&mut prefix[1..], Some(deadline))? {
+    if received < prefix.len() && !read(&mut prefix[received..], deadline)? {
         return Err("gui_frame_truncated");
     }
     let limit = if large_result {
@@ -37,7 +39,7 @@ pub(crate) fn receive(
     };
     let length = frame_length(prefix, limit)?;
     let mut body = vec![0; length];
-    if !read(&mut body, Some(deadline))? {
+    if !read(&mut body, deadline)? {
         return Err("gui_frame_truncated");
     }
     let text = String::from_utf8(body).map_err(|_| "gui_frame_invalid")?;
@@ -132,49 +134,61 @@ mod tests {
     #[test]
     fn prefix_and_body_use_one_deadline_after_the_first_byte() {
         let frame = encode(&json!({"status": "ready"})).unwrap();
-        let mut bytes = frame.as_slice();
+        let mut bytes = &frame[1..];
         let mut calls = Vec::new();
         let timeout = Duration::from_secs(3);
-        let (body, started) = receive(timeout, false, |buffer, deadline| {
-            calls.push(deadline);
-            let (head, remaining) = bytes.split_at(buffer.len());
-            buffer.copy_from_slice(head);
-            bytes = remaining;
-            Ok(true)
-        })
+        let (body, started) = receive(
+            timeout,
+            false,
+            |prefix| {
+                prefix[0] = frame[0];
+                Ok(1)
+            },
+            |buffer, deadline| {
+                calls.push(deadline);
+                let (head, remaining) = bytes.split_at(buffer.len());
+                buffer.copy_from_slice(head);
+                bytes = remaining;
+                Ok(true)
+            },
+        )
         .unwrap()
         .unwrap();
         assert_eq!(body, r#"{"status":"ready"}"#);
         assert!(bytes.is_empty());
-        assert_eq!(
-            calls,
-            [None, Some(started + timeout), Some(started + timeout)]
-        );
+        assert_eq!(calls, [started + timeout, started + timeout]);
     }
 
     #[test]
     fn input_limits_and_truncation_are_checked_before_delivery() {
         let timeout = Duration::from_secs(3);
-        assert_eq!(receive(timeout, false, |_, _| Ok(false)), Ok(None));
+        assert_eq!(
+            receive(timeout, false, |_| Ok(0), |_, _| unreachable!()),
+            Ok(None)
+        );
         for (limit, large_result) in [(MAX_REQUEST, false), (MAX_RESPONSE, true)] {
             let prefix = ((limit + 1) as u32).to_be_bytes();
-            let mut used = 0;
-            let result = receive(timeout, large_result, |buffer, _| {
-                buffer.copy_from_slice(&prefix[used..used + buffer.len()]);
-                used += buffer.len();
-                Ok(true)
-            });
-            assert_eq!(used, 4);
+            let result = receive(
+                timeout,
+                large_result,
+                |buffer| {
+                    *buffer = prefix;
+                    Ok(4)
+                },
+                |_, _| unreachable!(),
+            );
             assert_eq!(result, Err("gui_frame_too_large"));
         }
         assert_eq!(
-            receive(timeout, false, |buffer, deadline| {
-                if buffer.len() == 3 {
-                    buffer.copy_from_slice(&[0, 0, 1]);
-                    return Ok(true);
-                }
-                Ok(deadline.is_none())
-            }),
+            receive(
+                timeout,
+                false,
+                |prefix| {
+                    *prefix = [0, 0, 0, 1];
+                    Ok(4)
+                },
+                |_, _| Ok(false)
+            ),
             Err("gui_frame_truncated")
         );
     }

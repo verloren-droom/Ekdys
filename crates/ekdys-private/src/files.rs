@@ -34,7 +34,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{
     PrivateSecurity, delete_owned, has_private_access, has_single_link, local_ntfs_path,
-    open_directory, open_directory_lease, remove_private_file, rename_owned,
+    open_directory, open_directory_lease, open_private_file, remove_private_file, rename_owned,
 };
 
 /// Open a public regular file with no final symbolic link or reparse point.

@@ -32,19 +32,29 @@ String cliErrorCode(Object? value) {
 class CliConnection extends ChangeNotifier {
   CliConnection({
     this.pluginDirectory,
-    this.systemCustody = false,
-    String? executable,
-  }) : executable =
-           executable ?? (Platform.isAndroid ? null : bundledExecutable);
+    this.custody = PluginRuntimeCustody.none,
+    this.verifyInstalledExecutable = false,
+    this.executable,
+  });
 
-  final bool systemCustody;
+  final PluginRuntimeCustody custody;
+  bool get systemCustody => custody != PluginRuntimeCustody.none;
+  final bool verifyInstalledExecutable;
   final String? pluginDirectory;
   final String? executable;
-  static bool get supported =>
-      Platform.isMacOS || Platform.isLinux || Platform.isAndroid;
-  static String get bundledExecutable =>
-      '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}'
-      'ekdys-cli${Platform.isWindows ? '.exe' : ''}';
+  static Future<String?> locateBundledExecutable([Directory? directory]) async {
+    final executableDirectory =
+        directory ?? File(Platform.resolvedExecutable).parent;
+    for (final name in ['ekdys-cli', 'ekdys-cli.exe']) {
+      final path = '${executableDirectory.path}${Platform.pathSeparator}$name';
+      if (await FileSystemEntity.type(path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        return path;
+      }
+    }
+    return null;
+  }
+
   static const _timeout = Duration(seconds: 3);
   static const _maxSequence = 9007199254740991;
 
@@ -67,7 +77,8 @@ class CliConnection extends ChangeNotifier {
   BundledCliCommand? _bundledCommands;
   CliCommandCancellation? _publicProfileCheck;
   Future<CliCommandResult>? _publicProfileRun;
-  bool get supportsServerProfiles => supported || _bundledCommands != null;
+  bool get supportsServerProfiles =>
+      executable != null || serverProfileAvailable;
   bool get serverProfileAvailable =>
       status == RuntimeStatus.ready || _bundledCommands != null;
   LocalPluginInspector? get localPluginInspector {
@@ -122,19 +133,11 @@ class CliConnection extends ChangeNotifier {
       _opening = false;
       return;
     }
-    if (!supported || executable == null || !File(executable).isAbsolute) {
-      final available = supported && executable != null;
-      final bundled =
-          !supported && executable != null && executable == this.executable
-          ? await BundledCliCommand.locate(executable)
-          : null;
-      if (intent != _generation || _disposed) {
-        _opening = false;
-        return;
-      }
-      _bundledCommands = bundled;
-      status = available ? RuntimeStatus.failed : RuntimeStatus.unavailable;
-      error = available ? 'gui_absolute_paths_required' : null;
+    if (executable == null || !File(executable).isAbsolute) {
+      status = executable == null
+          ? RuntimeStatus.unavailable
+          : RuntimeStatus.failed;
+      error = executable == null ? null : 'gui_absolute_paths_required';
       _opening = false;
       _changed();
       return;
@@ -145,17 +148,28 @@ class CliConnection extends ChangeNotifier {
     _changed();
     try {
       if (generation != _generation || _disposed) return;
+      if (verifyInstalledExecutable) {
+        final installed = await BundledCliCommand.locate(executable);
+        if (installed == null) {
+          throw const CliOperationError('gui_runtime_unavailable');
+        }
+        await installed.verify('gui_runtime_unavailable');
+        if (generation != _generation || _disposed) return;
+      }
       final library = pluginDirectory;
-      _launch = systemCustody && library != null
-          ? Platform.isMacOS
-                ? BundledCliProcess.attach(library)
-                : BundledCliProcess.start(library)
-          : Process.start(
-              executable,
-              ['gui', ?pluginDirectory],
-              includeParentEnvironment: false,
-              environment: bundledCliEnvironment,
-            );
+      _launch = switch ((custody, library)) {
+        (PluginRuntimeCustody.resumable, final String directory) =>
+          BundledCliProcess.attach(directory),
+        (PluginRuntimeCustody.owned, final String directory) =>
+          BundledCliProcess.start(directory),
+        (PluginRuntimeCustody.none, _) => Process.start(
+          executable,
+          ['gui', ?library],
+          includeParentEnvironment: false,
+          environment: bundledCliEnvironment,
+        ),
+        _ => throw const CliOperationError('gui_runtime_unavailable'),
+      };
       final child = await _launch!.timeout(_timeout);
       if (generation != _generation || _disposed) return;
       _launch = null;
@@ -233,7 +247,6 @@ class CliConnection extends ChangeNotifier {
         if (closedGeneration == _generation &&
             !_disposed &&
             !_cleanupFailed &&
-            !systemCustody &&
             executable == this.executable) {
           final bundled = await BundledCliCommand.locate(executable);
           if (closedGeneration == _generation && !_disposed) {
@@ -475,9 +488,11 @@ class CliConnection extends ChangeNotifier {
     return close(preserveFailure: true);
   }
 
-  /// macOS can retain a quiescent child without retaining this Flutter engine.
+  /// A resumable native launcher can retain an idle child across engines.
   Future<bool> parkForTray() async {
-    if (!Platform.isMacOS || !systemCustody || busy || _opening) return false;
+    if (custody != PluginRuntimeCustody.resumable || busy || _opening) {
+      return false;
+    }
     final child = _process;
     if (child == null) {
       await _cleanup;

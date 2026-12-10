@@ -446,6 +446,26 @@ pub fn remove_private_file(path: &Path, security: &PrivateSecurity) -> io::Resul
     Ok(())
 }
 
+/// Open one existing private regular file without following a reparse point.
+/// Read sharing permits observers, while denying writers and replacement for
+/// the lifetime of the returned handle.
+pub fn open_private_file(path: &Path, security: &PrivateSecurity) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || super::is_reparse_point(&metadata)
+        || !security.owns(&file)
+        || !has_single_link(&file)
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
 pub fn rename_owned(file: &File, destination: &Path, replace: bool) -> io::Result<()> {
     let name = wide_path(destination)?;
     const NAME_OFFSET: usize = offset_of!(FILE_RENAME_INFO, FileName);

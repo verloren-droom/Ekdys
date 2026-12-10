@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
+enum PluginRuntimeCustody { none, owned, resumable }
+
 /// Public GUI frames use the normal CLI protocol. The platform retains the
 /// separate custody socket and never passes its secrets to the Dart engine.
 class BundledCliProcess implements Process {
@@ -14,6 +16,20 @@ class BundledCliProcess implements Process {
   final bool _nativeLifecycle;
   late final _exited = Completer<int>();
   final (int, Map<String, dynamic>)? resume;
+
+  static Future<(String, PluginRuntimeCustody)?> launchInfo() async {
+    try {
+      return switch (await _channel.invokeMethod<Object>('launchInfo')) {
+        [final String path, 'owned'] when File(path).isAbsolute =>
+          (path, PluginRuntimeCustody.owned),
+        [final String path, 'resumable'] when File(path).isAbsolute =>
+          (path, PluginRuntimeCustody.resumable),
+        _ => throw const FormatException('gui_runtime_unavailable'),
+      };
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   static Future<Process> start(String library) async {
     final pid = await _channel.invokeMethod<int>('start', library);

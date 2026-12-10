@@ -22,7 +22,12 @@ internal class PluginRuntime(private val context: Context, private val channel: 
         fun collect(): Int {
             val observed = AccountTransport.awaitExit(pid)
             return synchronized(this) {
-                val result = if (observed && AccountTransport.join(pid)) 0 else 1
+                if (!observed && exitCode == null) {
+                    // A failed waitid observation does not end ownership of the child.
+                    runCatching { stop(OsConstants.SIGKILL) }
+                }
+                val joined = runCatching { AccountTransport.join(pid) }.getOrDefault(false)
+                val result = if (observed && joined) 0 else 1
                 exitCode = result
                 result
             }
@@ -49,7 +54,14 @@ internal class PluginRuntime(private val context: Context, private val channel: 
     init {
         channel.setMethodCallHandler { call, result ->
             try {
-                if (call.method == "start") {
+                if (call.method == "launchInfo") {
+                    val path = if (!closed && AccountTransport.available) executable() else null
+                    if (path == null) {
+                        result.error("gui_runtime_unavailable", null, null)
+                    } else {
+                        result.success(listOf(path, "owned"))
+                    }
+                } else if (call.method == "start") {
                     check(!closed && child?.let { it.exitCode == null } != true)
                     val root = call.arguments as String
                     val custody = try {

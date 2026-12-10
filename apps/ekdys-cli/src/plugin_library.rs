@@ -10,18 +10,28 @@ use std::{
 };
 
 #[cfg(unix)]
-mod storage;
-#[cfg(unix)]
-pub(crate) use storage::StorageKind;
-#[cfg(unix)]
 #[path = "plugin_library/unix.rs"]
 mod platform;
 #[cfg(windows)]
 #[path = "plugin_library/windows.rs"]
 mod platform;
-use platform::{Selection, open_private_directory, private_directory};
+#[cfg(unix)]
+mod storage;
+#[cfg(windows)]
+#[path = "plugin_library/storage_windows.rs"]
+mod storage;
+#[cfg(any(unix, test))]
+use platform::open_private_directory;
+use platform::{Selection, private_directory};
 
 const MAX_PACKAGES: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StorageKind {
+    Data,
+    Cache,
+}
 
 pub(super) struct Library {
     packages: PathBuf,
@@ -66,6 +76,21 @@ impl Catalog {
     }
 }
 
+impl StorageKind {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Data => "data.enc",
+            Self::Cache => "cache.enc",
+        }
+    }
+}
+
+const MAX_STORAGE_FILE_BYTES: u64 = (9_007_199_254_740_991
+    - 2 * (ekdys_core::MAX_MANIFEST_BYTES as u64
+        + ekdys_package::MAX_SOURCE_BYTES as u64
+        + ekdys_core::MAX_PLUGIN_RESOURCES_BYTES as u64))
+    / 2;
+
 #[cfg(unix)]
 pub(super) fn approvals_path(root: &Path) -> Result<PathBuf, &'static str> {
     if !root.is_absolute() || root.file_name().is_none() {
@@ -78,7 +103,6 @@ pub(super) fn approvals_path(root: &Path) -> Result<PathBuf, &'static str> {
 }
 
 impl Library {
-    #[cfg(unix)]
     pub(super) fn requires_approval_custody(&self) -> Result<bool, &'static str> {
         let parent = self
             .packages
@@ -327,6 +351,7 @@ fn workspace_lease(
 
 /// The native account process may open a current installation, while the GUI
 /// CLI retains exclusive ownership of catalog writes.
+#[cfg(any(unix, test))]
 pub(super) fn open_workspace(
     root: &Path,
     digest: &str,

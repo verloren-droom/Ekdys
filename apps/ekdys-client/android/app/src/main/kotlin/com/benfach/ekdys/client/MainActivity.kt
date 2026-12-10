@@ -131,10 +131,6 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
-                    "cliExecutable" -> {
-                        result.success(cliExecutable())
-                        return@setMethodCallHandler
-                    }
                     "selectPluginArchive" -> {
                         selectDocument(Document.PLUGIN_ARCHIVE, result)
                         return@setMethodCallHandler

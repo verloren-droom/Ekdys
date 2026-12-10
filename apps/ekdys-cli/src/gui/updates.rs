@@ -140,7 +140,7 @@ mod tests {
         connection.update(&previous, &expected, &control).unwrap();
         assert!(connection.active.is_none());
         assert!(connection.approvals.is_empty());
-        let enable = |connection: &mut Connection<'_>, sequence| {
+        let enable = |connection: &mut Connection<'_, std::convert::Infallible>, sequence| {
             let package = connection.library().unwrap().selected(&expected).unwrap();
             connection.open(sequence, super::super::OpenMode::Installed, || Ok(package))
         };

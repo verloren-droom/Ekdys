@@ -69,7 +69,7 @@ pub(crate) fn check_update(
     )
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn check_server_update(
     id: &str,
     publisher: &str,

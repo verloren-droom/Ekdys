@@ -68,6 +68,19 @@ final class BundledCliCommand {
     required String failed,
   }) async {
     if (cancellation?.cancelled == true) throw FormatException(failed);
+    await verify(unavailable);
+    return _runCliCommand(
+      _executable,
+      arguments,
+      input: input,
+      cancellation: cancellation,
+      timeout: timeout,
+      maxOutputBytes: maxOutputBytes,
+      failed: failed,
+    );
+  }
+
+  Future<void> verify(String unavailable) async {
     try {
       if (!await _ordinaryFile(_executable.path)) {
         throw FormatException(unavailable);
@@ -86,15 +99,6 @@ final class BundledCliCommand {
     } on Exception {
       throw FormatException(unavailable);
     }
-    return _runCliCommand(
-      _executable,
-      arguments,
-      input: input,
-      cancellation: cancellation,
-      timeout: timeout,
-      maxOutputBytes: maxOutputBytes,
-      failed: failed,
-    );
   }
 }
 

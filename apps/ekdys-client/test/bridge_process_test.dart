@@ -10,7 +10,9 @@ import 'package:ekdys_client/bridge/frames.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const cli = String.fromEnvironment('EKDYS_TEST_CLI');
+final cli =
+    Platform.environment['EKDYS_TEST_INSTALLED_CLI'] ??
+    const String.fromEnvironment('EKDYS_TEST_CLI');
 const package = String.fromEnvironment('EKDYS_TEST_PACKAGE');
 const echo = ['host.echo'];
 
@@ -214,6 +216,7 @@ globalThis.handle = (input) => {
     await bridge.enable(installed);
     expect(bridge.error, 'package_resource_mismatch');
     expect(bridge.view, isNull);
+    await resource.delete();
     await originalResource.rename(resource.path);
     await bridge.enable(installed);
     expect(bridge.status, BridgeStatus.consent);
@@ -423,7 +426,9 @@ globalThis.handle = (input) => {
       await bridge.close();
       bridge.dispose();
     });
-    await bridge.start('/nonexistent-ekdys-cli');
+    await bridge.start(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}nonexistent-ekdys-cli',
+    );
     expect(bridge.runtime.status, RuntimeStatus.failed);
     await bridge.start(cli);
     await bridge.open(package);
@@ -440,42 +445,41 @@ globalThis.handle = (input) => {
     await bridge.open(package);
     expect(bridge.status, BridgeStatus.consent);
   }, skip: skip);
-  test(
-    'shutdown joins the CLI and a partial header has a bounded deadline',
-    () async {
-      for (final partial in [false, true]) {
-        final child = await Process.start(cli, ['gui']);
-        final reader = FrameReader(child.stdout);
-        final errors = child.stderr.drain<void>();
-        try {
-          final hello = await reader.read();
-          if (partial) {
-            child.stdin.add([0]);
-            await child.stdin.flush();
-            expect(
-              await child.exitCode.timeout(const Duration(seconds: 5)),
-              isNot(0),
-            );
-          } else {
-            child.stdin.add(
-              encodeFrame({
-                'session': hello['session'],
-                'sequence': 1,
-                'operation': 'shutdown',
-              }),
-            );
-            await child.stdin.flush();
-            expect((await reader.read())['status'], 'closed');
-            expect(await child.exitCode.timeout(const Duration(seconds: 3)), 0);
-          }
-        } finally {
-          child.kill();
-          await child.exitCode;
-          await reader.close();
-          await errors;
+  test('shutdown, input EOF and a partial header release the CLI', () async {
+    for (final ending in ['shutdown', 'eof', 'partial']) {
+      final child = await Process.start(cli, ['gui']);
+      final reader = FrameReader(child.stdout);
+      final errors = child.stderr.drain<void>();
+      try {
+        final hello = await reader.read();
+        if (ending == 'partial') {
+          child.stdin.add([0]);
+          await child.stdin.flush();
+          expect(
+            await child.exitCode.timeout(const Duration(seconds: 5)),
+            isNot(0),
+          );
+        } else if (ending == 'eof') {
+          await child.stdin.close();
+          expect(await child.exitCode.timeout(const Duration(seconds: 3)), 0);
+        } else {
+          child.stdin.add(
+            encodeFrame({
+              'session': hello['session'],
+              'sequence': 1,
+              'operation': 'shutdown',
+            }),
+          );
+          await child.stdin.flush();
+          expect((await reader.read())['status'], 'closed');
+          expect(await child.exitCode.timeout(const Duration(seconds: 3)), 0);
         }
+      } finally {
+        child.kill();
+        await child.exitCode;
+        await reader.close();
+        await errors;
       }
-    },
-    skip: skip,
-  );
+    }
+  }, skip: skip);
 }

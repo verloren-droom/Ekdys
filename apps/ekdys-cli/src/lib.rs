@@ -1,16 +1,16 @@
 //! CLI-owned application modules; not a released client SDK.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod gui;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod gui_channel;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 mod gui_frames;
 pub mod host;
 pub mod package_release;
 pub mod packages;
 #[cfg(unix)]
 pub mod peers;
-#[cfg(any(unix, all(windows, test)))]
+#[cfg(any(unix, windows))]
 mod plugin_library;
 #[cfg(unix)]
 mod tcp;

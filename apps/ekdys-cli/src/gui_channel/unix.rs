@@ -87,6 +87,24 @@ impl Pipes {
         Ok(Self { input, output })
     }
 
+    pub(super) fn read_prefix(&self, prefix: &mut [u8; 4]) -> Result<usize, &'static str> {
+        loop {
+            wait(&self.input, false, None)?;
+            match (&self.input).read(prefix) {
+                Ok(count) => return Ok(count),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => return Err("gui_channel_failed"),
+            }
+        }
+    }
+
     pub(super) fn read(
         &self,
         bytes: &mut [u8],

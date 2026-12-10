@@ -1,6 +1,9 @@
 //! One GUI-owned application connection; Host owns each admitted widget.
+#[cfg(unix)]
 pub mod account;
+#[cfg(unix)]
 mod approvals;
+#[cfg(unix)]
 pub use approvals::SharedDecisions;
 mod device;
 use crate::plugin_library as library;
@@ -477,18 +480,53 @@ impl<'a> Runtime<'a> {
 }
 
 /// No plugin or worker exists until an explicit open request is accepted.
-struct Connection<'a> {
+trait ApprovalStore {
+    fn get(&self, digest: &[u8; 32]) -> Result<Option<Vec<Capability>>, &'static str>;
+    fn update(&self, digest: &[u8; 32], capabilities: &[Capability]) -> Result<(), &'static str>;
+    fn revoke_packages(&self, digests: &[[u8; 32]]) -> Result<(), &'static str>;
+}
+
+impl ApprovalStore for std::convert::Infallible {
+    fn get(&self, _: &[u8; 32]) -> Result<Option<Vec<Capability>>, &'static str> {
+        match *self {}
+    }
+
+    fn update(&self, _: &[u8; 32], _: &[Capability]) -> Result<(), &'static str> {
+        match *self {}
+    }
+
+    fn revoke_packages(&self, _: &[[u8; 32]]) -> Result<(), &'static str> {
+        match *self {}
+    }
+}
+
+#[cfg(unix)]
+impl ApprovalStore for SharedDecisions<'_> {
+    fn get(&self, digest: &[u8; 32]) -> Result<Option<Vec<Capability>>, &'static str> {
+        self.get(digest)
+    }
+
+    fn update(&self, digest: &[u8; 32], capabilities: &[Capability]) -> Result<(), &'static str> {
+        self.update(digest, capabilities)
+    }
+
+    fn revoke_packages(&self, digests: &[[u8; 32]]) -> Result<(), &'static str> {
+        self.revoke_packages(digests)
+    }
+}
+
+struct Connection<'a, D> {
     active: Option<Runtime<'a>>,
     windows: HashMap<u64, Runtime<'a>>,
     worker: &'a Path,
     library: Option<library::Library>,
     approvals: HashMap<[u8; 32], (Vec<Capability>, Instant)>,
-    remembered: Option<SharedDecisions<'a>>,
+    remembered: Option<D>,
     update: Option<updates::Candidate>,
 }
 fn forget_package_permissions(
     library: &library::Library,
-    remembered: Option<&SharedDecisions<'_>>,
+    remembered: Option<&impl ApprovalStore>,
     hashes: &[[u8; 32]],
 ) -> Result<(), &'static str> {
     match remembered {
@@ -498,7 +536,7 @@ fn forget_package_permissions(
     }
 }
 
-impl Connection<'_> {
+impl<D: ApprovalStore> Connection<'_, D> {
     fn library(&self) -> Result<&library::Library, &'static str> {
         self.library.as_ref().ok_or("plugin_library_unavailable")
     }
@@ -931,9 +969,14 @@ impl Connection<'_> {
 }
 
 pub fn run(worker: &Path, library: Option<&Path>) -> Result<(), CallError> {
-    run_gui(Channel::stdio()?, worker, library, None)
+    #[cfg(unix)]
+    let approvals = None::<SharedDecisions<'_>>;
+    #[cfg(windows)]
+    let approvals = None::<std::convert::Infallible>;
+    run_gui(Channel::stdio()?, worker, library, approvals)
 }
 
+#[cfg(unix)]
 pub fn run_shared(
     worker: &Path,
     library: &Path,
@@ -954,11 +997,11 @@ pub fn run_shared(
     run_gui(channel, worker, Some(library), Some(remembered))
 }
 
-fn run_gui<'a>(
+fn run_gui(
     channel: Channel,
-    worker: &'a Path,
+    worker: &Path,
     path: Option<&Path>,
-    remembered: Option<SharedDecisions<'a>>,
+    remembered: Option<impl ApprovalStore>,
 ) -> Result<(), CallError> {
     let library = path.map(library::Library::open).transpose()?;
     if remembered.is_none()
@@ -1320,7 +1363,7 @@ mod tests {
             worker: Path::new("unused-worker"),
             library: None,
             approvals: HashMap::new(),
-            remembered: None,
+            remembered: None::<std::convert::Infallible>,
             update: None,
         };
         let expired = Instant::now() - Duration::from_millis(1);

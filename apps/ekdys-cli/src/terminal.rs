@@ -323,6 +323,10 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
     if matches!(args, [command, help] if command == "gui" && help == "--help") {
         return write_stdout(format_args!("ekdys-cli gui [PRIVATE_LIBRARY_DIRECTORY [--protected-approvals]]\nIn protected mode stderr is a verified same-UID anonymous socketpair.\n")).map_err(CallError::from);
     }
+    #[cfg(windows)]
+    if matches!(args, [command, help] if command == "gui" && help == "--help") {
+        return write_stdout(format_args!("ekdys-cli gui [PRIVATE_LIBRARY_DIRECTORY]\nInherit overlapped byte pipes from the client. Approvals last for this session.\n")).map_err(CallError::from);
+    }
     #[cfg(unix)]
     if let [command, library, option] = args
         && command == "gui"
@@ -335,7 +339,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
             io::stderr().as_fd(),
         );
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let [command, library @ ..] = args
         && command == "gui"
         && library.len() <= 1
@@ -343,7 +347,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
         let library = library.first().map(Path::new);
         return ekdys_cli::gui::run(&execution::worker_path()?, library);
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if matches!(args, [command] if command == "request") {
         return ekdys_cli::gui::request::run().map_err(CallError::from);
     }

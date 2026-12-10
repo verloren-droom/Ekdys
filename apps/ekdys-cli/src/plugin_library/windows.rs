@@ -34,6 +34,14 @@ impl Selection {
         })
     }
 
+    pub(super) fn directory(&self) -> &File {
+        &self.root
+    }
+
+    pub(super) fn directory_path(&self) -> &Path {
+        &self.path
+    }
+
     pub(super) fn lock(&mut self) -> Result<(), &'static str> {
         if self.lock.is_some() {
             return Err("plugin_library_busy");
@@ -154,6 +162,7 @@ fn directory_error(error: io::Error) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> {
     let security = PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?;
     open_private_directory_with(path, &security)

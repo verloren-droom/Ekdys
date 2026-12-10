@@ -80,7 +80,7 @@ final class PluginRuntime {
   }
 
   private func launch(root: String, reply: @escaping FlutterResult) {
-    guard let directory = Bundle.main.executableURL?.deletingLastPathComponent()
+    guard let executable = bundledExecutable
     else { reply(Self.unavailable); return }
     let keeper: FileHandle?
     do {
@@ -93,7 +93,7 @@ final class PluginRuntime {
     let process = Process()
     let input = Pipe(), output = Pipe()
     let child = Child(process, root: root, input: input.fileHandleForWriting, output: output.fileHandleForReading)
-    process.executableURL = directory.appendingPathComponent("ekdys-cli")
+    process.executableURL = executable
     process.environment = ["LANG": "en_US.UTF-8"]
     process.arguments = ["gui", root] + (keeper == nil ? [] : ["--protected-approvals"])
     process.standardInput = input
@@ -130,8 +130,22 @@ final class PluginRuntime {
     FlutterError(code: "gui_runtime_unavailable", message: nil, details: nil)
   }
 
+  private var bundledExecutable: URL? {
+    guard let directory = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
+    let cli = directory.appendingPathComponent("ekdys-cli")
+    let worker = directory.appendingPathComponent("ekdys-worker")
+    guard FileManager.default.isExecutableFile(atPath: cli.path),
+          FileManager.default.isExecutableFile(atPath: worker.path) else { return nil }
+    return cli
+  }
+
   private func handle(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult,
                       channel: FlutterMethodChannel) {
+    if call.method == "launchInfo" {
+      guard let executable = bundledExecutable else { reply(Self.unavailable); return }
+      reply([executable.path, "resumable"])
+      return
+    }
     if call.method == "attach" {
       guard let root = call.arguments as? String else { reply(Self.unavailable); return }
       if let child, child.process.isRunning {
