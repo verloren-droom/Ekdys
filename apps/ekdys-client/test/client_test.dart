@@ -573,8 +573,9 @@ class _NavigationShortcutConnection extends CliConnection {
       _revision = 0;
     } else {
       expect(fields['widgetId'], _widgetId);
-      if (operation == 'close')
+      if (operation == 'close') {
         return {'sequence': sequence, 'status': 'ready'};
+      }
       expect(operation, 'action');
       expect(fields['revision'], _revision);
       actions.add(fields['action'] as String);

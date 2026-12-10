@@ -1874,8 +1874,9 @@ class _EkdysClientState extends State<EkdysClient> {
                                       dismissLabel: s.cancel,
                                       confirmLabel: label,
                                     ) !=
-                                    true)
+                                    true) {
                               return;
+                            }
                             if (isCurrent() && identical(owner.view, view)) {
                               _showEntry(plugin);
                               await owner.dispatch(action, observedView: view);
