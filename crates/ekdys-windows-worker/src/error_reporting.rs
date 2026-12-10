@@ -17,12 +17,27 @@ const PRIVATE_REPORTING_FLAGS: u32 = WER_FAULT_REPORTING_FLAG_NOHEAP
 /// Executable entry points call this before parsing arguments or reading input.
 pub fn disable_error_reporting() -> io::Result<()> {
     let mut flags = 0;
-    if unsafe { WerGetFlags(GetCurrentProcess(), &mut flags) } < 0
-        || unsafe { WerSetFlags(flags | PRIVATE_REPORTING_FLAGS) } < 0
-        || unsafe { WerGetFlags(GetCurrentProcess(), &mut flags) } < 0
-        || flags & PRIVATE_REPORTING_FLAGS != PRIVATE_REPORTING_FLAGS
-    {
-        return Err(io::Error::other("process_dump_protection_unavailable"));
+    let process = unsafe { GetCurrentProcess() };
+    let read = unsafe { WerGetFlags(process, &mut flags) };
+    if read < 0 {
+        return Err(io::Error::other(format!(
+            "WerGetFlags before setup: {read:#010x}"
+        )));
+    }
+    let write = unsafe { WerSetFlags(flags | PRIVATE_REPORTING_FLAGS) };
+    if write < 0 {
+        return Err(io::Error::other(format!("WerSetFlags: {write:#010x}")));
+    }
+    let verified = unsafe { WerGetFlags(process, &mut flags) };
+    if verified < 0 {
+        return Err(io::Error::other(format!(
+            "WerGetFlags after setup: {verified:#010x}"
+        )));
+    }
+    if flags & PRIVATE_REPORTING_FLAGS != PRIVATE_REPORTING_FLAGS {
+        return Err(io::Error::other(format!(
+            "WER returned incomplete flags: {flags:#010x}"
+        )));
     }
     Ok(())
 }
