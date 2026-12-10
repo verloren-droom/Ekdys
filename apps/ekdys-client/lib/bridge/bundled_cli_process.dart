@@ -20,10 +20,14 @@ class BundledCliProcess implements Process {
   static Future<(String, PluginRuntimeCustody)?> launchInfo() async {
     try {
       return switch (await _channel.invokeMethod<Object>('launchInfo')) {
-        [final String path, 'owned'] when File(path).isAbsolute =>
-          (path, PluginRuntimeCustody.owned),
-        [final String path, 'resumable'] when File(path).isAbsolute =>
-          (path, PluginRuntimeCustody.resumable),
+        [final String path, 'owned'] when File(path).isAbsolute => (
+          path,
+          PluginRuntimeCustody.owned,
+        ),
+        [final String path, 'resumable'] when File(path).isAbsolute => (
+          path,
+          PluginRuntimeCustody.resumable,
+        ),
         _ => throw const FormatException('gui_runtime_unavailable'),
       };
     } on MissingPluginException {
