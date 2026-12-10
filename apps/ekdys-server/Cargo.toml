@@ -38,6 +38,9 @@ zeroize = "=1.9.1"
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["feature", "fs", "poll", "process", "user", "socket"] }
 
+[target.'cfg(windows)'.dependencies]
+mio.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["signal", "process", "time"] }
 

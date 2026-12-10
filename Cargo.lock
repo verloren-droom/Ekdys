@@ -360,6 +360,7 @@ dependencies = [
  "ekdys-storage",
  "ekdys-update",
  "httparse",
+ "mio",
  "nix",
  "ring",
  "rustls",

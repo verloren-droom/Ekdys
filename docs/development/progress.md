@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+2026-12-10，服务端网络库的监听适配统一拥有创建、接收和就绪等待。Unix 描述符创建保护集中于适配层，Windows 持有 Mio 1.2.5 就绪队列和监听套接字，连接就绪后立即接收，停止检查沿原 25 ms 周期。Mio 版本和功能由工作区依赖统一维护。macOS ARM64 的 70 项网络回归通过，包含连续接入、停止后拒绝 bind／accept 及恢复。Rust 1.99.1 的 Windows x64 GNU 库与测试、Linux ARM64 musl 库、Android ARM64 NDK 26.3 库、iOS ARM64 模拟器库交叉检查通过。Windows 原生监听回归已加入客户端作业，尚未运行。Windows 服务端启动监督和加密持久化仍待接入，本次没有测量 Windows 性能。 [监听器](../../apps/ekdys-server/src/net/listener.rs) · [平台矩阵](../clients/platforms.md#服务端部署矩阵)
+
 Windows 与 Linux 沿现有桌面拖放入口接入会话附件。两端用同一套路径类型规则，Flutter 复用文件选择的读取预算、插件格式策略、收件人和发送确认。发送候选接收校验后原缓冲的所有权，省去一次整附件拷贝，取消和会话失效时继续清零。Windows x64、Linux ARM64 原生适配交叉检查及合成路径类型检查通过。细化的 Flutter 测试已进入两端客户端作业，实际 Explorer／Wayland／X11 拖放待对应桌面验收。 [客户端契约](../contracts/host/client-ui.md#交互与失效) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
 
 首轮构建因测试夹具的 Dart `use_super_parameters` 检查失败，后续附件确认测试在文件读取后的异步回调完成前作出断言。修正提交 `4b81318` 后，本机两个相关 Flutter 测试文件共 75 项通过。GitHub 的 Windows、Linux、macOS、Android 和 iOS 客户端构建全部通过。同一 macOS ARM64 主机以 `clang++ -O2` 测量 Linux 扩展名判断及原有整路径临时分配，前后各测六批，每批 300 万次，批次中位数从每次 77.1 ns 降至 7.4 ns。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/48281858244) · [Windows 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48281858244/job/148226233390) · [Linux 作业](https://github.com/verloren-droom/Ekdys/actions/runs/48281858244/job/148226233199)

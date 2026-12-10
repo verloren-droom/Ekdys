@@ -291,6 +291,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows GUI frame validation failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib net::listener::tests::
+            if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness test failed.' }
           } finally {
             Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
           }

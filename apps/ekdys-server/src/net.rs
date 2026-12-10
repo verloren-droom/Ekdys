@@ -26,7 +26,7 @@ use crate::{
 use rustls::ServerConfig;
 use std::{
     io,
-    net::{SocketAddr, TcpListener},
+    net::SocketAddr,
     path::Path,
     sync::{
         Arc, Mutex,
@@ -78,7 +78,7 @@ impl Config {
 
 pub struct Net {
     admission: ekdys_peer::admission::Admission,
-    listener: TcpListener,
+    listener: listener::Listener,
     address: SocketAddr,
     shared: Arc<Shared>,
 }
@@ -152,25 +152,7 @@ impl Net {
         shutdown: Arc<AtomicBool>,
         admission: ekdys_peer::admission::Admission,
     ) -> Result<Self, &'static str> {
-        #[cfg(unix)]
-        let listener = ekdys_executor::with_descriptor_setup(
-            None,
-            || {
-                if shutdown.load(Ordering::Acquire) {
-                    Err("listener_bind_failed")
-                } else {
-                    Ok(())
-                }
-            },
-            "listener_bind_failed",
-            || TcpListener::bind((config.bind, config.port)).map_err(|_| "listener_bind_failed"),
-        )?;
-        #[cfg(not(unix))]
-        let listener =
-            TcpListener::bind((config.bind, config.port)).map_err(|_| "listener_bind_failed")?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|_| "listener_configuration_failed")?;
+        let listener = listener::Listener::bind((config.bind, config.port).into(), &shutdown)?;
         let address = listener
             .local_addr()
             .map_err(|_| "listener_configuration_failed")?;
@@ -212,7 +194,7 @@ impl Net {
         self.shared.metrics.clone()
     }
 
-    pub fn run(self) -> Result<(), &'static str> {
+    pub fn run(mut self) -> Result<(), &'static str> {
         let mut owners = ConnectionThreads::new(&self.shared.shutdown);
         let mut accept_rate_limit = RateLimit::new(8);
         let mut failed = false;
@@ -221,21 +203,7 @@ impl Net {
                 failed = true;
                 break;
             }
-            #[cfg(unix)]
-            let accepted = ekdys_executor::with_descriptor_setup(
-                None,
-                || {
-                    if self.shared.shutdown.load(Ordering::Acquire) {
-                        Err(io::ErrorKind::Interrupted.into())
-                    } else {
-                        Ok(())
-                    }
-                },
-                io::ErrorKind::Other.into(),
-                || self.listener.accept(),
-            );
-            #[cfg(not(unix))]
-            let accepted = self.listener.accept();
+            let accepted = self.listener.accept(&self.shared.shutdown);
             match accepted {
                 Ok((stream, address)) => {
                     self.shared.metrics.update(|m| {
@@ -287,7 +255,7 @@ impl Net {
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if let Err(error) = listener::wait(&self.listener)
+                    if let Err(error) = self.listener.wait()
                         && error.kind() != io::ErrorKind::Interrupted
                     {
                         self.shared.shutdown.store(true, Ordering::Release);

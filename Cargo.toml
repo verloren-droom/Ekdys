@@ -32,6 +32,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 rquickjs = { version = "=0.14.0", default-features = false }
 nix = { version = "=0.31.3", default-features = false }
+mio = { version = "=1.2.5", default-features = false, features = ["net", "os-poll"] }
 ekdys-core = { path = "crates/ekdys-core" }
 ekdys-app = { path = "crates/ekdys-app" }
 ekdys-runtime = { path = "crates/ekdys-runtime" }

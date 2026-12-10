@@ -126,7 +126,7 @@ impl Fixture {
         let (bus, commands) = bounded(32, actor_metrics.clone());
         let net = Net {
             admission,
-            listener,
+            listener: super::listener::Listener::new(listener).unwrap(),
             address,
             shared: Arc::new(Shared {
                 #[cfg(unix)]
