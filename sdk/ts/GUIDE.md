@@ -113,9 +113,10 @@ const record = await downloadRecord(async (range, signal) => {
   connection.assertCurrent();
   const id = connection.allocateRequestId(); // 在发送前保留期待，不能从回执取值。
   const snapshot = connection.currentSnapshot();
-  const request = createDataRequest(
-    id, snapshot.revision, snapshot.inputRevision, "record", JSON.stringify(range),
-  );
+  const request = createDataRequest({
+    id, revision: snapshot.revision, inputRevision: snapshot.inputRevision,
+    action: "record", value: JSON.stringify(range),
+  });
   const receipt = await connection.exchange(request, id, signal);
   connection.assertCurrent();
   return { id, receipt };

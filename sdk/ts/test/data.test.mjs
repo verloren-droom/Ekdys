@@ -14,6 +14,15 @@ const committed = (id, revision) => ({
 });
 const failure = (id, status, code) => ({ version: 1, kind: "data_result", id, status, code });
 
+test("data requests snapshot the named selection without invoking accessors", () => {
+  const selection = { id: 1, revision: 7, inputRevision: 3, action: "record", value: "one" };
+  const wire = createDataRequest(selection);
+  selection.value = "two";
+  assert.equal(JSON.parse(wire).value, "one");
+  assert.throws(() => createDataRequest({ ...selection, source: "subject:other" }), DataValidationError);
+  assert.throws(() => createDataRequest({ ...selection, get value() { assert.fail("getter ran"); } }), DataValidationError);
+});
+
 test("transform selects one record and bounds its private projection", () => {
   const selected = { dataVersion: 1, operation: "transform", record: "profile" };
   assert.deepEqual(action(selected), selected);
@@ -35,7 +44,7 @@ test("transform selects one record and bounds its private projection", () => {
 });
 
 test("SDK preserves exact CAS revisions through missing, create, update and conflict receipts", () => {
-  const firstRead = JSON.parse(createDataRequest(1, 7, 3, "record", '{"operation":"read"}'));
+  const firstRead = JSON.parse(createDataRequest({ id: 1, revision: 7, inputRevision: 3, action: "record", value: '{"operation":"read"}' }));
   assert.deepEqual(firstRead, {
     version: 1, kind: "data", id: 1, revision: 7, inputRevision: 3,
     action: "record", value: '{"operation":"read"}',
@@ -85,27 +94,27 @@ test("unknown writes remain distinct from rejection and cannot masquerade as a c
 
 test("requests retain snapshot tokens, bounded Unicode and unused positive IDs without granting authority", () => {
   const exact = "🙂".repeat(128);
-  const request = JSON.parse(createDataRequest(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 1, "a".repeat(32), exact));
+  const request = JSON.parse(createDataRequest({ id: Number.MAX_SAFE_INTEGER, revision: Number.MAX_SAFE_INTEGER, inputRevision: 1, action: "a".repeat(32), value: exact }));
   assert.equal(Buffer.byteLength(request.value), 512);
   assert.equal(request.id, Number.MAX_SAFE_INTEGER);
   assert.equal(request.inputRevision, 1);
-  assert.deepEqual(JSON.parse(createDataRequest(2, 4, 3, "record", "")), {
+  assert.deepEqual(JSON.parse(createDataRequest({ id: 2, revision: 4, inputRevision: 3, action: "record", value: "" })), {
     version: 1, kind: "data", id: 2, revision: 4, inputRevision: 3, action: "record", value: "",
   });
   for (const id of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "1", null]) {
-    assert.throws(() => createDataRequest(id, 4, 3, "record", "read"), DataValidationError);
-    assert.throws(() => createDataRequest(1, id, 3, "record", "read"), DataValidationError);
-    assert.throws(() => createDataRequest(1, 4, id, "record", "read"), DataValidationError);
+    assert.throws(() => createDataRequest({ id, revision: 4, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
+    assert.throws(() => createDataRequest({ id: 1, revision: id, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
+    assert.throws(() => createDataRequest({ id: 1, revision: 4, inputRevision: id, action: "record", value: "read" }), DataValidationError);
   }
   for (const value of [exact + "x", "\ud800", "\udc00", "secret\ntext", "x\u0085y", 1]) {
-    assert.throws(() => createDataRequest(3, 4, 3, "record", value), DataValidationError);
+    assert.throws(() => createDataRequest({ id: 3, revision: 4, inputRevision: 3, action: "record", value }), DataValidationError);
   }
   for (const name of ["", "Record", "with.dot", "a".repeat(33)]) {
-    assert.throws(() => createDataRequest(3, 4, 3, name, "read"), DataValidationError);
+    assert.throws(() => createDataRequest({ id: 3, revision: 4, inputRevision: 3, action: name, value: "read" }), DataValidationError);
   }
   // Builders keep no request counter or replay queue. A new connection must
   // obtain its own host snapshot/floor rather than infer approval from this call.
-  assert.equal(JSON.parse(createDataRequest(4, 4, 3, "record", "fresh operation")).id, 4);
+  assert.equal(JSON.parse(createDataRequest({ id: 4, revision: 4, inputRevision: 3, action: "record", value: "fresh operation" })).id, 4);
 });
 
 test("record and body limits preserve exact empty, Unicode and escaped contents after boundary rejection", () => {

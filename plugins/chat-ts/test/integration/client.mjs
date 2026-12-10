@@ -104,7 +104,7 @@ async function connect(index) {
             operation !== "conversation_list" && command.peer === undefined) {
           command.peer = `user:${subjects[1 - index]}`;
         }
-        const body = createDataRequest(id, snapshot.revision, snapshot.inputRevision, "chat", JSON.stringify(command));
+        const body = createDataRequest({ id, revision: snapshot.revision, inputRevision: snapshot.inputRevision, action: "chat", value: JSON.stringify(command) });
         const received = next();
         socket.send(body);
         const result = parseDataResult(await received);

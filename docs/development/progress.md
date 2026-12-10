@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+TypeScript SDK 的 `createDataRequest` 统一接受具名的 `InputSelection`。聊天集成调用和开发指南已迁移。SDK 与夹具的 91 项测试通过，包含输入快照、额外字段及 getter 拒绝。 [SDK 开发指南](../../sdk/ts/GUIDE.md#受控分段上传)
+
 SQLCipher 的文件身份、私有打开、目录锁和同步移到 Unix 文件适配。存储层负责数据库主文件与附属文件的生命周期、备份摘要和错误终态。macOS ARM64 的 SQLCipher 测试通过 82 项，覆盖活跃文件位置变更、权限、WAL、备份和重新打开，另有 4 项显式检查夹具未运行。Windows SQLCipher 仍需同等的文件身份、附属文件保护、锁和持久化验证。 [Unix 文件适配](../../crates/ekdys-storage/src/location/unix.rs) · [存储契约](../contracts/host/storage.md)
 
 macOS ARM64 优化构建在默认私网 TLS 上完成 600 轮双会话测试，共 1,200 次 Ping 和 600 次消息交付。两发送方交付 p99 分别为 19.366 和 26.214 ms，最大值分别为 73.103 和 35.440 ms。5 次交付超过 25 ms。最慢样本发起前迟到 33.287 ms，写完到回执用时 39.141 ms，进程树采样峰值 RSS 为 7,216 KiB。原始报告为 `.cache/performance/server-lan-portable-startup-ee5f9d1.json`。 [性能验收](verification.md#局域网会话测量)

@@ -11,7 +11,7 @@ test("protocol identifiers revisions and error codes reject every trailing line 
   for (const suffix of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
     assert.throws(() => createMediaPreview("image:one" + suffix, "1", "rgba"));
     assert.throws(() => createMediaPreview("image:one", "1" + suffix, "rgba"));
-    assert.throws(() => createDataRequest(1, 1, 1, "preview" + suffix, ""));
+    assert.throws(() => createDataRequest({ id: 1, revision: 1, inputRevision: 1, action: "preview" + suffix, value: "" }));
     assert.throws(() => parseManifest(JSON.stringify({...manifest,id:manifest.id+suffix})));
     assert.throws(() => parseManifest(JSON.stringify({...manifest,publisher:manifest.publisher+suffix})));
     assert.throws(() => createPeerRequest({mode:"connect",peerSha256:"a".repeat(64),scope:"dev.test.preview"+suffix,data:new Uint8Array()}));

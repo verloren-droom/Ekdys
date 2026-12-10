@@ -107,7 +107,7 @@ test("a maximum binary record downloads in eight sequential exchanges with trans
     active++;
     peak = Math.max(peak, active);
     assert.equal(signal.aborted, false);
-    const wire = JSON.parse(createDataRequest(id, 7, 3, "record", JSON.stringify(request)));
+    const wire = JSON.parse(createDataRequest({ id, revision: 7, inputRevision: 3, action: "record", value: JSON.stringify(request) }));
     assert.equal(wire.id, id);
     assert.deepEqual(JSON.parse(wire.value), request);
     requests.push({ ...request });

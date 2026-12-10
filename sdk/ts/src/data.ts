@@ -2,7 +2,7 @@
 /** Plugin-selected records; Rust remains the authority for storage and authorization. */
 import { validInputSelection, type InputSelection } from "./event-input.js";
 import { parseJsonValue, type JsonValue } from "./json.js";
-import { errorCode, hasExactFields, recordId, recordRevision, safeInteger, utf8Bytes, validUnicode } from "./validation.js";
+import { errorCode, hasExactFields, ownDataFields, recordId, recordRevision, safeInteger, utf8Bytes, validUnicode } from "./validation.js";
 
 const MAX_REQUEST_BYTES = 16_384;
 const MAX_RESULT_BYTES = 24_576;
@@ -97,12 +97,11 @@ function parse(source: string, maximum: number, code: DataErrorCode): JsonValue 
 /** Build one request using the current snapshot and connection's unused request ID.
  * This neither authorizes the action nor retries an operation after an unknown result.
  */
-export function createDataRequest(
-  id: number, currentRevision: number, inputRevision: number, action: string, value: string,
-): string {
+export function createDataRequest(selection: InputSelection): string {
   const code = "invalid_data_request";
-  if (!validInputSelection({ id, revision: currentRevision, inputRevision, action, value })) invalid(code);
-  const request: DataRequest = { version: 1, kind: "data", id, revision: currentRevision, inputRevision, action, value };
+  const fields = ownDataFields(selection, ["id", "revision", "inputRevision", "action", "value"]);
+  if (!fields || !validInputSelection(fields)) invalid(code);
+  const request: DataRequest = { version: 1, kind: "data", ...fields };
   const serialized = JSON.stringify(request);
   if (utf8Bytes(serialized) > MAX_REQUEST_BYTES) invalid(code);
   return serialized;

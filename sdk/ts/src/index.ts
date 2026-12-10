@@ -1,5 +1,6 @@
 /** Plugin declarations and validation; the host remains the authorization authority. */
 import type { JsonValue } from "./json.js";
+export type { InputSelection } from "./event-input.js";
 export { resources, type PluginResources } from "./resources.js";
 export {
   createMediaPreview, parseMediaPreview, MediaValidationError,
