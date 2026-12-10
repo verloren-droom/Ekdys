@@ -82,3 +82,7 @@ in the project's [history](../../docs/development/history/server.md#共享私密
 On macOS, `unistd::set_process_name` sets the calling process's diagnostic name
 using Darwin's `CTL_KERN / KERN_PROCNAME` MIB. The wrapper borrows a C string
 for the duration of one call and returns the OS result.
+
+The KEXT control protocol and utun interface-name socket option, along with
+their tests, use the macOS scope of the corresponding libc constants. The
+shared socket module can still be compiled on iOS.
