@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bundleScript, compile } from "../../sdk/ts/build-tools.mjs";
 import { createLanguageTable, languageAlternatives, languageMessages, parseJsonValue, parseManifest } from "../../sdk/ts/dist/ekdys-sdk.js";
 import { checkClient } from "./test/client.mjs";
-import { checkAttachmentDelivery, checkServer } from "./test/server.mjs";
+import { checkAccountDeletion, checkAttachmentDelivery, checkServer } from "./test/server.mjs";
 
 async function readJson(path) {
   const source = await readFile(new URL(path, import.meta.url));
@@ -59,6 +59,7 @@ for (const [role, entry] of [["client", "plugin.ts"], ["server", "server.ts"]]) 
     checkClient(script);
   } else {
     checkServer(script, languages, parsed);
+    checkAccountDeletion(script);
     const fixtures = new URL("../../tests/fixtures/media/", import.meta.url);
     const clips = await Promise.all(["playback.m4a", "playback.mp4"].map(async name => ({
       name, content: await readFile(new URL(name, fixtures)),

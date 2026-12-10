@@ -1,7 +1,7 @@
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
 import { displayTitle, parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { applyMessage, conversationWindow, directorySummary, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
+import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { mentionedAccounts } from "../shared/mentions.js";
 import { canManageMember, isAssignableGroupRole, type AssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
 import { messageText } from "./text.js";
@@ -71,6 +71,19 @@ function group(value: string): Group | "closed" {
     name: title, members: roster, invites: pending, latestInvitation, messages,
     ...(requests === undefined ? {} : { joinRequests: requests }),
   };
+}
+
+export function eraseGroupAccount(value: string, target: string): Group | "owner" | undefined {
+  const state = group(value);
+  if (state === "closed") return undefined;
+  if (state.members.some(member => member.id === target && member.role === "owner")) return "owner";
+  const members = state.members.filter(member => member.id !== target);
+  const invites = state.invites.filter(entry => entry.id !== target);
+  const joinRequests = state.joinRequests?.filter(entry => entry.id !== target);
+  const changed = eraseMessages(state.messages, target);
+  if (!changed && members.length === state.members.length && invites.length === state.invites.length &&
+      joinRequests?.length === state.joinRequests?.length) return undefined;
+  return { ...state, members, invites, ...(joinRequests === undefined ? {} : { joinRequests }) };
 }
 
 type GroupCommand =

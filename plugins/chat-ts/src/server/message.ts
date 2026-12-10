@@ -39,16 +39,25 @@ function sameQuote(first?: Quote, second?: Quote): boolean {
   return first?.start === second?.start && first?.end === second?.end;
 }
 
-export type Message<Sender extends string> = {
-  from: Sender;
+export type Message<Sender extends string> = { from: Sender } & ({
   token: string;
   text: string | null;
   sentAt?: number;
   masked?: true;
   attachment?: AttachmentReference;
+  attachmentSlot?: never;
   replyTo?: number;
   quote?: Quote;
-};
+} | {
+  text: null;
+  attachmentSlot?: number;
+  token?: never;
+  sentAt?: never;
+  masked?: never;
+  attachment?: never;
+  replyTo?: never;
+  quote?: never;
+});
 export type MessageCommand =
   | { operation: "send"; token: string; text: string; attachment?: AttachmentReference; replyTo?: number; quote?: Quote }
   | { operation: "receipt"; token: string }
@@ -157,14 +166,23 @@ export function parseMessages<Sender extends string>(
   let nextSlot = 1;
   return value.map((entry, index) => {
     const message = object(entry);
-    const { from, token, text, sentAt, masked, replyTo, quote, attachment } = message;
+    const { from, token, text, sentAt, masked, replyTo, quote, attachment, attachmentSlot } = message;
+    if (!isSender(from)) invalid();
+    if (token === undefined && text === null) {
+      if (exact(message, "from", "text")) return { from, text };
+      if (exact(message, "from", "text", "attachmentSlot") && attachmentSlot === nextSlot) {
+        nextSlot++;
+        return { from, text, attachmentSlot };
+      }
+      return invalid();
+    }
     const fields = ["from", "token", "text"];
     if (sentAt !== undefined) fields.push("sentAt");
     if (masked !== undefined) fields.push("masked");
     if (attachment !== undefined) fields.push("attachment");
     if (replyTo !== undefined) fields.push("replyTo");
     if (quote !== undefined) fields.push("quote");
-    if (!exact(message, ...fields) || !isSender(from) || !identifier(token) ||
+    if (!exact(message, ...fields) || !identifier(token) ||
         (text !== null && !messageText(text, MAX_TEXT_BYTES)) ||
         (sentAt !== undefined && !positiveSequence(sentAt)) ||
         (attachment !== undefined && ((text !== null && text !== ATTACHMENT_MESSAGE) || masked !== undefined || replyTo !== undefined)) ||
@@ -182,6 +200,22 @@ export function parseMessages<Sender extends string>(
       ...(replyTo === undefined ? {} : { replyTo }),
       ...(quote === undefined ? {} : { quote: quoteRange(quote) }) };
   });
+}
+
+export function eraseMessages<Sender extends string>(messages: Message<Sender>[], sender: Sender): boolean {
+  let changed = false;
+  for (const [index, message] of messages.entries()) {
+    if (message.from === sender && message.token !== undefined) {
+      const slot = message.attachment?.slot;
+      messages[index] = { from: sender, text: null, ...(slot === undefined ? {} : { attachmentSlot: slot }) };
+      changed = true;
+    } else if (message.quote !== undefined && message.replyTo !== undefined &&
+        messages[message.replyTo - 1]?.from === sender) {
+      delete message.quote;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function project<Sender extends string>(

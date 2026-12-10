@@ -1,13 +1,13 @@
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
 import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { applyMessage, conversationWindow, directorySummary, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
+import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { account, cursor, exact, invalid, object, pair, reply, select, type Fields } from "./records.js";
 import { MODERATION, guardsMessage, messagePolicy, attachmentPolicy } from "./moderation.js";
 import { areFriends, FRIENDS_RECORD } from "./friends.js";
 
 type Side = "first" | "second";
-type Relation = "none" | "active" | Side;
+type Relation = "none" | "active" | "archived" | "closed" | Side;
 type Conversation = { relation: Relation; read: Record<Side, number>; messages: Message<Side>[] };
 
 function isSide(value: unknown): value is Side {
@@ -19,12 +19,26 @@ function conversation(value: string | null): Conversation {
   const state = object(parseJsonValue(value));
   const { relation } = state;
   if (!exact(state, "relation", "read", "messages") ||
-      (relation !== "none" && relation !== "active" && !isSide(relation))) invalid();
+      (relation !== "none" && relation !== "active" && relation !== "archived" && relation !== "closed" && !isSide(relation))) invalid();
   const messages = parseMessages(state.messages, isSide);
   const read = object(state.read);
   if (!exact(read, "first", "second") ||
       !cursor(read.first, messages.length) || !cursor(read.second, messages.length)) invalid();
   return { relation, read: { first: read.first, second: read.second }, messages };
+}
+
+export function erasePrivateAccount(value: string, target: Side): Conversation | undefined {
+  const state = conversation(value);
+  const changed = eraseMessages(state.messages, target);
+  const relation = readable(state) ? "archived" : "closed";
+  if (!changed && state.read[target] === 0 && state.relation === relation) return undefined;
+  state.read[target] = 0;
+  state.relation = relation;
+  return state;
+}
+
+function readable(state: Conversation): boolean {
+  return state.relation === "active" || state.relation === "archived";
 }
 
 function relationStatus(relation: Relation, caller: Side) {
@@ -35,14 +49,14 @@ function relationStatus(relation: Relation, caller: Side) {
 export function privateSummary(value: string | null, caller: string, peer: string) {
   const state = conversation(value);
   const side = caller < peer ? "first" : "second";
-  return state.relation === "active" ? directorySummary(state.messages, side, state.read[side], 0) : {};
+  return readable(state) ? directorySummary(state.messages, side, state.read[side], 0) : {};
 }
 
 export function privateUnread(peer: string, caller: string, record: DataInput["record"]) {
   const [first, second] = pair(caller, peer);
   if (record === undefined) return select(first + second);
   const state = conversation(record.value);
-  if (state.relation !== "active") invalid();
+  if (!readable(state)) invalid();
   const side = caller === first ? "first" : "second";
   return reply({ count: String(unread(state.messages, side, state.read[side])) });
 }
@@ -74,7 +88,7 @@ export function privateChat(fields: Fields, from: string, record: DataInput["rec
     const value = (messageRecord ? record : guard)?.value;
     if (value == null) invalid();
     const state = conversation(value);
-    if (state.relation !== "active") invalid();
+    if (!readable(state) || state.relation === "archived" && attachment.operation !== "attachment_read") invalid();
     const joinedThrough = 0;
     if (attachment.operation === "attachment_read") {
       return selectAttachmentPart(attachment, conversationKey, state.messages, joinedThrough, side => side === "first" ? first : second, record.fileTransferLimit);
@@ -96,7 +110,7 @@ export function privateChat(fields: Fields, from: string, record: DataInput["rec
       const window = () => conversationWindow(
         state.messages, { kind: "before", cursor: null }, caller, state.read[caller], displaySender, 0, attachmentPolicy(guards?.[1]),
       );
-      if (state.relation === "active") {
+      if (readable(state)) {
         if (!acknowledge || state.read[caller] === state.messages.length) return reply(window());
         state.read[caller] = state.messages.length;
         return reply(window(), state);
@@ -114,6 +128,10 @@ export function privateChat(fields: Fields, from: string, record: DataInput["rec
       if (!exact(fields, "operation", "peer")) invalid();
       if (record === undefined) return select(first + second);
       const state = conversation(record.value);
+      if (state.relation === "archived" || state.relation === "closed") {
+        if (fields.operation === "status") return reply({ status: "none" });
+        invalid();
+      }
       const status = relationStatus(state.relation, caller);
       let relation: Relation;
       switch (fields.operation) {
@@ -149,7 +167,7 @@ export function privateChat(fields: Fields, from: string, record: DataInput["rec
     return select(first + second, guardsMessage(command.operation) || command.operation === "conversation_window" ? MODERATION : undefined);
   }
   const state = conversation(record.value);
-  if (state.relation !== "active") invalid();
+  if (!readable(state) || state.relation === "archived" && command.operation === "send") invalid();
   const { messages, read } = state;
   if (command.operation === "conversation_window") {
     const advanced = command.acknowledge && read[caller] < messages.length;

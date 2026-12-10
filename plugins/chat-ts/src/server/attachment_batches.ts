@@ -69,14 +69,20 @@ function previousRecord(command: WritePart, conversation: string): string | unde
   if (part > 0 && part % pageParts === 0) return partRecord(conversation, slot, index, part - 1, pageParts);
 }
 
-function getBatch(record: RecordInput | undefined): Batch | null {
-  if (record?.value == null) return null;
-  const raw = object(parseJsonValue(record.value));
+export function parseBatch(value: string): Batch | { generation: number; sender?: never } {
+  const raw = object(parseJsonValue(value));
   const { sender, token, generation, startedAt } = raw;
+  if (!positiveSequence(generation)) invalid();
+  if (exact(raw, "generation")) return { generation };
   const layout = raw.pageParts === 8 ? { pageParts: 8 as const } : {};
   if (!exact(raw, "sender", "token", "generation", "startedAt", "files", ...Object.keys(layout)) ||
-      !identifier(sender) || !identifier(token) || !positiveSequence(generation) || !cursor(startedAt)) invalid();
+      !identifier(sender) || !identifier(token) || !cursor(startedAt)) invalid();
   return { sender, token, generation, startedAt, ...layout, files: filesFrom(raw.files) };
+}
+
+function getBatch(record: RecordInput | undefined): Batch | undefined {
+  const state = record?.value == null ? undefined : parseBatch(record.value);
+  return state?.sender === undefined ? undefined : state;
 }
 
 function active(batch: Batch): boolean {
@@ -86,7 +92,7 @@ function active(batch: Batch): boolean {
 
 export function batchIsActive(record: RecordInput | undefined): boolean {
   const batch = getBatch(record);
-  return batch !== null && active(batch);
+  return batch !== undefined && active(batch);
 }
 
 export function selectBatch(command: BatchCommand, conversation: string) {
@@ -102,12 +108,19 @@ export function selectBatch(command: BatchCommand, conversation: string) {
   }
 }
 
-function readPage(record: RecordInput | undefined, batch: Batch, file: AttachmentFile, part: number): string[] {
-  if (record?.value == null) return [];
-  const page = object(parseJsonValue(record.value));
+export function parseBatchPage(value: string) {
+  const page = object(parseJsonValue(value));
   const { generation, owner, parts } = page;
   if (!exact(page, "generation", "owner", "parts") || !positiveSequence(generation) ||
-      !identifier(owner) || !Array.isArray(parts) || generation > batch.generation) invalid();
+      !identifier(owner) || !Array.isArray(parts) || parts.length === 0 || parts.length > 8 ||
+      !parts.every(part => typeof part === "string")) invalid();
+  return { generation, owner, parts };
+}
+
+function readPage(record: RecordInput | undefined, batch: Batch, file: AttachmentFile, part: number): string[] {
+  if (record?.value == null) return [];
+  const { generation, owner, parts } = parseBatchPage(record.value);
+  if (generation > batch.generation) invalid();
   if (generation < batch.generation) return [];
   if (owner !== batch.sender) invalid();
   return validateAttachmentPageParts(parts, file.bytes, part, batch.pageParts ?? 4);
@@ -136,7 +149,9 @@ export function stageBatch(
   messages: readonly Message<string>[], sender: string,
 ) {
   if (command.slot !== nextAttachmentSlot(messages) || messages.length >= MAX_MESSAGES) invalid();
-  const batch = getBatch(command.operation === "attachment_write_part" ? guards?.[1] : record);
+  const stored = command.operation === "attachment_write_part" ? guards?.[1] : record;
+  const batchState = stored?.value == null ? undefined : parseBatch(stored.value);
+  const batch = batchState?.sender === undefined ? undefined : batchState;
   const owned = batch?.sender === sender && batch.token === command.token;
   if (command.operation === "attachment_abort") {
     return reply({ status: "cancelled" }, owned ? { ...batch, startedAt: 0 } : null);
@@ -147,7 +162,7 @@ export function stageBatch(
     const rejection = policyRejection(command.files, guards[1]);
     if (rejection) return reply({ status: rejection });
     if (messages.length + command.files.length > MAX_MESSAGES) return reply({ status: "full" });
-    const generation = (batch?.generation ?? 0) + 1;
+    const generation = (batchState?.generation ?? 0) + 1;
     if (!positiveSequence(generation)) invalid();
     return reply({ status: "prepared" }, { generation, sender, token: command.token, startedAt: Date.now(), ...(command.pageParts ? { pageParts: command.pageParts } : {}), files: command.files });
   }

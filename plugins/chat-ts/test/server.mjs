@@ -359,6 +359,120 @@ export function checkServer(source, { fallback, catalogs }, manifest) {
 
 }
 
+export function checkAccountDeletion(source) {
+  const now = 1760000000000;
+  const handle = loadHandler(source, () => now);
+  const alice = "a".repeat(32);
+  const bob = "b".repeat(32);
+  const carol = "c".repeat(32);
+  const group = "d".repeat(32);
+  const erase = (id, value, batch) => JSON.parse(handle({
+    accountDeletionVersion: 1, account: "user:" + alice,
+    record: { id, value: JSON.stringify(value) },
+    ...(batch ? { batch } : {}),
+  }));
+  const replace = (id, record) => {
+    const decision = erase(id, record);
+    assert.equal(decision.operation, "replace");
+    const replacement = JSON.parse(decision.value);
+    assert.deepEqual(erase(id, replacement), { operation: "keep" });
+    return replacement;
+  };
+  const call = (action, fields, record) => JSON.parse(handle({
+    dataVersion: 1, request: { action: "chat", source: "subject:" + bob, value: JSON.stringify({ operation: action, ...fields }) },
+    record: { value: JSON.stringify(record) }, guards: [{ value: null }],
+  }));
+
+  const token = index => index.toString(16).padStart(32, "0");
+  const file = { bytes: 3, sha256: "1".repeat(64), name: "example.txt" };
+  const first = { from: alice, token: token(1), text: "Alice private body", sentAt: now };
+  const response = { from: bob, token: token(2), text: "Bob keeps this", sentAt: now, replyTo: 1, quote: { start: 0, end: 5 } };
+  const aliceFile = { from: alice, token: token(3), text: "Attachment", attachment: { ...file, slot: 1 } };
+  const bobFile = { from: bob, token: token(4), text: "Attachment", attachment: { ...file, slot: 2 } };
+  const aliceMember = { id: alice, role: "owner", joinedThrough: 0, readThrough: 4 };
+  const bobMember = { id: bob, role: "member", joinedThrough: 0, readThrough: 1 };
+  const state = { name: "Example", members: [aliceMember, bobMember], latestInvitation: 2,
+    invites: [{ id: carol, invitation: 1 }], joinRequests: [], messages: [first, response, aliceFile, bobFile] };
+  const groupKey = "group:" + group;
+  assert.deepEqual(erase(groupKey, state), { operation: "blocked", reason: "group_owner" });
+  aliceMember.role = "member";
+  bobMember.role = "owner";
+  const cleaned = replace(groupKey, state);
+  const { quote, ...retainedReply } = response;
+  assert.deepEqual(cleaned.messages, [
+    { from: alice, text: null }, retainedReply, { from: alice, text: null, attachmentSlot: 1 }, bobFile,
+  ]);
+  assert.deepEqual(cleaned.members, [bobMember]);
+  assert.deepEqual(cleaned.invites, state.invites);
+  assert.equal(JSON.parse(call("attachment_slot", { group, count: 1 }, cleaned).response).slot, 3);
+  assert.throws(() => call("attachment_read", { group, slot: 1, sequence: 3, part: 0 }, cleaned));
+  assert.deepEqual(call("attachment_read", { group, slot: 2, sequence: 4, part: 0 }, cleaned).records,
+    ["attachment:" + groupKey + ":2"]);
+  const reply = JSON.parse(call("message_at", { group, sequence: 2 }, cleaned).response);
+  assert.deepEqual(reply.reference, { sequence: 1, sender: "user:" + alice });
+  assert.equal(reply.text, response.text);
+  const waiting = { ...state, members: [bobMember], joinRequests: [{ id: alice, invitation: 2 }], messages: [] };
+  waiting.members = [{ ...bobMember, readThrough: 0 }];
+  assert.deepEqual(replace(groupKey, waiting).joinRequests, []);
+  assert.deepEqual(erase(groupKey, "closed"), { operation: "keep" });
+
+  const privateChat = replace(alice + bob, {
+    relation: "active", read: { first: 2, second: 1 },
+    messages: [{ ...first, from: "first" }, { ...response, from: "second" }],
+  });
+  assert.deepEqual(privateChat, {
+    relation: "archived", read: { first: 0, second: 1 },
+    messages: [{ from: "first", text: null }, { ...retainedReply, from: "second" }],
+  });
+  const peer = "user:" + alice;
+  const history = JSON.parse(call("history", { peer, before: null }, privateChat).response);
+  assert.deepEqual(history.messages.map(row => [row.sequence, row.text]), [[1, null], [2, response.text]]);
+  assert.throws(() => call("send", { peer, token: token(5), text: "Cannot recreate" }, privateChat));
+  assert.throws(() => call("invite", { peer }, privateChat));
+  const previouslyClosed = replace(alice + bob, { ...privateChat, relation: "none" });
+  assert.equal(previouslyClosed.relation, "closed");
+  assert.throws(() => call("history", { peer, before: null }, previouslyClosed));
+  assert.throws(() => call("invite", { peer }, previouslyClosed));
+  assert.deepEqual(erase(bob + carol, privateChat), { operation: "keep" });
+  assert.deepEqual(erase("conversations:" + alice, [{ key: "peer:" + bob, pinned: false, muted: true }]), { operation: "delete" });
+  assert.deepEqual(erase("conversations:" + bob, [{ key: "peer:" + alice, pinned: true, muted: false }]), { operation: "keep" });
+  const otherFriendship = { first: bob, second: carol, invitation: 2, requestedBy: bob };
+  assert.deepEqual(replace("friends", { latestInvitation: 2, pairs: [
+    { first: alice, second: bob, invitation: 1, requestedBy: null }, otherFriendship,
+  ] }), { latestInvitation: 2, pairs: [otherFriendship] });
+  const moderation = replace("moderation", { terms: ["spam"], muted: [alice, bob] });
+  assert.deepEqual(moderation.muted, [bob]);
+  assert.deepEqual(moderation.terms, ["spam"]);
+
+  const small = { ...file, parts: ["YWJj"], sender: alice, token: token(5), startedAt: now };
+  assert.deepEqual(erase("attachment:" + groupKey + ":1", small), { operation: "delete" });
+  assert.deepEqual(erase("attachment:" + groupKey + ":2", { ...small, sender: bob }), { operation: "keep" });
+  const pairKey = BigInt("0x" + alice + bob).toString(36);
+  assert.deepEqual(erase("attachment:" + pairKey + ":1", small), { operation: "delete" });
+  assert.throws(() => erase("attachment:" + pairKey + ":1", { ...small, sender: carol }));
+  const batchKey = "batch:" + groupKey + ":3";
+  const batch = { sender: alice, token: token(6), generation: 7, startedAt: now, files: [file] };
+  const retired = replace(batchKey, batch);
+  assert.deepEqual(retired, { generation: 7 });
+  const parent = { id: batchKey, value: JSON.stringify(batch) };
+  assert.deepEqual(erase(batchKey + ":0:0", { generation: 7, owner: alice, parts: ["YWJj"] }, parent), { operation: "delete" });
+  assert.deepEqual(erase(batchKey + ":0:1", { generation: 6, owner: bob, parts: ["YWJj"] }, parent), { operation: "keep" });
+  assert.throws(() => erase(batchKey + ":0:0", { generation: 7, parts: ["YWJj"] }, parent));
+  assert.throws(() => erase(batchKey + ":0:0", { generation: 7, owner: bob, parts: ["YWJj"] }, parent));
+  assert.throws(() => erase(batchKey + ":0:0", { generation: 8, owner: alice, parts: ["YWJj"] }, parent));
+  assert.throws(() => erase(batchKey + ":0:0", { generation: 7, owner: alice, parts: ["YWJj"] }));
+  assert.throws(() => erase("unknown", {}));
+  const prepared = JSON.parse(handle({
+    dataVersion: 1, request: { action: "chat", source: "subject:" + bob, value: JSON.stringify({
+      operation: "attachment_prepare", group, slot: 3, token: token(7), files: [file],
+    }) },
+    record: { value: JSON.stringify(retired) },
+    guards: [{ value: JSON.stringify(cleaned) }, { value: null }, { value: null }],
+  }));
+  assert.equal(JSON.parse(prepared.value).generation, 8);
+  assert.throws(() => call("account_deletion", { account: "user:" + alice }, cleaned));
+}
+
 export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   let now = 1760000000000;
   const handle = loadHandler(source, () => now);

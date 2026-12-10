@@ -12,7 +12,12 @@ export function itemToken(token: string, index: number): string {
 }
 
 export function nextAttachmentSlot(messages: readonly Message<string>[]): number {
-  return 1 + messages.reduce((last, message) => Math.max(last, message.attachment?.slot ?? 0), 0);
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    const slot = message.attachment?.slot ?? message.attachmentSlot;
+    if (slot !== undefined) return slot + 1;
+  }
+  return 1;
 }
 
 export function attachmentRejection(

@@ -87,6 +87,12 @@ function directory(value: string | null): Directory {
   };
 }
 
+export function eraseFriendships(value: string, target: string): Directory | undefined {
+  const state = directory(value);
+  const pairs = state.pairs.filter(edge => edge.first !== target && edge.second !== target);
+  return pairs.length === state.pairs.length ? undefined : { ...state, pairs };
+}
+
 function peerOf(edge: Friendship, caller: string): string | null {
   return edge.first === caller ? edge.second : edge.second === caller ? edge.first : null;
 }

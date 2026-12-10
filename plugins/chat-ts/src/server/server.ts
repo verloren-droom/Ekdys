@@ -15,6 +15,7 @@ import { MODERATION } from "./moderation.js";
 import { manageChat } from "./admin.js";
 import { language } from "./language.js";
 import { MAX_REQUEST_BYTES } from "../shared/limits.js";
+import { evaluateAccountDeletion, type AccountDeletionInput } from "./account_deletion.js";
 
 const data: DataHandler = input => {
   const result = evaluate(input);
@@ -102,7 +103,8 @@ const evaluate: DataHandler = ({ request, record, guards, projection }) => {
   return result;
 };
 
-function handle(input: AppInput | Parameters<DataHandler>[0]): AppOutput | ReturnType<DataHandler> {
+function handle(input: AppInput | Parameters<DataHandler>[0] | AccountDeletionInput) {
+  if ("accountDeletionVersion" in input) return evaluateAccountDeletion(input);
   if ("dataVersion" in input) return data(input);
   if (input.event !== null) invalid();
   const messages = language();
@@ -116,7 +118,7 @@ function handle(input: AppInput | Parameters<DataHandler>[0]): AppOutput | Retur
       items: [],
     },
     events: [],
-  };
+  } satisfies AppOutput;
 }
 
 Object.assign(globalThis, { handle });

@@ -34,6 +34,12 @@ function policy(value: string | null): Policy {
   return { terms, muted, retractMinutes, formats, maxCount };
 }
 
+export function eraseMute(value: string, target: string): Policy | undefined {
+  const current = policy(value);
+  const muted = current.muted.filter(id => id !== target);
+  return muted.length === current.muted.length ? undefined : { ...current, muted };
+}
+
 function validAttachmentLimit(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_ATTACHMENT_BYTES;
 }

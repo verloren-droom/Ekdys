@@ -84,6 +84,10 @@ function entries(value: string | null, caller: string): Entry[] {
   });
 }
 
+export function validateSavedConversations(value: string, owner: string): void {
+  entries(value, owner);
+}
+
 function project(entry: Entry) {
   return entry.key.startsWith("group:")
     ? { ...entry, group: entry.key.slice(6) }
