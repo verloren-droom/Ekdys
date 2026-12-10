@@ -34,6 +34,7 @@ pub(super) fn wait(
     pending: &mut [Pending],
     accepting: bool,
     rearm_listener: bool,
+    wakeup: Option<Instant>,
     control: &Control<'_>,
 ) -> Result<(), &'static str> {
     control.check()?;
@@ -44,7 +45,7 @@ pub(super) fn wait(
     readiness
         .set_listening(&mut listener.socket, accepting, rearm_listener)
         .map_err(|_| "peer_listen_failed")?;
-    let mut deadline = control.deadline();
+    let mut deadline = wakeup.map_or(control.deadline(), |when| when.min(control.deadline()));
     for pending in pending {
         deadline = deadline.min(pending.deadline);
         let writing = pending

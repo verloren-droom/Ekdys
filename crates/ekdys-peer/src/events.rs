@@ -2,25 +2,7 @@
 use crate::{Control, Service};
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    Server,
-    Peer,
-}
-#[derive(Clone, Copy)]
-pub enum Access {
-    ServerOnly,
-    ServerAndPeer,
-}
-impl Access {
-    pub fn check(self, route: Route) -> Result<(), &'static str> {
-        if matches!((self, route), (Self::ServerOnly, Route::Peer)) {
-            Err("event_route_forbidden")
-        } else {
-            Ok(())
-        }
-    }
-}
+use ekdys_core::events::{Access, Route};
 pub const SCOPE: &str = "dev.ekdys.events";
 
 /// Receive one event and release the resulting receipt only while the
@@ -41,20 +23,14 @@ pub fn respond(
     if !service.has_scope(SCOPE) {
         return Err("peer_scope_mismatch");
     }
-    let release = || {
-        network.check_release()?;
-        current()
-    };
-    let commit = || {
-        network.check()?;
-        current()
-    };
     let bounded = network.with_limit(16_384);
-    service.respond(&bounded.with_release(&release), |request| {
-        let raw = std::str::from_utf8(request).map_err(|_| "invalid_input")?;
-        let receipt = operation(raw, access, &commit)?;
-        serde_json::to_vec(&receipt)
-            .map(Zeroizing::new)
-            .map_err(|_| "event_result_unknown")
+    bounded.with_release(current, |guarded| {
+        service.respond_with_control(guarded, |request, admitted| {
+            let raw = std::str::from_utf8(request).map_err(|_| "invalid_input")?;
+            let receipt = operation(raw, access, &|| admitted.check_release())?;
+            serde_json::to_vec(&receipt)
+                .map(Zeroizing::new)
+                .map_err(|_| "event_result_unknown")
+        })
     })
 }

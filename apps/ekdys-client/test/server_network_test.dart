@@ -63,6 +63,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       const channel = MethodChannel('app.ekdys/account');
       const user = 'user:4cc876adf499331b9f2bdf58c994ab12';
+      const deletedUser = 'user:5cc876adf499331b9f2bdf58c994ab12';
       final status = {
         'state': 'ready',
         'generation': 1,
@@ -123,8 +124,12 @@ void main() {
             'next': null,
             'users': [
               {'id': user, 'enabled': true},
+              {'id': deletedUser, 'status': 'deleted'},
             ],
           };
+        }
+        if (action case {'user-details': {'user': deletedUser}}) {
+          return {'id': deletedUser, 'status': 'deleted'};
         }
         if (action case {'user-details': {'user': user}}) {
           return {
@@ -239,6 +244,23 @@ void main() {
       expect(tester.takeException(), isNull);
       await captureWidgetScreenshot(tester, root, 'user-connections-narrow');
       await tap(find.text(s.close));
+      await tap(find.text(deletedUser));
+      final details = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: details, matching: find.text(s.serverUserDeleted)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: details, matching: find.text(s.serverUserEmail)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: details,
+          matching: find.text(s.serverUserConnections),
+        ),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

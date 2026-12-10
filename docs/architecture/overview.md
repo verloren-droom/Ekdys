@@ -58,7 +58,7 @@ flowchart TB
 
 当前`ekdys-core`依赖Serde／JSON协议工具及zeroize缓冲清理，不依赖数据库、脚本引擎或TypeScript构建工具。存储和执行的具体实现位于各自crate，受信应用负责组装；替换技术时保持核心授权、状态及资源语义，按真实替换需求提取窄接口。
 
-`ekdys-app` 的事件校验、请求代次与提交在各目标共享。Unix 对端监听在调用边界接入相同事件操作。加密记录、上传与发布由 `sqlcipher` 功能选择。目前 SQLCipher 的私有目录、租约与文件发布适配仍只支持 Unix。Windows 随包 CLI 的插件库、worker 与公开服务器配置已有实现，持续图形通道与凭据保管仍待接入。服务端的原生启动、账号与监督通路仍依赖 Unix 适配。 [平台矩阵](../clients/platforms.md)
+`ekdys-app` 的事件校验、请求代次与提交在各目标共享。事件路由规则位于 `ekdys-core`，CLI 与服务端组装传输适配和 Engine。默认引擎及其 SQLCipher 构建可独立于 `ekdys-peer` 编译，可选媒体预览使用该库的账号媒体协议。加密记录、上传与发布由 `sqlcipher` 功能选择。目前 SQLCipher 的私有目录、租约与文件发布适配仍只支持 Unix。Windows 随包 CLI 的插件库、worker 与公开服务器配置已有实现，持续图形通道与凭据保管仍待接入。服务端的原生启动、账号与监督通路仍依赖 Unix 适配。 [平台矩阵](../clients/platforms.md)
 
 | 范围 | 当前边界 | 替换时需要完成的工作 |
 | --- | --- | --- |

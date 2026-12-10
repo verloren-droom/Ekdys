@@ -58,7 +58,7 @@ fn service_rejects_wrong_identity_and_malformed_tls_while_valid_events_continue(
             for expected in 0..8 {
                 events::respond(
                     &mut service,
-                    events::Access::ServerAndPeer,
+                    ekdys_core::events::Access::ServerAndPeer,
                     &control,
                     &|| Ok(()),
                     |raw, _, current| {
@@ -102,6 +102,111 @@ fn service_rejects_wrong_identity_and_malformed_tls_while_valid_events_continue(
         server.join().unwrap();
     });
     drop((silent, malformed));
+}
+
+#[test]
+fn nested_event_checks_observe_service_revocation_at_commit() {
+    let pki = pki::Pki::new();
+    let control = Control::new(Instant::now(), &|| false);
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::scope(|scope| {
+        let owner = scope.spawn(|| {
+            let allowed = std::cell::Cell::new(true);
+            let authority = || allowed.get().then_some(()).ok_or("service_revoked");
+            let control = Control::new(Instant::now(), &|| false);
+            control.with_release(&authority, |parent| {
+                let mut service = Service::new(listener, pki.pair(0, 1, events::SCOPE), parent);
+                for revoke in [true, false] {
+                    allowed.set(true);
+                    let mut committed = false;
+                    let result = events::respond(
+                        &mut service,
+                        ekdys_core::events::Access::ServerAndPeer,
+                        &control,
+                        &|| Ok(()),
+                        |_, _, check| {
+                            allowed.set(!revoke);
+                            check()?;
+                            committed = true;
+                            Ok(serde_json::Value::Null)
+                        },
+                    );
+                    assert_eq!(committed, !revoke);
+                    assert_eq!(
+                        result,
+                        if revoke {
+                            Err("peer_exchange_unknown")
+                        } else {
+                            Ok(())
+                        }
+                    );
+                }
+                service.close().unwrap();
+            });
+        });
+        let send = || {
+            pki.pair(1, 0, events::SCOPE)
+                .connect(address, "peer.ekdys.test", b"request", &control)
+        };
+        assert_eq!(send().unwrap_err(), "peer_exchange_unknown");
+        assert_eq!(&*send().unwrap(), b"null");
+        owner.join().unwrap();
+    });
+}
+
+#[test]
+fn supervisor_wakeup_preserves_the_pending_connection_until_its_handshake_deadline() {
+    let pki = pki::Pki::new();
+    let control = Control::new(Instant::now(), &|| false);
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
+    let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let mut service = Service::new(listener, pki.pair(0, 1, pki::SCOPE), &control);
+    for _ in 0..2 {
+        service.set_conversation_wakeup(Some(Instant::now() + Duration::from_millis(100)));
+        assert_eq!(
+            service.converse_next::<()>(64, |_, _| panic!("incomplete handshake")),
+            Err("peer_service_wakeup")
+        );
+        assert_eq!(service.stats().pending, 1);
+        assert_eq!(service.stats().rejected, 0);
+    }
+    service.close().unwrap();
+    assert_eq!(service.stats().pending, 0);
+    assert_eq!(service.stats().rejected, 1);
+}
+
+#[test]
+fn initiator_rechecks_its_outer_authority_before_returning_reply_bytes() {
+    let pki = pki::Pki::new();
+    let control = Control::new(Instant::now(), &|| false);
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
+    let address = listener.local_addr().unwrap();
+    let revoked = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let owner = scope.spawn(|| {
+            let control = Control::new(Instant::now(), &|| false);
+            listener
+                .respond(pki.pair(0, 1, pki::SCOPE), &control, |_| {
+                    revoked.store(true, Ordering::Release);
+                    Ok(Zeroizing::new(b"approved reply".to_vec()))
+                })
+                .unwrap();
+        });
+        let authority = || {
+            (!revoked.load(Ordering::Acquire))
+                .then_some(())
+                .ok_or("revoked")
+        };
+        let result = control.with_release(&authority, |parent| {
+            parent.with_release(&|| Ok(()), |child| {
+                pki.pair(1, 0, pki::SCOPE)
+                    .connect(address, "peer.ekdys.test", b"request", child)
+            })
+        });
+        assert_eq!(result.unwrap_err(), "peer_exchange_unknown");
+        owner.join().unwrap();
+    });
 }
 
 #[test]

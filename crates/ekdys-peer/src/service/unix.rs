@@ -20,6 +20,7 @@ pub(super) fn wait(
     pending: &mut [Pending],
     accepting: bool,
     _rearm_listener: bool,
+    wakeup: Option<Instant>,
     control: &Control<'_>,
 ) -> Result<(), &'static str> {
     control.check()?;
@@ -32,7 +33,7 @@ pub(super) fn wait(
         descriptors[count] = PollFd::new(listener.socket.as_fd(), PollFlags::POLLIN);
         count += 1;
     }
-    let mut deadline = control.deadline();
+    let mut deadline = wakeup.map_or(control.deadline(), |when| when.min(control.deadline()));
     for pending in pending {
         deadline = deadline.min(pending.deadline);
         let connection = pending.connection.as_ref().expect("pending TLS");

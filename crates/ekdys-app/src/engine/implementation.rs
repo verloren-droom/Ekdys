@@ -188,7 +188,13 @@ type FileLimitReader = dyn Fn() -> Result<FileTransferLimit, &'static str> + Sen
 
 #[cfg(feature = "sqlcipher")]
 fn file_limit(reader: Option<&FileLimitReader>) -> Result<FileTransferLimit, &'static str> {
-    reader.map_or_else(|| Ok(FileTransferLimit::new(Some(ekdys_peer::account::management::DEFAULT_FILE_TRANSFER_BYTES), None)), |read| read())
+    match reader {
+        Some(read) => read(),
+        None => Ok(FileTransferLimit::new(
+            Some(crate::limits::DEFAULT_FILE_TRANSFER_BYTES),
+            None,
+        )),
+    }
 }
 
 pub struct Engine {

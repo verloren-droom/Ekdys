@@ -130,7 +130,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         for _ in 0..count {
             peers::events::respond(
                 endpoint,
-                peers::events::Access::ServerAndPeer,
+                ekdys_core::events::Access::ServerAndPeer,
                 &network,
                 &|| network.check(),
                 |raw, access, current| {

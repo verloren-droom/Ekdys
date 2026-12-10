@@ -29,7 +29,9 @@ pub(crate) mod budget;
 mod client_approval;
 mod connections;
 mod current;
+mod deletion;
 pub use connections::{ConnectionSnapshot, Connections};
+pub use deletion::DeletionStatus;
 mod devices;
 pub use admin_devices::PreparedUserDeviceChange;
 pub use client_approval::ClientCertificateStatus;
@@ -74,6 +76,15 @@ const USERS_END: usize = HEADER + CAPACITY * ROW;
 const PLAINTEXT_BYTES: usize = USERS_END + permissions::CAPACITY * permissions::ROW;
 const ENVELOPE_BYTES: usize = 32 + PLAINTEXT_BYTES + 16;
 pub(crate) const CIPHERTEXT_CHARS: usize = ENVELOPE_BYTES * 2;
+const DELETION_ROW_BYTES: usize = 17;
+const DELETION_CAPACITY: usize = 4096;
+pub(crate) const MAX_DIRECTORY_CIPHERTEXT_CHARS: usize =
+    CIPHERTEXT_CHARS + 2 * DELETION_CAPACITY * DELETION_ROW_BYTES;
+
+pub(crate) fn valid_directory_ciphertext_length(bytes: usize) -> bool {
+    (CIPHERTEXT_CHARS..=MAX_DIRECTORY_CIPHERTEXT_CHARS).contains(&bytes)
+        && (bytes - CIPHERTEXT_CHARS).is_multiple_of(2 * DELETION_ROW_BYTES)
+}
 
 /// Separate externally protected directory root. No Clone, Debug or raw getter.
 pub struct UserDirectoryKey(Arc<ConfidentialKey>);
@@ -206,6 +217,7 @@ struct DirectoryHistory {
     directory_id: [u8; 32],
     archive_hash: [u8; 32],
     archived_millis: u64,
+    deletions: std::collections::BTreeMap<[u8; 16], DeletionStatus>,
 }
 impl DirectoryHistory {
     fn new(directory_id: [u8; 32]) -> Self {
@@ -213,6 +225,7 @@ impl DirectoryHistory {
             directory_id,
             archive_hash: [0; 32],
             archived_millis: 0,
+            deletions: Default::default(),
         }
     }
 }
@@ -477,7 +490,10 @@ impl UserDirectory {
         SystemRandom::new()
             .fill(&mut id)
             .map_err(|_| "user_directory_random")?;
-        if id == [0; 16] || active.users.iter().any(|user| user.id == id) {
+        if id == [0; 16]
+            || active.users.iter().any(|user| user.id == id)
+            || active.history.deletions.contains_key(&id)
+        {
             return Err("user_directory_random");
         }
         let (password, material) = if let Some(chosen) = chosen {
@@ -797,6 +813,8 @@ enum Edit<'a> {
     None,
     Add(&'a User),
     Disable(usize),
+    BeginDeletion([u8; 16]),
+    CompleteDeletion([u8; 16]),
     Devices {
         index: usize,
         generation: u64,
@@ -827,24 +845,34 @@ fn seal(
     } else {
         None
     };
-    let count = users.len() + usize::from(extra.is_some());
-    let mut plaintext = Zeroizing::new(vec![0; PLAINTEXT_BYTES]);
+    let deleted = match edit {
+        Edit::BeginDeletion(id) => Some(id),
+        _ => None,
+    };
+    let count = users.len() + usize::from(extra.is_some()) - usize::from(deleted.is_some());
+    let deletion_count = history.deletions.len() + usize::from(deleted.is_some());
+    let mut plaintext = Zeroizing::new(vec![
+        0;
+        PLAINTEXT_BYTES + deletion_count * DELETION_ROW_BYTES
+    ]);
     plaintext[0] = 1;
-    plaintext[10] = permissions.len() as u8;
-    permissions::encode(permissions, &mut plaintext[USERS_END..]);
+    plaintext[10] = permissions::encode_selected(
+        permissions.iter().filter(|row| Some(row.user) != deleted),
+        &mut plaintext[USERS_END..PLAINTEXT_BYTES],
+    ) as u8;
     #[cfg(feature = "media")]
     if let Edit::Permission(entry) = &edit {
         plaintext[10] += 1;
         permissions::encode(
             std::slice::from_ref(*entry),
-            &mut plaintext[USERS_END + permissions.len() * permissions::ROW..],
+            &mut plaintext[USERS_END + permissions.len() * permissions::ROW..PLAINTEXT_BYTES],
         );
     }
     plaintext[16..48].copy_from_slice(&history.directory_id);
     let (archive_hash, archived_millis) = match edit {
         Edit::Archive { hash, millis } => {
             plaintext[10] = 0;
-            plaintext[USERS_END..].fill(0);
+            plaintext[USERS_END..PLAINTEXT_BYTES].fill(0);
             (hash, millis)
         }
         _ => (&history.archive_hash, history.archived_millis),
@@ -853,7 +881,12 @@ fn seal(
     plaintext[80..88].copy_from_slice(&archived_millis.to_be_bytes());
     plaintext[1] = count as u8;
     plaintext[2..10].copy_from_slice(&revision.to_be_bytes());
-    for (index, user) in users.iter().chain(extra).enumerate() {
+    for (index, user) in users
+        .iter()
+        .chain(extra)
+        .filter(|user| Some(user.id) != deleted)
+        .enumerate()
+    {
         let row = &mut plaintext[HEADER + index * ROW..HEADER + (index + 1) * ROW];
         row[..16].copy_from_slice(&user.id);
         let email = match &edit {
@@ -921,7 +954,8 @@ fn seal(
         row[347] = pending;
         row[348] = approved;
     }
-    let mut envelope = vec![0; ENVELOPE_BYTES];
+    deletion::encode(&history.deletions, &edit, &mut plaintext[PLAINTEXT_BYTES..]);
+    let mut envelope = vec![0; plaintext.len() + 48];
     key.0
         .seal_payload(DOMAIN, deployment, &mut plaintext, &mut envelope)
         .map_err(|_| "user_directory_encryption")?;
@@ -940,8 +974,12 @@ fn decode_record(
     key: &UserDirectoryKey,
     deployment: &[u8; 32],
 ) -> Result<DecodedDirectory, &'static str> {
-    let envelope: [u8; ENVELOPE_BYTES] = parse_hex(ciphertext).ok_or("user_directory_invalid")?;
-    let mut plaintext = Zeroizing::new(vec![0; ENVELOPE_BYTES - 32]);
+    if !valid_directory_ciphertext_length(ciphertext.len()) {
+        return Err("user_directory_invalid");
+    }
+    let mut envelope = vec![0; ciphertext.len() / 2];
+    ekdys_core::encoding::decode_hex(ciphertext, &mut envelope).ok_or("user_directory_invalid")?;
+    let mut plaintext = Zeroizing::new(vec![0; envelope.len() - 32]);
     let authenticated = key
         .0
         .open_payload(DOMAIN, deployment, &envelope, &mut plaintext)
@@ -951,14 +989,15 @@ fn decode_record(
 
 fn decode(plaintext: &[u8]) -> Result<DecodedDirectory, &'static str> {
     let invalid = "user_directory_invalid";
-    if plaintext.len() != PLAINTEXT_BYTES || plaintext[0] != 1 {
+    let (plaintext, deletion_rows) = plaintext.split_at_checked(PLAINTEXT_BYTES).ok_or(invalid)?;
+    if plaintext[0] != 1 {
         return Err(invalid);
     }
     let count = usize::from(plaintext[1]);
     let revision = u64::from_be_bytes(plaintext[2..10].try_into().map_err(|_| invalid)?);
     if count > CAPACITY
         || revision < count as u64
-        || (count == 0 && revision != 0)
+        || (count == 0 && deletion_rows.is_empty() && revision != 0)
         || plaintext[11..16].iter().any(|byte| *byte != 0)
         || plaintext[16..48] == [0; 32]
         || plaintext[HEADER + count * ROW..USERS_END]
@@ -1051,7 +1090,7 @@ fn decode(plaintext: &[u8]) -> Result<DecodedDirectory, &'static str> {
         });
     }
     let permissions = permissions::decode(
-        &plaintext[USERS_END..],
+        &plaintext[USERS_END..PLAINTEXT_BYTES],
         usize::from(plaintext[10]),
         revision,
         &|id| users.iter().any(|u| &u.id == id),
@@ -1060,6 +1099,7 @@ fn decode(plaintext: &[u8]) -> Result<DecodedDirectory, &'static str> {
         directory_id: plaintext[16..48].try_into().expect("fixed identity"),
         archive_hash: plaintext[48..80].try_into().expect("fixed digest"),
         archived_millis: u64::from_be_bytes(plaintext[80..88].try_into().expect("fixed time")),
+        deletions: deletion::decode(deletion_rows, &users, revision)?,
     };
     if (history.archive_hash == [0; 32]) != (history.archived_millis == 0)
         || (history.archived_millis != 0 && revision < 2)

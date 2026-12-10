@@ -238,8 +238,7 @@ impl<'a> Prepared<'a> {
         };
         check()?;
         let cancelled = || check().is_err();
-        let control =
-            Control::new(self.started, &cancelled).restrict_receive(MAX_PLUGIN_PEER_BYTES);
+        let control = Control::new(self.started, &cancelled).with_limit(MAX_PLUGIN_PEER_BYTES);
         let result = self
             .selection
             .exchange(&self.request.payload_hex, &control, ready);

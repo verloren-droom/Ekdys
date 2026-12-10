@@ -355,9 +355,11 @@ fn service_local_guard_failure_is_sticky_and_post_dispatch_failure_is_unknown() 
                     }
                 };
                 let mut calls = 0;
-                let result = service.respond(&control.with_release(&release), |_| {
-                    calls += 1;
-                    Ok(Zeroizing::new(b"sensitive reply".to_vec()))
+                let result = control.with_release(&release, |guarded| {
+                    service.respond(guarded, |_| {
+                        calls += 1;
+                        Ok(Zeroizing::new(b"sensitive reply".to_vec()))
+                    })
                 });
                 assert_eq!(
                     result,

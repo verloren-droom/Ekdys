@@ -383,7 +383,7 @@ pub fn execute_with(
         let network = Control::new(Instant::now(), &cancelled)
             .with_deadline(deadline)
             .with_limit(MAX_REQUEST);
-        exchange(bytes, &network.with_release(check))
+        network.with_release(check, |guarded| exchange(bytes, guarded))
     };
     let response = query(&request.bytes()?)?;
     if response.len() < 17 || response[1..17] == [0; 16] {

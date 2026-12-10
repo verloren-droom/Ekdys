@@ -6,7 +6,13 @@
 
 ## 当前结论与下一步
 
-TypeScript SDK 的 `createDataRequest` 统一接受具名的 `InputSelection`。聊天集成调用和开发指南已迁移。SDK 与夹具的 91 项测试通过，包含输入快照、额外字段及 getter 拒绝。 [SDK 开发指南](../../sdk/ts/GUIDE.md#受控分段上传)
+事件路由规则归平台无关核心。依赖树确认默认和 SQLCipher 配置的 Engine 均可独立于直连库和 rustls 构建。直连层在事件提交和响应交付时复核外层授权、取消及连接期限，监督器定时唤醒保留待认证连接。本机 27 项直连单元测试和 9 项真实监听回归通过。Windows x64 GNU、Android ARM64 和 iOS ARM64 模拟器通过直连库、Engine 和服务端库交叉检查，Linux ARM64 和 x64 GNU 通过核心库交叉检查。 [事件路由](../contracts/host/peer-connections.md#共同事件操作)
+
+普通账号目录现在能持久保存注销状态。在密码复核、确认 ID 匹配和数据所有者预检后，目录在资料锁内撤销登录、设备及本人授权。删除只作用于该 ID 认证过的昵称和头像，管理员查询保留 ID 与状态。macOS ARM64 默认与 media／SQLCipher 配置的双用户回归均通过，涵盖预检失败、换号、旧会话撤销、待清理重开和保留另一用户的资料。Flutter 账号确认和管理详情回归共 3 项通过。生产自助入口仍待服务端接入跨数据所有者清理、群主预检与恢复验证。 [账号注销](../product/accounts.md#普通账号主动注销)
+
+无参数工作区验收通过，包括 Rust、严格 Clippy、SDK、插件构建、246 项工具测试、CLI 夹具和文档。此前一次启动夹具在正常 worker 进入前达到原一秒期限，四线程复验触及工作区 180 秒期限；八线程复验另发现非阻塞监听夹具尚未就绪。修正监听夹具后按默认并发和原期限通过。worker 偶发启动超时继续保留原记录。本轮未复测 25 ms 局域网性能预算。
+
+TypeScript SDK 的 `createDataRequest` 统一接受具名的 `InputSelection`。聊天集成调用和开发指南已迁移。SDK 与夹具的 91 项测试通过，包含输入快照、额外字段及 getter 拒绝。 [SDK 开发指南](../../sdk/ts/GUIDE.md#受控记录与完整下载)
 
 SQLCipher 的文件身份、私有打开、目录锁和同步移到 Unix 文件适配。存储层负责数据库主文件与附属文件的生命周期、备份摘要和错误终态。macOS ARM64 的 SQLCipher 测试通过 82 项，覆盖活跃文件位置变更、权限、WAL、备份和重新打开，另有 4 项显式检查夹具未运行。Windows SQLCipher 仍需同等的文件身份、附属文件保护、锁和持久化验证。 [Unix 文件适配](../../crates/ekdys-storage/src/location/unix.rs) · [存储契约](../contracts/host/storage.md)
 

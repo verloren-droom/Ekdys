@@ -122,27 +122,40 @@ impl<'a> Control<'a> {
         self.deadline = self.deadline.min(deadline);
         self
     }
-    pub fn with_cancelled<'b>(&'b self, cancelled: &'b dyn Fn() -> bool) -> Control<'b> {
-        Control { cancelled, ..*self }
+    /// Observe both cancellation sources for the duration of this operation.
+    pub fn with_cancellation<T>(
+        &self,
+        cancelled: &dyn Fn() -> bool,
+        operation: impl FnOnce(&Control<'_>) -> T,
+    ) -> T {
+        let stopped = || (self.cancelled)() || cancelled();
+        operation(&Control {
+            cancelled: &stopped,
+            ..*self
+        })
     }
-    pub fn restrict_receive(mut self, limit: usize) -> Self {
+    pub fn with_limit(mut self, limit: usize) -> Self {
         self.receive_limit = self.receive_limit.min(limit);
         self
     }
-    pub fn with_limit(&self, limit: usize) -> Control<'a> {
-        Control {
-            receive_limit: self.receive_limit.min(limit),
+    /// Borrow an additional release check. Both checks live on the caller's
+    /// stack and expire with the operation that uses this control.
+    pub fn with_release<T>(
+        &self,
+        check: &dyn Fn() -> Result<(), &'static str>,
+        operation: impl FnOnce(&Control<'_>) -> T,
+    ) -> T {
+        let combined = || {
+            if let Some(parent) = self.before_release {
+                parent()?;
+                self.check()?;
+            }
+            check()
+        };
+        operation(&Control {
+            before_release: Some(&combined),
             ..*self
-        }
-    }
-    pub fn with_release<'b>(
-        &'b self,
-        check: &'b dyn Fn() -> Result<(), &'static str>,
-    ) -> Control<'b> {
-        Control {
-            before_release: Some(check),
-            ..*self
-        }
+        })
     }
     /// Recheck this control's release authority when composing a domain guard.
     /// An additional guard must retain the original selected authority.
@@ -427,7 +440,6 @@ impl Pairing {
         // Always attempt explicit socket shutdown, including TLS/protocol errors.
         // Keep the original failure; cancellation cannot wash unknown into denial.
         let closed = stream.close();
-        let current = control.check();
         if closed.is_err() {
             return Err(if released {
                 "peer_exchange_unknown_cleanup_failed"
@@ -435,11 +447,17 @@ impl Pairing {
                 "peer_cleanup_failed"
             });
         }
-        match result.and_then(|body| closed.and(current).map(|()| body)) {
-            Ok(body) => Ok(body),
-            Err(_) if released => Err("peer_exchange_unknown"),
-            Err(error) => Err(current.err().unwrap_or(error)),
-        }
+        let delivery = match result {
+            Ok(body) => control.check_release().map(|()| body),
+            Err(error) => Err(control.check().err().unwrap_or(error)),
+        };
+        delivery.map_err(|error| {
+            if released {
+                "peer_exchange_unknown"
+            } else {
+                error
+            }
+        })
     }
 }
 

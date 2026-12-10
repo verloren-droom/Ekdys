@@ -34,15 +34,14 @@ impl ServerProfile {
         let (client, address, name_on_certificate) = self.password_client(true)?;
         let current = || control.check();
         let network = Network::for_live(lifetime, control.cancelled).with_traffic(control.traffic);
-        let network = network.with_release(&current);
         if let Some(traffic) = control.traffic {
             traffic.restart();
         }
-        let result =
+        let result = network.with_release(&current, |guarded| {
             client.converse(
                 address,
                 name_on_certificate,
-                &network,
+                guarded,
                 |conversation| match name {
                     LoginName::Subject(selected) => {
                         password::login_public(conversation, selected, credential, |session| {
@@ -55,7 +54,8 @@ impl ServerProfile {
                         })
                     }
                 },
-            )?;
+            )
+        })?;
         current()?;
         finished(result, &current)?;
         current()
@@ -407,19 +407,20 @@ impl Registry {
         if let Some(traffic) = control.traffic {
             traffic.restart();
         }
-        let network = network.with_release(&current);
-        let result = if use_password_only {
-            let (client, address, name) = server.password_client(control.live.is_some())?;
-            client.converse(address, name, &network, |conversation| {
-                operation(conversation, &current)
-            })?
-        } else {
-            let (pairing, address, name) =
-                server.account_pairing(login.chain, login.key, login.scope)?;
-            pairing.converse(address, name, &network, |conversation| {
-                operation(conversation, &current)
-            })?
-        };
+        let result = network.with_release(&current, |guarded| {
+            if use_password_only {
+                let (client, address, name) = server.password_client(control.live.is_some())?;
+                client.converse(address, name, guarded, |conversation| {
+                    operation(conversation, &current)
+                })
+            } else {
+                let (pairing, address, name) =
+                    server.account_pairing(login.chain, login.key, login.scope)?;
+                pairing.converse(address, name, guarded, |conversation| {
+                    operation(conversation, &current)
+                })
+            }
+        })?;
         current()?;
         let delivered = finished(result, &current);
         let final_check = current();

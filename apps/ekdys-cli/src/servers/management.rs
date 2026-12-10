@@ -143,8 +143,7 @@ fn exchange(
         .with_deadline(control.deadline())
         .with_traffic(control.traffic)
         .with_limit(ekdys_peer::account::plugins::MAX_ATTACHMENT_FRAME_BYTES);
-    let network = network.with_release(current);
-    let result = (|| {
+    let result = network.with_release(current, |guarded| {
         let operation = |conversation: &mut ekdys_peer::Conversation<'_, '_>| {
             management::execute_public(
                 conversation,
@@ -156,11 +155,11 @@ fn exchange(
             )
         };
         let receipt = match transport {
-            Transport::Mutual(pairing) => pairing.converse(address, name, &network, operation),
-            Transport::Password(client) => client.converse(address, name, &network, operation),
+            Transport::Mutual(pairing) => pairing.converse(address, name, guarded, operation),
+            Transport::Password(client) => client.converse(address, name, guarded, operation),
         }?;
         current()?;
         finished(receipt, current).and_then(|()| current())
-    })();
+    });
     confirmation.result(result)
 }

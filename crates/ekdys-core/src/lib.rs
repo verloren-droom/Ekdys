@@ -1,6 +1,7 @@
 //! Platform-neutral, in-memory authorization and plugin lifecycle management.
 //! No transport, persistence, identity verification, or OS sandbox is provided.
 pub mod encoding;
+pub mod events;
 
 /// Canonical three-component release versions with bounded decimal components.
 pub fn version_parts(version: &str) -> Option<[u32; 3]> {

@@ -233,6 +233,9 @@ impl UserInspection {
         let key =
             ekdys_core::encoding::parse_user_id(id).ok_or("account_management_user_invalid")?;
         self.with_profiles(check, |directory, _, _| {
+            if let Some(status) = directory.history.deletions.get(&key) {
+                return Ok(json!({"id":id, "status":status.label()}));
+            }
             let user = directory.users.iter().find(|u| u.id == key).ok_or("account_management_user_unavailable")?;
             Ok(json!({"id":id, "email":user.email.as_str(), "enabled":user.enabled, "registeredDevices":user.devices.len(), "connections":null}))
         })
@@ -248,8 +251,9 @@ impl UserInspection {
             .as_deref()
             .and_then(ekdys_core::encoding::parse_user_id);
         let query = page.query.as_ref().map(|query| query.to_ascii_lowercase());
-        self.read(check, |users| {
-            let mut rows: Vec<_> = users
+        self.with_profiles(check, |directory, _, _| {
+            let mut rows: Vec<_> = directory
+                .users
                 .iter()
                 .filter(|user| after.is_none_or(|after| user.id > after))
                 .filter(|user| {
@@ -261,14 +265,45 @@ impl UserInspection {
                         }
                     })
                 })
+                .map(|user| (user.id, Ok(user.enabled)))
                 .collect();
-            rows.sort_unstable_by_key(|user| user.id);
-            let shown = &rows[..rows.len().min(management::USER_PAGE_SIZE)];
-            let next = (rows.len() > shown.len())
-                .then(|| format!("user:{}", encode_hex(&shown.last().expect("full page").id)));
-            json!({"state":"listed", "next":next, "users": shown.iter().map(|user|
-                json!({"id":format!("user:{}", encode_hex(&user.id)), "enabled":user.enabled})
-            ).collect::<Vec<_>>()})
+            let limit = management::USER_PAGE_SIZE;
+            rows.sort_unstable_by_key(|(id, _)| *id);
+            rows.truncate(limit + 1);
+            if !query.as_ref().is_some_and(|query| query.contains('@')) {
+                for (&id, &status) in directory
+                    .history
+                    .deletions
+                    .iter()
+                    .filter(|(id, _)| after.is_none_or(|after| **id > after))
+                {
+                    if rows.len() > limit && id > rows[limit].0 {
+                        break;
+                    }
+                    if query
+                        .as_ref()
+                        .is_none_or(|query| format!("user:{}", encode_hex(&id)).contains(query))
+                    {
+                        let index = rows.partition_point(|(current, _)| *current < id);
+                        rows.insert(index, (id, Err(status)));
+                        rows.truncate(limit + 1);
+                    }
+                }
+            }
+            let next =
+                (rows.len() > limit).then(|| format!("user:{}", encode_hex(&rows[limit - 1].0)));
+            let users: Vec<_> = rows
+                .into_iter()
+                .take(limit)
+                .map(|(id, state)| {
+                    let id = format!("user:{}", encode_hex(&id));
+                    match state {
+                        Ok(enabled) => json!({"id":id, "enabled":enabled}),
+                        Err(status) => json!({"id":id, "status":status.label()}),
+                    }
+                })
+                .collect();
+            Ok(json!({"state":"listed", "next":next, "users":users}))
         })
     }
 

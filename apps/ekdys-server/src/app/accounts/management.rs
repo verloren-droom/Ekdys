@@ -693,7 +693,8 @@ impl Supervisor {
                 };
                 let mut details = directory.user_details(&user, check)?;
                 // Only the managed child shares this independently selected directory instance.
-                if self.managed_directory
+                if details.get("enabled").is_some()
+                    && self.managed_directory
                     && let Some(child) = self.process.as_mut()
                 {
                     child.write(
@@ -721,7 +722,14 @@ impl Supervisor {
                     {
                         return Err("management_output_invalid");
                     }
-                    details["connections"] = json!(snapshot.connections);
+                    // Account deletion can finish while the child observes its sockets.
+                    details = self
+                        .directory()
+                        .ok_or("user_directory_unavailable")?
+                        .user_details(&user, check)?;
+                    if let Some(connections) = details.get_mut("connections") {
+                        *connections = json!(snapshot.connections);
+                    }
                 }
                 check()?;
                 Ok(details)

@@ -56,6 +56,9 @@ bool validServerNetworkPolicy(Map<String, Object?> value) {
 }
 
 bool validUserDetails(Map<String, Object?> value, String user) {
+  if (value.length == 2 && value['id'] == user) {
+    return const {'deleted', 'deletion_pending'}.contains(value['status']);
+  }
   if (value
       case {
         'id': final String id,

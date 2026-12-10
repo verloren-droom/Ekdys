@@ -640,6 +640,8 @@
     "moreServerUsers": "Load more",
     "serverUserEnabled": "Enabled",
     "serverUserDisabled": "Disabled",
+    "serverUserDeletionPending": "Deletion in progress",
+    "serverUserDeleted": "Deleted",
     "accountManagementTimeout": "The server management request timed out. Reopen this page to check its status.",
     "accountManagementFailed": "The management request did not complete. Refresh the service status.",
     "accountManagementUnknown": "The result is unknown. Check the current state before retrying.",

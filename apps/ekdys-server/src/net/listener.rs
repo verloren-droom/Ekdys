@@ -178,8 +178,9 @@ mod tests {
             Err("listener_bind_failed")
         ));
         shutdown.store(false, Ordering::Release);
-        let listener = Listener::bind(address, &shutdown).unwrap();
+        let mut listener = Listener::bind(address, &shutdown).unwrap();
         let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        listener.wait_for(Duration::from_secs(2)).unwrap();
         shutdown.store(true, Ordering::Release);
         assert_eq!(
             listener.accept(&shutdown).unwrap_err().kind(),

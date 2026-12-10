@@ -95,38 +95,32 @@ impl Selection {
     ) -> Result<Exchanged, &'static str> {
         self.current()?;
         let record = &self.record;
-        let stop =
-            || control.check().is_err() || record.as_ref().is_some_and(|r| r.check().is_err());
-        let stopping = control.with_cancelled(&stop);
+        let stop = || record.as_ref().is_some_and(|r| r.check().is_err());
         let release = || {
+            if let Some(record) = record {
+                record.current()?;
+            }
             self.authority
                 .as_ref()
                 .map_or(Ok(()), |authority| authority.check(control))
         };
-        let bounded = stopping.with_release(&release);
-        let result = match self.name.as_deref() {
-            Some(name) => {
-                ready(self.address)?;
-                bounded.check()?;
-                self.pairing.connect(self.address, name, body, &bounded)
-            }
-            None => {
-                let listener = Listener::bind(self.address, &bounded)?;
-                ready(listener.local_addr()?)?;
-                bounded.check()?;
-                listener.exchange(self.pairing, body, &bounded)
-            }
-        };
-        let current = self.record.as_ref().map_or(Ok(()), |r| r.current());
-        let body = result?;
-        current.map_err(|_| "peer_exchange_unknown")?;
-        if let Some(authority) = &self.authority {
-            authority
-                .check(control)
-                .map_err(|_| "peer_exchange_unknown")?;
-        }
+        let result = control.with_cancellation(&stop, |stopping| {
+            stopping.with_release(&release, |bounded| match self.name.as_deref() {
+                Some(name) => {
+                    ready(self.address)?;
+                    bounded.check()?;
+                    self.pairing.connect(self.address, name, body, bounded)
+                }
+                None => {
+                    let listener = Listener::bind(self.address, bounded)?;
+                    ready(listener.local_addr()?)?;
+                    bounded.check()?;
+                    listener.exchange(self.pairing, body, bounded)
+                }
+            })
+        });
         Ok(Exchanged {
-            body,
+            body: result?,
             record: self.record,
             authority: self.authority,
         })

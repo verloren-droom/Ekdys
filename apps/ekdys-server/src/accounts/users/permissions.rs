@@ -20,7 +20,15 @@ pub(super) struct Entry {
 }
 
 pub(super) fn encode(entries: &[Entry], bytes: &mut [u8]) {
-    for (entry, row) in entries.iter().zip(bytes.as_chunks_mut::<ROW>().0) {
+    encode_selected(entries.iter(), bytes);
+}
+
+pub(super) fn encode_selected<'a>(
+    entries: impl Iterator<Item = &'a Entry>,
+    bytes: &mut [u8],
+) -> usize {
+    let mut count = 0;
+    for (entry, row) in entries.zip(bytes.as_chunks_mut::<ROW>().0) {
         row[..8].copy_from_slice(&entry.revision.to_be_bytes());
         row[8..24].copy_from_slice(&entry.user);
         row[24..56].copy_from_slice(&*entry.credential);
@@ -30,7 +38,9 @@ pub(super) fn encode(entries: &[Entry], bytes: &mut [u8]) {
         row[136..144].copy_from_slice(&entry.issued.to_be_bytes());
         row[144..152].copy_from_slice(&entry.expires.to_be_bytes());
         row[152] = if entry.granted { 1 } else { 2 };
+        count += 1;
     }
+    count
 }
 
 pub(super) fn decode(

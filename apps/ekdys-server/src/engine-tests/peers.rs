@@ -1,8 +1,9 @@
 use super::*;
 use crate::test_support::peer_pki as pki;
+use ekdys_core::events::{Access, Route};
 use ekdys_peer::{
     Control, Listener,
-    events::{self, Access, Route, SCOPE},
+    events::{self, SCOPE},
 };
 
 #[test]

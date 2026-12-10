@@ -176,7 +176,12 @@ class _ServerUserListState extends State<ServerUserList> {
                   : s.serverUsersEmpty,
             ),
           if (users != null)
-            for (final user in users)
+            for (final user in users.where(
+              (user) =>
+                  selection == null ||
+                  user.deletionStatus == null ||
+                  selection.contains(user.id),
+            ))
               Material(
                 color: colors.surfaceContainer,
                 borderRadius: BorderRadius.circular(12),
@@ -187,18 +192,14 @@ class _ServerUserListState extends State<ServerUserList> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: busy ? null : () => _details(user),
                         subtitle: Text(
-                          user.enabled
-                              ? s.serverUserEnabled
-                              : s.serverUserDisabled,
+                          _userStatus(s, user.enabled, user.deletionStatus),
                         ),
                       )
                     : CheckboxListTile(
                         controlAffinity: ListTileControlAffinity.leading,
                         title: Text(user.id),
                         subtitle: Text(
-                          user.enabled
-                              ? s.serverUserEnabled
-                              : s.serverUserDisabled,
+                          _userStatus(s, user.enabled, user.deletionStatus),
                         ),
                         value: selection.contains(user.id),
                         onChanged:
@@ -232,6 +233,7 @@ class ServerUserDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = strings;
+    final deletionStatus = details['status'];
     final connections = details['connections'] as Map?;
     final addresses = connections?['addresses'] as List?;
     final theme = Theme.of(context);
@@ -256,23 +258,24 @@ class ServerUserDetails extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 14,
           children: [
-            Text(
-              details['enabled'] == true
-                  ? s.serverUserEnabled
-                  : s.serverUserDisabled,
-            ),
+            Text(_userStatus(s, details['enabled'] == true, deletionStatus)),
             field(s.serverUserId, details['id'] as String),
-            field(s.serverUserEmail, details['email'] as String),
-            field(s.serverUserDevices, details['registeredDevices'].toString()),
-            const Divider(height: 1),
-            field(
-              s.serverUserConnections,
-              addresses == null
-                  ? s.serverUserUnobserved
-                  : addresses.isEmpty
-                  ? s.serverUserNoConnections
-                  : addresses.join('\n'),
-            ),
+            if (deletionStatus == null) ...[
+              field(s.serverUserEmail, details['email'] as String),
+              field(
+                s.serverUserDevices,
+                details['registeredDevices'].toString(),
+              ),
+              const Divider(height: 1),
+              field(
+                s.serverUserConnections,
+                addresses == null
+                    ? s.serverUserUnobserved
+                    : addresses.isEmpty
+                    ? s.serverUserNoConnections
+                    : addresses.join('\n'),
+              ),
+            ],
             if (addresses != null &&
                 (connections!['count'] as int) > addresses.length)
               Text(s.serverUserConnectionCount(connections['count'] as int)),
@@ -290,3 +293,10 @@ class ServerUserDetails extends StatelessWidget {
     );
   }
 }
+
+String _userStatus(ClientStrings s, bool enabled, Object? status) =>
+    switch (status) {
+      'deletion_pending' => s.serverUserDeletionPending,
+      'deleted' => s.serverUserDeleted,
+      _ => enabled ? s.serverUserEnabled : s.serverUserDisabled,
+    };

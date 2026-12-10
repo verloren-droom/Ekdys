@@ -816,6 +816,8 @@ final class ClientStrings {
   String get moreServerUsers => _text('moreServerUsers');
   String get serverUserEnabled => _text('serverUserEnabled');
   String get serverUserDisabled => _text('serverUserDisabled');
+  String get serverUserDeletionPending => _text('serverUserDeletionPending');
+  String get serverUserDeleted => _text('serverUserDeleted');
   String get accountManagementTimeout => _text('accountManagementTimeout');
   String get accountManagementFailed => _text('accountManagementFailed');
   String get accountManagementUnknown => _text('accountManagementUnknown');

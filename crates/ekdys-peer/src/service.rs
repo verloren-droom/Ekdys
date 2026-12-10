@@ -297,19 +297,7 @@ impl<'a> Service<'a> {
         let mut operation = Some(operation);
         loop {
             control.check_release()?;
-            let admission = control
-                .with_limit(limit)
-                .with_deadline(self.conversation_wakeup.unwrap_or(control.deadline));
-            let mut pending = match self.authenticate(&admission, None) {
-                Err("peer_deadline_exceeded")
-                    if self
-                        .conversation_wakeup
-                        .is_some_and(|when| Instant::now() >= when) =>
-                {
-                    return Err("peer_service_wakeup");
-                }
-                result => result?,
-            };
+            let mut pending = self.authenticate(&control, None, self.conversation_wakeup)?;
             let network = control
                 .with_limit(limit)
                 .with_deadline(pending.accepted + crate::EXCHANGE_TIMEOUT);
@@ -421,9 +409,20 @@ impl<'a> Service<'a> {
         control: &Control<'_>,
         response: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str>,
     ) -> Result<(), &'static str> {
-        self.respond_inner(control, Self::CONNECTION_TIMEOUT, None, |request, _, _| {
-            response(request)
-        })
+        self.respond_with_control(control, |request, _| response(request))
+    }
+
+    pub(crate) fn respond_with_control(
+        &mut self,
+        control: &Control<'_>,
+        response: impl FnOnce(&[u8], &Control<'_>) -> Result<Zeroizing<Vec<u8>>, &'static str>,
+    ) -> Result<(), &'static str> {
+        self.respond_inner(
+            control,
+            Self::CONNECTION_TIMEOUT,
+            None,
+            |request, admitted, _| response(request, admitted),
+        )
     }
     fn respond_inner(
         &mut self,
@@ -454,13 +453,17 @@ impl<'a> Service<'a> {
         let bounded = control
             .with_limit(base.receive_limit)
             .with_deadline(base.deadline);
-        let bounded = bounded.with_cancelled(&cancelled);
-        let control = &bounded.with_release(&release);
+        // The sticky callback above observes both independently supplied controls.
+        let control = &Control {
+            cancelled: &cancelled,
+            before_release: Some(&release),
+            ..bounded
+        };
         let mut response = Some(response);
         control.check_release()?;
         loop {
             control.check()?;
-            let mut pending = self.authenticate(control, client)?;
+            let mut pending = self.authenticate(control, client, None)?;
             let network = control
                 .with_limit(crate::MAX_PAYLOAD_BYTES)
                 .with_deadline(pending.accepted + connection_limit);
@@ -581,9 +584,13 @@ impl<'a> Service<'a> {
         &mut self,
         control: &Control<'_>,
         selected: Option<ClientAdmission>,
+        wakeup: Option<Instant>,
     ) -> Result<Pending, &'static str> {
         loop {
             control.check()?;
+            if wakeup.is_some_and(|when| Instant::now() >= when) {
+                return Err("peer_service_wakeup");
+            }
             if let Some(window) = &mut self.admission_window {
                 window.refresh(Instant::now(), self.pending.len());
             }
@@ -756,6 +763,7 @@ impl<'a> Service<'a> {
                 &mut self.pending,
                 accepting,
                 rearm_listener,
+                wakeup,
                 control,
             )?;
         }

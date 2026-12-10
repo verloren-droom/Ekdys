@@ -36,12 +36,10 @@ impl Binding {
     ) -> Result<(), &'static str> {
         let cancelled = || check().is_err();
         let network = Control::new(Instant::now(), &cancelled);
-        self.client.execute(
-            selected,
-            operation,
-            self.pending.get(),
-            &network.with_release(check),
-        )
+        network.with_release(check, |guarded| {
+            self.client
+                .execute(selected, operation, self.pending.get(), guarded)
+        })
     }
     pub(crate) fn prepare(
         &self,

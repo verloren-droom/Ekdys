@@ -195,9 +195,8 @@ impl<P: Policy> Target<P> {
         file.sync_all().and_then(|()| self.directory.sync_all())
     }
 
-    /// Only an archive or startup snapshot selected by its owning protocol may
-    /// lose its name. That owner verifies the expected ciphertext and separately
-    /// authenticates/synchronizes the retained copy before requesting release.
+    /// Only a record selected and authenticated by its owning protocol may
+    /// lose its name. The owner establishes any required retained copy first.
     /// This rechecks the original descriptor and named entry before unlinking;
     /// it is not protection against the same effective user bypassing the lease.
     pub fn remove_verified(&self, file: &File) -> Result<(), &'static str> {

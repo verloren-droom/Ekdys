@@ -389,7 +389,7 @@ impl Policy for Role {
     fn max_bytes(self) -> usize {
         match self {
             Role::Accounts => crate::accounts::CIPHERTEXT_CHARS,
-            Role::UserDirectory => crate::accounts::users::CIPHERTEXT_CHARS,
+            Role::UserDirectory => crate::accounts::users::MAX_DIRECTORY_CIPHERTEXT_CHARS,
             Role::MediaArchive => crate::accounts::users::media_history::CIPHERTEXT_CHARS,
             Role::Announcements => crate::accounts::announcements::CIPHERTEXT_CHARS,
             Role::RegistrationApprovals => crate::accounts::registration::CIPHERTEXT_CHARS,
@@ -466,7 +466,7 @@ impl Policy for Role {
             return Err("user_media_archive_invalid");
         }
         if matches!(self, Role::UserDirectory)
-            && bytes.len() != crate::accounts::users::CIPHERTEXT_CHARS
+            && !crate::accounts::users::valid_directory_ciphertext_length(bytes.len())
         {
             return Err("account_invalid_record");
         }
@@ -482,6 +482,9 @@ impl Policy for Role {
                 "startup_credentials_permissions",
                 "startup_credentials_unknown",
             )),
+            Role::UserAvatar | Role::UserNickname => {
+                Some(("account_permissions", "account_profile_deletion_unknown"))
+            }
             _ => None,
         }
     }

@@ -142,13 +142,22 @@ impl Target {
         }
     }
     pub fn remove_verified(&self, file: &File) -> Result<(), &'static str> {
+        self.remove_verified_checked(file, &|| Ok(()))
+    }
+
+    pub fn remove_verified_checked(
+        &self,
+        file: &File,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
         if let Some(current) = &self.current {
             self.read()?;
-            current.publish(None, &|| Ok(()), |check| {
+            current.publish(None, check, |check| {
                 check()?;
                 self.inner.remove_verified(file)
             })
         } else {
+            check()?;
             self.inner.remove_verified(file)
         }
     }

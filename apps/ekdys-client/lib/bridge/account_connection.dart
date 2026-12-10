@@ -100,7 +100,7 @@ enum SessionStorageIssue { unavailable, signingRequired }
 
 enum ServerManagementAction { status, restart, stop, start, publishPackages }
 
-typedef ServerUser = ({String id, bool enabled});
+typedef ServerUser = ({String id, bool enabled, String? deletionStatus});
 bool validServerUserQuery(String value) =>
     value.isNotEmpty &&
     value.length <= 254 &&
@@ -2289,7 +2289,15 @@ final class AccountConnection extends ChangeNotifier {
             when row.length == 2 &&
                 _accountId.hasMatch(id) &&
                 (previous == null || id.compareTo(previous) > 0)) {
-          users.add((id: id, enabled: enabled));
+          users.add((id: id, enabled: enabled, deletionStatus: null));
+          previous = id;
+        } else if (row
+            case {'id': final String id, 'status': final String status}
+            when row.length == 2 &&
+                _accountId.hasMatch(id) &&
+                const {'deleted', 'deletion_pending'}.contains(status) &&
+                (previous == null || id.compareTo(previous) > 0)) {
+          users.add((id: id, enabled: false, deletionStatus: status));
           previous = id;
         } else {
           throw const FormatException('user_directory_receipt_invalid');

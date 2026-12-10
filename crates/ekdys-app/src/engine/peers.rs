@@ -1,7 +1,7 @@
 //! Selected peer ingress borrows the original Engine and identity authority.
 //! It cannot import grants or select storage/management from remote JSON.
 use super::*;
-use ekdys_peer::events::{Access, Route};
+use ekdys_core::events::{Access, Route};
 use std::sync::atomic::AtomicBool;
 
 impl Engine {

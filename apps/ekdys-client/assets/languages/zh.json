@@ -640,6 +640,8 @@
     "moreServerUsers": "加载更多",
     "serverUserEnabled": "已启用",
     "serverUserDisabled": "已停用",
+    "serverUserDeletionPending": "注销清理中",
+    "serverUserDeleted": "已注销",
     "accountManagementTimeout": "服务器管理请求超时。可以重新打开页面查询状态。",
     "accountManagementFailed": "管理操作未完成，请重新读取当前服务状态。",
     "accountManagementUnknown": "操作结果未知。请查询当前状态后再决定是否重试。",

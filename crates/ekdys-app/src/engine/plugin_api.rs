@@ -6,7 +6,7 @@ use super::{
 };
 use ekdys_core::{ApiScope, CallTicket, Capability, PLUGIN_API_REQUEST_PREFIX, parse_json};
 use ekdys_package::Package;
-use ekdys_peer::account::plugins::MAX_CALL_BYTES;
+use ekdys_core::MAX_PLUGIN_INPUT_BYTES;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -61,7 +61,7 @@ impl Engine {
         raw: &str,
         control: &RequestControl<'_>,
     ) -> Result<DataResult, &'static str> {
-        if raw.len() > MAX_CALL_BYTES - PLUGIN_API_REQUEST_PREFIX.len() {
+        if raw.len() > MAX_PLUGIN_INPUT_BYTES - PLUGIN_API_REQUEST_PREFIX.len() {
             return Err(INVALID_INPUT);
         }
         let selection = parse_json(raw).map_err(|_| INVALID_INPUT)?;

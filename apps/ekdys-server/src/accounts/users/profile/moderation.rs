@@ -62,7 +62,7 @@ impl Default for TransferSettings {
         Self {
             revision: 0,
             enabled: true,
-            max_bytes: management::DEFAULT_FILE_TRANSFER_BYTES.to_string(),
+            max_bytes: ekdys_app::limits::DEFAULT_FILE_TRANSFER_BYTES.to_string(),
         }
     }
 }
@@ -226,7 +226,7 @@ pub(super) fn policy_lock(parent: &File, name: &str, shared: bool) -> Result<Fil
     Ok(lock)
 }
 
-pub(super) fn write_policy<T>(
+pub(in crate::accounts::users) fn write_policy<T>(
     parent: &File,
     name: &str,
     action: impl FnOnce() -> Result<T, &'static str>,
@@ -240,6 +240,7 @@ pub(super) fn write_policy<T>(
 }
 
 impl<'a> Profiles<'a> {
+    pub(in crate::accounts::users) const LOCK: &'static str = "profile-moderation.lock";
     pub(super) fn record(&self, subject: &str, field: Field) -> Result<Record, &'static str> {
         let mut hash = Context::new(&SHA256);
         for bytes in [
@@ -279,7 +280,7 @@ impl<'a> Profiles<'a> {
         &self,
         action: impl FnOnce() -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
-        write_policy(&self.target.directory, "profile-moderation.lock", action)
+        write_policy(&self.target.directory, Self::LOCK, action)
     }
 
     #[cfg(all(feature = "sqlcipher", unix))]

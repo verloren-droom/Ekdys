@@ -1117,13 +1117,14 @@ fn domain_reply_rechecks_local_authority_after_callback_and_recovers() {
                 };
                 let no = || false;
                 let base = Control::new(Instant::now(), &no);
-                let result =
-                    listener.respond(server_pair, &base.with_release(&current), |request| {
+                let result = base.with_release(&current, |guarded| {
+                    listener.respond(server_pair, guarded, |request| {
                         assert_eq!(request, b"bounded domain input");
                         active.set(!revoke);
                         Ok(zeroize::Zeroizing::new(b"sensitive domain reply".to_vec()))
-                    });
-                assert_eq!(checks.get(), 2);
+                    })
+                });
+                assert_eq!(checks.get(), if revoke { 2 } else { 3 });
                 result
             });
             let result = client_pair.connect(

@@ -7,6 +7,7 @@ use ekdys_peer::{
     account::{avatar, profile},
 };
 pub(super) use moderation::Profiles;
+pub(super) use moderation::write_policy;
 use ring::digest::{Context, SHA256};
 use std::cell::Cell;
 
@@ -64,12 +65,14 @@ impl Record {
     fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
         self.target
             .read_optional()?
-            .map(|(_, ciphertext)| {
-                let plaintext = self.decrypt(&ciphertext)?;
-                self.field.validate(&plaintext)?;
-                Ok(plaintext)
-            })
+            .map(|(_, ciphertext)| self.authenticate(&ciphertext))
             .transpose()
+    }
+
+    fn authenticate(&self, ciphertext: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        let plaintext = self.decrypt(ciphertext)?;
+        self.field.validate(&plaintext)?;
+        Ok(plaintext)
     }
 
     fn decrypt(&self, ciphertext: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
@@ -161,6 +164,54 @@ pub(crate) const ACCOUNT_NAME_REFS: &str = "accountNameRefs";
 #[derive(Default)]
 pub(super) struct AvatarPreviews {
     entries: std::collections::VecDeque<(String, std::time::Instant, Option<Zeroizing<String>>)>,
+}
+
+pub(super) fn clear_preview(active: &Active, id: &str) {
+    active
+        .avatar_previews
+        .borrow_mut()
+        .entries
+        .retain(|(owner, _, _)| owner != id);
+}
+
+pub(super) fn validate_deletion_locked(
+    active: &Active,
+    id: &str,
+    check: &dyn Fn() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let profiles = Profiles::from(active);
+    for field in [Field::Nickname, Field::Avatar] {
+        check()?;
+        profiles.record(id, field)?.read()?;
+    }
+    check()
+}
+
+pub(super) fn remove_for_deletion(
+    active: &Active,
+    id: &str,
+    check: &dyn Fn() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let profiles = Profiles::from(active);
+    profiles.locked(|| {
+        for field in [Field::Nickname, Field::Avatar] {
+            check()?;
+            let record = profiles.record(id, field)?;
+            if let Some((file, ciphertext)) = record.target.read_optional()? {
+                record.authenticate(&ciphertext)?;
+                record.target.remove_verified_checked(&file, check)?;
+            } else {
+                record
+                    .target
+                    .directory
+                    .sync_all()
+                    .map_err(|_| "account_profile_deletion_unknown")?;
+            }
+        }
+        check()
+    })?;
+    clear_preview(active, id);
+    Ok(())
 }
 
 fn avatar_preview(active: &Active, id: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
@@ -454,4 +505,143 @@ impl UserDirectory {
             result
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn account_deletion_removes_only_owned_profiles_and_retains_id_across_reopen() {
+    use super::tests::{Directory, Mail, activate, control};
+    use std::sync::atomic::AtomicBool;
+
+    let directory = Directory::new();
+    let cancelled = AtomicBool::new(false);
+    let control = control(&cancelled);
+    let mut owner = directory.init(&control);
+    let mut mail = Mail::new();
+    let (alice, password) = activate(&mut owner, &mut mail, "alice@example.test", &control);
+    let (bob, _) = activate(&mut owner, &mut mail, "bob@example.test", &control);
+    let mut current = owner
+        .login(&alice, &password, Instant::now(), &control)
+        .unwrap();
+    let mut sibling = owner
+        .login(&alice, &password, Instant::now(), &control)
+        .unwrap();
+    for (id, nickname) in [(&alice, "Alice"), (&bob, "Bob")] {
+        let mut record = [0; NICKNAME_RECORD_BYTES];
+        record[0] = nickname.len() as u8;
+        record[1..=nickname.len()].copy_from_slice(nickname.as_bytes());
+        Record::open(owner.active().unwrap(), id, Field::Nickname)
+            .unwrap()
+            .write(&mut record, &|| Ok(()))
+            .unwrap();
+        Record::open(owner.active().unwrap(), id, Field::Avatar)
+            .unwrap()
+            .write(&mut [], &|| Ok(()))
+            .unwrap();
+    }
+    let original = owner.selection().unwrap();
+    assert_eq!(
+        owner
+            .begin_account_deletion(
+                &mut current,
+                &bob,
+                &password,
+                &control,
+                |_| Ok(()),
+                |_| Ok(())
+            )
+            .err(),
+        Some("account_deletion_target_changed")
+    );
+    assert_eq!(
+        owner
+            .begin_account_deletion(
+                &mut current,
+                &alice,
+                &password,
+                &control,
+                |id| {
+                    assert_eq!(id, alice);
+                    Err::<(), _>("synthetic_plugin_refusal")
+                },
+                |_| panic!("rejected preflight must not publish")
+            )
+            .err(),
+        Some("synthetic_plugin_refusal")
+    );
+    assert_eq!(
+        owner.selection().unwrap().record_hash(),
+        original.record_hash()
+    );
+    let mut pending_hash = String::new();
+    let pending = owner
+        .begin_account_deletion(
+            &mut current,
+            &alice,
+            &password,
+            &control,
+            |id| {
+                assert_eq!(id, alice);
+                Ok(())
+            },
+            |candidate| {
+                pending_hash = candidate.record_hash().to_owned();
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(pending.record_hash(), pending_hash);
+    let id = ekdys_core::encoding::parse_user_id(&alice).unwrap();
+    assert_eq!(
+        owner.active().unwrap().history.deletions.get(&id),
+        Some(&DeletionStatus::Pending)
+    );
+    assert_eq!(
+        owner
+            .with_session(&mut sibling, &control, |_, _| Ok(()))
+            .err(),
+        Some("account_session_revoked")
+    );
+    assert_eq!(
+        owner
+            .complete_account_deletion(
+                &alice,
+                &control,
+                |_| Err::<(), _>("synthetic_cleanup_pending"),
+                |_| panic!("incomplete cleanup must not finalize")
+            )
+            .err(),
+        Some("synthetic_cleanup_pending")
+    );
+    owner.close().unwrap();
+
+    let mut owner = directory.open(&pending_hash, &control);
+    let completed = owner
+        .complete_account_deletion(&alice, &control, |_| Ok(()), |_| Ok(()))
+        .unwrap();
+    owner.close().unwrap();
+    let owner = directory.open(completed.record_hash(), &control);
+    let active = owner.active().unwrap();
+    assert_eq!(active.users.len(), 1);
+    assert_eq!(
+        active.history.deletions.get(&id),
+        Some(&DeletionStatus::Deleted)
+    );
+    for field in [Field::Nickname, Field::Avatar] {
+        assert!(
+            Record::open(active, &alice, field)
+                .unwrap()
+                .read()
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            Record::open(active, &bob, field)
+                .unwrap()
+                .read()
+                .unwrap()
+                .is_some()
+        );
+    }
+    owner.close().unwrap();
 }

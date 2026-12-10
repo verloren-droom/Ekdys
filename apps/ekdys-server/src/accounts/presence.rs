@@ -62,6 +62,11 @@ pub struct Directory {
 }
 
 impl Directory {
+    pub(crate) fn remove_user(&mut self, user: &str) {
+        self.entries.retain(|entry| entry.user != user);
+        self.links.retain(|link| link.user != user);
+    }
+
     pub fn update(
         &mut self,
         user: &str,

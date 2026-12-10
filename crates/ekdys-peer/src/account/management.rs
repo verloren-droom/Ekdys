@@ -219,8 +219,6 @@ pub enum ProfileModeration {
     },
 }
 
-pub const DEFAULT_FILE_TRANSFER_BYTES: u64 = 1 << 30;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "lowercase", deny_unknown_fields)]
 pub enum FileTransferPolicy {
