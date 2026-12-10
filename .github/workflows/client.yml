@@ -311,6 +311,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows encrypted plugin storage ownership or cleanup failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib gui_frames::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows GUI frame validation failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-private --lib inherited_pipes::tests::
+            if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib net::listener::tests::

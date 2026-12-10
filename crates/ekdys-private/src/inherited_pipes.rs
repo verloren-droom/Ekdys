@@ -14,8 +14,9 @@ use windows_sys::{
         FILE_ACCESS_INFORMATION, FILE_INFORMATION_CLASS, FILE_MODE_INFORMATION,
         FILE_PIPE_BYTE_STREAM_TYPE, FILE_PIPE_CLIENT_END, FILE_PIPE_CONNECTED_STATE,
         FILE_PIPE_INFORMATION, FILE_PIPE_LOCAL_INFORMATION, FILE_PIPE_QUEUE_OPERATION,
-        FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT, FileAccessInformation,
-        FileModeInformation, FilePipeInformation, FilePipeLocalInformation, NtQueryInformationFile,
+        FILE_PIPE_REJECT_REMOTE_CLIENTS, FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT,
+        FileAccessInformation, FileModeInformation, FilePipeInformation, FilePipeLocalInformation,
+        NtQueryInformationFile,
     },
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
     Win32::{
@@ -61,6 +62,13 @@ fn query_pipe<T: Default>(handle: HANDLE, class: FILE_INFORMATION_CLASS) -> Opti
     (queried == 0).then_some(value)
 }
 
+fn connected_byte_client(pipe: &FILE_PIPE_LOCAL_INFORMATION) -> bool {
+    pipe.NamedPipeEnd == FILE_PIPE_CLIENT_END
+        && pipe.NamedPipeState == FILE_PIPE_CONNECTED_STATE
+        // The type field also carries the independent remote-client policy.
+        && pipe.NamedPipeType & !FILE_PIPE_REJECT_REMOTE_CLIENTS == FILE_PIPE_BYTE_STREAM_TYPE
+}
+
 fn std_pipe(id: u32, direction: u32) -> Result<(OwnedHandle, u32), &'static str> {
     // The process keeps its standard handles open. Our duplicate owns the I/O lifetime.
     let handle = unsafe { GetStdHandle(id) };
@@ -76,10 +84,7 @@ fn std_pipe(id: u32, direction: u32) -> Result<(OwnedHandle, u32), &'static str>
     }
     let pipe = query_pipe::<FILE_PIPE_LOCAL_INFORMATION>(handle, FilePipeLocalInformation)
         .ok_or("gui_pipe_endpoint_query_failed")?;
-    if pipe.NamedPipeEnd != FILE_PIPE_CLIENT_END
-        || pipe.NamedPipeType != FILE_PIPE_BYTE_STREAM_TYPE
-        || pipe.NamedPipeState != FILE_PIPE_CONNECTED_STATE
-    {
+    if !connected_byte_client(&pipe) {
         return Err("gui_pipe_endpoint_invalid");
     }
     let mut server = 0;
@@ -238,4 +243,31 @@ fn check_deadline(deadline: Option<Instant>) -> io::Result<()> {
         return Err(io::ErrorKind::TimedOut.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_PIPE_DISCONNECTED_STATE, FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_SERVER_END,
+    };
+
+    #[test]
+    fn remote_rejection_does_not_change_the_pipe_type() {
+        let mut pipe = FILE_PIPE_LOCAL_INFORMATION {
+            NamedPipeEnd: FILE_PIPE_CLIENT_END,
+            NamedPipeState: FILE_PIPE_CONNECTED_STATE,
+            NamedPipeType: FILE_PIPE_BYTE_STREAM_TYPE | FILE_PIPE_REJECT_REMOTE_CLIENTS,
+            ..Default::default()
+        };
+        assert!(connected_byte_client(&pipe));
+        pipe.NamedPipeType = FILE_PIPE_MESSAGE_TYPE | FILE_PIPE_REJECT_REMOTE_CLIENTS;
+        assert!(!connected_byte_client(&pipe));
+        pipe.NamedPipeType = FILE_PIPE_BYTE_STREAM_TYPE | FILE_PIPE_REJECT_REMOTE_CLIENTS;
+        pipe.NamedPipeEnd = FILE_PIPE_SERVER_END;
+        assert!(!connected_byte_client(&pipe));
+        pipe.NamedPipeEnd = FILE_PIPE_CLIENT_END;
+        pipe.NamedPipeState = FILE_PIPE_DISCONNECTED_STATE;
+        assert!(!connected_byte_client(&pipe));
+    }
 }
