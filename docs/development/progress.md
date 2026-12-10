@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+SQLCipher 的文件身份、私有打开、目录锁和同步移到 Unix 文件适配。存储层负责数据库主文件与附属文件的生命周期、备份摘要和错误终态。macOS ARM64 的 SQLCipher 测试通过 82 项，覆盖活跃文件位置变更、权限、WAL、备份和重新打开，另有 4 项显式检查夹具未运行。Windows SQLCipher 仍需同等的文件身份、附属文件保护、锁和持久化验证。 [Unix 文件适配](../../crates/ekdys-storage/src/location/unix.rs) · [存储契约](../contracts/host/storage.md)
+
 服务端将受信启动配置解析从 Unix 可执行程序移到共享库。正式启动直接使用配置选定的路径、引导信任、监听地址及准入规则。macOS ARM64 的配置单元测试和四项默认私网 IPv4 生命周期回归通过，覆盖 TLS 校验、控制终端和监听故障后收尾。Windows x64 GNU 交叉检查通过，配置单元测试已接入 Windows 原生作业。Windows 可执行服务仍需控制、监督及 SQLCipher 文件适配。 [启动配置](local-servers.md#标准服务端启动配置) · [服务端平台范围](../clients/platforms.md#服务端部署矩阵)
 
 客户端启动契约统一了原生选定 CLI 的路径核对与握手前的固定错误回执。本机 14 项 Flutter 桥接回归通过，覆盖拒绝错误路径、无效插件库和修正后恢复。Rust CLI 的 Clippy、Windows x64 GNU 目标检查和文档检查通过。前一提交的 Android、iOS、macOS 与 Linux 客户端作业通过，产品检查通过。Windows 原生 WER、隔离、构建和插件存储回归通过，安装后的 CLI 以状态 1 退出。Windows 运行器在退出时从专属诊断管道读取有限字节，仅转交识别出的固定启动错误。该诊断待 Windows 安装作业复验。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/48508119330) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48508119439)
