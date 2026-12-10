@@ -307,7 +307,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows plugin catalog transaction or workspace lease failed.' }
-            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::storage_windows::tests::
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib plugin_library::storage::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows encrypted plugin storage ownership or cleanup failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib gui_frames::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows GUI frame validation failed.' }
@@ -516,17 +516,18 @@ jobs:
             throw $failure
           }
           $launches = @()
+          $runtimeLogs = @(1, 2 | ForEach-Object { Join-Path $env:RUNNER_TEMP "ekdys-runtime-stderr-$_.txt" })
           try {
             # Hold the same lock as a starting instance that has yet to create its window.
             $created = $false
             $startupLock = [Threading.Mutex]::new($true, 'Local\app.ekdys.client', [ref]$created)
             try {
               if (!$created) { throw 'The Windows runner already has an Ekdys instance.' }
-              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
+              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardError $runtimeLogs[0] -PassThru
               if ($launches[0].WaitForExit(750)) {
                 throw 'Ekdys exited before the starting instance released the lock or created a window.'
               }
-              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -PassThru
+              $launches += Start-Process -FilePath $executable -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardError $runtimeLogs[1] -PassThru
             } finally {
               if ($created) { $startupLock.ReleaseMutex() }
               $startupLock.Dispose()
@@ -599,6 +600,12 @@ jobs:
               throw 'Uninstall left the startup entry for the removed executable.'
             }
           } finally {
+            foreach ($runtimeLog in $runtimeLogs) {
+              if (Test-Path -LiteralPath $runtimeLog) {
+                Get-Content -LiteralPath $runtimeLog -Tail 12 |
+                  Where-Object { $_ -match '^Ekdys plugin runtime: [a-z A-Z]+ \([0-9]+\)$' }
+              }
+            }
             if ((Get-EkdysStartupCommand) -ceq $startupCommand) {
               Remove-ItemProperty -LiteralPath "Registry::$startupKey" -Name $startupName
             }

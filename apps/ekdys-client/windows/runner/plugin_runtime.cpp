@@ -7,6 +7,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -23,6 +24,24 @@ constexpr UINT kRuntimeReady = WM_APP + 46;
 constexpr DWORD kPipeBytes = 64 * 1024;
 constexpr size_t kWriteBytes = 256 * 1024;
 constexpr size_t kPathChars = 32767;
+
+// Report only fixed operation names and OS codes through the existing standard
+// diagnostic stream. The pipe contents and paths never enter this stream.
+void RuntimeDiagnostic(const char* operation, DWORD status) {
+  HANDLE output = GetStdHandle(STD_ERROR_HANDLE);
+  if (!output || output == INVALID_HANDLE_VALUE) return;
+  std::array<char, 128> message{};
+  const int length = std::snprintf(message.data(), message.size(),
+                                   "Ekdys plugin runtime: %s (%lu)\n", operation, status);
+  if (length <= 0 || static_cast<size_t>(length) >= message.size()) return;
+  DWORD written = 0;
+  WriteFile(output, message.data(), static_cast<DWORD>(length), &written, nullptr);
+}
+
+bool LaunchFailed(const char* operation) {
+  RuntimeDiagnostic(operation, GetLastError());
+  return false;
+}
 
 struct CloseHandleDeleter {
   void operator()(HANDLE handle) const { CloseHandle(handle); }
@@ -270,29 +289,33 @@ class Child {
   }
 
   bool Launch(const std::filesystem::path& cli, const std::wstring& root) {
-    if (!read || !write || !exit_wait_) return false;
+    if (!read || !write || !exit_wait_) return LaunchFailed("create wait resources");
     const auto descriptor = PrivateDescriptor();
-    if (!descriptor) return false;
+    if (!descriptor) return LaunchFailed("apply pipe security");
     SECURITY_ATTRIBUTES security{sizeof(security), descriptor.get(), FALSE};
     auto stdin_pipe = Pipe::Create(true, security);
+    if (!stdin_pipe.client) return LaunchFailed("create input pipe");
     auto stdout_pipe = Pipe::Create(false, security);
+    if (!stdout_pipe.client) return LaunchFailed("create output pipe");
     SECURITY_ATTRIBUTES inherited{sizeof(inherited), nullptr, TRUE};
     auto stderr_null = Own(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE,
                                        &inherited, OPEN_EXISTING, 0, nullptr));
-    if (!stdin_pipe.client || !stdout_pipe.client || !stderr_null) return false;
+    if (!stderr_null) return LaunchFailed("open diagnostic sink");
 
     job_ = Own(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job_ || !SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation,
-                                         &limits, sizeof(limits))) return false;
+                                         &limits, sizeof(limits))) return LaunchFailed("create process job");
     std::array<HANDLE, 3> stdio{stdin_pipe.client.get(), stdout_pipe.client.get(),
                                stderr_null.get()};
     HANDLE job = job_.get();
     Attributes attributes;
     if (!attributes.Initialize() ||
         !attributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, stdio.data(), sizeof(stdio)) ||
-        !attributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job))) return false;
+        !attributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job))) {
+      return LaunchFailed("prepare inherited handles and job");
+    }
 
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
@@ -308,7 +331,7 @@ class Child {
     if (!CreateProcessW(cli.c_str(), command.data(), nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                         environment, cli.parent_path().c_str(), &startup.StartupInfo,
-                        &process)) return false;
+                        &process)) return LaunchFailed("create bundled CLI process");
     const Handle thread(process.hThread);
     process_ = Own(process.hProcess);
     pid = process.dwProcessId;
@@ -337,6 +360,7 @@ class Child {
     DWORD code;
     auto reply = std::move(exit_reply_);
     if (GetExitCodeProcess(process_.get(), &code)) {
+      if (code != EXIT_SUCCESS) RuntimeDiagnostic("bundled CLI exit", code);
       reply->Success(Value(static_cast<int64_t>(code)));
     } else {
       reply->Error("gui_cleanup_failed");
@@ -381,7 +405,11 @@ class PluginRuntime::State {
     const auto& method = call.method_name();
     if (method == "launchInfo") {
       const auto path = Utf8FromUtf16(BundledCli().c_str());
-      if (path.empty()) { reply->Error("gui_runtime_unavailable"); return; }
+      if (path.empty()) {
+        RuntimeDiagnostic("discover bundled CLI", ERROR_FILE_NOT_FOUND);
+        reply->Error("gui_runtime_unavailable");
+        return;
+      }
       reply->Success(Value(flutter::EncodableList{Value(path), Value("owned")}));
       return;
     }
@@ -393,6 +421,7 @@ class PluginRuntime::State {
       if (path.empty() || cli.empty() ||
           !RegularFile(cli.parent_path() / L"ekdys-worker.exe") ||
           (child_ && !child_->Exited())) {
+        RuntimeDiagnostic("admit launch request", ERROR_INVALID_DATA);
         reply->Error("gui_runtime_unavailable");
         return;
       }
