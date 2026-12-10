@@ -11,11 +11,11 @@ use std::{
 
 use windows_sys::{
     Wdk::Storage::FileSystem::{
-        FILE_ACCESS_INFORMATION, FILE_MODE_INFORMATION, FILE_PIPE_BYTE_STREAM_TYPE,
-        FILE_PIPE_CLIENT_END, FILE_PIPE_CONNECTED_STATE, FILE_PIPE_INFORMATION,
-        FILE_PIPE_LOCAL_INFORMATION, FILE_PIPE_QUEUE_OPERATION, FILE_SYNCHRONOUS_IO_ALERT,
-        FILE_SYNCHRONOUS_IO_NONALERT, FileAccessInformation, FileModeInformation,
-        FilePipeInformation, FilePipeLocalInformation, NtQueryInformationFile,
+        FILE_ACCESS_INFORMATION, FILE_INFORMATION_CLASS, FILE_MODE_INFORMATION,
+        FILE_PIPE_BYTE_STREAM_TYPE, FILE_PIPE_CLIENT_END, FILE_PIPE_CONNECTED_STATE,
+        FILE_PIPE_INFORMATION, FILE_PIPE_LOCAL_INFORMATION, FILE_PIPE_QUEUE_OPERATION,
+        FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT, FileAccessInformation,
+        FileModeInformation, FilePipeInformation, FilePipeLocalInformation, NtQueryInformationFile,
     },
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
     Win32::{
@@ -44,70 +44,68 @@ pub struct InheritedPipes {
     _serial: PhantomData<Cell<()>>,
 }
 
-fn std_pipe(id: u32, direction: u32) -> io::Result<(OwnedHandle, u32)> {
-    // The process owns its standard handles and keeps them open. Duplicate the
-    // borrow so that this adapter controls the lifetime of all its own handles.
-    let handle = unsafe { GetStdHandle(id) };
-    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return Err(invalid());
-    }
-    let owned = unsafe { BorrowedHandle::borrow_raw(handle) }.try_clone_to_owned()?;
-    let handle = owned.as_raw_handle();
-    let mut server = 0;
+fn query_pipe<T: Default>(handle: HANDLE, class: FILE_INFORMATION_CLASS) -> Option<T> {
     let mut status = IO_STATUS_BLOCK::default();
-    let mut mode = FILE_MODE_INFORMATION::default();
-    let mut access = FILE_ACCESS_INFORMATION::default();
-    let mut pipe = FILE_PIPE_LOCAL_INFORMATION::default();
-    let mut read_mode = FILE_PIPE_INFORMATION::default();
-    // These metadata queries do not consume any pipe data. Mode and access
-    // describe the opened handle, so synchronous or duplex handles never start I/O.
-    let admitted = unsafe {
-        GetFileType(handle) == FILE_TYPE_PIPE
-            && NtQueryInformationFile(
-                handle,
-                &mut status,
-                (&mut pipe as *mut FILE_PIPE_LOCAL_INFORMATION).cast(),
-                size_of_val(&pipe) as u32,
-                FilePipeLocalInformation,
-            ) == 0
-            && pipe.NamedPipeEnd == FILE_PIPE_CLIENT_END
-            && pipe.NamedPipeType == FILE_PIPE_BYTE_STREAM_TYPE
-            && pipe.NamedPipeState == FILE_PIPE_CONNECTED_STATE
-            && GetNamedPipeServerProcessId(handle, &mut server) != 0
-            && NtQueryInformationFile(
-                handle,
-                &mut status,
-                (&mut mode as *mut FILE_MODE_INFORMATION).cast(),
-                size_of_val(&mode) as u32,
-                FileModeInformation,
-            ) == 0
-            && mode.Mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0
-            && NtQueryInformationFile(
-                handle,
-                &mut status,
-                (&mut access as *mut FILE_ACCESS_INFORMATION).cast(),
-                size_of_val(&access) as u32,
-                FileAccessInformation,
-            ) == 0
-            && access.AccessFlags & (FILE_READ_DATA | FILE_WRITE_DATA) == direction
-            && NtQueryInformationFile(
-                handle,
-                &mut status,
-                (&mut read_mode as *mut FILE_PIPE_INFORMATION).cast(),
-                size_of_val(&read_mode) as u32,
-                FilePipeInformation,
-            ) == 0
-            && read_mode.CompletionMode == FILE_PIPE_QUEUE_OPERATION
+    let mut value = T::default();
+    // Only the fixed file information structures below are queried. These
+    // metadata checks neither submit stream I/O nor consume pipe bytes.
+    let queried = unsafe {
+        NtQueryInformationFile(
+            handle,
+            &mut status,
+            std::ptr::from_mut(&mut value).cast(),
+            size_of_val(&value) as u32,
+            class,
+        )
     };
-    if !admitted || server == 0 {
-        return Err(invalid());
+    (queried == 0).then_some(value)
+}
+
+fn std_pipe(id: u32, direction: u32) -> Result<(OwnedHandle, u32), &'static str> {
+    // The process keeps its standard handles open. Our duplicate owns the I/O lifetime.
+    let handle = unsafe { GetStdHandle(id) };
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        return Err("gui_private_pipes_required");
+    }
+    let owned = unsafe { BorrowedHandle::borrow_raw(handle) }
+        .try_clone_to_owned()
+        .map_err(|_| "gui_channel_failed")?;
+    let handle = owned.as_raw_handle();
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return Err("gui_private_pipes_required");
+    }
+    let pipe = query_pipe::<FILE_PIPE_LOCAL_INFORMATION>(handle, FilePipeLocalInformation)
+        .ok_or("gui_pipe_endpoint_query_failed")?;
+    if pipe.NamedPipeEnd != FILE_PIPE_CLIENT_END
+        || pipe.NamedPipeType != FILE_PIPE_BYTE_STREAM_TYPE
+        || pipe.NamedPipeState != FILE_PIPE_CONNECTED_STATE
+    {
+        return Err("gui_pipe_endpoint_invalid");
+    }
+    let mut server = 0;
+    if unsafe { GetNamedPipeServerProcessId(handle, &mut server) } == 0 || server == 0 {
+        return Err("gui_pipe_server_unavailable");
+    }
+    let mode = query_pipe::<FILE_MODE_INFORMATION>(handle, FileModeInformation)
+        .ok_or("gui_pipe_mode_query_failed")?;
+    if mode.Mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0 {
+        return Err("gui_pipe_mode_invalid");
+    }
+    let access = query_pipe::<FILE_ACCESS_INFORMATION>(handle, FileAccessInformation)
+        .ok_or("gui_pipe_access_query_failed")?;
+    if access.AccessFlags & (FILE_READ_DATA | FILE_WRITE_DATA) != direction {
+        return Err("gui_pipe_direction_invalid");
+    }
+    let read_mode = query_pipe::<FILE_PIPE_INFORMATION>(handle, FilePipeInformation)
+        .ok_or("gui_pipe_settings_query_failed")?;
+    if read_mode.CompletionMode != FILE_PIPE_QUEUE_OPERATION {
+        return Err("gui_pipe_completion_invalid");
     }
     Ok((owned, server))
 }
 
 impl InheritedPipes {
-    pub fn stdio() -> io::Result<Self> {
+    pub fn stdio() -> Result<Self, &'static str> {
         let (input, input_owner) = std_pipe(STD_INPUT_HANDLE, FILE_READ_DATA)?;
         let (output, output_owner) = std_pipe(STD_OUTPUT_HANDLE, FILE_WRITE_DATA)?;
         let mut process = PROCESS_BASIC_INFORMATION::default();
@@ -125,12 +123,12 @@ impl InheritedPipes {
             || input_owner != output_owner
             || input_owner as usize != process.InheritedFromUniqueProcessId
         {
-            return Err(io::ErrorKind::InvalidInput.into());
+            return Err("gui_pipe_parent_invalid");
         }
         // A non-inheritable, manual-reset event belongs to this serial channel.
         let event = unsafe { CreateEventW(null(), 1, 0, null()) };
         if event.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err("gui_channel_failed");
         }
         Ok(Self {
             input,

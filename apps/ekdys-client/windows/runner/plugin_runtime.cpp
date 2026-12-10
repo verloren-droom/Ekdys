@@ -51,12 +51,17 @@ void ReportCliRefusal(HANDLE pipe) {
                 &count, nullptr)) return;
   auto line = std::string_view(buffer.data(), count);
   line = line.substr(0, line.find_first_of("\r\n"));
-  constexpr std::array<const char*, 9> startup_codes{
+  constexpr const char* startup_codes[]{
       "gui_private_pipes_required", "gui_channel_failed",
       "gui_permission_state_unavailable", "plugin_library_unavailable",
       "plugin_library_private_required", "plugin_library_path_invalid",
       "plugin_library_busy", "process_dump_protection_unavailable",
-      "worker_executable_unavailable"};
+      "worker_executable_unavailable", "gui_pipe_endpoint_query_failed",
+      "gui_pipe_endpoint_invalid", "gui_pipe_server_unavailable",
+      "gui_pipe_mode_query_failed", "gui_pipe_mode_invalid",
+      "gui_pipe_access_query_failed", "gui_pipe_direction_invalid",
+      "gui_pipe_settings_query_failed", "gui_pipe_completion_invalid",
+      "gui_pipe_parent_invalid"};
   for (const char* code : startup_codes) {
     if (line == code) {
       RuntimeDiagnostic(code, EXIT_FAILURE);
@@ -173,6 +178,24 @@ struct Pipe {
                                   0, &inherited, OPEN_EXISTING,
                                   FILE_FLAG_OVERLAPPED, nullptr));
     if (!client) return {};
+    // Confirm the server sees the connection before transferring its client
+    // handle. CreateFile has already attached it, so no wait is needed.
+    OVERLAPPED connection{};
+    Handle connected(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!connected) return {};
+    connection.hEvent = connected.get();
+    if (!ConnectNamedPipe(server.get(), &connection)) {
+      const DWORD error = GetLastError();
+      if (error != ERROR_PIPE_CONNECTED) {
+        if (error == ERROR_IO_PENDING) {
+          CancelIoEx(server.get(), &connection);
+          DWORD count = 0;
+          GetOverlappedResult(server.get(), &connection, &count, TRUE);
+        }
+        SetLastError(error);
+        return {};
+      }
+    }
     return {std::move(server), std::move(client)};
   }
 };

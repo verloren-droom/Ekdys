@@ -6,13 +6,7 @@ pub(super) struct Pipes(InheritedPipes);
 
 impl Pipes {
     pub(super) fn stdio() -> Result<Self, &'static str> {
-        InheritedPipes::stdio().map(Self).map_err(|error| {
-            if error.kind() == io::ErrorKind::InvalidInput {
-                "gui_private_pipes_required"
-            } else {
-                "gui_channel_failed"
-            }
-        })
+        InheritedPipes::stdio().map(Self)
     }
 
     pub(super) fn read_prefix(&self, prefix: &mut [u8; 4]) -> Result<usize, &'static str> {
