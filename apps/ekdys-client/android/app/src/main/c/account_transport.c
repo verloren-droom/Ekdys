@@ -65,15 +65,18 @@ Java_com_benfach_ekdys_client_AccountTransport_awaitExit(JNIEnv *env, jobject se
     return result == 0 && observed.si_pid == child;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_benfach_ekdys_client_AccountTransport_join(JNIEnv *env, jobject self, jint child) {
+JNIEXPORT jint JNICALL
+Java_com_benfach_ekdys_client_AccountTransport_collectExit(JNIEnv *env, jobject self, jint child) {
     (void)env;
     (void)self;
-    if (child <= 0) return JNI_FALSE;
+    if (child <= 0) return -1;
     int status = 0;
     pid_t result;
     do {
         result = waitpid(child, &status, 0);
     } while (result < 0 && errno == EINTR);
-    return result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (result != child) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
 }

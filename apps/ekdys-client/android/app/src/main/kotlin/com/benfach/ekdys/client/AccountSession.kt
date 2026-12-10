@@ -21,7 +21,8 @@ internal object AccountTransport {
     external fun protectInput(): Boolean
     external fun spawn(cli: String, selection: String, mode: Int, input: Int, output: Int, keeper: Int): Int
     external fun awaitExit(pid: Int): Boolean
-    external fun join(pid: Int): Boolean
+    /** Reap the direct child. Signal exits use shell status; -1 marks a wait failure. */
+    external fun collectExit(pid: Int): Int
 }
 
 internal fun decodeHex(text: CharSequence, bytes: Int): ByteArray? {
@@ -102,12 +103,12 @@ internal class AndroidAccountSession(cli: String, digest: String, operation: Acc
     }
 
     fun join(): Boolean {
-        val closed = AccountTransport.join(child)
+        val status = AccountTransport.collectExit(child)
         synchronized(this) {
             finished = true
             try { socket.close() } finally { root.fill(0) }
         }
-        return closed
+        return status == 0
     }
 
     private fun cipher(mode: Int, tag: Byte, salt: ByteArray): Cipher {

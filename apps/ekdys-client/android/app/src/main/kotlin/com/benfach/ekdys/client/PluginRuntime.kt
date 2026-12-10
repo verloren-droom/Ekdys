@@ -26,8 +26,7 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                     // A failed waitid observation does not end ownership of the child.
                     runCatching { stop(OsConstants.SIGKILL) }
                 }
-                val joined = runCatching { AccountTransport.join(pid) }.getOrDefault(false)
-                val result = if (observed && joined) 0 else 1
+                val result = AccountTransport.collectExit(pid)
                 exitCode = result
                 result
             }
@@ -96,7 +95,7 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                         "finishInput" -> run(writer, result) { process.input.close(); null }
                         "wait" -> {
                             val code = process.exitCode
-                            if (code != null) result.success(code)
+                            if (code != null) reportExit(result, code)
                             else {
                                 check(process.waiting == null)
                                 process.waiting = result
@@ -152,7 +151,7 @@ internal class PluginRuntime(private val context: Context, private val channel: 
         waiter.execute {
             val exit = process.collect()
             ui.post {
-                process.waiting?.success(exit)
+                if (!closed) process.waiting?.let { reportExit(it, exit) }
                 process.waiting = null
             }
         }
@@ -161,8 +160,15 @@ internal class PluginRuntime(private val context: Context, private val channel: 
     private fun run(executor: ExecutorService, result: MethodChannel.Result, work: () -> Any?) {
         executor.execute {
             val value = runCatching(work)
-            ui.post { value.fold(result::success) { result.error("gui_channel_failed", null, null) } }
+            ui.post {
+                if (!closed) value.fold(result::success) { result.error("gui_channel_failed", null, null) }
+            }
         }
+    }
+
+    private fun reportExit(reply: MethodChannel.Result, status: Int) {
+        if (status >= 0) reply.success(status)
+        else reply.error("gui_cleanup_failed", null, null)
     }
 
     fun close() {
