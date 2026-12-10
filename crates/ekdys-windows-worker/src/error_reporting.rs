@@ -1,12 +1,19 @@
 use std::io;
-use windows_sys::Win32::System::{
-    ErrorReporting::{
-        WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH, WER_FAULT_REPORTING_DISABLE_SNAPSHOT_HANG,
-        WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE, WER_FAULT_REPORTING_FLAG_NOHEAP, WerGetFlags,
-        WerSetFlags,
+use windows_sys::Win32::{
+    Foundation::ERROR_NOT_FOUND,
+    System::{
+        Diagnostics::Debug::FACILITY_WIN32,
+        ErrorReporting::{
+            WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH, WER_FAULT_REPORTING_DISABLE_SNAPSHOT_HANG,
+            WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE, WER_FAULT_REPORTING_FLAG_NOHEAP,
+            WerGetFlags, WerSetFlags,
+        },
+        Threading::GetCurrentProcess,
     },
-    Threading::GetCurrentProcess,
 };
+
+// HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+const NO_REPORTING_SETTINGS: i32 = (0x8000_0000 | (FACILITY_WIN32 << 16) | ERROR_NOT_FOUND) as i32;
 
 const PRIVATE_REPORTING_FLAGS: u32 = WER_FAULT_REPORTING_FLAG_NOHEAP
     | WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE
@@ -19,7 +26,11 @@ pub fn disable_error_reporting() -> io::Result<()> {
     let mut flags = 0;
     let process = unsafe { GetCurrentProcess() };
     let read = unsafe { WerGetFlags(process, &mut flags) };
-    if read < 0 {
+    // A fresh process has no explicit WER settings. Preserve any flags WER
+    // returned for a configured process, and fail for other query errors.
+    if read == NO_REPORTING_SETTINGS {
+        flags = 0;
+    } else if read < 0 {
         return Err(io::Error::other(format!(
             "WerGetFlags before setup: {read:#010x}"
         )));
@@ -52,5 +63,6 @@ mod tests {
         let mut flags = 0;
         assert!(unsafe { WerGetFlags(GetCurrentProcess(), &mut flags) } >= 0);
         assert_eq!(flags & PRIVATE_REPORTING_FLAGS, PRIVATE_REPORTING_FLAGS);
+        disable_error_reporting().unwrap();
     }
 }
