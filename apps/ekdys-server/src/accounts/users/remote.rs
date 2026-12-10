@@ -841,31 +841,33 @@ impl DirectoryAccess<'_> {
                     })?;
                     continue;
                 }
-                self.with(&operation, |owner| {
-                    match opcode {
-                        1 => owner.remote_identity(
+                match opcode {
+                    1 => self.with(&operation, |owner| {
+                        owner.remote_identity(
                             &mut session,
                             user,
                             identity,
                             conversation,
                             &operation,
                             &command,
-                        )?,
-                        2 => {
-                            owner.with_session(&mut session, &operation, |_, current| current())?;
-                            if let Some(key) = &revoke {
-                                owner.revoke_device_login(user, key);
-                            }
-                            session.close();
-                            drop(presence_owner.take());
-                            owner.require_current(&operation)?;
-                            conversation.send(&command)?;
-                            owner.require_current(&operation)?;
+                        )
+                    })?,
+                    2 => self.with(&operation, |owner| {
+                        owner.with_session(&mut session, &operation, |_, current| current())?;
+                        if let Some(key) = &revoke {
+                            owner.revoke_device_login(user, key);
                         }
-                        presentation::READ | commands::PROFILE => {
-                            let prefix = [command[0], command[1]];
-                            let allowed = command[1] == presentation::READ
-                                || plugins.permits_profile(&conversation.receive()?);
+                        session.close();
+                        drop(presence_owner.take());
+                        owner.require_current(&operation)?;
+                        conversation.send(&command)?;
+                        owner.require_current(&operation)
+                    })?,
+                    presentation::READ | commands::PROFILE => {
+                        let prefix = [command[0], command[1]];
+                        let allowed = command[1] == presentation::READ
+                            || plugins.permits_profile(&conversation.receive()?);
+                        self.with(&operation, |owner| {
                             owner.with_active_session(
                                 &mut session,
                                 &operation,
@@ -884,14 +886,16 @@ impl DirectoryAccess<'_> {
                                         conversation.send(&[prefix[0], prefix[1], 0])
                                     }
                                 },
-                            )?;
-                        }
-                        presentation::WITHDRAW_AVATAR => {
-                            let body = conversation.receive()?;
-                            let id: [u8; 16] = body
-                                .as_slice()
-                                .try_into()
-                                .map_err(|_| "account_profile_invalid")?;
+                            )
+                        })?;
+                    }
+                    presentation::WITHDRAW_AVATAR => {
+                        let body = conversation.receive()?;
+                        let id: [u8; 16] = body
+                            .as_slice()
+                            .try_into()
+                            .map_err(|_| "account_profile_invalid")?;
+                        self.with(&operation, |owner| {
                             owner.with_active_session(
                                 &mut session,
                                 &operation,
@@ -912,26 +916,39 @@ impl DirectoryAccess<'_> {
                                         u8::from(withdrawn),
                                     ])
                                 },
-                            )?;
-                        }
-                        avatar::WRITE | presentation::WRITE_NICKNAME => {
+                            )
+                        })?;
+                    }
+                    avatar::WRITE | presentation::WRITE_NICKNAME => {
+                        self.with(&operation, |owner| {
+                            owner.require_current(&operation)?;
+                            session.validate(owner.active()?)
+                        })?;
+                        let incoming = if opcode == avatar::WRITE {
+                            avatar::receive(conversation)?
+                        } else {
+                            conversation.receive()?
+                        };
+                        self.with(&operation, |owner| {
                             owner.write_profile(
                                 &mut session,
                                 [command[0], command[1]],
+                                incoming,
                                 conversation,
                                 &operation,
-                            )?;
+                            )
+                        })?;
+                    }
+                    ekdys_peer::account::announcement::READ => {
+                        let body = conversation.receive()?;
+                        if body.len() > 160 {
+                            return Err("peer_account_protocol");
                         }
-                        ekdys_peer::account::announcement::READ => {
-                            let body = conversation.receive()?;
-                            if body.len() > 160 {
-                                return Err("peer_account_protocol");
-                            }
-                            let ekdys_core::JsonObject(poll): ekdys_core::JsonObject<
-                                announcement::Poll,
-                            > = serde_json::from_slice(&body)
-                                .map_err(|_| "peer_account_protocol")?;
-                            poll.validate().map_err(|_| "peer_account_protocol")?;
+                        let ekdys_core::JsonObject(poll): ekdys_core::JsonObject<
+                            announcement::Poll,
+                        > = serde_json::from_slice(&body).map_err(|_| "peer_account_protocol")?;
+                        poll.validate().map_err(|_| "peer_account_protocol")?;
+                        self.with(&operation, |owner| {
                             owner.with_active_session(
                                 &mut session,
                                 &operation,
@@ -957,31 +974,38 @@ impl DirectoryAccess<'_> {
                                     current()?;
                                     conversation.send(&response)
                                 },
-                            )?;
-                        }
-                        commands::OPEN
-                        | commands::CHECK
-                        | commands::CLOSE
-                        | commands::FOREGROUND => {
+                            )
+                        })?;
+                    }
+                    commands::OPEN | commands::CHECK | commands::CLOSE | commands::FOREGROUND => {
+                        let request = conversation.receive()?;
+                        self.with(&operation, |owner| {
                             owner.with_session(&mut session, &operation, |_, current| {
-                                plugins.respond([command[0], command[1]], conversation, current)
-                            })?;
-                        }
-                        commands::CALL => {
-                            let deadline = (Instant::now() + crate::engine::REQUEST_TIMEOUT)
-                                .min(conversation.deadline());
-                            let header_length = if attachment {
-                                protocol::ATTACHMENT_COMMAND_BYTES
-                            } else {
-                                2
-                            };
-                            let body;
-                            let request = if attachment {
-                                &command[header_length..]
-                            } else {
-                                body = conversation.receive()?;
-                                &body
-                            };
+                                plugins.respond(
+                                    [command[0], command[1]],
+                                    &request,
+                                    conversation,
+                                    current,
+                                )
+                            })
+                        })?;
+                    }
+                    commands::CALL => {
+                        let deadline = (Instant::now() + crate::engine::REQUEST_TIMEOUT)
+                            .min(conversation.deadline());
+                        let header_length = if attachment {
+                            protocol::ATTACHMENT_COMMAND_BYTES
+                        } else {
+                            2
+                        };
+                        let body;
+                        let request = if attachment {
+                            &command[header_length..]
+                        } else {
+                            body = conversation.receive()?;
+                            &body
+                        };
+                        self.with(&operation, |owner| {
                             let reply = owner.with_active_session(
                                 &mut session,
                                 &operation,
@@ -1009,12 +1033,11 @@ impl DirectoryAccess<'_> {
                                     Ok(reply)
                                 },
                             )?;
-                            conversation.send(&reply.encode(&command[..header_length])?)?;
-                        }
-                        _ => unreachable!("validated command"),
+                            conversation.send(&reply.encode(&command[..header_length])?)
+                        })?;
                     }
-                    Ok(())
-                })?;
+                    _ => unreachable!("validated command"),
+                }
                 if opcode == 2 {
                     return Ok(());
                 }

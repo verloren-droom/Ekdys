@@ -95,6 +95,20 @@ export function checkServer(source, { fallback, catalogs }, manifest) {
     return { status: value.status, record: output.value, value, bytes: Buffer.byteLength(output.response) };
   }
   const fields = { token: "1".repeat(32), text: "Longer message" };
+  for (const [source, terms, expected] of [
+    ["xAAABAy", ["aa", "aba"], "x*****y"],
+    ["xA\u200bBy", ["ab"], "x***y"],
+    ["xA\u200bBy", ["a", "b"], "x*\u200b*y"],
+    ["xＡﬃy", ["affi"], "x**y"],
+    ["xA\u030ay", ["å"], "x**y"],
+    ["xİ😀y", ["i\u0307😀"], "x**y"],
+    ["前后前", ["前"], "*后*"],
+  ]) {
+    const result = message("send", { ...fields, text: source }, {
+      relation: "active", read: { first: 0, second: 0 }, messages: [],
+    }, { terms, muted: [] });
+    assert.equal(result.value.text, expected);
+  }
   const sent = message("send", fields, {
     relation: "active", read: { first: 0, second: 0 }, messages: [],
   });
@@ -628,7 +642,10 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   assert.throws(() => write(0, 1));
   const { owner: _owner, ...beforeOwnershipTracking } = page;
   records.set(firstPage, JSON.stringify(beforeOwnershipTracking));
-  assert.equal(write(0, 0).status, "staged");
+  assert.throws(() => write(0, 0));
+  assert.equal(records.get(firstPage), JSON.stringify(beforeOwnershipTracking));
+  records.set(firstPage, JSON.stringify({ ...page, generation: page.generation + 1 }));
+  assert.throws(() => write(0, 0));
   records.set(firstPage, JSON.stringify(page));
   fileTransferLimit = "1";
   assert.equal(write(0, 1).status, "attachment_too_large");

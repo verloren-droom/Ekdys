@@ -58,46 +58,54 @@ export function guardsMessage(operation: string): boolean {
 function maskTerms(source: string, terms: string[]): string {
   if (terms.length === 0) return source;
   const normalized = normalizeForMatch(source);
-  const hits: [number, number][] = [];
+  // Overlaps sharing a start can be masked together. Offsets fit the message byte limit.
+  let matchEnds: Uint16Array | undefined;
   for (const word of terms) {
     for (let start = normalized.indexOf(word); start >= 0; start = normalized.indexOf(word, start + 1)) {
-      hits.push([start, start + word.length]);
+      matchEnds ??= new Uint16Array(normalized.length);
+      matchEnds[start] = Math.max(matchEnds[start]!, start + word.length);
     }
   }
-  if (hits.length === 0) return source;
+  if (matchEnds === undefined) return source;
 
-  // NFKC can combine or expand source characters. Track each normalized unit
-  // back to its source span, then mask overlapping matches together.
-  const sourcePoints = Array.from(source);
-  let prefix = "";
-  let compatible = "";
+  const compatible = source.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const points = Array.from(source);
+  // Only composition, expansion or removed controls require reconstructing source spans.
   const origins: [number, number][] = [];
-  for (const [index, point] of sourcePoints.entries()) {
-    prefix += point;
-    const updated = prefix.normalize("NFKC").replace(/\p{Cf}/gu, "");
-    let shared = 0;
-    while (shared < compatible.length && compatible[shared] === updated[shared]) shared++;
-    const start = origins[shared]?.[0] ?? index;
-    origins.length = shared;
-    while (origins.length < updated.length) origins.push([start, index + 1]);
-    compatible = updated;
+  if (compatible !== source) {
+    let prefix = "";
+    let previous = "";
+    for (const [index, point] of points.entries()) {
+      prefix += point;
+      const updated = prefix.normalize("NFKC").replace(/\p{Cf}/gu, "");
+      let shared = 0;
+      while (shared < previous.length && previous[shared] === updated[shared]) shared++;
+      const start = origins[shared]?.[0] ?? index;
+      origins.length = shared;
+      while (origins.length < updated.length) origins.push([start, index + 1]);
+      previous = updated;
+    }
   }
-  const spans: [number, number][] = [];
+  const starts = new Uint16Array(normalized.length);
+  const ends = new Uint16Array(normalized.length);
   let units = 0;
+  let folded = 0;
+  let index = 0;
   for (const point of compatible) {
-    const first = origins[units]!;
-    const last = origins[units + point.length - 1]!;
-    for (let index = 0; index < point.toLowerCase().length; index++) spans.push([first[0], last[1]]);
+    const next = folded + point.toLowerCase().length;
+    starts.fill(origins[units]?.[0] ?? index, folded, next);
+    ends.fill(origins[units + point.length - 1]?.[1] ?? index + 1, folded, next);
+    folded = next;
     units += point.length;
+    index++;
   }
-  if (spans.length !== normalized.length) return "*".repeat(sourcePoints.length);
-  const masked = new Uint8Array(sourcePoints.length);
-  for (const [start, end] of hits) {
-    const first = spans[start];
-    const last = spans[end - 1];
-    if (first && last) masked.fill(1, first[0], last[1]);
+  if (folded !== normalized.length) return "*".repeat(points.length);
+  const masked = new Uint8Array(points.length);
+  for (let start = 0; start < matchEnds.length; start++) {
+    const end = matchEnds[start]!;
+    if (end) masked.fill(1, starts[start]!, ends[end - 1]!);
   }
-  return sourcePoints.map((point, index) => masked[index] ? "*" : point).join("");
+  return points.map((point, index) => masked[index] ? "*" : point).join("");
 }
 
 export function messagePolicy(guard: NonNullable<DataInput["guards"]>[number] | undefined, sender: string) {

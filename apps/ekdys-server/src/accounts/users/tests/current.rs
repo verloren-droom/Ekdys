@@ -67,6 +67,76 @@ fn lost_budget_completion_retires_owner_keeps_reservation_and_requires_fresh_act
 }
 
 #[test]
+fn restored_pre_deletion_directory_cannot_reactivate_the_account() {
+    let pki = Pki::new();
+    let directory = Directory::new();
+    let state = Directory::new();
+    let stopped = AtomicBool::new(false);
+    let control = control(&stopped);
+    let mut owner = directory.init(&control);
+    let (id, password) = activate(
+        &mut owner,
+        &mut Mail::new(),
+        "restore@example.test",
+        &control,
+    );
+    let mut session = owner
+        .login(&id, &password, Instant::now(), &control)
+        .unwrap();
+    let backup = fs::read(directory.path()).unwrap();
+    let budget_path = budget::budget_path(&directory);
+    let budget_backup = fs::read(&budget_path).unwrap();
+    let backup_hash = owner.selection().unwrap().record_hash;
+    let original = owner.current_selection(&control).unwrap();
+    let mut authority =
+        Authority::initialize(&state.path(), original, Zeroizing::new([0x62; 32]), &|| {
+            Ok(())
+        })
+        .unwrap();
+    serve_mailbox(&mut authority, &pki, |client| {
+        owner.bind_current_authority(client, &control).unwrap();
+        owner
+            .begin_account_deletion(
+                &mut session,
+                &id,
+                &password,
+                &control,
+                |_| Ok(()),
+                |_| Ok(()),
+            )
+            .unwrap();
+        owner
+            .complete_account_deletion(&id, &control, |_| Ok(()), |_| Ok(()))
+            .unwrap();
+    });
+    owner.close().unwrap();
+    fs::write(directory.path(), backup).unwrap();
+    fs::write(budget_path, budget_backup).unwrap();
+    let mut restored = directory.open(&backup_hash, &control);
+    let stale = restored.current_selection(&control).unwrap();
+    assert_eq!(stale.hash, original.hash);
+    let generation = authority.state().unwrap().generation;
+    assert_eq!(
+        authority.activate(generation, stale, &|| Ok(())),
+        Err("current_selection_rejected")
+    );
+    serve_mailbox(&mut authority, &pki, |client| {
+        assert_eq!(
+            restored.bind_current_authority(client, &control),
+            Err("current_rejected")
+        );
+        assert_eq!(
+            restored
+                .login(&id, &password, Instant::now(), &control)
+                .err(),
+            Some("user_directory_retired")
+        );
+    });
+    restored.close().unwrap();
+    authority.close().unwrap();
+}
+
+#[test]
 fn budget_only_rollback_cannot_reactivate_and_durable_current_copy_recovers() {
     let pki = Pki::new();
     let directory = Directory::new();

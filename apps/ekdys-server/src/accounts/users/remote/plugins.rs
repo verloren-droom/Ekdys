@@ -156,15 +156,15 @@ impl<'a> PluginSessions<'a> {
     pub(super) fn respond(
         &mut self,
         prefix: [u8; 2],
+        request: &[u8],
         conversation: &mut Conversation<'_, '_>,
         current: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let request = conversation.receive()?;
         current()?;
         let mut response = Zeroizing::new(prefix.to_vec());
         match prefix[1] {
             protocol::OPEN => {
-                let (package, background) = protocol::parse_open(&request)?;
+                let (package, background) = protocol::parse_open(request)?;
                 match self.open(*package, background)? {
                     protocol::OpenReply::Opened(id) => {
                         response.push(protocol::OPENED);
@@ -180,7 +180,7 @@ impl<'a> PluginSessions<'a> {
                 }
             }
             protocol::CHECK | protocol::CLOSE => {
-                let (package, id) = protocol::parse_session(&request)?;
+                let (package, id) = protocol::parse_session(request)?;
                 let found = self.find(package, id);
                 if prefix[1] == protocol::CLOSE
                     && let Some(index) = found
@@ -190,7 +190,7 @@ impl<'a> PluginSessions<'a> {
                 response.push(u8::from(found.is_some()));
             }
             protocol::FOREGROUND => {
-                let [value] = request.as_slice() else {
+                let [value] = request else {
                     return Err("account_plugin_protocol");
                 };
                 self.foreground = protocol::flag(*value)?;

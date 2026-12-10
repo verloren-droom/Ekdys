@@ -428,6 +428,7 @@ impl UserDirectory {
         &mut self,
         session: &mut UserSession,
         command: [u8; 2],
+        request: Zeroizing<Vec<u8>>,
         conversation: &mut Conversation<'_, '_>,
         control: &MailControl<'_>,
     ) -> Result<(), &'static str> {
@@ -440,10 +441,9 @@ impl UserDirectory {
         let result =
             self.with_active_session(session, control, &|_| Ok(()), |active, subject, current| {
                 let mut incoming = match field {
-                    Field::Avatar => avatar::receive(conversation)?,
+                    Field::Avatar => request,
                     Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
                     Field::Nickname => {
-                        let request = conversation.receive()?;
                         let valid = request.split_first().is_some_and(|(len, bytes)| {
                             usize::from(*len) == bytes.len()
                                 && std::str::from_utf8(bytes).is_ok_and(profile::valid_nickname)
@@ -620,7 +620,7 @@ fn account_deletion_removes_only_owned_profiles_and_retains_id_across_reopen() {
         .complete_account_deletion(&alice, &control, |_| Ok(()), |_| Ok(()))
         .unwrap();
     owner.close().unwrap();
-    let owner = directory.open(completed.record_hash(), &control);
+    let mut owner = directory.open(completed.record_hash(), &control);
     let active = owner.active().unwrap();
     assert_eq!(active.users.len(), 1);
     assert_eq!(
@@ -643,5 +643,32 @@ fn account_deletion_removes_only_owned_profiles_and_retains_id_across_reopen() {
                 .is_some()
         );
     }
+    let (new_id, new_password) =
+        activate(&mut owner, &mut Mail::new(), "alice@example.test", &control);
+    assert_ne!(new_id, alice);
+    assert!(
+        owner
+            .login(&alice, &password, Instant::now(), &control)
+            .is_err()
+    );
+    assert!(
+        owner
+            .login("alice@example.test", &password, Instant::now(), &control)
+            .is_err()
+    );
+    let mut registered = owner
+        .login(
+            "alice@example.test",
+            &new_password,
+            Instant::now(),
+            &control,
+        )
+        .unwrap();
+    owner
+        .with_session(&mut registered, &control, |identity, _| {
+            assert_eq!(identity.id(), new_id);
+            Ok(())
+        })
+        .unwrap();
     owner.close().unwrap();
 }
