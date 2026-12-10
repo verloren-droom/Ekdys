@@ -357,7 +357,16 @@ fn authenticated_wss_idle_upload_expires_and_explicit_read_reconciles_a_discarde
     // policy or a fresh deadline for each appended message.
     thread::sleep(Duration::from_millis(1_100));
     let result = alice.append_upload(expired, 0, &[8]);
-    rejected(&alice, &result, expired, "upload_missing");
+    // An idle sweep may already have removed the candidate. If the append
+    // observes it first, the unchanged parent deadline rejects and removes it.
+    let code = match result["code"].as_str() {
+        Some("upload_missing") => "upload_missing",
+        Some("request_expired") => "request_expired",
+        _ => panic!("unexpected expired-upload receipt: {result}"),
+    };
+    rejected(&alice, &result, expired, code);
+    let removed = alice.append_upload(expired, 0, &[8]);
+    rejected(&alice, &removed, expired, "upload_missing");
     alice.expect_read(Some("1"), Some(ALICE_ORIGINAL));
     let upload = alice.begin_upload(Some("1"), ALICE_UPDATED.len());
     alice.id += 1;

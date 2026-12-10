@@ -201,7 +201,7 @@ append的offset为当前已收字节数，value为RFC4648标准字母表及必�
 | rejected | 无 | 明确静态拒绝；候选不存在为upload_missing，不能伪造取消成功 |
 | unknown | 无 | 仅storage_commit_unknown或storage_commit_unknown_rollback_failed；须显式对账 |
 
-连接替换、断连／close、会话到期及停机沿原actor清理候选；原循环也清理父期限／票据／输入声明失效的暂存，不等待下一片。Store锁定、冷解锁、关闭或交接尝试先销毁候选，失败也不复活；因此同Context关闭重开不能接续旧正文。清理是本机内存释放，不保证客户端收到拒绝回执，也不等于追溯撤销已提交记录或全局明文擦除。
+连接替换、断连／close、会话到期及停机沿原 actor 清理候选。原循环也清理父期限、票据或输入声明失效的暂存。父期限到达后，若空闲清理已执行，追加收到 `upload_missing`。若追加先取得过期候选，则返回 `request_expired` 并销毁候选。两种调度顺序均不会写入记录，后续对同一候选的追加返回 `upload_missing`。Store 锁定、冷解锁、关闭或交接尝试先销毁候选，失败后也禁止恢复旧正文。
 
 SDK的`uploadRecord`顺序发送begin与append，每次先核对完整回执的kind／期待id／uploadId／长度和状态再发送下一片：begin须为nextOffset=0且totalBytes等于输入长度的staged，中间片须确认精确累计长度，末片须为committed。成功返回`{uploadId,recordRevision}`，未知提交以`RecordUploadError.code=record_upload_unknown`及静态detailCode保留原因。默认本地总期限一秒；选项只能收紧为1–1000ms，不能延长服务器父期限。exchange在发送前保留原请求号，并绑定同一主体／连接；begin短元数据由transport结合totalBytes构造。helper不自动重试或cancel，不交付部分成功；最后一片发出后缺失、无效、超时或取消回执，均不能认定未提交。调用方须显式按记录内容／版本读取对账，再以新用户操作和CAS决定后续行为；不重放末片，也不把已提交后的upload_missing当作未执行证明。SDK暂存及JS字符串的擦除能力与Rust、TLS内部各自有边界，不承诺抹除所有运行时副本。
 
