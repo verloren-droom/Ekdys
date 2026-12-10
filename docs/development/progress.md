@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+客户端启动契约统一了原生选定 CLI 的路径核对与握手前的固定错误回执。本机 14 项 Flutter 桥接回归通过，覆盖拒绝错误路径、无效插件库和修正后恢复。Rust CLI 的 Clippy、Windows x64 GNU 目标检查和文档检查通过。前一提交的 Android、iOS、macOS 与 Linux 客户端作业通过，产品检查通过。Windows 原生 WER、隔离、构建和插件存储回归通过，安装后的 CLI 以状态 1 退出。Windows 运行器在退出时从专属诊断管道读取有限字节，仅转交识别出的固定启动错误。该诊断待 Windows 安装作业复验。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/48508119330) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48508119439)
+
 2026-12-10，共享直连库的单次交换、密码端点、有界 TLS 接入、事件响应和文件流均已接入 Windows 就绪适配。接入池在 Unix 使用栈上描述符数组，在 Windows 复用监听器的 Mio 队列。认证后的连接退出接入队列，由单会话接管。Rust 1.99.1 的 macOS ARM64 通过 27 项库测试及 6 项真实 TLS 夹具，覆盖取消、满池和许可回收、连续事件、密码端点及两种文件传输。Windows x64 GNU、Linux ARM64 musl、Android ARM64 及 iOS ARM64 模拟器的共享库与调用方通过交叉检查。Windows 与 Linux 的原生回归已加入构建作业，实跑及同负载资源比较待验。 [直连契约](../contracts/host/peer-connections.md) · [平台矩阵](../clients/platforms.md)
 
 本机工作区验收通过，包括实际 QuickJS worker 超时退出和新调用恢复，日志为 `.cache/platform-peer-workspace-serial-20261210.log`。同次优化开发构建经默认私网 TLS 完成 600 轮、1,200 次 Ping 和 600 次消息交付。Ping p99 为 19.292 ms，两发送方交付 p99 分别为 22.696 ms 和 27.034 ms，最大值分别为 157.301 ms 和 118.782 ms。8 个样本超过 25 ms，未达标。最高样本从写完到收到回执用时 145.733 ms，进程树采样峰值 RSS 为 7,360 KiB。原始结果为 `.cache/performance/server-lan-peer-followup-600-20261210.json`。 [性能验收](verification.md#局域网会话测量)

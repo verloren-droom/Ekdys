@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,32 @@ void RuntimeDiagnostic(const char* operation, DWORD status) {
   if (length <= 0 || static_cast<size_t>(length) >= message.size()) return;
   DWORD written = 0;
   WriteFile(output, message.data(), static_cast<DWORD>(length), &written, nullptr);
+}
+
+void ReportCliRefusal(HANDLE pipe) {
+  DWORD available = 0;
+  if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) ||
+      available == 0) return;
+  // Rust writes one stable error code before any optional structured report.
+  // Only explicitly recognized startup failures leave this private pipe.
+  std::array<char, 96> buffer{};
+  DWORD count = 0;
+  if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()),
+                &count, nullptr)) return;
+  auto line = std::string_view(buffer.data(), count);
+  line = line.substr(0, line.find_first_of("\r\n"));
+  constexpr std::array<const char*, 9> startup_codes{
+      "gui_private_pipes_required", "gui_channel_failed",
+      "gui_permission_state_unavailable", "plugin_library_unavailable",
+      "plugin_library_private_required", "plugin_library_path_invalid",
+      "plugin_library_busy", "process_dump_protection_unavailable",
+      "worker_executable_unavailable"};
+  for (const char* code : startup_codes) {
+    if (line == code) {
+      RuntimeDiagnostic(code, EXIT_FAILURE);
+      return;
+    }
+  }
 }
 
 bool LaunchFailed(const char* operation) {
@@ -297,10 +324,17 @@ class Child {
     if (!stdin_pipe.client) return LaunchFailed("create input pipe");
     auto stdout_pipe = Pipe::Create(false, security);
     if (!stdout_pipe.client) return LaunchFailed("create output pipe");
-    SECURITY_ATTRIBUTES inherited{sizeof(inherited), nullptr, TRUE};
-    auto stderr_null = Own(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE,
-                                       &inherited, OPEN_EXISTING, 0, nullptr));
-    if (!stderr_null) return LaunchFailed("open diagnostic sink");
+    SECURITY_ATTRIBUTES inherited{sizeof(inherited), descriptor.get(), TRUE};
+    HANDLE diagnostic_read = nullptr;
+    HANDLE diagnostic_write = nullptr;
+    if (!CreatePipe(&diagnostic_read, &diagnostic_write, &inherited, kPipeBytes)) {
+      return LaunchFailed("create diagnostic pipe");
+    }
+    Handle diagnostics(diagnostic_read);
+    const Handle stderr_pipe(diagnostic_write);
+    if (!SetHandleInformation(diagnostics.get(), HANDLE_FLAG_INHERIT, 0)) {
+      return LaunchFailed("protect diagnostic pipe");
+    }
 
     job_ = Own(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -308,7 +342,7 @@ class Child {
     if (!job_ || !SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation,
                                          &limits, sizeof(limits))) return LaunchFailed("create process job");
     std::array<HANDLE, 3> stdio{stdin_pipe.client.get(), stdout_pipe.client.get(),
-                               stderr_null.get()};
+                               stderr_pipe.get()};
     HANDLE job = job_.get();
     Attributes attributes;
     if (!attributes.Initialize() ||
@@ -337,6 +371,7 @@ class Child {
     pid = process.dwProcessId;
     input = std::move(stdin_pipe.server);
     output = std::move(stdout_pipe.server);
+    diagnostics_ = std::move(diagnostics);
     return true;
   }
 
@@ -360,7 +395,11 @@ class Child {
     DWORD code;
     auto reply = std::move(exit_reply_);
     if (GetExitCodeProcess(process_.get(), &code)) {
-      if (code != EXIT_SUCCESS) RuntimeDiagnostic("bundled CLI exit", code);
+      if (code != EXIT_SUCCESS) {
+        ReportCliRefusal(diagnostics_.get());
+        RuntimeDiagnostic("bundled CLI exit", code);
+      }
+      diagnostics_.reset();
       reply->Success(Value(static_cast<int64_t>(code)));
     } else {
       reply->Error("gui_cleanup_failed");
@@ -376,6 +415,7 @@ class Child {
  private:
   Handle job_;
   Handle process_;
+  Handle diagnostics_;
   WindowWait exit_wait_;
   Reply exit_reply_;
 };

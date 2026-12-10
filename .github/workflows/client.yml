@@ -603,7 +603,7 @@ jobs:
             foreach ($runtimeLog in $runtimeLogs) {
               if (Test-Path -LiteralPath $runtimeLog) {
                 Get-Content -LiteralPath $runtimeLog -Tail 12 |
-                  Where-Object { $_ -match '^Ekdys plugin runtime: [a-z A-Z]+ \([0-9]+\)$' }
+                  Where-Object { $_ -match '^Ekdys plugin runtime: [a-z A-Z_]+ \([0-9]+\)$' }
               }
             }
             if ((Get-EkdysStartupCommand) -ceq $startupCommand) {
