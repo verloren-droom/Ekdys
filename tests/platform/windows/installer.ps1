@@ -30,6 +30,10 @@ function Invoke-EkdysInstaller($phase, $executable, $arguments) {
     if ($process.ExitCode -ne 0) {
       throw "Windows installer phase $phase exited with code $($process.ExitCode). See the uploaded setup log."
     }
+    if ($phase -ne 'uninstall' -and
+        !(Select-String -LiteralPath $log -SimpleMatch -Quiet 'Installed Ekdys worker is ready.')) {
+      throw "Windows installer phase $phase did not prepare worker isolation. See the uploaded setup log."
+    }
   } finally {
     $process.Dispose()
   }

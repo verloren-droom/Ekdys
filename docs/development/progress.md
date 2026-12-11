@@ -6,7 +6,9 @@
 
 ## 当前结论与下一步
 
-受信记录清理在一次 Store 写事务内复用两条 SQL 语句，逐次执行后清除替换正文的绑定。事务仍逐条复核修订和取消状态，提交前复核原 Host 授权。本机 macOS ARM64 的 SQLCipher 库回归通过 67 项，3 项显式专项跳过。存储 Clippy 和 246 项工具测试通过。本机完整工作区复跑在 Rust 测试链接阶段因磁盘空间不足结束。 [受信记录清理](../contracts/host/storage.md#受信记录清理)
+Windows 原生验收通过首次安装、窗口复用、随包 CLI 和隔离 worker。覆盖安装由 Restart Manager 结束旧应用和 CLI 后已写完文件，随后在安装后步骤超时。worker 配置改为由安装器以无控制台方式启动并接收固定诊断。安装验收检查首次与覆盖安装的 worker 配置回执。 [Windows 原生作业](https://github.com/verloren-droom/Ekdys/actions/runs/48707296587/job/149721591487)
+
+受信记录清理在一次 Store 写事务内复用两条 SQL 语句，逐次执行后清除替换正文的绑定。事务仍逐条复核修订和取消状态，提交前复核原 Host 授权。本机 macOS ARM64 通过 SQLCipher 库回归 67 项和读写、复制、交接集成回归 17 项，3 项显式专项跳过。存储 Clippy 和 246 项工具测试通过。本机完整工作区复跑在 Rust 测试链接阶段因磁盘空间不足结束。 [受信记录清理](../contracts/host/storage.md#受信记录清理)
 
 提交 `6e155e2` 的 GitHub macOS、Ubuntu 产品检查及原生 SQLCipher 全部通过。原生作业用时 250.417 秒，完成八阶段、四次 Store 强制终止恢复、十一项产物校验及文件故障检查。客户端的 macOS、iOS、Linux 构建通过，Android 开发包在 Gradle 依赖解析失败后同提交复跑通过。Windows 原生服务端控制帧、对端 TLS 和 Flutter 桥接回归通过，安装验收随后超时。现将 Windows 安装旅程移入独立脚本，分别记录首次安装、覆盖安装及卸载，单次安装器进程等待上限 90 秒。原生 Rust 检查复用打包的构建目录。 [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48699131758) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/48699131710)
 

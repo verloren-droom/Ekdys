@@ -38,11 +38,16 @@ var
   WorkerSetupCode: Integer;
 begin
   if Step = ssPostInstall then begin
-    if Exec(ExpandConstant('{app}\ekdys-cli.exe'), 'worker prepare-installation',
-            ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated,
-            WorkerSetupCode) then begin
+    Log('Preparing the installed Ekdys worker.');
+    { ExecAndLogOutput launches the CLI without a console, including after
+      Restart Manager has closed the old application and its runtime. }
+    if ExecAndLogOutput(ExpandConstant('{app}\ekdys-cli.exe'), 'worker prepare-installation',
+                        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated,
+                        WorkerSetupCode, nil) then begin
       if WorkerSetupCode <> 0 then
         Log('Ekdys worker isolation setup failed, leaving execution unavailable.')
+      else
+        Log('Installed Ekdys worker is ready.')
     end else
       Log('Ekdys worker isolation setup could not be started.');
   end;
