@@ -8,6 +8,8 @@
 
 GitHub 插件安装以精确 Release 标签链接为入口。CLI 校验附件及构建归档，检查更新时按相同发布标识和三段数字版本选择候选。第一方发布流程仅上传 Release 附件。已实测公开的 `plugin-chat-ts-v0.1.1` 客户端归档安装、包摘要复核及当前版本检查。macOS ARM64 的 CLI、核心、包准入及原生更新共 147 项 Rust 测试通过，1 项显式跳过。Flutter 92 项、SDK 91 项及发布工具 3 项通过，Windows x64 GNU 交叉检查通过。Flutter 测试首轮遇到磁盘不足，后续修正签名计划与在线候选使用独立版本的测试断言，三套组件测试复跑通过。 [插件包来源](../contracts/host/package-sources.md) · [真实下载标签](https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1)
 
+初版替换仍使用 `0.1.1`。聊天和 AI Agent 清单保留原版本，来源只声明 Release 标识。Rust／TypeScript 清单、CLI 来源收据与客户端测试同步迁移。本机 140 项 Rust 回归、13 项 Flutter 回归和 91 项 SDK 测试通过，另有 1 项 Rust 夹具显式跳过。本次采用同标签替换附件，常规更新继续选择严格更新的版本。 [来源契约](../contracts/host/package-sources.md)
+
 Windows MSVC 已通过异步读取消和回收、原生控制帧及退出唤醒。离线签名夹具提前关闭写端，子进程因此拒绝已断开的管道。夹具现在由启动者保持写端并在排空后交付 EOF，同时监督并回收直接子进程。修正后的测试已通过 Windows x64 GNU 链接，并移到打包前的 Windows 原生检查。 [首次原生作业](https://github.com/verloren-droom/Ekdys/actions/runs/48719724667/job/149762891449)
 
 客户端 `register-public` 移出 Unix 限制。Windows 只接收直接启动者创建的私有异步管道。各平台共用有界加密帧、原期限及固定 TLS 注册入口，输出帧头由一次写入交付。macOS ARM64 的真实 CLI 通过注册状态与公开配置 5 项、远程账户 23 项，2 项显式跳过。Windows x64 GNU 通过 CLI 与注册状态夹具交叉检查，安装作业使用随包 CLI 运行同一合成 TLS 旅程。Windows 的图形账号、凭据恢复及持续登录另待接入。 [客户端接入](local-servers.md)

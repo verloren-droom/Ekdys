@@ -251,7 +251,7 @@ fn acquire(
     if manifest.target != target
         || manifest.version != version
         || declared.github_name() != Some(repository)
-        || release_slug(declared, target).is_some_and(|declared| declared != slug)
+        || declared.release.is_some_and(|declared| declared != slug)
     {
         return Err(INVALID);
     }
@@ -300,24 +300,6 @@ fn package_digest(
         }
     }
     selected.ok_or(MISSING)
-}
-
-// The previously published first-party manifests identify the same slug in
-// their recorded build path. No repository content is read using that path.
-pub(super) fn release_slug<'a>(declared: Repository<'a>, target: &str) -> Option<&'a str> {
-    if let Some(slug) = declared.release {
-        return Some(slug);
-    }
-    let path = declared.path?.strip_prefix("plugins/")?;
-    let (slug, relative) = path.split_once('/')?;
-    if declared.github_name() == Some("verloren-droom/Ekdys")
-        && declared.branch == Some("plugin-packages")
-        && relative.strip_prefix("dist/") == Some(target)
-        && Repository::valid_release_slug(slug)
-    {
-        return Some(slug);
-    }
-    None
 }
 
 fn acquire_exact(

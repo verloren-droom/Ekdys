@@ -53,31 +53,7 @@
     "manifest": {
       "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
       "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#release=chat-ts&path=dist/client"
-    }
-  },
-  {
-    "name": "repository-option-branch", "valid": true,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#branch=stable"
-    }
-  },
-  {
-    "name": "repository-option-directory", "valid": true,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#path=dist/client"
-    }
-  },
-  {
-    "name": "repository-option-both", "valid": true,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#branch=release/stable&path=build/plugin"
+      "repository": "https://github.com/owner/repo#release=chat-ts&release=second"
     }
   },
   {
@@ -89,67 +65,11 @@
     }
   },
   {
-    "name": "repository-option-empty-branch", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#branch="
-    }
-  },
-  {
-    "name": "repository-option-duplicate", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#path=a&path=b"
-    }
-  },
-  {
-    "name": "repository-option-order", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#path=a&branch=b"
-    }
-  },
-  {
     "name": "repository-option-unknown", "valid": false,
     "manifest": {
       "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
       "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
       "repository": "https://github.com/owner/repo#token=key"
-    }
-  },
-  {
-    "name": "repository-option-encoded", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#path=%2e"
-    }
-  },
-  {
-    "name": "repository-option-parent", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#path=../run"
-    }
-  },
-  {
-    "name": "repository-option-pinned", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#branch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-  },
-  {
-    "name": "repository-option-fragment", "valid": false,
-    "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
-      "repository": "https://github.com/owner/repo#branch=x#path=y"
     }
   },
   {

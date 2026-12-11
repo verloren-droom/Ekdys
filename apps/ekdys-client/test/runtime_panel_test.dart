@@ -1240,9 +1240,7 @@ void main() {
           );
         } else {
           expect(
-            find.text(
-              'https://github.com/example/plugin#branch=build&path=dist/client',
-            ),
+            find.text('https://github.com/example/plugin#release=widget'),
             findsOneWidget,
           );
         }
@@ -1323,8 +1321,7 @@ class _PermissionDetailsConnection extends CliConnection {
   String? reviewedDigest;
   String? revokedDigest;
   String? aboutDigest;
-  String? repository =
-      'https://git.example.org/team/plugin#branch=main&path=dist/client';
+  String? repository = 'https://git.example.org/team/plugin';
   bool unsupportedRepository = false;
   String? checkedDigest;
   String? updatedDigest;
@@ -1351,8 +1348,7 @@ class _PermissionDetailsConnection extends CliConnection {
           'sha256': '2' * 64,
           'tag': 'plugin-widget-v0.1.1',
           'version': '0.1.1',
-          'repository':
-              'https://github.com/example/plugin#branch=build&path=dist/client',
+          'repository': 'https://github.com/example/plugin#release=widget',
         };
       case 'plugin_update':
         expect(fields['sha256'], checkedDigest);

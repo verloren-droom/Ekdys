@@ -51,7 +51,7 @@ tar 接受 `plugin.json`、清单所选的单个入口和可选的 `resources.bi
 
 ## 客户端插件更新
 
-插件清单通过可选字段 `repository` 声明仓库与发布标识，例如 `https://github.com/OWNER/REPO#release=chat`。同一插件的两个目标使用相同标识。初次通过 GitHub 安装时可从收据取得发布标识。此前已发布的第一方包从原清单记录识别同一 Release 系列。其他 GitHub 包缺少可识别的发布标识时返回 `plugin_update_unavailable`。GitLab 和自建站点可保留 HTTPS 仓库主页并本地安装，检查时返回 `plugin_update_unsupported_repository`。
+插件清单通过可选字段 `repository` 声明仓库与发布标识，例如 `https://github.com/OWNER/REPO#release=chat`。同一插件的两个目标使用相同标识。初次通过 GitHub 安装时可从收据取得发布标识。其他 GitHub 包缺少可识别的发布标识时返回 `plugin_update_unavailable`。GitLab 和自建站点可保留 HTTPS 仓库主页并本地安装，检查时返回 `plugin_update_unsupported_repository`。
 
 检查由用户触发。CLI 从固定 GitHub API 读取最多三页，每页最多 20 个 Release。筛选同仓库、同发布标识的稳定标签，按各数字段比较版本，选择严格高于当前版本的最大值。没有候选时报告当前版本。候选经安装所用的附件和包校验，复核当前插件 ID、发布者及目标。通用包准备和图形检查均报告候选版本、标签、仓库与包摘要。
 

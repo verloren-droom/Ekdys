@@ -1,7 +1,7 @@
 //! The installed, digest-verified manifest declares the update channel.
 use super::{
     Control, Package,
-    releases::{self, Selection, release_slug},
+    releases::{self, Selection},
 };
 use ekdys_core::{Manifest, Repository, encoding::encode_hex};
 use ekdys_package::source::Origin;
@@ -13,16 +13,7 @@ pub(crate) fn validate_candidate(old: &Manifest, next: &Manifest) -> Result<(), 
         return Err("plugin_update_identity");
     }
     if old.repository != next.repository {
-        let before = old.repository.as_deref().and_then(Repository::parse);
-        let after = next.repository.as_deref().and_then(Repository::parse);
-        let old_slug = before.and_then(|entry| release_slug(entry, &old.target));
-        let new_slug = after.and_then(|entry| release_slug(entry, &next.target));
-        if old_slug.is_none()
-            || old_slug != new_slug
-            || before.and_then(Repository::github_name) != after.and_then(Repository::github_name)
-        {
-            return Err("plugin_update_source_changed");
-        }
+        return Err("plugin_update_source_changed");
     }
     Ok(())
 }
@@ -58,12 +49,12 @@ pub(crate) fn check_update(
         let (slug, version) = releases::split_tag(tag).ok_or("plugin_update_source_mismatch")?;
         if repository != installed
             || version != manifest.version
-            || release_slug(declared, &manifest.target).is_some_and(|declared| declared != slug)
+            || declared.release.is_some_and(|declared| declared != slug)
         {
             return Err("plugin_update_source_mismatch");
         }
         slug
-    } else if let Some(slug) = release_slug(declared, &manifest.target) {
+    } else if let Some(slug) = declared.release {
         slug
     } else {
         return Ok(unavailable());
@@ -95,7 +86,7 @@ pub(crate) fn check_server_update(
     let Some(repository) = declared.github_name() else {
         return Ok(json!({"status":"plugin_update_unsupported_repository"}));
     };
-    let Some(slug) = release_slug(declared, "server") else {
+    let Some(slug) = declared.release else {
         return Ok(json!({"status":"plugin_update_unavailable"}));
     };
     let (report, _) = find_update(

@@ -129,26 +129,11 @@ function identifier(value: unknown, path: string): asserts value is string {
 }
 
 function validRepositoryLocation(value: string): boolean {
-  const [url, options, ...extra] = value.split("#");
-  if (extra.length || !url || !validRepositoryUrl(url)) return false;
-  if (options === undefined) return true;
-  if (options.startsWith("release=")) {
-    const slug = options.slice("release=".length);
-    return slug.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
-  }
-  let branch = false, path = false;
-  for (const option of options.split("&")) {
-    const [key, text, ...rest] = option.split("=");
-    if (!text || rest.length || /[^a-zA-Z0-9_./-]/u.test(text)) return false;
-    const parts = text.split("/");
-    if (!parts.every(part => part.length >= 1 && part.length <= 64 && !part.startsWith("."))) return false;
-    if (key === "branch" && !branch && !path && text.length <= 128 && !text.startsWith("-") &&
-        !text.includes("..") && !/^[a-f0-9]{40}$/iu.test(text) &&
-        parts.every(part => !part.endsWith(".") && !part.endsWith(".lock"))) branch = true;
-    else if (key === "path" && !path && text.length <= 256 && parts.length <= 8) path = true;
-    else return false;
-  }
-  return true;
+  const separator = value.indexOf("#");
+  if (separator === -1) return validRepositoryUrl(value);
+  if (!validRepositoryUrl(value.slice(0, separator)) || !value.startsWith("#release=", separator)) return false;
+  const slug = value.slice(separator + "#release=".length);
+  return slug.length <= 80 && slug.split("-").every(part => part.length > 0 && !/[^a-z0-9]/u.test(part));
 }
 
 function validRepositoryUrl(url: string): boolean {

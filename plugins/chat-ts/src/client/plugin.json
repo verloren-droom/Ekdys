@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "dev.ekdys.chat-ts",
-  "version": "0.1.2",
+  "version": "0.1.1",
   "publisher": "dev.ekdys",
   "repository": "https://github.com/verloren-droom/Ekdys#release=chat-ts",
   "description": "Chat workspace for friend requests, direct messages, and group conversations.",

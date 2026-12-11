@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "dev.ekdys.test.chat-group-overview",
-  "version": "0.1.2",
+  "version": "0.1.1",
   "publisher": "dev.ekdys.test",
   "apiVersion": 1,
   "target": "server",
@@ -14,5 +14,5 @@
       "required": true
     }
   ],
-  "dependencies": [{ "id": "dev.ekdys.chat-ts", "version": "0.1.2", "required": true }]
+  "dependencies": [{ "id": "dev.ekdys.chat-ts", "version": "0.1.1", "required": true }]
 }
