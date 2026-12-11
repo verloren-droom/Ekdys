@@ -1,10 +1,12 @@
 # 实施进度与证据台账
 
-更新于 2026-12-10。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-11。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
+
+Store 已接入受信记录清理事务。候选持有原 Host 读写票据，只允许修改当前记录，关联记录从同一快照读取。预检拒绝或提交条件失效时保留全部原记录。公开记录的初始修订从全局提交修订分配，删除后重建会拒绝旧 CAS 和旧分段下载。macOS ARM64 SQLCipher 存储 84 项与服务端定向 55 项通过，四次 Store SIGKILL 恢复验证通过。完整八阶段复验两次止于第六阶段的同一用例，出站积压测试的初始化 worker 在 1 秒内未返回首字节。原产物单独复验该用例通过，完整验收仍待定位。生产账号注销入口和 Windows 原生 SQLCipher 另待接入。 [存储契约](../contracts/host/storage.md#受信记录清理)
 
 Windows 的认证 WebSocket 连接使用 Mio 同时监听 TCP 及原出站队列的可读信号。共享 TLS／WebSocket 层持有期限和收发状态，Windows 适配负责非阻塞套接字与就绪信号。macOS ARM64 的监听、队列唤醒、取消期限和 TLS 登录共 9 项回归通过，服务端严格 Clippy 通过，Windows x64 GNU 服务端测试二进制链接通过。Windows 原生回归已加入客户端构建作业，原生执行和资源实测待验。Windows 服务端启动、账号文件、控制和 SQLCipher 仍有适配缺口。 [会话契约](../contracts/host/event-sessions.md) · [平台矩阵](../clients/platforms.md)
 

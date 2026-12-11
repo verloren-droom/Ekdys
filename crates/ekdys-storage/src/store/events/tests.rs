@@ -276,7 +276,7 @@ fn event_keys_remain_append_only_isolated_and_private_after_fresh_authorized_reo
             )
             .unwrap()
             .commit(&host),
-        Ok(1)
+        Ok(2)
     );
     for key in [&other_subject, &other_package, &other_key] {
         expect_absent(&mut store, &host, key);
@@ -417,7 +417,7 @@ fn event_and_public_records_share_quotas_without_evicting_committed_events() {
     let host = authorized_host();
     let mut store = fixture.create(&host);
     append(&mut store, &host, &first, b"four");
-    store
+    let draft_revision = store
         .begin_write(
             &host,
             "draft:small",
@@ -441,7 +441,7 @@ fn event_and_public_records_share_quotas_without_evicting_committed_events() {
         .begin_write(
             &host,
             "draft:small",
-            Some(1),
+            Some(draft_revision),
             b"",
             crate::Compression::Disabled,
         )

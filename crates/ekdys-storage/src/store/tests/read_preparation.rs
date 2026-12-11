@@ -65,7 +65,7 @@ fn cached_read_programs_keep_bindings_authorization_and_connection_lifetimes_sep
             .unwrap()
             .commit(&host)
             .unwrap(),
-        1
+        2
     );
     let event = EventKey::new([1; 32], "subject:synthetic", [2; 16]).unwrap();
     let missing_event = EventKey::new([1; 32], "subject:synthetic", [3; 16]).unwrap();
@@ -93,9 +93,9 @@ fn cached_read_programs_keep_bindings_authorization_and_connection_lifetimes_sep
         }))
         .unwrap();
     for _ in 0..16 {
-        for (id, value) in [(RECORD, ORIGINAL), (OTHER, CANDIDATE)] {
-            expect_at(&mut store, &host, id, 1, value);
-            expect_range_at(&mut store, &host, id, 1, value);
+        for (id, revision, value) in [(RECORD, 1, ORIGINAL), (OTHER, 2, CANDIDATE)] {
+            expect_at(&mut store, &host, id, revision, value);
+            expect_range_at(&mut store, &host, id, revision, value);
         }
         let record = store
             .begin_event_read(&host, &event)
@@ -138,7 +138,7 @@ fn cached_read_programs_keep_bindings_authorization_and_connection_lifetimes_sep
     // Reusing programs must observe a later write and its new revision.
     assert_eq!(write(&mut store, &host, Some(1), RECOVERED), 2);
     expect_at(&mut store, &host, RECORD, 2, RECOVERED);
-    expect_at(&mut store, &host, OTHER, 1, CANDIDATE);
+    expect_at(&mut store, &host, OTHER, 2, CANDIDATE);
     expect_range_at(&mut store, &host, RECORD, 2, RECOVERED);
     assert_eq!(
         store
@@ -163,7 +163,7 @@ fn cached_read_programs_keep_bindings_authorization_and_connection_lifetimes_sep
     assert_eq!(store.check_available(&host), Err("storage_locked"));
     store.unlock(fixture.key(), &host).unwrap();
     store.check_available(&host).unwrap();
-    expect_range_at(&mut store, &host, OTHER, 1, CANDIDATE);
+    expect_range_at(&mut store, &host, OTHER, 2, CANDIDATE);
     store.close().unwrap();
     assert_eq!(store.check_available(&host), Err("storage_unavailable"));
     drop(store);
@@ -176,7 +176,7 @@ fn cached_read_programs_keep_bindings_authorization_and_connection_lifetimes_sep
         Some("storage_wrong_host")
     );
     expect_at(&mut reopened, &fresh_host, RECORD, 2, RECOVERED);
-    expect_range_at(&mut reopened, &fresh_host, OTHER, 1, CANDIDATE);
+    expect_range_at(&mut reopened, &fresh_host, OTHER, 2, CANDIDATE);
     reopened.close().unwrap();
 }
 

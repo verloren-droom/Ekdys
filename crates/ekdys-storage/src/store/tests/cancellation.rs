@@ -62,7 +62,7 @@ fn source(fixture: &Fixture, host: &Host, populated: bool) -> Store {
                 .unwrap()
                 .commit(host)
                 .unwrap(),
-            1
+            2
         );
     }
     source
@@ -77,7 +77,7 @@ fn expect_snapshot(store: &mut Store, host: &Host, populated: bool, revision: u6
             .finish(host)
             .unwrap()
             .unwrap();
-        assert_eq!(second.revision, 1);
+        assert_eq!(second.revision, 2);
         assert!(
             second.value.as_slice() == SECOND_VALUE,
             "cancellation_second_record_mismatch"

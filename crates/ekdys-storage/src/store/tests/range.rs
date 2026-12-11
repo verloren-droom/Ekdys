@@ -270,7 +270,7 @@ fn malformed_native_rows_and_query_failure_retire_the_owner_without_delivering_a
                 let value = match malformed {
                     "empty" => Vec::new(),
                     "short header" => vec![0; ENCODED_HEADER_BYTES - 1],
-                    "oversize" => vec![0; MAX_ENCODED_BYTES + 1],
+                    "oversize" => vec![0; ekdys_protection::MAX_ENCODED_BYTES + 1],
                     _ => {
                         let mut value = codec::encode(ORIGINAL, Compression::Disabled)
                             .unwrap()

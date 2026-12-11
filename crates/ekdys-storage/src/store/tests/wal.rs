@@ -198,7 +198,7 @@ fn oversized_encrypted_copy_is_shrunk_only_after_fresh_write_authorization() {
                 .unwrap()
                 .commit(&host)
                 .unwrap(),
-            1,
+            u64::from(index) + 1,
         );
     }
     let target_directory = fixture.directory.join("copy");
@@ -322,7 +322,7 @@ fn oversized_encrypted_copy_is_shrunk_only_after_fresh_write_authorization() {
             assert_eq!(record.revision, 2);
             assert!(record.value.as_slice() == RECOVERED);
         } else {
-            assert_eq!(record.revision, 1);
+            assert_eq!(record.revision, u64::from(index) + 1);
             value[0] = index;
             assert!(record.value.as_slice() == value.as_slice());
         }

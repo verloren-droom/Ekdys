@@ -172,33 +172,33 @@ fn authenticated_wss_uploads_keep_two_subjects_and_empty_records_independent() {
     );
     let mut alice = DataClient::new(&server, 1);
     let mut bob = DataClient::new(&server, 2);
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("2"), Some(BOB_VALUE));
     let alice_upload = alice.begin_upload(Some("1"), 3);
-    let bob_upload = bob.begin_upload(Some("1"), 0);
+    let bob_upload = bob.begin_upload(Some("2"), 0);
     assert_ne!(alice_upload, bob_upload);
     let result = bob.append_upload(alice_upload, 0, &[0, 255, 17]);
     rejected(&bob, &result, alice_upload, "upload_missing");
     // A wrong association discards only Bob's candidate. Alice's original
     // candidate still completes, and Bob can explicitly begin again.
-    let bob_upload = bob.begin_upload(Some("1"), 0);
+    let bob_upload = bob.begin_upload(Some("2"), 0);
     alice.expect_read(Some("1"), Some(ALICE_ORIGINAL));
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("2"), Some(BOB_VALUE));
     let result = alice.append_upload(alice_upload, 0, &[0, 255, 17]);
     committed(&alice, &result, alice_upload, "2");
     let result = bob.append_upload(bob_upload, 0, b"");
-    committed(&bob, &result, bob_upload, "2");
-    bob.expect_read(Some("2"), Some(""));
+    committed(&bob, &result, bob_upload, "3");
+    bob.expect_read(Some("3"), Some(""));
     pull_record(&mut alice, &[0, 255, 17], "2", None);
     // A caller supplied record name is rejected by the admitted selector.
-    let mut begin = bob.upload_begin_envelope(Some("2"), 1);
+    let mut begin = bob.upload_begin_envelope(Some("3"), 1);
     begin["value"] = json!(
-        json!({"operation":"write_upload","expected":"2",
+        json!({"operation":"write_upload","expected":"3",
         "totalBytes":1,"record":"subject:1"})
         .to_string()
     );
     let result = bob.upload(begin);
     rejected(&bob, &result, bob.id, "script_execution");
-    bob.expect_read(Some("2"), Some(""));
+    bob.expect_read(Some("3"), Some(""));
     assert_no_publication(&server);
     alice.close();
     bob.close();

@@ -191,7 +191,7 @@ fn expect_records(store: &mut Store, host: &Host, revision: u64, value: &[u8]) {
         .finish(host)
         .unwrap()
         .unwrap();
-    assert_eq!(other.revision, 1);
+    assert_eq!(other.revision, 2);
     assert!(
         other.value.as_slice() == OTHER_VALUE,
         "second_record_mismatch"
@@ -536,7 +536,7 @@ fn process_kill_recovers_writes_and_copies_without_inherited_authority_or_duplic
                 .unwrap()
                 .commit(&host)
                 .unwrap(),
-            1
+            2
         );
         expect_snapshot(&mut source, &host, 1, ORIGINAL, 3);
         source.close().unwrap();
@@ -732,7 +732,7 @@ fn event_process_kill_recovers_create_only_keys_and_logical_usage() {
                 )
                 .unwrap()
                 .commit(&host),
-            Ok(1)
+            Ok(2)
         );
         assert_eq!(
             source

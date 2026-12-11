@@ -11,6 +11,7 @@ mod location;
 mod paths;
 mod range;
 mod read_preparation;
+mod rewrite;
 mod wal;
 
 use super::*;

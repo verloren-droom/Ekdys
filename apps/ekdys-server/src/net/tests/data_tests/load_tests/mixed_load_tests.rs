@@ -331,7 +331,7 @@ fn run_mixed_client(
                                 revision: &client.snapshot["revision"],
                                 input_revision: &client.snapshot["inputRevision"],
                                 action: "record",
-                                value: json!({"operation":"write_upload","expected":"1",
+                                value: json!({"operation":"write_upload","expected":"2",
                                     "totalBytes":replacement.len()})
                                 .to_string(),
                             },
@@ -361,7 +361,7 @@ fn run_mixed_client(
                             },
                             if final_chunk {
                                 json!({"version":1,"kind":"upload_result","id":id,"uploadId":upload,
-                                    "status":"committed","code":"storage_committed","recordRevision":"2"})
+                                    "status":"committed","code":"storage_committed","recordRevision":"3"})
                             } else {
                                 json!({"version":1,"kind":"upload_result","id":id,"uploadId":upload,
                                     "status":"staged","code":"upload_staged","nextOffset":offset+CHUNK,
@@ -405,7 +405,11 @@ fn run_mixed_client(
                         )
                     } else {
                         let offset = usize::try_from((main_slot / 3) % 8).unwrap() * PIECE;
-                        let revision = if report.upload_committed { "2" } else { "1" };
+                        let revision = match (subject, report.upload_committed) {
+                            (1, _) => "1",
+                            (_, false) => "2",
+                            (_, true) => "3",
+                        };
                         let value = if report.upload_committed {
                             replacement
                         } else {
@@ -737,8 +741,13 @@ fn reconcile(
     let first =
         client.request(json!({"operation":"read_range","expected":null,"offset":0,"length":PIECE}));
     let revision = first["revision"].as_str().unwrap().parse::<u64>().unwrap();
-    assert!((1..=2).contains(&revision));
-    let value = if revision == 1 { original } else { replacement };
+    let initial = u64::from(subject);
+    assert!((initial..=initial + 1).contains(&revision));
+    let value = if revision == initial {
+        original
+    } else {
+        replacement
+    };
     assert_eq!(
         first,
         json!({"version":1,"kind":"data_result","id":client.id,"status":"range",
@@ -1157,7 +1166,7 @@ fn mixed_missing_event_retains_failure_without_replay_and_finishes_recovery() {
     );
     assert_eq!(recovered["original_events_found"], json!([true, false]));
     assert_eq!(recovered["fresh_owner_events_found"], json!([true, false]));
-    assert_eq!(recovered["record_revisions"], json!([1, 1]));
+    assert_eq!(recovered["record_revisions"], json!([1, 2]));
     assert_eq!(recovered["wal_after_close_bytes"], 0);
     assert_eq!(recovered["shm_after_close_bytes"], 0);
     assert_eq!(recovered["quota_verified"], false);

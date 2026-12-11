@@ -4,7 +4,7 @@ use crate::{
     model::{valid_identifier, valid_stored_identifier},
 };
 use ekdys_core::{CallTicket, Capability, Host, HostIdentity, PluginState};
-use ekdys_protection::{ENCODED_HEADER_BYTES, MAX_ENCODED_BYTES, codec};
+use ekdys_protection::{ENCODED_HEADER_BYTES, codec};
 use rusqlite::{
     Connection, DropBehavior, OptionalExtension, Transaction, TransactionBehavior, params,
     types::ValueRef,
@@ -18,11 +18,13 @@ mod copy;
 mod events;
 mod handoff;
 mod range;
+mod rewrite;
 pub use backup::BackupReceipt;
 pub use copy::PendingCopy;
 pub use events::EventKey;
 pub use handoff::PendingHandoff;
 pub use range::PendingReadRange;
+pub use rewrite::{PendingRecordRewrite, RecordEdit, RecordLookup};
 
 #[cfg(test)]
 mod tests;
@@ -516,37 +518,8 @@ impl Store {
     fn begin_record_read(&mut self, host: &Host, record_id: &str) -> Result<PendingRead<'_>> {
         let ticket = self.begin(host, Capability::StorageRead)?;
         verify_location(&self.location, &mut self.state)?;
-        let read = self
-            .connection()?
-            .prepare_cached("SELECT revision,value FROM ekdys_records WHERE record_id=?1")
-            .and_then(|mut statement| {
-                statement.query_row([record_id], |row| {
-                    let revision: i64 = row.get(0)?;
-                    Ok(match row.get_ref(1)? {
-                        ValueRef::Blob(bytes)
-                            if revision > 0
-                                && revision <= self.usage.revision
-                                && (ENCODED_HEADER_BYTES..=MAX_ENCODED_BYTES)
-                                    .contains(&bytes.len()) =>
-                        {
-                            codec::decode_borrowed(bytes).ok().map(|value| Record {
-                                revision: revision as u64,
-                                value,
-                            })
-                        }
-                        _ => None,
-                    })
-                })
-            })
-            .optional();
-        let record = match read {
-            Ok(Some(Some(record))) => Some(record),
-            Ok(None) => None,
-            Ok(Some(None)) | Err(_) => {
-                self.state = State::Retired;
-                return Err("storage_record_failed");
-            }
-        };
+        let read = read_record(self.connection()?, record_id, self.usage.revision);
+        let record = candidate::check_source(&mut self.state, read)?;
         Ok(PendingRead {
             store: self,
             ticket,
@@ -856,6 +829,40 @@ impl Drop for PendingWrite<'_> {
     }
 }
 
+fn decode_record(
+    row: &rusqlite::Row<'_>,
+    revision_ceiling: i64,
+) -> rusqlite::Result<Option<Record>> {
+    let revision: i64 = row.get(0)?;
+    Ok(match row.get_ref(1)? {
+        ValueRef::Blob(bytes) if revision > 0 && revision <= revision_ceiling => {
+            codec::decode_borrowed(bytes).ok().map(|value| Record {
+                revision: revision as u64,
+                value,
+            })
+        }
+        _ => None,
+    })
+}
+
+fn read_record(
+    connection: &Connection,
+    record_id: &str,
+    revision_ceiling: i64,
+) -> Result<Option<Record>> {
+    match connection
+        .prepare_cached("SELECT revision,value FROM ekdys_records WHERE record_id=?1")
+        .and_then(|mut statement| {
+            statement.query_row([record_id], |row| decode_record(row, revision_ceiling))
+        })
+        .optional()
+    {
+        Ok(Some(Some(record))) => Ok(Some(record)),
+        Ok(None) => Ok(None),
+        _ => Err("storage_record_failed"),
+    }
+}
+
 fn record_revision(connection: &Connection, record_id: &str) -> Result<Option<u64>> {
     let revision = connection
         .prepare_cached("SELECT revision FROM ekdys_records WHERE record_id=?1")
@@ -1004,9 +1011,14 @@ fn prepare_write(
         return Err("storage_revision_conflict");
     }
     let (old_revision, old_bytes) = current.unwrap_or((0, 0));
-    let revision = old_revision
-        .checked_add(1)
-        .ok_or("storage_revision_exhausted")?;
+    let revision = if current.is_none() && !record_id.starts_with('!') {
+        // The previous global revision exceeds all revisions retired by earlier deletes.
+        usage.revision
+    } else {
+        old_revision
+            .checked_add(1)
+            .ok_or("storage_revision_exhausted")?
+    };
     let next = Usage {
         revision: usage
             .revision

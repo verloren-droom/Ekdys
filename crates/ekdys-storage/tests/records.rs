@@ -295,7 +295,7 @@ fn explicit_creation_and_reopening_keep_records_versions_and_fresh_host_permissi
     rejected(store.begin_read(&host, "draft:first"), "permission_denied");
     let first_revision = write(&mut store, &host, "draft:first", None, FIRST);
     let second_revision = write(&mut store, &host, "draft:second", None, SECOND);
-    assert_eq!((first_revision, second_revision), (1, 1));
+    assert_eq!((first_revision, second_revision), (1, 2));
     decide(&mut host, Capability::StorageRead, Consent::Allow);
     expect_record(&mut store, &host, "draft:first", first_revision, FIRST);
     expect_record(&mut store, &host, "draft:second", second_revision, SECOND);

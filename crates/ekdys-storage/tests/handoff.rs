@@ -287,11 +287,11 @@ fn complete_handoff_retires_source_until_close_and_new_target_owner_requires_fre
         write(&mut source, &host, "draft:edited", Some(2), SECOND),
         3
     );
-    assert_eq!(write(&mut source, &host, "draft:empty", None, b""), 1);
+    assert_eq!(write(&mut source, &host, "draft:empty", None, b""), 4);
     let attachment = Zeroizing::new(vec![0xd9; MAX_RECORD_BYTES]);
     assert_eq!(
         write(&mut source, &host, "attachment:chunk", None, &attachment),
-        1
+        5
     );
     assert!(
         fs::metadata(fixture.source.with_file_name("records.db-wal"))
@@ -377,8 +377,8 @@ fn complete_handoff_retires_source_until_close_and_new_target_owner_requires_fre
     );
     approve(&mut next_host);
     expect_record(&mut target, &next_host, "draft:edited", 3, SECOND);
-    expect_record(&mut target, &next_host, "draft:empty", 1, b"");
-    expect_record(&mut target, &next_host, "attachment:chunk", 1, &attachment);
+    expect_record(&mut target, &next_host, "draft:empty", 4, b"");
+    expect_record(&mut target, &next_host, "attachment:chunk", 5, &attachment);
     rejected(
         target.begin_write(
             &next_host,
@@ -414,7 +414,7 @@ fn complete_handoff_retires_source_until_close_and_new_target_owner_requires_fre
         &mut predecessor,
         &next_host,
         "attachment:chunk",
-        1,
+        5,
         &attachment,
     );
     predecessor.close().unwrap();

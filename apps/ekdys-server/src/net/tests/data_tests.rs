@@ -368,8 +368,8 @@ fn authenticated_wss_data_commits_are_private_authorized_and_survive_a_fresh_own
     // A broadcast snapshot or Alice's private result would be the next frame on
     // Bob's already-connected socket and would fail this exact response check.
     bob.expect_read(None, None);
-    bob.expect_write(None, BOB_VALUE, "1");
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_write(None, BOB_VALUE, "3");
+    bob.expect_read(Some("3"), Some(BOB_VALUE));
     alice.expect_read(Some("2"), Some(ALICE_UPDATED));
     assert_eq!(
         server.action(ControlAction::RevokeApplication(Capability::StorageWrite)),
@@ -379,14 +379,14 @@ fn authenticated_wss_data_commits_are_private_authorized_and_survive_a_fresh_own
         json!({"operation":"write","expected":"2","value":ALICE_RECOVERED}),
         "permission_denied",
     );
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("3"), Some(BOB_VALUE));
     assert_eq!(
         server.action(ControlAction::ApproveApplication(Capability::StorageWrite)),
         "control_ok"
     );
     alice.expect_write(Some("2"), ALICE_RECOVERED, "3");
     alice.expect_read(Some("3"), Some(ALICE_RECOVERED));
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("3"), Some(BOB_VALUE));
     let metrics = server.metrics();
     assert_eq!(metrics["accepted"], 0);
     assert_eq!(metrics["pipeline"]["fanout"]["count"], 0);
@@ -433,7 +433,7 @@ fn authenticated_wss_data_commits_are_private_authorized_and_survive_a_fresh_own
     );
     alice.expect_write(Some("3"), ALICE_UPDATED, "4");
     let mut bob = DataClient::new(&server, 2);
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("3"), Some(BOB_VALUE));
     assert_eq!(server.metrics()["accepted"], 0);
     alice.close();
     bob.close();

@@ -310,11 +310,11 @@ fn encrypted_copy_preserves_wal_records_versions_and_quotas_then_requires_fresh_
         write(&mut source, &host, "draft:edited", Some(2), CURRENT),
         3
     );
-    assert_eq!(write(&mut source, &host, "draft:empty", None, b""), 1);
+    assert_eq!(write(&mut source, &host, "draft:empty", None, b""), 4);
     let attachment = Zeroizing::new(vec![0xd7; MAX_RECORD_BYTES]);
     assert_eq!(
         write(&mut source, &host, "attachment:chunk", None, &attachment),
-        1
+        5
     );
     assert!(
         fs::metadata(fixture.source.with_file_name("records.db-wal"))
@@ -388,12 +388,12 @@ fn encrypted_copy_preserves_wal_records_versions_and_quotas_then_requires_fresh_
     );
     approve(&mut restarted_host);
     expect_record(&mut restored, &restarted_host, "draft:edited", 3, CURRENT);
-    expect_record(&mut restored, &restarted_host, "draft:empty", 1, b"");
+    expect_record(&mut restored, &restarted_host, "draft:empty", 4, b"");
     expect_record(
         &mut restored,
         &restarted_host,
         "attachment:chunk",
-        1,
+        5,
         &attachment,
     );
     rejected(
@@ -410,7 +410,7 @@ fn encrypted_copy_preserves_wal_records_versions_and_quotas_then_requires_fresh_
         restored.begin_write(
             &restarted_host,
             "draft:empty",
-            Some(1),
+            Some(4),
             b"x",
             ekdys_storage::Compression::Disabled,
         ),
@@ -446,12 +446,12 @@ fn encrypted_copy_preserves_wal_records_versions_and_quotas_then_requires_fresh_
         3,
         CURRENT,
     );
-    expect_record(&mut retained_source, &restarted_host, "draft:empty", 1, b"");
+    expect_record(&mut retained_source, &restarted_host, "draft:empty", 4, b"");
     expect_record(
         &mut retained_source,
         &restarted_host,
         "attachment:chunk",
-        1,
+        5,
         &attachment,
     );
     retained_source.close().unwrap();

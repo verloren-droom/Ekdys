@@ -30,5 +30,5 @@ pub use model::{
 #[cfg(all(feature = "sqlcipher", unix))]
 pub use store::{
     BackupReceipt, EventKey, PendingCopy, PendingHandoff, PendingRead, PendingReadRange,
-    PendingWrite, Store,
+    PendingRecordRewrite, PendingWrite, RecordEdit, RecordLookup, Store,
 };

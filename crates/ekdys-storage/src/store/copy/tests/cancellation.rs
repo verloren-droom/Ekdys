@@ -168,7 +168,7 @@ fn maintenance_cancellation_after_one_native_insert_stops_remaining_copy_work_an
             .unwrap()
             .commit(&host)
             .unwrap(),
-        1
+        2
     );
     let expected = source.usage;
     let cancelled = Arc::new(AtomicBool::new(false));

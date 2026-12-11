@@ -42,7 +42,7 @@ pub(super) fn seeded_server(
     if let Some(bob) = bob {
         assert_eq!(
             initial.write_storage("subject:2", None, bob, compression),
-            Ok(1)
+            Ok(2)
         );
     }
     DataServer::new(initial)
@@ -172,10 +172,10 @@ fn authenticated_wss_binary_ranges_are_private_and_reject_mixed_record_revisions
         json!({"version":1,"kind":"data_result","id":bob.id,"status":"range",
             "operation":"read_range","revision":null,"totalBytes":null,"offset":0,"value":null})
     );
-    bob.expect_write(None, "", "1");
-    assert!(expect_piece(&mut bob, None, 0, PIECE_BYTES, "1", b"").is_empty());
-    bob.expect_write(Some("1"), BOB_VALUE, "2");
-    expect_piece(&mut bob, None, 0, PIECE_BYTES, "2", BOB_VALUE.as_bytes());
+    bob.expect_write(None, "", "2");
+    assert!(expect_piece(&mut bob, None, 0, PIECE_BYTES, "2", b"").is_empty());
+    bob.expect_write(Some("2"), BOB_VALUE, "3");
+    expect_piece(&mut bob, None, 0, PIECE_BYTES, "3", BOB_VALUE.as_bytes());
 
     let first = expect_piece(&mut alice, None, 0, PIECE_BYTES, "1", &original);
     assert_eq!(first.len(), PIECE_BYTES);
@@ -190,10 +190,10 @@ fn authenticated_wss_binary_ranges_are_private_and_reject_mixed_record_revisions
     pull_record(&mut alice, ALICE_UPDATED.as_bytes(), "2", None);
     expect_piece(
         &mut bob,
-        Some("2"),
+        Some("3"),
         0,
         PIECE_BYTES,
-        "2",
+        "3",
         BOB_VALUE.as_bytes(),
     );
     let metrics = server.metrics();
@@ -267,7 +267,7 @@ fn authenticated_wss_range_pulls_require_new_approval_after_revocation_and_lock(
         "1",
         &original,
     );
-    expect_piece(&mut bob, None, 0, PIECE_BYTES, "1", &repeated);
+    expect_piece(&mut bob, None, 0, PIECE_BYTES, "2", &repeated);
 
     assert_eq!(server.command("lock authorization"), "control_ok");
     unavailable(&mut alice, "authorization_locked");
@@ -305,7 +305,7 @@ fn authenticated_wss_range_pulls_require_new_approval_after_revocation_and_lock(
         "control_ok"
     );
     pull_record(&mut alice, &original, "1", None);
-    pull_record(&mut bob, &repeated, "1", Some("repeated_text"));
+    pull_record(&mut bob, &repeated, "2", Some("repeated_text"));
     assert_eq!(server.metrics()["accepted"], 0);
     assert_eq!(server.metrics()["extension_committed"], 0);
     alice.close();
@@ -336,7 +336,7 @@ fn authenticated_wss_trusted_compression_preserves_logical_ranges_across_new_own
         "1",
         Some("trusted_if_smaller_repeated"),
     );
-    pull_record(&mut bob, &binary, "1", Some("trusted_if_smaller_binary"));
+    pull_record(&mut bob, &binary, "2", Some("trusted_if_smaller_binary"));
     // Client format/strategy claims remain unknown fields in the original
     // strict data envelope and cannot turn a read into a policy change.
     alice.id += 1;
@@ -401,7 +401,7 @@ fn authenticated_wss_trusted_compression_preserves_logical_ranges_across_new_own
         "control_ok"
     );
     pull_record(&mut alice, &repeated, "1", None);
-    pull_record(&mut bob, &binary, "1", None);
+    pull_record(&mut bob, &binary, "2", None);
     alice.expect_rejected(
         json!({"operation":"write","expected":"1","value":ALICE_UPDATED}),
         "permission_denied",
@@ -418,7 +418,7 @@ fn authenticated_wss_trusted_compression_preserves_logical_ranges_across_new_own
     alice.expect_write(Some("2"), "", "3");
     alice.expect_read(Some("3"), Some(""));
     assert!(expect_piece(&mut alice, Some("3"), 0, PIECE_BYTES, "3", b"").is_empty());
-    expect_piece(&mut bob, Some("1"), 16_384, PIECE_BYTES, "1", &binary);
+    expect_piece(&mut bob, Some("2"), 16_384, PIECE_BYTES, "2", &binary);
     alice.close();
     bob.close();
     server.finish();

@@ -191,7 +191,7 @@ fn maximum_binary_upload_is_atomic_and_never_sends_its_body_to_the_worker() {
         dispatch(&mut engine, "subject:2", 8, &request)["status"],
         "committed"
     );
-    assert_record(&mut engine, "subject:2", 1, b"");
+    assert_record(&mut engine, "subject:2", 3, b"");
     engine.close_storage().unwrap();
     fixture.assert_encrypted();
 }

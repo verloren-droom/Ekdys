@@ -170,7 +170,7 @@ fn engine_storage_cancellation_is_observed_repeatedly_and_keeps_the_source_avail
             .create_storage(&source.database(), source.key(), source.context.clone())
             .unwrap();
         let records = [RECORD, "draft:second", "draft:third", "draft:fourth"];
-        for identifier in records {
+        for (index, identifier) in records.into_iter().enumerate() {
             assert_eq!(
                 engine.write_storage(
                     identifier,
@@ -178,7 +178,7 @@ fn engine_storage_cancellation_is_observed_repeatedly_and_keeps_the_source_avail
                     ORIGINAL,
                     ekdys_storage::Compression::Disabled
                 ),
-                Ok(1)
+                Ok(index as u64 + 1)
             );
         }
         if handoff {
@@ -203,9 +203,9 @@ fn engine_storage_cancellation_is_observed_repeatedly_and_keeps_the_source_avail
         assert_eq!(result, Err("storage_cancelled"));
         assert!(observations.get() > 1);
         assert_eq!(source.database_hash(), source_hash);
-        for identifier in records {
+        for (index, identifier) in records.into_iter().enumerate() {
             let record = engine.read_storage(identifier).unwrap().unwrap();
-            assert_eq!(record.revision, 1);
+            assert_eq!(record.revision, index as u64 + 1);
             assert_eq!(record.value.as_slice(), ORIGINAL);
         }
         assert_eq!(

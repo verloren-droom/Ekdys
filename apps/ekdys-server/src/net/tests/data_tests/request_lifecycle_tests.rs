@@ -221,7 +221,7 @@ fn authenticated_wss_revocation_cancels_spawned_record_and_event_workers_then_ne
     let mut alice = DataClient::new(&server, 1);
     let mut bob = DataClient::new(&server, 2);
     alice.expect_write(None, ALICE_ORIGINAL, "1");
-    bob.expect_write(None, BOB_VALUE, "1");
+    bob.expect_write(None, BOB_VALUE, "2");
     let event_value = json!({"topic":"notice","payload":{"text":ALICE_UPDATED}}).to_string();
 
     for event in [false, true] {
@@ -257,7 +257,7 @@ fn authenticated_wss_revocation_cancels_spawned_record_and_event_workers_then_ne
         assert_eq!(alice.snapshot["revision"], revision);
         assert_eq!(alice.snapshot["inputRevision"], input_revision);
         alice.expect_read(Some("1"), Some(ALICE_ORIGINAL));
-        bob.expect_read(Some("1"), Some(BOB_VALUE));
+        bob.expect_read(Some("2"), Some(BOB_VALUE));
         let missing = event_request(&mut alice, "lookup", None);
         assert_eq!(missing["status"], "missing");
     }
@@ -272,7 +272,7 @@ fn authenticated_wss_revocation_cancels_spawned_record_and_event_workers_then_ne
     assert_eq!(found["status"], "found");
     assert_eq!(found["payload"], json!({"text":ALICE_UPDATED}));
     alice.expect_read(Some("2"), Some(ALICE_RECOVERED));
-    bob.expect_read(Some("1"), Some(BOB_VALUE));
+    bob.expect_read(Some("2"), Some(BOB_VALUE));
     let metrics = server.metrics();
     assert_eq!(metrics["accepted"], 0);
     assert_eq!(metrics["pipeline"]["fanout"]["count"], 0);

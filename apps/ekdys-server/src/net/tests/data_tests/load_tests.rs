@@ -183,7 +183,7 @@ fn run_client(
     };
     let mut pending = VecDeque::<Pending>::new();
     let mut next = 0;
-    let mut revision = 2u64;
+    let mut revision = u64::from(subject) + 1;
     let mut reconnect_after = start;
     let end = start + Duration::from_secs(profile.seconds());
     let drain_until = end + Duration::from_secs(2);
@@ -382,7 +382,7 @@ fn run_client(
     report
 }
 
-fn download(client: &mut DataClient, value: &[u8], case: &str) -> Value {
+fn download(client: &mut DataClient, value: &[u8], case: &str, revision: &str) -> Value {
     let start = Instant::now();
     let mut samples = Vec::with_capacity(8);
     let mut restored = Zeroizing::new(Vec::with_capacity(value.len()));
@@ -390,12 +390,12 @@ fn download(client: &mut DataClient, value: &[u8], case: &str) -> Value {
     for offset in (0..value.len()).step_by(8_192) {
         let piece_start = Instant::now();
         let (result, bytes) = client.request_with_size(json!({"operation":"read_range",
-            "expected":if offset == 0 { None } else { Some("1") },
+            "expected":if offset == 0 { None } else { Some(revision) },
             "offset":offset,"length":8_192}));
         samples.push(micros(piece_start.elapsed()));
         receipt_bytes += bytes;
         assert_eq!(result["status"], "range");
-        assert_eq!(result["revision"], "1");
+        assert_eq!(result["revision"], revision);
         assert_eq!(result["totalBytes"], value.len());
         assert_eq!(result["offset"], offset);
         let encoded = result["value"].as_str().unwrap();
@@ -420,10 +420,10 @@ fn run(profile: Profile) {
     let mut bob = reconnect(&server.fixture, &cookie_b).unwrap();
     read_timeout(&mut alice, Duration::from_secs(2));
     read_timeout(&mut bob, Duration::from_secs(2));
-    let repeated_observation = download(&mut alice, &repeated, "trusted_lz4_64k");
-    let binary_observation = download(&mut bob, &binary, "incompressible_raw_64k");
+    let repeated_observation = download(&mut alice, &repeated, "trusted_lz4_64k", "1");
+    let binary_observation = download(&mut bob, &binary, "incompressible_raw_64k", "2");
     alice.expect_write(Some("1"), &small_value(1, 2), "2");
-    bob.expect_write(Some("1"), &small_value(2, 2), "2");
+    bob.expect_write(Some("2"), &small_value(2, 3), "3");
     // Preparation must not consume the first measured message-rate window.
     thread::sleep(Duration::from_millis(1_050));
     let before = server.metrics();
@@ -481,16 +481,17 @@ fn run(profile: Profile) {
     // only reads, so uncertainty cannot be hidden by a subsequent automatic write.
     let mut alice = DataClient::new(&server, 1);
     let mut bob = DataClient::new(&server, 2);
-    let planned_revision = if profile.is_stress() {
-        2
+    let planned_writes = if profile.is_stress() {
+        0
     } else {
-        2 + profile.rate() * profile.seconds() / 2
+        profile.rate() * profile.seconds() / 2
     };
     let mut revisions = Vec::with_capacity(2);
     for (subject, client) in [(1, &mut alice), (2, &mut bob)] {
         let result = client.request(json!({"operation":"read"}));
         let revision = result["revision"].as_str().unwrap().parse::<u64>().unwrap();
-        assert!((2..=planned_revision).contains(&revision));
+        let initial = u64::from(subject) + 1;
+        assert!((initial..=initial + planned_writes).contains(&revision));
         assert_eq!(
             result,
             json!({"version":1,"kind":"data_result","id":client.id,

@@ -564,9 +564,9 @@ fn trusted_subject_selection_keeps_records_separate_and_strict_inputs_cannot_spo
     engine
         .create_storage(&fixture.database(), fixture.key(), fixture.context.clone())
         .unwrap();
-    for (subject, value) in [
-        ("subject:1", "first private draft"),
-        ("subject:2", "second private draft"),
+    for (subject, revision, value) in [
+        ("subject:1", "1", "first private draft"),
+        ("subject:2", "2", "second private draft"),
     ] {
         assert_eq!(
             dispatch(
@@ -574,7 +574,7 @@ fn trusted_subject_selection_keeps_records_separate_and_strict_inputs_cannot_spo
                 subject,
                 json!({"operation":"write","expected":null,"value":value})
             ),
-            committed(1, "1")
+            committed(1, revision)
         );
     }
     assert_eq!(
@@ -616,7 +616,7 @@ fn trusted_subject_selection_keeps_records_separate_and_strict_inputs_cannot_spo
     assert_eq!(repeated, rejected(3, "request_repeated"));
     assert_eq!(
         dispatch(&mut engine, "subject:2", json!({"operation":"read"})),
-        read_result(2, Some("1"), Some("second private draft"))
+        read_result(2, Some("2"), Some("second private draft"))
     );
     engine.close_storage().unwrap();
     fixture.assert_encrypted();

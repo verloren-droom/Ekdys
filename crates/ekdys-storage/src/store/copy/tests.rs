@@ -197,7 +197,7 @@ fn copy_preserves_global_revision_after_repeated_edits_and_independent_reopen() 
             .unwrap()
             .commit(&host)
             .unwrap(),
-        1
+        4
     );
     let expected = source.usage;
     assert_eq!(expected.revision, 5);
@@ -216,7 +216,7 @@ fn copy_preserves_global_revision_after_repeated_edits_and_independent_reopen() 
         .finish(&host)
         .unwrap()
         .unwrap();
-    assert_eq!(empty.revision, 1);
+    assert_eq!(empty.revision, 4);
     assert!(empty.value.is_empty());
     copied.close().unwrap();
     drop(copied);
