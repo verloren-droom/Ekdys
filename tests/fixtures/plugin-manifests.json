@@ -41,6 +41,22 @@
     }
   },
   {
+    "name": "repository-option-release", "valid": true,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#release=chat-ts"
+    }
+  },
+  {
+    "name": "repository-option-release-mixed", "valid": false,
+    "manifest": {
+      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
+      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "repository": "https://github.com/owner/repo#release=chat-ts&path=dist/client"
+    }
+  },
+  {
     "name": "repository-option-branch", "valid": true,
     "manifest": {
       "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",

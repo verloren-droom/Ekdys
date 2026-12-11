@@ -191,8 +191,8 @@ class PluginLibrary extends ChangeNotifier {
     body: [manifest, source, ?resources],
   );
 
-  Future<void> installGithub(String url, String? sha256) =>
-      _change('plugin_install_github', {'url': url, 'sha256': ?sha256});
+  Future<void> installGithubRelease(String url, String? sha256) =>
+      _change('plugin_install_github_release', {'url': url, 'sha256': ?sha256});
 
   Future<void> installArchive(
     Uint8List bytes,

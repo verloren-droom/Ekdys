@@ -55,10 +55,7 @@ Future<T?> showPluginUpdateDialog<T extends Object>(
                 Text(failure(snapshot.error))
               else if (candidate != null) ...[
                 Text(
-                  strings.pluginUpdateVersion(
-                    candidate.version,
-                    candidate.commit.substring(0, 12),
-                  ),
+                  strings.pluginUpdateVersion(candidate.version, candidate.tag),
                 ),
                 SelectableText(candidate.repository),
                 SelectableText('SHA-256  ${candidate.sha256}'),

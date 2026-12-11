@@ -1,10 +1,10 @@
 {
   "formatVersion": 1,
   "id": "dev.ekdys.ai-agent",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "dev.ekdys",
   "description": "Ask a model and review suggested edits in your workspace.",
-  "repository": "https://github.com/verloren-droom/Ekdys#branch=plugin-packages&path=plugins/ai-agent/dist/client",
+  "repository": "https://github.com/verloren-droom/Ekdys#release=ai-agent",
   "apiVersion": 1,
   "target": "client",
   "entry": "plugin.js",

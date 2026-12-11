@@ -9,15 +9,17 @@
 
 本契约提供公开插件包准备原语，不决定服务器管理角色。终端的包准备工具只发布到指定新目录。服务端插件管理使用现有管理员认证、授权及受信部署计划，沿[账号角色](../../product/accounts.md#角色与权限)复核开始及提交。部署接口和两种管理入口见[部署说明](../../development/local-servers.md#远程管理与受信部署计划)。用户管理自己客户端的本地插件不强制登录，不要求额外管理员或安装审批权限；服务端部署由管理员管理。复用包处理代码不传递管理权，也不免除包准入、隔离及受保护资源的运行时授权。
 
-支持已构建的本地插件包目录、本地公开tar.gz及`https://github.com/OWNER/REPOSITORY`的公开仓库。GitHub可获取插件包目录中的固定构建文件，或该目录内固定名`ekdys-plugin.tar.gz`的构建产物；归档另提供独立归档摘要。终端 GitHub 输入须明确提供 40 位小写十六进制提交及包内目录。下载前均将制品坐标固定到提交，拒绝`.git`后缀、凭据、查询、片段、端口、转义或重定向。仓库片段最多100个ASCII字符，插件包目录最多256字符、8层、每层64字符；片段仅字母、数字、`-_.`，不以`.`开头，拒绝空层与路径越界。空插件包目录表示仓库根。
+支持已构建的本地目录、本地 tar.gz 和公开 GitHub Release。GitHub 输入为精确的 `https://github.com/OWNER/REPO/releases/tag/plugin-SLUG-vX.Y.Z`。从仓库的 Releases 页面打开对应插件版本，再复制该标签页面的地址。请复制标签页的完整链接，无需追加查询参数或片段。插件标识最多 80 个字符，使用小写 ASCII 字母及数字分段，段间以连字符分隔。版本使用规范的三段数字格式。
+
+每个 Release 附带 `checksums.json`，以及按目标分别命名的 `SLUG-client-vX.Y.Z.tar.gz` 和 `SLUG-server-vX.Y.Z.tar.gz`。校验清单包含 `plugin`、`version` 与 `packages`，每个目标条目包含 `target`、`asset`、`packageSha256` 与 `archiveSha256`。发布者可只提供其插件支持的目标。宿主拒绝草稿、预发行、重复附件及身份或版本不匹配的插件包。
 
 终端安装及显式 `package verify` 使用独立选择的 64 位小写十六进制包 SHA-256。图形安装中的预期摘要为可选项。通过读取待验包得到的实际摘要记录安装内容，第三方预期值则由操作者独立取得。CLI 的 `package fingerprint PACKAGE_DIR` 可计算本地构建包的实际摘要。包摘要按协议对带长度的原始清单和 JS 字节计算。清单中的长度和 SHA-256 将每项资源绑定到该包。归档摘要单独覆盖整个压缩文件；重新打包可以改变归档摘要，同时保持相同的包摘要。
 
-终端 GitHub 获取固定到 `raw.githubusercontent.com:443`，路径仅由已校验的仓库、提交、目录及固定文件名生成。下载地址是操作者独立指定的公共IPv4，证书根是独立提供的PEM文件；强制TLS1.3、完整证书链及原服务器名验证，没有明文、忽略证书、代理或自动信任回退。禁止本机、私网、链路本地、共享地址、文档／测试、组播及保留地址。无需后台DNS任务，指定IP仍须通过`raw.githubusercontent.com`证书验证；不从响应取得地址或根。PEM根文件只读、拒绝最终链接／非普通文件，最多64KiB；不包含仓库凭据。终端入口的 IP 和根由受信操作者管理。
+CLI 使用内置 Web PKI 根在 `api.github.com:443` 核验 TLS 1.3，并将解析结果限制为公共 IPv4。按标签查询 Release，再以附件 ID 下载校验清单和目标包。每个附件请求允许一次到 `release-assets.githubusercontent.com:443` 的 HTTPS 重定向。其余目标、代理、私有仓库凭据以及明文下载均拒绝。
 
 ## 图形客户端安装
 
-「添加插件 → GitHub」接受公开仓库 HTTPS 地址及分支或精确提交的目录链接。仓库根地址选择默认分支，`/tree/分支/目录` 选择指定分支的制品目录；两者先经固定的 `api.github.com:443` 解析提交。完整 40 位小写十六进制提交直接定位对应目录。随后由 CLI 从 `raw.githubusercontent.com:443` 获取有界的 `plugin.json` 与该清单声明的入口文件，使用内置 Web PKI 根并将 DNS 结果限定为公共 IPv4。来源收据记录实际选择的提交。
+在「添加插件 → GitHub 发布」填入标签页面的地址，CLI 自动选择该 Release 的客户端包。安装收据记录仓库、标签、包摘要及归档摘要。
 
 图形安装先确认来源。包摘要可选，提供时须与实际字节完全相符。省略时需确认提示，CLI 记录实际摘要并在启用前复核。macOS 和 Linux 通过系统选择器选取构建目录或本地 `.tar.gz`／`.tgz`。macOS 同时支持拖入目录和归档，Android 通过系统选择器选取归档。macOS 的目录读取交付 `plugin.json`、清单所选的单个入口和可选的 `resources.bin`，归档只交付选中的文件，最多 10 MiB。Linux 目录路径交由 CLI 开启并校验。取消选择不提交安装。可选的归档校验 JSON 需要两个字段，`sha256` 填插件包摘要，`archiveSha256` 填整个压缩文件的摘要，提供时分别核对；省略时仍执行固定格式和有界解码。启用时单独确认运行权限。[图形交互](client-ui.md#管理页工作区与外壳贡献)
 
@@ -27,13 +29,15 @@ CLI库的Control拥有一次15秒绝对预算并借用取消观察；所有请�
 
 连接独占socket及其超时设置，读写分别缓存上次成功设置的值；每次实际I/O仍先检查控制，临近原期限时缩短当前方向的超时，短超时只继续同次未完成I/O，不重新发起HTTP请求。TcpStream没有用户态写缓冲，flush只复核控制，TLS的实际写出仍由rustls沿同一受控写入口完成。HTTP头在固定8KiB缓冲内增量查找结束标记，仅重看跨片段所需的三字节；严格解析一次后，正文直接读入经长度上限核验的最终缓冲，只复制头部末次预读的不足1KiB正文，不在结束时搬移完整正文。正文读满后仍读取一字节探测并要求TLS正常EOF，截断、额外字节或未正常结束均不交付正文。该内存／系统调用整理不改变下载预算或包真实性要求，也不构成端到端性能资格。
 
-构建文件获取先严格解析 `plugin.json`，再按其声明取得同目录的 `plugin.js` 或 `plugin.lua`。声明了资源时，从相同提交和目录下载 `resources.bin`，正文以声明合计大小为上限。归档获取只下载一个固定文件，按下节核对预期摘要并有界解压。全部字节留在有界内存中，格式校验和适用的独立摘要匹配后才创建目标目录。两个入口共用HTTP／TLS实现，仅接受有界HTTP/1.1、200、唯一十进制Content-Length；头上限8KiB／64项，正文分别受清单、源码、声明资源大小或10MiB压缩输入上限约束，拒绝缺失／重复长度、截断、超额、尾随字节、重定向、Transfer-Encoding及非identity Content-Encoding。请求显式identity，HTTP层不自动解压，不执行构建／安装钩子。TLS认证先于HTTP正文读取，包准入先于落盘；不将任意下载成功当作发布者签名或执行许可。
+Release 元数据最多 1 MiB，精确发布最多 64 个附件，校验清单最多 4 KiB，归档输入最多 10 MiB。读取附件前核对 GitHub 声明的状态、大小及 SHA-256，并复核下载字节的长度与摘要。清单中的目标归档摘要须与 GitHub 元数据一致。操作者填写包摘要时，先与校验清单比对，再下载归档。解压并校验实际包内容后复核包摘要、目标、版本、仓库和已声明的发布标识，全部通过才交给目录发布流程。
+
+HTTP 下载接受有界 HTTP/1.1 正文，头上限 8 KiB／64 项，要求唯一十进制 Content-Length 及 identity 编码。拒绝截断、超额、尾随字节、Transfer-Encoding 和未经允许的重定向。TLS 认证和 GitHub 附件摘要提供公开发布的交付校验。需要独立发布者认证时，使用签名归档流程。
 
 此入口只处理公开代码与公开来源坐标，不接收秘密、私有仓库令牌或业务数据；不能把它用作机密资料暂存。正式机密缓存继续走[数据保护](../../security/data-protection.md)。下载owner移交二进制正文缓冲，不将tar.gz转为UTF-8或写入临时文件；清单和脚本在下载后检查 UTF-8，资源按原始字节复核。
 
 ## 压缩归档
 
-`install local ... --archive ARCHIVE_SHA256`接收本地公开的单成员gzip压缩tar文件。网络入口`install github ... --archive ARCHIVE_SHA256`接收上述固定GitHub坐标及公共IPv4／PEM根，获取`ekdys-plugin.tar.gz`；两者共享以下归档解码和发布规则。两个独立可信选择分别为完整压缩文件的SHA-256和原包SHA-256，均为64位规范小写hex；两个摘要的格式在读取文件或建立网络连接前检查，不能从归档、gzip头、包内或下载旁文件取得。先有界读取整个压缩文件并核对归档摘要，再创建解压器；摘要不符时不解析gzip或tar。归档摘要证明与独立选择的字节相同，不证明发布者签名、新鲜度或权限；解压后还须解析包并核对独立插件包摘要。
+本地 `install local ... --archive ARCHIVE_SHA256` 使用操作者提供的独立归档摘要和包摘要，均为 64 位规范小写十六进制。GitHub Release 使用上节核验的附件摘要及校验清单。两种路径均在创建解压器前核对压缩字节的完整 SHA-256，完成有界解压后再核对实际包摘要。
 
 压缩输入最多10MiB，只读普通文件，拒绝最终链接／非普通文件，打开后复核类型和长度，按上限加一检测增长；不按gzip声明长度预分配。包库使用成熟flate2的纯Rust后端校验gzip头／数据／CRC及长度，拒绝截断、损坏、多成员、尾随压缩字节；tar输出最多9.25MiB且不超过完整压缩输入的128倍。循环按至多4KiB输出观察原取消／绝对期限，超限仅在私有内存候选中拒绝，不交付部分文件。该边界不保证抢占任意底层系统调用或库内单次解压。
 
@@ -41,21 +45,17 @@ tar 接受 `plugin.json`、清单所选的单个入口和可选的 `resources.bi
 
 完整解压及结构校验后，将清单、脚本及可选资源移交包准入层，manifest严格解析一次；完整准入成功才沿原`publish_new`发布到新目录。公开来源收据记录归档选择摘要，不记录本地路径，不新增授权或部署选择。压缩输入由解码器借用。逐个核对条目类型、大小及剩余展开预算，再按已核验长度分配并填充条目。检查 TAR 结束块、零填充及 gzip 尾部后释放压缩缓冲，条目留在内存，发布流程只在完整准入后写入目标目录。取消／超额／认证／结构失败均不创建目标；发布后的未知结果及输出丢失仍按原发布契约对账。
 
-网络获取、完整归档摘要核验、有界解压、准入及发布共用原Control的15秒绝对期限／取消观察；解码期间不重新下载、不延长期限。网络失败、摘要不符、超限或解码失败均不创建目标目录；公开来源收据记录固定仓库／提交／目录及压缩制品摘要，不记录IP、根文件路径或机器本地来源路径。
+网络获取、完整归档摘要核验、有界解压、准入及发布共用原Control的15秒绝对期限／取消观察；解码期间不重新下载、不延长期限。网络失败、摘要不符、超限或解码失败均不创建目标目录；GitHub 来源收据记录固定仓库、发布标签和压缩制品摘要。
 
-静态拒绝码区分`package_archive_reference_invalid`、`package_archive_reference_mismatch`、`package_archive_rejected`、`package_archive_too_large`和`package_archive_invalid`；UTF-8、包准入、独立插件包摘要、取消／期限及发布错误沿原分类。支持范围为本地或固定GitHub坐标的公开tar.gz构建产物，不接受仓库源码归档、其他下载域／重定向、zip／zstd或私有资料，不运行构建／安装钩子。
+静态拒绝码区分`package_archive_reference_invalid`、`package_archive_reference_mismatch`、`package_archive_rejected`、`package_archive_too_large`和`package_archive_invalid`；UTF-8、包准入、独立插件包摘要、取消／期限及发布错误沿原分类。支持范围为本地或固定GitHub坐标的公开tar.gz构建产物，拒绝仓库自动生成的源码归档、未经允许的下载域或重定向、zip／zstd 及私有资料，不运行构建／安装钩子。
 
 ## 客户端插件更新
 
-插件清单的可选字段 `repository` 是一行 HTTPS 仓库地址，可附 `#branch=stable&path=dist/client`。只选子目录写 `#path=dist/client`，只选分支写 `#branch=stable`，两项都填时按 `branch`、`path` 的顺序。分支默认取仓库默认分支，目录默认取仓库根。CLI 解析片段、校验分支名和相对目录，再通过 HTTPS 从同一提交下载构建文件。添加插件时可粘贴该地址。
+插件清单通过可选字段 `repository` 声明仓库与发布标识，例如 `https://github.com/OWNER/REPO#release=chat`。同一插件的两个目标使用相同标识。初次通过 GitHub 安装时可从收据取得发布标识。此前已发布的第一方包从原清单记录识别同一 Release 系列。其他 GitHub 包缺少可识别的发布标识时返回 `plugin_update_unavailable`。GitLab 和自建站点可保留 HTTPS 仓库主页并本地安装，检查时返回 `plugin_update_unsupported_repository`。
 
-GitLab 子组和自建仓库可使用相同格式。当前自动下载器支持 GitHub；其他站点在检查时明确返回 `plugin_update_unsupported_repository`，无需网络访问。本地安装仍可使用。签名发行沿独立签名流程。省略 `repository` 时通过手动安装管理版本。清单格式保持 `formatVersion: 1`。
+检查由用户触发。CLI 从固定 GitHub API 读取最多三页，每页最多 20 个 Release。筛选同仓库、同发布标识的稳定标签，按各数字段比较版本，选择严格高于当前版本的最大值。没有候选时报告当前版本。候选经安装所用的附件和包校验，复核当前插件 ID、发布者及目标。通用包准备和图形检查均报告候选版本、标签、仓库与包摘要。
 
-安装收据记录实际取包时的提交等信息。检查更新时 CLI 从已校验的清单读取仓库、分支和目录。已有 GitHub 安装收据时还比对实际仓库和目录，再用原提交核验快进。候选须完整保留 `repository`、ID、发布者和执行目标。变更声明来源须由用户重新核对并安装。
-
-检查由用户触发。CLI 经固定 GitHub API 获取当前提交，已有跟踪提交时核对新提交是其后继。包文件直接从同一仓库的固定提交读取，保留 WebPKI、公开 IPv4、文件预算、总期限和严格包解析。候选包摘要覆盖完整清单及入口脚本，清单中的资源摘要绑定 `resources.bin` 内的每项资源。摘要一致时显示当前包。每个 CLI 连接最多保留一个候选，五分钟内可经一条用户确认指令安装，期间不执行候选脚本。安装来源与计算出的摘要是本次确认材料。需要发布者独立认证时，使用签名制品流程。原生程序与 Flutter 安装包沿各自的 [Tags／Releases](../../development/updates.md) 通道。
-
-第一方插件的 `plugin-<名称>-v<版本>` Release 提供手动安装归档和校验清单。在线更新继续按清单中的 `plugin-packages` 分支和目录定位同批构建。服务端插件须走管理员选择的签名部署流程。 [第一方插件发布](../../../plugins/README.md#开发插件)
+每个 CLI 连接最多保留一个客户端候选。五分钟内可经用户确认安装，期间无需执行候选脚本。签名部署包使用其独立发行记录。服务器的图形检查提供候选信息，实际部署仍经管理员选择的签名计划。 [第一方插件发布](../../../plugins/README.md#开发插件) · [应用更新](../../development/updates.md)
 
 CLI 目录的 `catalog.json` 按安装顺序保存最多 64 个精确包摘要。安装和更新先同步目标包，再原子提交目录选择。更新在原位置选择新摘要，并在选择持久后回收原包文件。选择提交前失败保留原安装。已切换但回收失败与选择状态未知以不同回执交付。GUI 收到选择未知或回收失败时，向 CLI 重新读取已安装列表；读取失败会清除旧列表并保留原操作诊断。若 CLI 已确认变更而列表读取失败，界面提示变更已保存并要求刷新。刷新只读取目录。相同候选必须重新经过检查和用户确认才能发起后续操作。只从目录选择加载组件，未选目录不取得执行资格。检查或取消时可以继续使用原实例。确认替换后释放原工作区；CLI 在同次加密记录提交中清除旧包和候选包在本机所有账号及未登录作用域的许可，然后选择新版。授权保管不可用时拒绝切换。若清除后目录提交失败，原包也须重新授权。卸载同样清除该摘要的所有许可，重装相同字节仍需重新申请。
 
@@ -102,7 +102,7 @@ ekdys-cli package --help
 ekdys-cli package install local SOURCE_DIR NEW_DEST PACKAGE_SHA256
 ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST PACKAGE_SHA256 --archive ARCHIVE_SHA256
 ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE
-ekdys-cli package install github HTTPS_REPOSITORY COMMIT PACKAGE_PATH RAW_IPV4 ROOTS_PEM NEW_DEST PACKAGE_SHA256 [--archive ARCHIVE_SHA256]
+ekdys-cli package install github RELEASE_URL client|server NEW_DEST PACKAGE_SHA256
 ekdys-cli package verify PACKAGE_DIR PACKAGE_SHA256
 ekdys-cli package verify ARCHIVE_TAR_GZ PACKAGE_SHA256 --archive ARCHIVE_SHA256
 ekdys-cli package verify PACKAGE_DIR --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE
@@ -111,17 +111,13 @@ ekdys-cli package fingerprint PACKAGE_DIR
 ekdys-cli package check-update PACKAGE_DIR [--sha256 PACKAGE_SHA256]
 ```
 
-`install`统一新目录发布，`local`／`github`明确来源。安装时 `--archive` 明确选择 tar.gz 与独立归档摘要，`--release` 明确选择签名 tar.gz 与独立发布记录，两项互斥。`verify` 可检查目录或显式标记为 `--archive` 的 tar.gz，`--release` 从已认证的独立发布记录取得预期摘要。命令按明确指定的格式处理。`package --help` 列出适用语法。非法／缺失／冲突参数返回静态 `package_arguments_invalid` 及帮助入口，Windows 上尚不可用的包操作返回 `package_operation_unavailable`。
+`install`统一新目录发布，`local`／`github`明确来源。本地安装时 `--archive` 明确选择 tar.gz 与独立归档摘要，`--release` 明确选择签名 tar.gz 与独立发布记录，两项互斥。`verify` 可检查目录或显式标记为 `--archive` 的 tar.gz，`--release` 从已认证的独立发布记录取得预期摘要。命令按明确指定的格式处理。`package --help` 列出适用语法。非法／缺失／冲突参数返回静态 `package_arguments_invalid` 及帮助入口，Windows 上尚不可用的包操作返回 `package_operation_unavailable`。
 
-Unix 和 Windows 上均可对声明 GitHub `repository` 的构建或安装目录运行 `ekdys-cli package check-update PACKAGE_DIR`。命令只读，返回当前状态或候选提交、版本及包摘要。存在 `source.json` 时，联网前核对目录及单硬链接收据的所有权和访问权限，并比对当前包摘要。服务端部署仍通过管理员确认的签名计划发布。
+Unix 和 Windows 上均可对声明 GitHub `repository` 的构建或安装目录运行 `ekdys-cli package check-update PACKAGE_DIR`。命令只读，返回当前状态或候选的标签、版本及包摘要。存在 `source.json` 时，联网前核对目录及单硬链接收据的所有权和访问权限，并比对当前包摘要。服务端部署仍通过管理员确认的签名计划发布。
 
 调用方可用 `--sha256` 传入此前检查所得的精确包摘要。命令在联网前核对所读包字节，摘要不匹配时返回 `package_reference_mismatch`，由调用方重新检查目录。
 
-`COMMIT` 是精确 40 位小写十六进制提交，`PACKAGE_PATH` 是包含构建产物的仓库相对目录。构建文件模式读取该目录的清单、清单选定入口及可选资源。归档模式读取同目录的 `ekdys-plugin.tar.gz`。GitHub 安装须选中含构建产物的提交及目录，并验证独立摘要。
-
-SHA256、提交、公共下载IP及证书根均由受信操作者独立选择，示例占位不作为默认值；仓库根插件包目录使用空字符串参数。NEW_DEST的父目录须事先准备为私有目录。共享库不依赖终端提示，供后续CLI受信运行时复用；GUI不因此取得直接下载或安装权威。
-
-验收包含公开固定坐标、实际合成TLS下载→精确准入→新目录发布→原load消费；证书名／根拒绝、重定向／压缩／长度拒绝、篡改／摘要不匹配、取消／期限、已有目标保态、私有目录约束及新合法操作恢复。外部GitHub互通、代理／DNS管理、断电／真实磁盘故障、其他OS、完整安装事务和不可信目标隔离分别保留待验。
+`RELEASE_URL` 使用前述精确标签链接。选择 `client` 或 `server` 获取对应附件，并提供独立取得的 `PACKAGE_SHA256`。在私有父目录下选择尚不存在的 `NEW_DEST`。GitHub 安装和更新均复用本地归档准入与新目录发布。
 
 ## 插件图标
 

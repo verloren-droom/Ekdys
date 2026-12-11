@@ -8,6 +8,7 @@ pub struct Repository<'a> {
     pub url: &'a str,
     pub branch: Option<&'a str>,
     pub path: Option<&'a str>,
+    pub release: Option<&'a str>,
 }
 
 impl<'a> Repository<'a> {
@@ -22,11 +23,15 @@ impl<'a> Repository<'a> {
             url,
             branch: None,
             path: None,
+            release: None,
         };
         if let Some(options) = options {
             for option in options.split('&') {
                 let (name, value) = option.split_once('=')?;
                 match name {
+                    "release" if !options.contains('&') && Self::valid_release_slug(value) => {
+                        source.release = Some(value)
+                    }
                     "branch"
                         if source.branch.is_none()
                             && source.path.is_none()
@@ -35,9 +40,7 @@ impl<'a> Repository<'a> {
                         source.branch = Some(value)
                     }
                     "path"
-                        if source.path.is_none()
-                            && !value.is_empty()
-                            && GithubSource::valid_directory(value) =>
+                        if source.path.is_none() && !value.is_empty() && valid_directory(value) =>
                     {
                         source.path = Some(value)
                     }
@@ -48,85 +51,32 @@ impl<'a> Repository<'a> {
         Some(source)
     }
 
-    pub fn github(self) -> Option<GithubSource> {
-        Some(GithubSource {
-            github: GithubSource::repository_name(self.url)?.into(),
-            branch: self.branch.map(str::to_owned),
-            path: self.path.map(str::to_owned),
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GithubSource {
-    pub github: String,
-    pub branch: Option<String>,
-    pub path: Option<String>,
-}
-
-impl GithubSource {
-    /// A pasted GitHub URL may select a branch or an exact commit for initial installation.
-    pub fn from_url(url: &str) -> Option<Self> {
-        if url.contains('#') {
-            return Repository::parse(url)?.github();
-        }
-        let mut parts = url.strip_prefix(PREFIX)?.splitn(5, '/');
-        let github = format!("{}/{}", parts.next()?, parts.next()?);
-        let (branch, path) = match parts.next() {
-            None => (None, None),
-            Some("tree") => (
-                Some(parts.next()?.to_owned()),
-                parts.next().map(str::to_owned),
-            ),
-            Some(_) => return None,
-        };
-        let source = Self {
-            github,
-            branch,
-            path,
-        };
-        source.valid_location().then_some(source)
+    pub fn github_name(self) -> Option<&'a str> {
+        Self::github_repository_name(self.url)
     }
 
-    pub fn repository_name(url: &str) -> Option<&str> {
+    pub fn github_repository_name(url: &str) -> Option<&str> {
         let name = url.strip_prefix(PREFIX)?;
         valid_github_name(name).then_some(name)
     }
 
-    pub fn repository_url(&self) -> String {
-        format!("{PREFIX}{}", self.github)
+    pub fn valid_release_slug(value: &str) -> bool {
+        value.len() <= 80
+            && value.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
     }
+}
 
-    pub fn directory(&self) -> &str {
-        self.path.as_deref().unwrap_or_default()
-    }
-
-    fn valid_location(&self) -> bool {
-        valid_github_name(&self.github)
-            && self
-                .branch
-                .as_deref()
-                .is_none_or(|name| valid_branch(name) || self.pinned_commit().is_some())
-            && self
-                .path
-                .as_deref()
-                .is_none_or(|path| !path.is_empty() && Self::valid_directory(path))
-    }
-
-    pub fn valid_directory(directory: &str) -> bool {
-        directory.is_empty()
-            || directory.len() <= 256
-                && directory
-                    .split('/')
-                    .enumerate()
-                    .all(|(index, name)| index < 8 && segment(name, 64))
-    }
-
-    pub fn pinned_commit(&self) -> Option<&str> {
-        self.branch
-            .as_deref()
-            .filter(|name| name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()))
-    }
+fn valid_directory(directory: &str) -> bool {
+    directory.len() <= 256
+        && directory
+            .split('/')
+            .enumerate()
+            .all(|(index, name)| index < 8 && segment(name, 64))
 }
 
 pub(super) fn valid_branch(name: &str) -> bool {

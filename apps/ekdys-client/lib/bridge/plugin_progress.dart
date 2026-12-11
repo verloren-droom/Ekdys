@@ -8,8 +8,7 @@ enum PluginStage {
   checking('pluginProgressChecking'),
   reading('pluginProgressReading'),
   manifest('pluginProgressManifest'),
-  script('pluginProgressScript'),
-  resources('pluginProgressResources'),
+  archive('pluginProgressArchive'),
   verifying('pluginProgressVerifying'),
   installing('pluginProgressInstalling'),
   starting('pluginProgressStarting'),
@@ -21,7 +20,9 @@ enum PluginStage {
   final String messageKey;
 
   static PluginStage? initial(String operation) => switch (operation) {
-    'plugin_check_update' || 'plugin_install_github' => checking,
+    'server_plugin_check_update' ||
+    'plugin_check_update' ||
+    'plugin_install_github_release' => checking,
     'plugin_install_local' ||
     'plugin_install_selected' ||
     'plugin_install_archive' => reading,
@@ -39,17 +40,15 @@ PluginProgress parsePluginProgress(
 ) {
   final stage = switch (frame['stage']) {
     'manifest' => PluginStage.manifest,
-    'script' => PluginStage.script,
-    'resources' => PluginStage.resources,
+    'archive' => PluginStage.archive,
     'verifying' => PluginStage.verifying,
     'installing' => PluginStage.installing,
     'starting' => PluginStage.starting,
     _ => throw const FormatException('gui_progress_invalid'),
   };
   final downloadLimit = switch (stage) {
+    PluginStage.archive => maxPluginArchiveBytes,
     PluginStage.manifest => maxPluginManifestBytes,
-    PluginStage.script => maxPluginSourceBytes,
-    PluginStage.resources => maxPluginResourcesBytes,
     _ => 0,
   };
   final received = frame['received'];

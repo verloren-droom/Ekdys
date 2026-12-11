@@ -1,9 +1,9 @@
 {
   "formatVersion": 1,
   "id": "dev.ekdys.chat-ts",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "dev.ekdys",
-  "repository": "https://github.com/verloren-droom/Ekdys#branch=plugin-packages&path=plugins/chat-ts/dist/server",
+  "repository": "https://github.com/verloren-droom/Ekdys#release=chat-ts",
   "description": "Server plugin for friend requests, direct messages, group conversations, and chat moderation.",
   "apiVersion": 1,
   "target": "server",

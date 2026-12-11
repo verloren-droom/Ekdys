@@ -1227,6 +1227,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           'publisher': package.publisher,
           'sha256': package.sha256,
           'repository': repository,
+          'version': package.version,
         },
         onProgress: (value) {
           if (listening) progress.value = value;

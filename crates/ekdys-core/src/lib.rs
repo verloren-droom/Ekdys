@@ -42,11 +42,10 @@ pub use json::{
 };
 pub use json_text::{JsonText, JsonTextRef};
 pub use manifest::{
-    ApiExport, ApiField, ApiScope, Capability, Contribution, Dependency, GithubSource,
-    MAX_CONTRIBUTIONS, MAX_DEPENDENCIES, MAX_MANIFEST_BYTES, MAX_PLUGIN_RESOURCE_BYTES,
-    MAX_PLUGIN_RESOURCES, MAX_PLUGIN_RESOURCES_BYTES, MAX_PRESENTATION_LANGUAGES, Manifest,
-    ManifestError, NavigationBadgeType, PLUGIN_API_REQUEST_PREFIX, PLUGIN_RESOURCES_FILE,
-    Permission, PluginEntry, PluginProgram, PluginResource, Repository, plugin_resource_bytes,
-    valid_display_text, valid_display_title, valid_plugin_id, valid_plugin_resource_name,
-    valid_presentation_language,
+    ApiExport, ApiField, ApiScope, Capability, Contribution, Dependency, MAX_CONTRIBUTIONS,
+    MAX_DEPENDENCIES, MAX_MANIFEST_BYTES, MAX_PLUGIN_RESOURCE_BYTES, MAX_PLUGIN_RESOURCES,
+    MAX_PLUGIN_RESOURCES_BYTES, MAX_PRESENTATION_LANGUAGES, Manifest, ManifestError,
+    NavigationBadgeType, PLUGIN_API_REQUEST_PREFIX, PLUGIN_RESOURCES_FILE, Permission, PluginEntry,
+    PluginProgram, PluginResource, Repository, plugin_resource_bytes, valid_display_text,
+    valid_display_title, valid_plugin_id, valid_plugin_resource_name, valid_presentation_language,
 };

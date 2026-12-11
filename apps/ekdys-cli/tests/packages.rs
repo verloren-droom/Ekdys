@@ -351,85 +351,39 @@ fn local_directory_and_archive_modes_publish_verify_preserve_and_recover() {
 }
 
 #[test]
-fn github_subdirectories_and_explicit_modes_reject_before_network_or_publication() {
+fn github_install_requires_an_exact_plugin_release_and_package_digest() {
     let root = Directory::new();
     let destination = root.0.join("never-published");
-    let roots = root.0.join("absent-roots.pem");
-    let commit = "0123456789abcdef0123456789abcdef01234567";
-    let expected = "a".repeat(64);
-    let run = |repository: &str, commit: &str, path: &str, address: &str, format: &[&str]| {
-        let mut args = vec![
+    let digest = "a".repeat(64);
+    let release = "https://github.com/fixture-owner/fixture-plugin/releases/tag/plugin-demo-v1.2.3";
+    let run = |url: &str, target: &str, expected: &str| {
+        invoke(&[
             "install".as_ref(),
             "github".as_ref(),
-            repository.as_ref(),
-            commit.as_ref(),
-            path.as_ref(),
-            address.as_ref(),
-            roots.as_os_str(),
+            url.as_ref(),
+            target.as_ref(),
             destination.as_os_str(),
             expected.as_ref(),
-        ];
-        args.extend(format.iter().map(std::ffi::OsStr::new));
-        invoke(&args)
+        ])
     };
-    let repository = "https://github.com/fixture-owner/fixture-plugin";
-    let package_directory = "dist/client";
-    for directory in [package_directory, ""] {
-        // Loopback must be rejected, even with a valid repository subdirectory.
-        assert_eq!(
-            run(repository, commit, directory, "127.0.0.1", &[]).stderr,
-            b"package_address_rejected\n"
-        );
-        assert_eq!(
-            run(
-                repository,
-                commit,
-                directory,
-                "127.0.0.1",
-                &["--archive", &expected]
-            )
-            .stderr,
-            b"package_address_rejected\n"
-        );
-        // Public address is parsed, but invalid archive trust is rejected before
-        // the missing roots file is opened or any socket is created.
-        assert_eq!(
-            run(
-                repository,
-                commit,
-                directory,
-                "8.8.8.8",
-                &["--archive", "bad"]
-            )
-            .stderr,
-            b"package_archive_reference_invalid\n"
-        );
-    }
-    for (repository, commit, path) in [
-        (
-            "https://github.com/fixture-owner/fixture-plugin.git?path=dist/client",
-            commit,
-            "",
-        ),
-        (repository, "main", package_directory),
-        (repository, commit, "dist/../client"),
+    for url in [
+        "https://github.com/fixture-owner/fixture-plugin/releases/tag/v1.2.3",
+        &format!("{release}?download=1"),
+        &format!("{release}#asset"),
     ] {
-        assert_eq!(
-            run(repository, commit, path, "127.0.0.1", &[]).stderr,
-            b"package_source_invalid\n"
-        );
+        let out = run(url, "client", &digest);
+        assert!(!out.status.success(), "{url}");
+        assert_eq!(out.stderr, b"package_source_invalid\n", "{url}");
     }
-    for format in [
-        vec!["--archive"],
-        vec!["--release", "record"],
-        vec!["--archive", &expected, "--release", "record"],
+    for (target, expected, diagnostic) in [
+        ("client", "bad", "package_reference_invalid"),
+        ("desktop", digest.as_str(), "package_arguments_invalid"),
     ] {
-        let out = run(repository, commit, package_directory, "127.0.0.1", &format);
+        let out = run(release, target, expected);
         assert!(!out.status.success());
-        assert!(out.stderr.starts_with(b"package_arguments_invalid:"));
+        assert_eq!(out.stderr, format!("{diagnostic}\n").as_bytes());
     }
     assert!(!destination.exists());
-    assert!(!roots.exists());
 }
 
 #[test]
@@ -438,7 +392,7 @@ fn help_is_shared_and_removed_or_ambiguous_entries_have_no_side_effects() {
     assert!(help.status.success());
     let help_text = std::str::from_utf8(&help.stdout).unwrap();
     assert!(help_text.contains("package install local"));
-    assert!(help_text.contains("e.g. dist/client"));
+    assert!(help_text.contains("package install github RELEASE_URL client|server"));
     for command in ["install", "verify"] {
         let out = invoke(&[command.as_ref(), "--help".as_ref()]);
         assert!(out.status.success());

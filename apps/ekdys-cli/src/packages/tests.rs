@@ -1,5 +1,6 @@
-use super::{install::acquire_archive, *};
-use ekdys_package::MAX_ARCHIVE_BYTES;
+use super::*;
+use ekdys_core::MAX_MANIFEST_BYTES;
+use ekdys_package::{MAX_ARCHIVE_BYTES, MAX_SOURCE_BYTES, source::Origin};
 use std::{
     cell::Cell,
     fs,
@@ -57,9 +58,10 @@ fn archive_fixture() -> (Vec<u8>, String) {
 #[test]
 fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_installs() {
     let root = Directory::new();
-    let source = Github::parse("https://github.com/ekdys/plugin", &"b".repeat(40), "dist").unwrap();
     let (bytes, archive) = archive_fixture();
     let (_, _, package) = fixture();
+    let path = root.0.join("release.tar.gz");
+    fs::write(&path, &bytes).unwrap();
     let expired = Control::until(Instant::now(), &|| false);
     let cancelled = Control::new(&|| true);
     for (archive, package, control, error) in [
@@ -90,84 +92,21 @@ fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_instal
     ] {
         let target = root.0.join("rejected");
         assert_eq!(
-            acquire_archive(
-                &source,
-                &target,
-                ArchiveDigests { archive, package },
-                control,
-                |_, _| panic!("invalid request reached network")
-            ),
+            install_archive(&path, &target, archive, package, control),
             Err(error)
         );
         assert!(!target.exists());
     }
-    // The public production entry never accepts the loopback used by the TLS
-    // fixture below; tests use the original private transport seam instead.
-    let expected = || ArchiveDigests {
-        archive: &archive,
-        package: &package,
-    };
-    assert_eq!(
-        install_github_archive(
-            &source,
-            Ipv4Addr::LOCALHOST,
-            &root.0.join("missing-roots"),
-            &root.0.join("private-address"),
-            expected(),
-            &Control::new(&|| false)
-        ),
-        Err("package_address_rejected")
-    );
-    for (archive, package, error) in [
-        ("bad", package.as_str(), "package_archive_reference_invalid"),
-        (archive.as_str(), "bad", "package_reference_invalid"),
-    ] {
-        assert_eq!(
-            install_github_archive(
-                &source,
-                "1.1.1.1".parse().unwrap(),
-                &root.0.join("missing-roots"),
-                &root.0.join("invalid"),
-                ArchiveDigests { archive, package },
-                &Control::new(&|| false)
-            ),
-            Err(error)
-        );
-    }
     let target = root.0.join("installed");
     let control = Control::new(&|| false);
-    let install = |target: &Path| {
-        acquire_archive(&source, target, expected(), &control, |_, _| {
-            Ok(bytes.clone())
-        })
-    };
+    let install = |target: &Path| install_archive(&path, target, &archive, &package, &control);
     install(&target).unwrap();
     let before = fs::read(target.join("source.json")).unwrap();
     assert_eq!(install(&target), Err("package_destination_exists"));
     assert_eq!(fs::read(target.join("source.json")).unwrap(), before);
-    let stopped = Cell::new(false);
-    let stop = || stopped.get();
-    assert_eq!(
-        acquire_archive(
-            &source,
-            &root.0.join("cancelled-after-download"),
-            expected(),
-            &Control::new(&stop),
-            |_, _| {
-                stopped.set(true);
-                Ok(bytes.clone())
-            }
-        ),
-        Err("package_cancelled")
-    );
-    assert!(!root.0.join("cancelled-after-download").exists());
     let receipt: serde_json::Value = serde_json::from_slice(&before).unwrap();
-    assert_eq!(receipt["origin"]["kind"], "github_archive");
+    assert_eq!(receipt["origin"]["kind"], "archive");
     assert_eq!(receipt["origin"]["coordinate"]["sha256"], archive);
-    assert_eq!(
-        receipt["origin"]["coordinate"]["source"]["commit"],
-        "b".repeat(40)
-    );
     install(&root.0.join("recovered")).unwrap();
     Package::read(&root.0.join("recovered"))
         .unwrap()
@@ -179,28 +118,16 @@ fn archive_controls_and_expectations_fail_before_io_and_preserve_existing_instal
 fn acquisition_and_publication_preserve_installs_reject_changes_and_recover() {
     let root = Directory::new();
     let (manifest, script, expected) = fixture();
-    let source = Github::parse(
-        "https://github.com/ekdys/plugins",
-        &"1".repeat(40),
-        "dist/probe",
-    )
-    .unwrap();
     let control = Control::new(&|| false);
-    let acquire = |manifest: &str, script: &str| {
-        super::acquire(&source, Some(&expected), &control, |path, _| {
-            Ok(if path.ends_with("plugin.json") {
-                manifest.as_bytes().to_vec()
-            } else {
-                script.as_bytes().to_vec()
-            })
-        })
+    let package = Package::from_parts(&manifest, script.clone()).unwrap();
+    let origin = Origin::GithubRelease {
+        repository: "ekdys/plugins".into(),
+        tag: "plugin-fixture-v0.1.0".into(),
+        sha256: "1".repeat(64),
     };
-    let package = acquire(&manifest, &script).unwrap();
     let first = root.0.join("first");
     package
-        .publish_new(&first, &Origin::Github(source.clone()), &expected, &|| {
-            Ok(())
-        })
+        .publish_new(&first, &origin, &expected, &|| Ok(()))
         .unwrap();
     assert_eq!(
         fs::read_to_string(first.join("plugin.json")).unwrap(),
@@ -210,26 +137,17 @@ fn acquisition_and_publication_preserve_installs_reject_changes_and_recover() {
     assert!(
         fs::read_to_string(first.join("source.json"))
             .unwrap()
-            .contains(&"1".repeat(40))
+            .contains("plugin-fixture-v0.1.0")
     );
     assert_eq!(
         package.publish_new(&first, &Origin::Local, &expected, &|| Ok(())),
         Err("package_destination_exists")
     );
     assert_eq!(
-        acquire(&manifest, "globalThis.handle = () => null;").err(),
-        Some("package_reference_mismatch")
-    );
-    assert_eq!(
-        super::acquire(&source, Some(&"0".repeat(64)), &control, |path, _| Ok(
-            if path.ends_with("plugin.json") {
-                manifest.as_bytes().to_vec()
-            } else {
-                script.as_bytes().to_vec()
-            }
-        ))
-        .err(),
-        Some("package_reference_mismatch")
+        Package::from_parts(&manifest, "globalThis.handle = () => null;".into())
+            .unwrap()
+            .require_sha256(&expected),
+        Err("package_reference_mismatch")
     );
     assert_eq!(
         package.publish_new(
@@ -274,22 +192,11 @@ fn acquisition_and_publication_preserve_installs_reject_changes_and_recover() {
 }
 
 #[test]
-fn declared_entry_is_fetched_and_failed_publication_keeps_an_unowned_receipt() {
+fn failed_publication_keeps_an_unowned_receipt_for_a_declared_entry() {
     let root = Directory::new();
     let (manifest, _, _) = fixture();
     let manifest = manifest.replace("plugin.js", "plugin.lua");
-    let source = Github::parse("https://github.com/ekdys/plugins", &"a".repeat(40), "").unwrap();
-    let package = super::acquire(
-        &source,
-        None,
-        &Control::new(&|| false),
-        |path, _| match path.rsplit('/').next().unwrap() {
-            "plugin.json" => Ok(manifest.as_bytes().to_vec()),
-            "plugin.lua" => Ok(b"-- package fixture".to_vec()),
-            _ => panic!("requested a file outside the declared package"),
-        },
-    )
-    .unwrap();
+    let package = Package::from_parts(&manifest, "-- package fixture".into()).unwrap();
     let target = root.0.join("candidate");
     let receipt = target.join("source.json");
     let expected = ekdys_core::encoding::encode_hex(package.sha256());
@@ -323,18 +230,11 @@ fn declared_entry_is_fetched_and_failed_publication_keeps_an_unowned_receipt() {
 fn bad_manifests_budgets_and_private_targets_fail_before_publication() {
     let root = Directory::new();
     let (manifest, script, expected) = fixture();
-    let source = Github::parse("https://github.com/ekdys/plugins", &"a".repeat(40), "").unwrap();
-    let calls = Cell::new(0);
     let control = Control::new(&|| false);
     assert_eq!(
-        super::acquire(&source, Some(&expected), &control, |_, _| {
-            calls.set(calls.get() + 1);
-            Ok(b"{}".to_vec())
-        })
-        .err(),
+        Package::from_parts("{}", script.clone()).err(),
         Some("invalid_manifest")
     );
-    assert_eq!(calls.get(), 1);
     for (bytes, max, error) in [
         (
             b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n".as_slice(),
@@ -473,7 +373,7 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
             .with_single_cert(certificates, key)
             .unwrap(),
     );
-    let client = https::configuration(&certificate_file).unwrap();
+    let client = crate::https::configuration(&fs::read(certificate_file).unwrap(), None).unwrap();
     let empty = Arc::new(
         rustls::ClientConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
@@ -484,8 +384,7 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         .with_no_client_auth(),
     );
     let control = Control::new(&|| false);
-    let (manifest, script, expected) = fixture();
-    let source = Github::parse("https://github.com/ekdys/plugin", &"b".repeat(40), "dist").unwrap();
+    let (_, _, expected) = fixture();
     let transferred = std::cell::RefCell::new(Vec::new());
     let report = |_, bytes| {
         if let Some(counts) = bytes {
@@ -556,7 +455,7 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
             stream.flush().is_ok()
         });
         let selected = Control {
-            file: Some(Stage::Script),
+            file: Some(Stage::Archive),
             ..control
         }
         .with_progress(Some(&report));
@@ -572,61 +471,6 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         let served = owner.join().unwrap();
         (result, served)
     };
-    let package = super::acquire(&source, Some(&expected), &control, |path, max| {
-        let (result, served) = fetch(
-            path,
-            if path.ends_with("plugin.json") {
-                manifest.as_bytes()
-            } else {
-                script.as_bytes()
-            },
-            "localhost",
-            &client,
-            false,
-            max,
-        );
-        assert!(served, "synthetic TLS server did not complete: {result:?}");
-        result
-    })
-    .unwrap();
-    package
-        .publish_new(
-            &root.0.join("installed"),
-            &Origin::Github(source.clone()),
-            &expected,
-            &|| Ok(()),
-        )
-        .unwrap();
-    assert!(
-        transferred
-            .borrow()
-            .contains(&(manifest.len(), manifest.len()))
-    );
-    assert!(transferred.borrow().contains(&(script.len(), script.len())));
-    let resource = vec![17_u8; 128 * 1024];
-    let mut with_resources: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-    with_resources["resources"] = serde_json::json!([{
-        "name": "sample.bin",
-        "bytes": resource.len(),
-        "sha256": ekdys_core::encoding::encode_hex(ring::digest::digest(&ring::digest::SHA256, &resource).as_ref()),
-    }]);
-    let with_resources = with_resources.to_string();
-    let asset_package = super::acquire(&source, None, &control, |path, max| {
-        let body = if path.ends_with(PLUGIN_RESOURCES_FILE) {
-            assert_eq!(max, resource.len());
-            &resource
-        } else if path.ends_with("plugin.json") {
-            with_resources.as_bytes()
-        } else {
-            script.as_bytes()
-        };
-        let (result, served) = fetch(path, body, "localhost", &client, false, max);
-        assert!(served);
-        result
-    })
-    .unwrap();
-    assert_eq!(asset_package.resources(), resource);
-    // Full-sized manifest, script and resources plus their markers and both installation stages.
     transferred.borrow_mut().clear();
     for (path, size) in [
         ("/plugin.json", MAX_MANIFEST_BYTES),
@@ -657,23 +501,26 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         ),
     ] {
         let target = root.0.join(label);
-        let result = acquire_archive(
-            &source,
-            &target,
-            ArchiveDigests {
-                archive: hash,
-                package: package_hash,
-            },
-            &control,
-            |path, max| {
-                assert_eq!(path, source.archive_path());
-                assert_eq!(max, MAX_ARCHIVE_BYTES);
-                let (result, served) =
-                    fetch(path, &archive_bytes, "localhost", &client, false, max);
-                assert!(served);
-                result
-            },
+        let (result, served) = fetch(
+            "/releases/assets/7",
+            &archive_bytes,
+            "localhost",
+            &client,
+            false,
+            MAX_ARCHIVE_BYTES,
         );
+        assert!(served);
+        let result = result.and_then(|bytes| {
+            let (package, _) = Package::load_archive_bytes(bytes, Some(hash), &|| control.check())?;
+            package.publish_new(
+                &target,
+                &Origin::Archive {
+                    sha256: hash.into(),
+                },
+                package_hash,
+                &|| control.check(),
+            )
+        });
         assert_eq!(result.err(), error);
         if error.is_some() {
             assert!(!target.exists());
@@ -689,71 +536,21 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
         ("localhost", &empty, false, "package_tls_failed"),
         ("localhost", &client, true, "package_http_rejected"),
     ] {
-        let target = root.0.join("tls-rejected-archive");
-        let result = acquire_archive(
-            &source,
-            &target,
-            ArchiveDigests {
-                archive: &archive_hash,
-                package: &expected,
-            },
-            &control,
-            |path, max| fetch(path, &archive_bytes, host, config, redirect, max).0,
-        );
+        let result = fetch(
+            "/releases/assets/7",
+            &archive_bytes,
+            host,
+            config,
+            redirect,
+            MAX_ARCHIVE_BYTES,
+        )
+        .0;
         assert_eq!(result, Err(error));
-        assert!(!target.exists());
     }
     assert_eq!(
         fetch("/recover", b"ok", "localhost", &client, false, 2)
             .0
             .unwrap(),
         b"ok"
-    );
-}
-
-#[test]
-fn declared_branches_and_default_heads_resolve_to_one_pinned_package() {
-    let root = "https://github.com/owner/tree";
-    let branch = format!("{root}/tree/build/dist/client");
-    let commit = "a1".repeat(20);
-    for (url, endpoint, directory, response) in [
-        (
-            root,
-            "/repos/owner/tree/commits?per_page=1",
-            "",
-            serde_json::json!([{"sha":commit}]),
-        ),
-        (
-            branch.as_str(),
-            "/repos/owner/tree/branches/build",
-            "dist/client",
-            serde_json::json!({"name":"build","commit":{"sha":commit}}),
-        ),
-    ] {
-        let coordinate = github_head(&GithubSource::from_url(url).unwrap(), |path| {
-            assert_eq!(path, endpoint);
-            Ok(response.to_string().into_bytes())
-        })
-        .unwrap();
-        assert_eq!(coordinate, Github::parse(root, &commit, directory).unwrap());
-    }
-    let mut nested = GithubSource::from_url(root).unwrap();
-    nested.branch = Some("release/stable".into());
-    github_head(&nested, |path| {
-        assert_eq!(path, "/repos/owner/tree/branches/release%2Fstable");
-        Ok(serde_json::to_vec(
-            &serde_json::json!({"name":"release/stable","commit":{"sha":commit}}),
-        )
-        .unwrap())
-    })
-    .unwrap();
-    assert_eq!(
-        github_head(&GithubSource::from_url(&branch).unwrap(), |_| {
-            Ok(
-                serde_json::to_vec(&serde_json::json!({"name":"other","commit":{"sha":commit}}))
-                    .unwrap(),
-            )
-        }),
-        Err("package_http_invalid")
     );
 }

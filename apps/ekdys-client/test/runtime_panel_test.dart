@@ -1349,7 +1349,7 @@ class _PermissionDetailsConnection extends CliConnection {
           'sequence': 1,
           'status': 'plugin_update_available',
           'sha256': '2' * 64,
-          'commit': 'a' * 40,
+          'tag': 'plugin-widget-v0.1.1',
           'version': '0.1.1',
           'repository':
               'https://github.com/example/plugin#branch=build&path=dist/client',

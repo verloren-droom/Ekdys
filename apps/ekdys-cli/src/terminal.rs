@@ -412,9 +412,8 @@ fn package_command(args: &[OsString]) -> Result<(), &'static str> {
         const PLATFORM_HELP: &str = "ekdys-cli package install local SOURCE_DIR NEW_DEST PACKAGE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST PACKAGE_SHA256 --archive ARCHIVE_SHA256\n\
              ekdys-cli package install local ARCHIVE_TAR_GZ NEW_DEST --release RELEASE_JSON SIGNATURE_HEX RELEASE_PUBLIC_KEY RELEASE_HASH RELEASE_SEQUENCE\n\
-             ekdys-cli package install github HTTPS_REPOSITORY COMMIT PACKAGE_PATH RAW_IPV4 ROOTS_PEM NEW_DEST PACKAGE_SHA256 [--archive ARCHIVE_SHA256]\n\
-             PACKAGE_PATH selects a built package directory, e.g. dist/client; use an empty string for the repository root.\n\
-             GitHub requires a full 40-character lowercase commit; no .git suffix or URL query.\n\
+             ekdys-cli package install github RELEASE_URL client|server NEW_DEST PACKAGE_SHA256\n\
+             RELEASE_URL selects a published GitHub plugin release tag.\n\
              NEW_DEST must not exist; its parent must be private and owned by the current user.\n\
              Install writes the verified files to NEW_DEST. Enabling a plugin and granting permissions are separate actions.\n";
         #[cfg(not(any(unix, windows)))]
@@ -529,7 +528,6 @@ fn package_argument(value: &OsStr) -> Result<&str, &'static str> {
 #[cfg(any(unix, windows))]
 fn package_install_command(args: &[OsString]) -> Result<(), &'static str> {
     use ekdys_cli::packages::{self, Control};
-    use ekdys_package::source::Github;
     use package_argument as text;
     let control = Control::new(&|| false);
     match args {
@@ -589,49 +587,16 @@ fn package_install_command(args: &[OsString]) -> Result<(), &'static str> {
                 &control,
             )?;
         }
-        [
-            command,
-            origin,
-            repository,
-            commit,
-            directory,
-            address,
-            roots,
-            destination,
-            expected,
-            format @ ..,
-        ] if command == "install" && origin == "github" => {
-            let archive = match format {
-                [] => None,
-                [flag, digest] if flag == "--archive" => Some(text(digest)?),
-                _ => return Err("package_arguments_invalid: use ekdys-cli package install --help"),
-            };
-            let source = Github::parse(text(repository)?, text(commit)?, text(directory)?)?;
-            let address = text(address)?
-                .parse()
-                .map_err(|_| "package_address_rejected")?;
-            if let Some(archive) = archive {
-                packages::install_github_archive(
-                    &source,
-                    address,
-                    Path::new(roots),
-                    Path::new(destination),
-                    packages::ArchiveDigests {
-                        archive,
-                        package: text(expected)?,
-                    },
-                    &control,
-                )?;
-            } else {
-                packages::install_github(
-                    &source,
-                    address,
-                    Path::new(roots),
-                    Path::new(destination),
-                    text(expected)?,
-                    &control,
-                )?;
-            }
+        [command, origin, url, target, destination, expected]
+            if command == "install" && origin == "github" =>
+        {
+            packages::install_release(
+                text(url)?,
+                text(target)?,
+                Path::new(destination),
+                text(expected)?,
+                &control,
+            )?;
         }
         _ => return Err(PACKAGE_ARGUMENTS_INVALID),
     }

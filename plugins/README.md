@@ -25,11 +25,11 @@
 
 ## 安装插件
 
-打开「插件 → 添加插件」。macOS 和 Linux 可选择构建目录或归档，Android 可选择归档。已发布到 GitHub 的包也可通过仓库地址安装。
+打开「插件 → 添加插件」。macOS 和 Linux 可选择构建目录或归档，Android 可选择归档。也可选择「GitHub 发布」，填入对应插件 Release 的标签链接。
 
 可填写预期插件包摘要 `sha256`。安装归档时，还可同时核对归档摘要 `archiveSha256`。已安装的插件可从其导航入口打开工作区。启用时须同意全部必选权限，可选项按需授予。 [来源与完整性校验](../docs/contracts/host/package-sources.md#图形客户端安装) · [启用与授权](../docs/contracts/host/client-ui.md#交互与失效)
 
-开发预览应配套使用同一源码快照构建的应用、CLI、worker 和插件包。应用使用自己的内置 CLI 校验清单。更新预览前，可用原应用卸载已装的旧开发插件，再使用新应用导入当次构建的包。GitHub 安装使用发布分支已有的构建产物，本地构建完成后可直接选择输出目录或归档。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [第一方插件发布流程](../.github/workflows/plugin-packages.yml)
+开发预览应配套使用同一源码快照构建的应用、CLI、worker 和插件包。应用使用自己的内置 CLI 校验清单。更新预览前，可用原应用卸载已装的旧开发插件，再使用新应用导入当次构建的包。GitHub 安装使用对应插件 Release 标签下的构建归档。本地构建完成后可直接选择输出目录或归档。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [第一方插件发布流程](../.github/workflows/plugin-packages.yml)
 
 ## 开发插件
 
@@ -39,4 +39,4 @@
 
 从仓库根目录执行 `npm --prefix sdk/ts run build` 和 `node plugins/build.mjs`，可批量构建并检查第一方包。发布目标由同一份清单选择。 [包清单](packages.txt)
 
-修改插件发版时递增其 `plugin.json` 版本。聊天的客户端和服务端使用同一插件版本，并同时发布到 `plugin-chat-ts-v<版本>`。AI Agent 使用 `plugin-ai-agent-v<版本>`。每个 Release 提供归档和校验清单，客户端通过 `plugin-packages` 检查同批制品。服务端归档由管理员按独立签名的部署计划选用。 [发布工作流](../.github/workflows/plugin-packages.yml) · [GitHub Releases](https://github.com/verloren-droom/Ekdys/releases)
+修改插件发版时递增其 `plugin.json` 版本。聊天的客户端和服务端使用同一插件版本，并同时发布到 `plugin-chat-ts-v<版本>`。AI Agent 使用 `plugin-ai-agent-v<版本>`。每个 Release 提供归档和校验清单，客户端按插件清单声明的 `#release=插件标识` 查找同一系列的新版并校验附件。服务端归档由管理员按独立签名的部署计划选用。 [发布工作流](../.github/workflows/plugin-packages.yml) · [GitHub Releases](https://github.com/verloren-droom/Ekdys/releases)

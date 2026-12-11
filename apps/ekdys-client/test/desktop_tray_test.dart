@@ -933,7 +933,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text(strings.pluginUpdateVersion('0.1.1', 'ab' * 6)),
+        find.text(strings.pluginUpdateVersion('0.1.2', 'plugin-chat-v0.1.2')),
         findsOneWidget,
       );
       expect(find.text('SHA-256  ${'04' * 32}'), findsOneWidget);
@@ -1864,7 +1864,7 @@ void main() {
 
 class _ServerUpdateRuntime extends TestServerRuntime {
   static const repository =
-      'https://github.com/ekdys-fixture/plugins#path=server';
+      'https://github.com/ekdys-fixture/plugins#release=chat';
   int updateChecks = 0;
 
   @override
@@ -1886,14 +1886,15 @@ class _ServerUpdateRuntime extends TestServerRuntime {
       'id': 'dev.test.application',
       'publisher': 'dev.test',
       'sha256': '01' * 32,
+      'version': '0.1.1',
       'repository': repository,
     });
     updateChecks++;
     return {
       'sequence': 1,
       'status': 'plugin_update_available',
-      'version': '0.1.1',
-      'commit': 'ab' * 20,
+      'version': '0.1.2',
+      'tag': 'plugin-chat-v0.1.2',
       'sha256': '04' * 32,
       'repository': repository,
     };

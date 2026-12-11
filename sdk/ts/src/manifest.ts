@@ -82,7 +82,7 @@ export interface PluginManifest {
   version: string;
   publisher: string;
   description?: string;
-  /** HTTPS repository URL with optional #branch=...&path=... selectors. */
+  /** HTTPS repository URL with an optional #release=PLUGIN_SLUG selector. */
   repository?: string;
   apiVersion: 1;
   target: "server" | "client";
@@ -132,6 +132,10 @@ function validRepositoryLocation(value: string): boolean {
   const [url, options, ...extra] = value.split("#");
   if (extra.length || !url || !validRepositoryUrl(url)) return false;
   if (options === undefined) return true;
+  if (options.startsWith("release=")) {
+    const slug = options.slice("release=".length);
+    return slug.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
+  }
   let branch = false, path = false;
   for (const option of options.split("&")) {
     const [key, text, ...rest] = option.split("=");
@@ -245,7 +249,7 @@ export function parseManifest(text: string): PluginManifest {
   }
   if (Object.hasOwn(manifest, "repository")) {
     const url = manifest.repository;
-    if (typeof url !== "string" || !validRepositoryLocation(url)) invalid("$.repository", "expected an HTTPS repository with optional branch and path");
+    if (typeof url !== "string" || !validRepositoryLocation(url)) invalid("$.repository", "expected an HTTPS repository and a valid release selector");
     result.repository = url;
   }
   if (Object.hasOwn(manifest, "description")) {

@@ -129,7 +129,8 @@ impl Github {
                 match response {
                     https::Response::Body(bytes) => Ok(bytes),
                     https::Response::Redirect(location) => {
-                        let path = redirect_path(&location)?;
+                        let path = https::github_asset_path(&location)
+                            .ok_or("update_redirect_rejected")?;
                         // Exactly one provider-specific redirect. No credentials or arbitrary host.
                         https::get(
                             https::Request {
@@ -160,22 +161,6 @@ fn asset_name(name: &str) -> Result<String, &'static str> {
         }
         _ => return Err("update_release_asset_missing"),
     })
-}
-fn redirect_path(location: &str) -> Result<&str, &'static str> {
-    let path = location
-        .strip_prefix("https://release-assets.githubusercontent.com/")
-        .ok_or("update_redirect_rejected")?;
-    if path.is_empty()
-        || path.len() > 4000
-        || path.contains('#')
-        || path.contains('\\')
-        || path
-            .bytes()
-            .any(|b| !b.is_ascii() || b.is_ascii_control() || b == b' ')
-    {
-        return Err("update_redirect_rejected");
-    }
-    Ok(&location["https://release-assets.githubusercontent.com".len()..])
 }
 #[derive(Deserialize)]
 struct ApiRelease {
@@ -296,8 +281,8 @@ mod tests {
             assert!(Github::parse(&args(url)).is_err());
         }
         assert_eq!(
-            redirect_path("https://release-assets.githubusercontent.com/a?token=public"),
-            Ok("/a?token=public")
+            https::github_asset_path("https://release-assets.githubusercontent.com/a?token=public"),
+            Some("/a?token=public")
         );
         for location in [
             "https://release-assets.githubusercontent.com.evil/a",
@@ -306,7 +291,7 @@ mod tests {
             "https://release-assets.githubusercontent.com:443/a",
             "https://release-assets.githubusercontent.com/a\r\nX: yes",
         ] {
-            assert!(redirect_path(location).is_err());
+            assert!(https::github_asset_path(location).is_none());
         }
         let assets: [serde_json::Value; 6] = [
             "release.json",

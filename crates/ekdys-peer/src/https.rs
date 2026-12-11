@@ -384,6 +384,21 @@ pub fn github(
         },
     )
 }
+/// Only accept GitHub's HTTPS release asset host after a metadata-authorized redirect.
+pub fn github_asset_path(location: &str) -> Option<&str> {
+    let path = location.strip_prefix("https://release-assets.githubusercontent.com/")?;
+    if path.is_empty()
+        || path.len() > 4000
+        || path.contains('#')
+        || path.contains('\\')
+        || path
+            .bytes()
+            .any(|b| !b.is_ascii() || b.is_ascii_control() || b == b' ')
+    {
+        return None;
+    }
+    Some(&location["https://release-assets.githubusercontent.com".len()..])
+}
 pub enum Response {
     Body(Vec<u8>),
     Redirect(String),

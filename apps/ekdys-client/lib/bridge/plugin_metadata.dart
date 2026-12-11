@@ -100,7 +100,7 @@ typedef PluginAbout = ({
 
 typedef PluginUpdate = ({
   String sha256,
-  String commit,
+  String tag,
   String version,
   String repository,
 });
@@ -139,20 +139,23 @@ PluginUpdateCheck? parseUpdateCheck(
       exactFields(values, {
         ...header,
         'sha256',
-        'commit',
+        'tag',
         'version',
         'repository',
       }) &&
       digest is String) {
-    final commit = values['commit'];
+    final tag = values['tag'];
     final version = values['version'];
     final repository = values['repository'];
     if (digest != currentDigest &&
         isSha256Hex(digest) &&
-        commit is String &&
-        RegExp(r'^[a-f0-9]{40}$').hasMatch(commit) &&
+        tag is String &&
+        tag.length <= 112 &&
+        RegExp(r'^plugin-[a-z0-9]+(?:-[a-z0-9]+)*-v[0-9]+\.[0-9]+\.[0-9]+$')
+            .hasMatch(tag) &&
         version is String &&
         isPluginVersion(version) &&
+        tag.endsWith('-v$version') &&
         repository is String &&
         repository.length <= 1024 &&
         repository.startsWith('https://') &&
@@ -161,7 +164,7 @@ PluginUpdateCheck? parseUpdateCheck(
         status: PluginUpdateStatus.available,
         candidate: (
           sha256: digest,
-          commit: commit,
+          tag: tag,
           version: version,
           repository: repository,
         ),

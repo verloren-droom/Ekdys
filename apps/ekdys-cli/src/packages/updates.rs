@@ -1,6 +1,9 @@
 //! The installed, digest-verified manifest declares the update channel.
-use super::{Control, Github, Package, acquire_tracked_update};
-use ekdys_core::{GithubSource, Manifest, Repository, encoding::encode_hex};
+use super::{
+    Control, Package,
+    releases::{self, Selection, release_slug},
+};
+use ekdys_core::{Manifest, Repository, encoding::encode_hex};
 use ekdys_package::source::Origin;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -10,30 +13,18 @@ pub(crate) fn validate_candidate(old: &Manifest, next: &Manifest) -> Result<(), 
         return Err("plugin_update_identity");
     }
     if old.repository != next.repository {
-        return Err("plugin_update_source_changed");
+        let before = old.repository.as_deref().and_then(Repository::parse);
+        let after = next.repository.as_deref().and_then(Repository::parse);
+        let old_slug = before.and_then(|entry| release_slug(entry, &old.target));
+        let new_slug = after.and_then(|entry| release_slug(entry, &next.target));
+        if old_slug.is_none()
+            || old_slug != new_slug
+            || before.and_then(Repository::github_name) != after.and_then(Repository::github_name)
+        {
+            return Err("plugin_update_source_changed");
+        }
     }
     Ok(())
-}
-
-fn installed_coordinate<'a>(
-    channel: &GithubSource,
-    origin: &'a Origin,
-) -> Result<Option<&'a Github>, &'static str> {
-    let source = match origin {
-        Origin::Github(source)
-        | Origin::GithubTracked(source)
-        | Origin::GithubArchive { source, .. } => source,
-        _ => return Ok(None),
-    };
-    if Github::parse(
-        &channel.repository_url(),
-        source.commit(),
-        channel.directory(),
-    )? != *source
-    {
-        return Err("plugin_update_source_mismatch");
-    }
-    Ok(Some(source))
 }
 
 type CheckedUpdate = (Value, Option<(Origin, Package)>);
@@ -45,24 +36,45 @@ pub(crate) fn check_update(
 ) -> Result<CheckedUpdate, &'static str> {
     let manifest = current.manifest();
     let unavailable = || (json!({"status":"plugin_update_unavailable"}), None);
-    let Some(repository) = manifest.repository.as_deref() else {
-        return Ok(unavailable());
-    };
     if matches!(origin, Origin::SignedArchive { .. }) {
         return Ok(unavailable());
     }
-    let source = Repository::parse(repository).ok_or("package_source_invalid")?;
-    let Some(channel) = source.github() else {
+    let Some(value) = manifest.repository.as_deref() else {
+        return Ok(unavailable());
+    };
+    let declared = Repository::parse(value).ok_or("package_source_invalid")?;
+    let Some(repository) = declared.github_name() else {
         return Ok((
             json!({"status":"plugin_update_unsupported_repository"}),
             None,
         ));
     };
-    let installed = installed_coordinate(&channel, origin)?;
+    let slug = if let Origin::GithubRelease {
+        repository: installed,
+        tag,
+        ..
+    } = origin
+    {
+        let (slug, version) = releases::split_tag(tag).ok_or("plugin_update_source_mismatch")?;
+        if repository != installed
+            || version != manifest.version
+            || release_slug(declared, &manifest.target).is_some_and(|declared| declared != slug)
+        {
+            return Err("plugin_update_source_mismatch");
+        }
+        slug
+    } else if let Some(slug) = release_slug(declared, &manifest.target) {
+        slug
+    } else {
+        return Ok(unavailable());
+    };
     find_update(
-        &channel,
-        installed,
-        repository,
+        Selection {
+            repository,
+            slug,
+            version: &manifest.version,
+        },
+        manifest.target.as_str(),
         current.sha256(),
         control,
         |next| validate_candidate(manifest, next),
@@ -75,45 +87,59 @@ pub(crate) fn check_server_update(
     publisher: &str,
     sha256: &str,
     repository: &str,
+    version: &str,
     control: &Control<'_>,
 ) -> Result<Value, &'static str> {
     let digest = ekdys_core::encoding::parse_hex::<32>(sha256).ok_or("package_digest_invalid")?;
-    let source = Repository::parse(repository).ok_or("package_source_invalid")?;
-    let Some(channel) = source.github() else {
+    let declared = Repository::parse(repository).ok_or("package_source_invalid")?;
+    let Some(repository) = declared.github_name() else {
         return Ok(json!({"status":"plugin_update_unsupported_repository"}));
     };
-    let (report, _) = find_update(&channel, None, repository, &digest, control, |next| {
-        if next.id != id || next.publisher != publisher || next.target != "server" {
-            return Err("plugin_update_identity");
-        }
-        if next.repository.as_deref() != Some(repository) {
-            return Err("plugin_update_source_changed");
-        }
-        Ok(())
-    })?;
+    let Some(slug) = release_slug(declared, "server") else {
+        return Ok(json!({"status":"plugin_update_unavailable"}));
+    };
+    let (report, _) = find_update(
+        Selection {
+            repository,
+            slug,
+            version,
+        },
+        "server",
+        &digest,
+        control,
+        |manifest| {
+            if manifest.id != id || manifest.publisher != publisher || manifest.target != "server" {
+                return Err("plugin_update_identity");
+            }
+            Ok(())
+        },
+    )?;
     Ok(report)
 }
 
 fn find_update(
-    channel: &GithubSource,
-    installed: Option<&Github>,
-    repository: &str,
+    selection: Selection<'_>,
+    target: &str,
     digest: &[u8; 32],
     control: &Control<'_>,
     verify: impl FnOnce(&Manifest) -> Result<(), &'static str>,
 ) -> Result<CheckedUpdate, &'static str> {
     let unchanged = || (json!({"status":"plugin_update_current"}), None);
-    let Some((coordinate, package)) = acquire_tracked_update(channel, installed, control)? else {
+    let Some((tag, origin, package)) = releases::acquire_update(selection, target, control)? else {
         return Ok(unchanged());
     };
-    control.stage(super::Stage::Verifying)?;
     verify(package.manifest())?;
     if digest == package.sha256() {
         return Ok(unchanged());
     }
+    let url = package
+        .manifest()
+        .repository
+        .as_deref()
+        .ok_or("package_source_invalid")?;
     let response = json!({"status":"plugin_update_available","sha256":encode_hex(package.sha256()),
-        "commit":coordinate.commit(), "repository":repository, "version":package.manifest().version});
-    Ok((response, Some((Origin::GithubTracked(coordinate), package))))
+        "tag":tag, "repository":url, "version":package.manifest().version});
+    Ok((response, Some((origin, package))))
 }
 
 /// Inspect a build directory and its declared source. Deployment is separate.
@@ -131,87 +157,4 @@ pub fn check_directory_update(
     let (report, _) = check_update(&current, &origin, control)?;
     control.check()?;
     Ok(report)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plugin_updates_preserve_the_installed_channel() {
-        let commit = "ab".repeat(20);
-        let repository = "https://github.com/example/extensions";
-        for role in ["client", "server"] {
-            let raw = json!({
-                "formatVersion": 1, "apiVersion": 1, "id": "dev.example.extension",
-                "publisher": "dev.example", "version": "0.1.1", "target": role,
-                "entry": "plugin.js", "permissions": [],
-                "repository": format!("{repository}#branch=stable&path=dist/{role}"),
-            })
-            .to_string();
-            let manifest = Manifest::parse(&raw).unwrap();
-            let channel = &Repository::parse(manifest.repository.as_deref().unwrap())
-                .unwrap()
-                .github()
-                .unwrap();
-            assert_eq!(channel.repository_url(), repository);
-            assert_eq!(channel.branch.as_deref(), Some("stable"));
-            assert_eq!(
-                GithubSource::from_url(manifest.repository.as_deref().unwrap()).as_ref(),
-                Some(channel)
-            );
-            assert_eq!(channel.directory(), format!("dist/{role}"));
-            assert_eq!(installed_coordinate(channel, &Origin::Local).unwrap(), None);
-            let coordinate =
-                Github::parse(&channel.repository_url(), &commit, channel.directory()).unwrap();
-            assert_eq!(
-                installed_coordinate(channel, &Origin::GithubTracked(coordinate.clone())).unwrap(),
-                Some(&coordinate)
-            );
-            for changed in [
-                Github::parse(
-                    "https://github.com/other/source",
-                    &commit,
-                    channel.directory(),
-                )
-                .unwrap(),
-                Github::parse(&channel.repository_url(), &commit, "other").unwrap(),
-            ] {
-                assert_eq!(
-                    installed_coordinate(channel, &Origin::Github(changed)),
-                    Err("plugin_update_source_mismatch")
-                );
-            }
-            let default_branch =
-                Repository::parse("https://github.com/owner/repo#path=dist").unwrap();
-            assert_eq!(default_branch.github().unwrap().branch, None);
-            let foreign =
-                Package::from_parts(&raw.replace("github.com", "gitlab.com"), "void 0".into())
-                    .unwrap();
-            let (report, candidate) =
-                check_update(&foreign, &Origin::Local, &Control::new(&|| true)).unwrap();
-            assert_eq!(report["status"], "plugin_update_unsupported_repository");
-            assert!(candidate.is_none());
-            for altered in [
-                None,
-                Some("https://gitlab.com/other/repo".to_owned()),
-                Some(format!(
-                    "{}#branch=other&path={}",
-                    channel.repository_url(),
-                    channel.directory()
-                )),
-                Some(format!(
-                    "{}#branch=stable&path=other",
-                    channel.repository_url()
-                )),
-            ] {
-                let mut next = manifest.clone();
-                next.repository = altered;
-                assert_eq!(
-                    validate_candidate(&manifest, &next),
-                    Err("plugin_update_source_changed")
-                );
-            }
-        }
-    }
 }

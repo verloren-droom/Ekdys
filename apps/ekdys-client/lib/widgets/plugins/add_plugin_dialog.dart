@@ -169,7 +169,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         if (files == null || !mounted) return;
       }
       if (_github) {
-        await widget.library.installGithub(_values['url']!, sha256);
+        await widget.library.installGithubRelease(_values['url']!, sha256);
       } else if (archive != null) {
         await widget.library.installArchive(
           archive,
@@ -387,6 +387,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       String label,
       int limit, {
       TextInputType? keyboardType,
+      String? hint,
     }) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
@@ -396,7 +397,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         enableSuggestions: false,
         keyboardType: keyboardType,
         inputFormatters: [LengthLimitingTextInputFormatter(limit)],
-        decoration: InputDecoration(labelText: label),
+        decoration: InputDecoration(labelText: label, hintText: hint),
         onSaved: (value) => _values[name] = value?.trim() ?? '',
       ),
     );
@@ -460,9 +461,10 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                 if (inspect == null && _github)
                   field(
                     'url',
-                    s.githubRepository,
+                    s.githubReleaseUrl,
                     1024,
                     keyboardType: TextInputType.url,
+                    hint: 'https://github.com/OWNER/REPO/releases/tag/plugin-NAME-v1.0.0',
                   ),
                 if (_usesArchive)
                   TextFormField(

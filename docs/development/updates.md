@@ -150,7 +150,7 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 [Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。原生更新旅程用 release profile 构建四个程序，通过发行打包器的大小和摘要检查后执行合成签名、安装及恢复。后续验证私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`。Rust 测试先离线编译测试产物，期限为 600 秒，再执行工作区测试，期限为 180 秒。工作区其余步骤各有 180 秒期限。准备和验证日志同时输出到 Actions 步骤和制品。
 
-Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流将同批安装文件及归档快进写入 `plugin-packages` 分支。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
+Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流公开 Release。CLI 和图形客户端从该 Release 校验并安装构建归档。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
 原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，提前生成 TypeScript 夹具，并在验收计时前构建测试与 worker。该任务的准备和验收都使用 `CARGO_PROFILE_DEV_OPT_LEVEL=1`，启用基础优化及调试断言。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
 

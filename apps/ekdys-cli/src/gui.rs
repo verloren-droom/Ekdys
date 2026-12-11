@@ -112,7 +112,7 @@ enum Operation {
         archive_sha256: Option<String>,
         sha256: Option<String>,
     },
-    PluginInstallGithub {
+    PluginInstallGithubRelease {
         url: String,
         sha256: Option<String>,
     },
@@ -121,6 +121,7 @@ enum Operation {
         publisher: String,
         sha256: String,
         repository: String,
+        version: String,
     },
     PluginCheckUpdate {
         sha256: String,
@@ -180,7 +181,7 @@ fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool)
             Operation::PluginCheckUpdate { .. }
                 | Operation::ServerPluginCheckUpdate { .. }
                 | Operation::PluginUpdate { .. }
-                | Operation::PluginInstallGithub { .. }
+                | Operation::PluginInstallGithubRelease { .. }
                 | Operation::PluginInstallLocal { .. }
                 | Operation::PluginInstallArchive { .. }
                 | Operation::PluginInstallSelected { .. }
@@ -1070,7 +1071,7 @@ fn run_gui(
         let closing = matches!(operation, Operation::Shutdown {});
         let network = matches!(
             operation,
-            Operation::PluginInstallGithub { .. }
+            Operation::PluginInstallGithubRelease { .. }
                 | Operation::ServerPluginCheckUpdate { .. }
                 | Operation::PluginCheckUpdate { .. }
                 | Operation::ServerProfile {
@@ -1198,13 +1199,13 @@ fn run_gui(
                 })()
                 .map_err(CallError::from)
             }
-            Operation::PluginInstallGithub { url, sha256 } => {
+            Operation::PluginInstallGithubRelease { url, sha256 } => {
                 let transport_deadline = started + packages::ACQUISITION_TIMEOUT;
                 let control = package_control(transport_deadline);
                 (|| {
                     connection.library()?;
                     let (origin, package) =
-                        packages::acquire_github_for_client(&url, sha256.as_deref(), &control)?;
+                        packages::acquire_client_release(&url, sha256.as_deref(), &control)?;
                     connection.install(package, &origin, sha256.as_deref(), &control)
                 })()
                 .map_err(CallError::from)
@@ -1214,10 +1215,18 @@ fn run_gui(
                 publisher,
                 sha256,
                 repository,
+                version,
             } => {
                 let control = package_control(started + packages::ACQUISITION_TIMEOUT);
-                packages::check_server_update(&id, &publisher, &sha256, &repository, &control)
-                    .map_err(CallError::from)
+                packages::check_server_update(
+                    &id,
+                    &publisher,
+                    &sha256,
+                    &repository,
+                    &version,
+                    &control,
+                )
+                .map_err(CallError::from)
             }
             Operation::PluginCheckUpdate { sha256 } => {
                 connection.update = None;

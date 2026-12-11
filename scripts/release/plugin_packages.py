@@ -1,4 +1,4 @@
-"""Publish verified first-party plugin archives and their tracked GitHub packages."""
+"""Publish verified first-party plugin archives on GitHub Releases."""
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass
@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 
@@ -19,14 +18,11 @@ from scripts.release.stable import gh
 from scripts.release.version import VERSION
 
 
-BRANCH = 'plugin-packages'
-REF = f'refs/heads/{BRANCH}'
 PACKAGE_PATH = re.compile(r'([a-z0-9]+(?:-[a-z0-9]+)*)/dist/(client|server)')
 
 
 @dataclass(frozen=True)
 class Package:
-    relative: Path
     role: str
     version: str
     digest: str
@@ -54,7 +50,7 @@ def prepare(artifacts, output, repository):
         built = manifest(files['plugin.json'])
         source = manifest((ROOT / 'plugins' / slug / 'src' / role / 'plugin.json').read_bytes())
         version = built.get('version')
-        expected_source = f'https://github.com/{repository}#branch={BRANCH}&path={relative.as_posix()}'
+        expected_source = f'https://github.com/{repository}#release={slug}'
         if (any(built.get(key) != source.get(key) for key in ('id', 'publisher', 'entry', 'version', 'repository'))
                 or built.get('target') != role or built.get('repository') != expected_source
                 or not isinstance(version, str) or not re.fullmatch(VERSION, version)):
@@ -62,17 +58,11 @@ def prepare(artifacts, output, repository):
         digest = package_sha256(files['plugin.json'], files[built['entry']])
         if read_file(directory / 'package.sha256', 65) != f'{digest}\n'.encode('ascii'):
             raise ValueError(f'Plugin fingerprint mismatch for {entry}.')
-        branch_files = output / 'branch' / relative
-        branch_files.mkdir(parents=True)
-        for name, data in files.items():
-            (branch_files / name).write_bytes(data)
-        archive = branch_files / 'ekdys-plugin.tar.gz'
-        write_archive(archive, files)
-        release_files = output / 'releases' / slug
+        release_files = output / slug
         release_files.mkdir(parents=True, exist_ok=True)
-        published = release_files / f'{slug}-{role}-v{version}.tar.gz'
-        shutil.copyfile(archive, published)
-        packages[slug].append(Package(relative, role, version, digest, published))
+        archive = release_files / f'{slug}-{role}-v{version}.tar.gz'
+        write_archive(archive, files)
+        packages[slug].append(Package(role, version, digest, archive))
     for slug, group in packages.items():
         if len({item.version for item in group}) != 1:
             raise ValueError(f'Publish all targets of {slug} with the same version.')
@@ -143,28 +133,6 @@ def release_plugin(slug, packages, repository, commit, tags, releases):
     return True
 
 
-def publish_branch(output, paths, commit):
-    if not paths:
-        return
-    parent = git('ls-remote', 'origin', REF)
-    if parent:
-        git('fetch', '--no-tags', '--depth=1', 'origin', REF)
-        parent = git('rev-parse', 'FETCH_HEAD')
-    env = dict(os.environ, GIT_INDEX_FILE=str(output / 'index'))
-    git('read-tree', parent or '--empty', env=env)
-    git(f'--work-tree={output / "branch"}', 'add', '-f', '-A', '--', *map(str, paths), env=env)
-    tree = git('write-tree', env=env)
-    if parent and tree == git('rev-parse', f'{parent}^{{tree}}'):
-        return
-    parent_arg = ('-p', parent) if parent else ()
-    revision = git('-c', 'user.name=github-actions[bot]', '-c',
-                   'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-                   'commit-tree', tree, *parent_arg, '-m', 'chore(plugins): publish verified packages',
-                   '-m', f'Built from {commit}.')
-    git('push', 'origin', f'{revision}:{REF}')
-    print(f'Published {BRANCH} at {revision}.')
-
-
 def publish(artifacts):
     repository = os.environ['GITHUB_REPOSITORY']
     branch = os.environ['DEFAULT_BRANCH']
@@ -182,11 +150,8 @@ def publish(artifacts):
         gh('api', '--paginate', '--slurp', f'repos/{repository}/releases?per_page=100')) for release in page}
     with tempfile.TemporaryDirectory() as temporary:
         output = Path(temporary)
-        paths = []
         for slug, group in prepare(artifacts, output, repository).items():
-            if release_plugin(slug, group, repository, commit, tags, releases):
-                paths.extend(item.relative for item in group)
-        publish_branch(output, paths, commit)
+            release_plugin(slug, group, repository, commit, tags, releases)
 
 
 def main():

@@ -1,9 +1,9 @@
 //! Package-specific adaptation of the single CLI HTTPS implementation.
 use super::Control;
 use crate::https;
+#[cfg(all(test, unix))]
 use rustls::ClientConfig;
-#[cfg(any(unix, windows))]
-use std::path::Path;
+#[cfg(all(test, unix))]
 use std::{net::Ipv4Addr, sync::Arc};
 impl https::Control for Control<'_> {
     fn deadline(&self) -> std::time::Instant {
@@ -33,12 +33,7 @@ pub(super) fn error(error: &'static str) -> &'static str {
         other => other,
     }
 }
-#[cfg(any(unix, windows))]
-pub(super) fn configuration(path: &Path) -> Result<Arc<ClientConfig>, &'static str> {
-    let bytes =
-        ekdys_private::files::read(path, 65536, false).map_err(|_| "package_roots_invalid")?;
-    https::configuration(&bytes, None).map_err(error)
-}
+#[cfg(all(test, unix))]
 pub(super) fn get(
     host: &str,
     address: Ipv4Addr,

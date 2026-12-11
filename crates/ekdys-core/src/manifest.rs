@@ -12,7 +12,7 @@ pub use contributions::{
     valid_display_text, valid_display_title, valid_presentation_language,
 };
 pub use plugin_api::{ApiExport, ApiField, ApiScope, PLUGIN_API_REQUEST_PREFIX};
-pub use repository::{GithubSource, Repository};
+pub use repository::Repository;
 pub use resources::{
     MAX_PLUGIN_RESOURCE_BYTES, MAX_PLUGIN_RESOURCES, MAX_PLUGIN_RESOURCES_BYTES,
     PLUGIN_RESOURCES_FILE, PluginProgram, PluginResource, plugin_resource_bytes,

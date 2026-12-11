@@ -419,7 +419,7 @@ final class ClientStrings {
   String get localPluginArchive => _text('localPluginArchive');
   String get choosePluginArchive => _text('choosePluginArchive');
   String get githubPlugin => _text('githubPlugin');
-  String get githubRepository => _text('githubRepository');
+  String get githubReleaseUrl => _text('githubReleaseUrl');
   String get sourceRepository => _text('sourceRepository');
   String get sourceRepositoryOpenFailed => _text('sourceRepositoryOpenFailed');
   String get pluginPackageDigest => _text('pluginPackageDigest');
@@ -453,10 +453,10 @@ final class ClientStrings {
   String get pluginUpdateConsent => _text('pluginUpdateConsent');
   String get pluginInstallUpdate => _text('pluginInstallUpdate');
   String get pluginUpdated => _text('pluginUpdated');
-  String pluginUpdateVersion(String version, String commit) =>
+  String pluginUpdateVersion(String version, String tag) =>
       _text('pluginUpdateVersion')
           .replaceAll('{version}', displayVersion(version))
-          .replaceAll('{commit}', commit);
+          .replaceAll('{tag}', tag);
   String get pluginPackageId => _text('pluginPackageId');
   String get pluginVersion => _text('pluginVersion');
   String get pluginPublisher => _text('pluginPublisher');
@@ -572,6 +572,8 @@ final class ClientStrings {
       'plugin_install_failed' => 'pluginInstallFailed',
       'plugin_inspection_failed' => 'pluginInspectionFailed',
       'package_source_invalid' => 'githubPackageUrlInvalid',
+      'package_release_invalid' => 'githubReleaseInvalid',
+      'package_release_asset_missing' => 'githubReleaseAssetMissing',
       'plugin_update_source_changed' ||
       'plugin_update_source_mismatch' => 'pluginUpdateSourceMismatch',
       'package_manifest_protection_failed' => 'pluginManifestProtectionFailed',

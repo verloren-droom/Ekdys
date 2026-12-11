@@ -670,7 +670,7 @@ class _InstallConnection extends CliConnection {
       await finishEnable!.future;
       throw const CliOperationError('package_reference_mismatch');
     }
-    if (operation == 'plugin_install_github') {
+    if (operation == 'plugin_install_github_release') {
       githubRequest = fields;
       await finishInstall?.future;
       expect(body, isEmpty);
@@ -1120,10 +1120,10 @@ void main() {
     final path = Directory.systemTemp.absolute.path;
     final pending = Completer<PluginUpdateCheck>();
     final digest = 'a' * 64;
-    final commit = 'ab' * 20;
+    const tag = 'plugin-widget-v1.1.0';
     final candidate = (
       sha256: 'b' * 64,
-      commit: commit,
+      tag: tag,
       version: '1.1.0',
       repository: 'https://github.com/example/plugin',
     );
@@ -1179,7 +1179,7 @@ void main() {
     await tester.tap(action);
     await tester.pumpAndSettle();
     expect(
-      find.text(strings.pluginUpdateVersion('1.1.0', commit.substring(0, 12))),
+      find.text(strings.pluginUpdateVersion('1.1.0', tag)),
       findsOneWidget,
     );
     expect(find.text(strings.pluginInstallUpdate), findsNothing);
@@ -2450,7 +2450,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     tester.view.devicePixelRatio = 1;
-    const url = 'https://github.com/verloren-droom/Ekdys';
+    const url =
+        'https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1';
     for (final width in [390.0, 1024.0]) {
       tester.view.physicalSize = Size(width, 680);
       final runtime = _InstallConnection()
@@ -2537,13 +2538,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       runtime.reportProgress!((
-        stage: PluginStage.script,
+        stage: PluginStage.archive,
         received: 8192,
         total: 16384,
       ));
       await tester.pump();
       expect(
-        find.text(settings.pluginProgressLabel(PluginStage.script)),
+        find.text(settings.pluginProgressLabel(PluginStage.archive)),
         findsOneWidget,
       );
       expect(find.text('50%'), findsOneWidget);
