@@ -100,7 +100,7 @@ def main():
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     env['XDG_CONFIG_HOME'] = str(EVIDENCE / 'flutter-config')
 
-    def run(label, command, cwd=ROOT, timeout=300, selected=env, *, retry_after=None):
+    def run(label, command, cwd=ROOT, timeout=300, selected=env, *, gradle_retry=None):
         stamp = f'{label}-{time.time_ns()}'
         log = EVIDENCE / (stamp + '.log')
         record = {'command': [str(arg) for arg in command], 'cwd': str(cwd), 'log': log.name}
@@ -117,10 +117,10 @@ def main():
             record['seconds'] = time.monotonic() - start
             (EVIDENCE / (stamp + '.json')).write_text(json.dumps(record, indent=2) + '\n')
         print(json.dumps(record), flush=True)
-        if code and not outlived and retry_after is not None and gradle_download_failed(log):
-            print(f'Retrying Gradle dependency resolution in {retry_after} seconds; see {log}', flush=True)
-            time.sleep(retry_after)
-            return run(label, command, cwd, timeout, selected)
+        if code and not outlived and gradle_retry is not None and gradle_download_failed(log):
+            print(f'Retrying Gradle dependency resolution with repository diagnostics; see {log}', flush=True)
+            time.sleep(30)
+            return run(label, gradle_retry, cwd, timeout, selected)
         if code or outlived:
             raise RuntimeError(f'{label} failed; see {log}')
         return log
@@ -141,9 +141,11 @@ def main():
             android_env['ORG_GRADLE_PROJECT_disable-abi-filtering'] = 'true'
             apk = APP/'build/app/outputs/apk/release/app-release-unsigned.apk'
             apk.unlink(missing_ok=True)
-        run('android-release', [*flutter_command, 'build', 'apk', '--release', '--no-pub',
-            '--target-platform', 'android-arm64', '--tree-shake-icons'], APP, timeout=1200,
-            selected=android_env, retry_after=30 if os.environ.get('GITHUB_ACTIONS') == 'true' else None)
+        command = ['build', 'apk', '--release', '--no-pub',
+                   '--target-platform', 'android-arm64', '--tree-shake-icons']
+        run('android-release', [*flutter_command, *command], APP, timeout=1200, selected=android_env,
+            gradle_retry=[*flutter_command, '--verbose', *command]
+            if os.environ.get('GITHUB_ACTIONS') == 'true' else None)
         verify_android_runtime(apk, runtime)
         record = {'apk': str(apk.relative_to(ROOT)), 'bytes': apk.stat().st_size,
                   'sha256': file_sha256(apk), 'runtime': runtime}

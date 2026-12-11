@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+Android 开发构建再次在 Flutter 的 Kotlin JVM 插件解析阶段失败。已核对 Maven Central 与其 Google 托管镜像提供相同的插件标记和实现 POM 字节。Android CI 的 Kotlin 插件仓库先查询镜像，继续提供原 Maven Central 和 Gradle Plugin Portal。原有一次有界重试在失败时保留详细仓库解析日志。 [Android 失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48710811512/job/149733341421)
+
 Windows 原生验收通过首次安装、窗口复用、随包 CLI 和隔离 worker。覆盖安装由 Restart Manager 结束旧应用和 CLI 后已写完文件，随后在安装后步骤超时。worker 配置改为由安装器以无控制台方式启动并接收固定诊断。安装验收检查首次与覆盖安装的 worker 配置回执。 [Windows 原生作业](https://github.com/verloren-droom/Ekdys/actions/runs/48707296587/job/149721591487)
 
 受信记录清理在一次 Store 写事务内复用两条 SQL 语句，逐次执行后清除替换正文的绑定。事务仍逐条复核修订和取消状态，提交前复核原 Host 授权。本机 macOS ARM64 通过 SQLCipher 库回归 67 项和读写、复制、交接集成回归 17 项，3 项显式专项跳过。存储 Clippy 和 246 项工具测试通过。本机完整工作区复跑在 Rust 测试链接阶段因磁盘空间不足结束。 [受信记录清理](../contracts/host/storage.md#受信记录清理)

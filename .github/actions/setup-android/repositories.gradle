@@ -1,9 +1,14 @@
 // Apply to the Flutter SDK's included build as well as the app.
 gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
-        // Prefer Maven Central for Kotlin while preserving the official portal
-        // for markers and artifacts it can serve when Central misses them.
         def kotlinGroups = 'org\\.jetbrains\\.kotlin(?:\\..+)?'
+        // Try the Google-hosted Maven Central mirror for Kotlin plugin
+        // resolution in CI. Keep the official Central and Portal endpoints.
+        maven {
+            name = 'KotlinMavenCentralMirror'
+            url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+            content { includeGroupByRegex(kotlinGroups) }
+        }
         mavenCentral {
             name = 'KotlinMavenCentral'
             content { includeGroupByRegex(kotlinGroups) }
