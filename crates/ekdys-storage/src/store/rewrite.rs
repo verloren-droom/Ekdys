@@ -234,27 +234,7 @@ impl PendingRecordRewrite<'_> {
             if validate_context(&transaction, &store.context)? != store.usage {
                 return Err("storage_revision_conflict");
             }
-            for change in changes {
-                tickets.check_cancelled()?;
-                let revision = change.revision as i64;
-                let affected = if let Some(value) = change.value {
-                    let encoded = codec::encode(value.as_slice(), Compression::Disabled)
-                        .map_err(|_| "storage_encoding_failed")?;
-                    transaction.execute(
-                        "UPDATE ekdys_records SET revision=?1,value=?2 WHERE record_id=?3 AND revision=?4",
-                        params![revision + 1, encoded.as_slice(), change.id, revision],
-                    )
-                } else {
-                    transaction.execute(
-                        "DELETE FROM ekdys_records WHERE record_id=?1 AND revision=?2",
-                        params![change.id, revision],
-                    )
-                }
-                .map_err(|_| "storage_write_failed")?;
-                if affected != 1 {
-                    return Err("storage_revision_conflict");
-                }
-            }
+            apply_changes(&transaction, changes, &tickets)?;
             update_usage(&transaction, store.usage, next)?;
             check()?;
             verify_location(&store.location, &mut state)?;
@@ -272,4 +252,42 @@ impl PendingRecordRewrite<'_> {
         store.usage = next;
         Ok(())
     }
+}
+
+fn apply_changes(
+    transaction: &Connection,
+    changes: Vec<Change>,
+    tickets: &StorageTickets<'_>,
+) -> Result<()> {
+    // These statements belong to this rewrite and are finalized before commit
+    // or rollback, releasing SQLite's copies of all bound replacement values.
+    let mut replace = transaction
+        .prepare("UPDATE ekdys_records SET revision=?1,value=?2 WHERE record_id=?3 AND revision=?4")
+        .map_err(|_| "storage_write_failed")?;
+    let mut delete = transaction
+        .prepare("DELETE FROM ekdys_records WHERE record_id=?1 AND revision=?2")
+        .map_err(|_| "storage_write_failed")?;
+    for change in changes {
+        tickets.check_cancelled()?;
+        let revision = change.revision as i64;
+        let affected = if let Some(value) = change.value {
+            let encoded = codec::encode(value.as_slice(), Compression::Disabled)
+                .map_err(|_| "storage_encoding_failed")?;
+            let result = replace.execute(params![
+                revision + 1,
+                encoded.as_slice(),
+                change.id,
+                revision,
+            ]);
+            replace.clear_bindings();
+            result
+        } else {
+            delete.execute(params![change.id, revision])
+        }
+        .map_err(|_| "storage_write_failed")?;
+        if affected != 1 {
+            return Err("storage_revision_conflict");
+        }
+    }
+    Ok(())
 }

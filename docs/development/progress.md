@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+受信记录清理在一次 Store 写事务内复用两条 SQL 语句，逐次执行后清除替换正文的绑定。事务仍逐条复核修订和取消状态，提交前复核原 Host 授权。本机 macOS ARM64 的 SQLCipher 库回归通过 67 项，3 项显式专项跳过。存储 Clippy 和 246 项工具测试通过。本机完整工作区复跑在 Rust 测试链接阶段因磁盘空间不足结束。 [受信记录清理](../contracts/host/storage.md#受信记录清理)
+
 提交 `6e155e2` 的 GitHub macOS、Ubuntu 产品检查及原生 SQLCipher 全部通过。原生作业用时 250.417 秒，完成八阶段、四次 Store 强制终止恢复、十一项产物校验及文件故障检查。客户端的 macOS、iOS、Linux 构建通过，Android 开发包在 Gradle 依赖解析失败后同提交复跑通过。Windows 原生服务端控制帧、对端 TLS 和 Flutter 桥接回归通过，安装验收随后超时。现将 Windows 安装旅程移入独立脚本，分别记录首次安装、覆盖安装及卸载，单次安装器进程等待上限 90 秒。原生 Rust 检查复用打包的构建目录。 [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/48699131758) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/48699131710)
 
 GitHub 的 macOS 和 Ubuntu 工作区检查发现两处 Rust 格式差异，已按固定工具链修正。三次 macOS 原生存储作业均通过前八阶段及四次 Store 强制终止恢复，随后文件增长故障夹具在准备阶段失败。复制夹具已按逐条分配的初始修订验证写入、失败目标和新所有者恢复。本机沿原 64 KiB 文件增长限额通过写入和复制的六个子进程，原 270 秒验收计划及十一项产物校验继续适用。 [工作区失败日志](https://github.com/verloren-droom/Ekdys/actions/runs/48696841755/job/149686099948) · [原生存储失败日志](https://github.com/verloren-droom/Ekdys/actions/runs/48696841755/job/149686099962)
