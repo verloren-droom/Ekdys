@@ -23,6 +23,10 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
+[CustomMessages]
+english.EkdysCloseFailed=Close Ekdys before continuing the installation.
+chinesesimplified.EkdysCloseFailed=请先退出 Ekdys，再继续安装。
+
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -33,6 +37,61 @@ Name: "{autoprograms}\Ekdys"; Filename: "{app}\Ekdys.exe"; WorkingDir: "{app}"
 Filename: "{app}\Ekdys.exe"; Description: "{cm:LaunchProgram,Ekdys}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function GetWindowThreadProcessId(Window: HWND; var ProcessId: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(Access: DWORD; Inherit: BOOL; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: DWORD; Image: string;
+  var Size: DWORD): BOOL;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function PrepareToInstall(var NeedsRestart: Boolean): string;
+const
+  QueryAndSynchronize = $101000;
+  SessionEnded = $0016;
+  CloseApplication = 1;
+var
+  Window: HWND;
+  Process: THandle;
+  ProcessId, ConfirmedProcessId, Size: DWORD;
+  Image: string;
+begin
+  Result := '';
+  Window := FindWindowByClassName('EKDYS_MAIN_WINDOW');
+  if (Window = 0) or (GetWindowThreadProcessId(Window, ProcessId) = 0) then
+    Exit;
+  Process := OpenProcess(QueryAndSynchronize, False, ProcessId);
+  if Process = 0 then
+    Exit;
+  try
+    Size := 32768;
+    SetLength(Image, Size);
+    if not QueryFullProcessImageName(Process, 0, Image, Size) then
+      Exit;
+    SetLength(Image, Size);
+    if CompareText(Image, ExpandConstant('{app}\Ekdys.exe')) <> 0 then
+      Exit;
+    { Ask the selected installation's window to close and let it reap its CLI
+      before Restart Manager snapshots files that are still open. }
+    if (GetWindowThreadProcessId(Window, ConfirmedProcessId) <> 0) and
+       (ConfirmedProcessId = ProcessId) then begin
+      Log('Requesting shutdown of the selected Ekdys installation.');
+      if not PostMessage(Window, SessionEnded, 1, CloseApplication) then begin
+        Result := CustomMessage('EkdysCloseFailed');
+        Exit;
+      end;
+    end;
+    if WaitForSingleObject(Process, 10000) <> 0 then
+      Result := CustomMessage('EkdysCloseFailed');
+  finally
+    CloseHandle(Process);
+  end;
+end;
+
 procedure CurStepChanged(Step: TSetupStep);
 var
   WorkerSetupCode: Integer;
