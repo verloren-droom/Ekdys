@@ -161,11 +161,11 @@ pub(super) struct References {
     pub provider: Option<StartupProviderTrust>,
 }
 
-pub(super) fn response<Fd: AsFd>(
+pub(super) fn response<I: InputSource>(
     command: &str,
     references: &References,
-    input: &mut ControlInput<Fd>,
-    owners: &[BorrowedFd<'_>],
+    input: &mut ControlInput<I>,
+    owners: &[I::Owner<'_>],
     control: &ControlSender,
 ) -> Result<String, &'static str> {
     let (reference, missing) = match command {

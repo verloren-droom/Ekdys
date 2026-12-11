@@ -4,6 +4,8 @@ mod app;
 mod control;
 #[cfg(unix)]
 mod process_name;
+#[cfg(any(unix, windows))]
+mod signing;
 
 use ekdys_server::ServerError;
 use std::{ffi::OsString, io, process::ExitCode};
@@ -46,6 +48,22 @@ fn serve(args: &[OsString]) -> Result<(), ServerError> {
 }
 
 #[cfg(not(unix))]
-fn serve(_: &[OsString]) -> Result<(), ServerError> {
+fn serve(args: &[OsString]) -> Result<(), ServerError> {
+    #[cfg(windows)]
+    if let Some(result) = signing::run(args) {
+        return result.map_err(ServerError::from);
+    }
+    let _ = args;
     Err("control_unsupported".into())
+}
+
+#[cfg(any(unix, windows))]
+fn write_stdout(arguments: std::fmt::Arguments<'_>) -> Result<(), &'static str> {
+    use std::io::Write;
+
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_fmt(arguments)
+        .and_then(|_| stdout.flush())
+        .map_err(|_| "control_io")
 }

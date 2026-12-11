@@ -1,6 +1,6 @@
 //! Unix input readiness, owner exit notifications and secret source validation.
 
-use super::{InputSource, Ready};
+use super::InputSource;
 use nix::{
     errno::Errno,
     sys::{
@@ -11,7 +11,23 @@ use nix::{
 };
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 
-use std::io;
+use std::{io, os::unix::net::UnixStream};
+
+pub(crate) type ExitNotification = UnixStream;
+
+pub(crate) fn notification() -> Result<(UnixStream, UnixStream), &'static str> {
+    UnixStream::pair().map_err(|_| "owner_notification_failed")
+}
+
+pub(crate) type Owner<'a> = BorrowedFd<'a>;
+
+pub(crate) fn owner(exit: &ExitNotification) -> Owner<'_> {
+    exit.as_fd()
+}
+
+pub(crate) fn stdin() -> Result<io::Stdin, &'static str> {
+    Ok(io::stdin())
+}
 
 const MAX_OWNERS: usize = 3;
 
@@ -35,58 +51,68 @@ impl<Fd: AsFd> InputSource for Fd {
         Ok(())
     }
 
-    fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
-        read(self, bytes).map_err(Into::into)
+    fn owner_exited(&self, owners: &[BorrowedFd<'_>]) -> io::Result<bool> {
+        wait_for_owner_or_input(None, owners)
     }
 
-    /// Each background owner has one write endpoint. EOF on any endpoint
-    /// stops management without a reader thread or periodic timeout.
-    fn ready(&self, owners: &[BorrowedFd<'_>], wait: bool) -> Result<Ready, &'static str> {
-        if owners.len() > MAX_OWNERS {
-            return Err("control_io");
+    fn read(&self, bytes: &mut [u8], owners: &[BorrowedFd<'_>]) -> io::Result<Option<usize>> {
+        loop {
+            if wait_for_owner_or_input(Some(self.as_fd()), owners)? {
+                return Ok(None);
+            }
+            match read(self, bytes) {
+                Err(Errno::EINTR | Errno::EAGAIN) => continue,
+                result => return result.map(Some).map_err(Into::into),
+            }
         }
-        let input = self.as_fd();
-        // nix asserts this boundary when inserting descriptors. Reject an
-        // unsupported inherited descriptor explicitly instead of panicking.
-        if std::iter::once(input)
+    }
+}
+
+/// Each background owner has one write endpoint. EOF on any endpoint
+/// stops management without a reader thread or periodic timeout.
+fn wait_for_owner_or_input(
+    input: Option<BorrowedFd<'_>>,
+    owners: &[BorrowedFd<'_>],
+) -> io::Result<bool> {
+    if input.is_none() && owners.is_empty() {
+        return Ok(false);
+    }
+    // nix asserts this boundary when inserting descriptors. Reject an
+    // unsupported inherited descriptor explicitly instead of panicking.
+    if owners.len() > MAX_OWNERS
+        || input
+            .into_iter()
             .chain(owners.iter().copied())
             .any(|fd| !usize::try_from(fd.as_raw_fd()).is_ok_and(|fd| fd < FD_SETSIZE))
-        {
-            return Err("control_io");
-        }
-        loop {
-            // select can alter both its sets and timeout on interruption, so
-            // rebuild them before every retry. Unlike macOS poll, it also
-            // supports terminal and /dev/null control inputs.
-            let mut readable = FdSet::new();
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    loop {
+        // select can alter both its sets and timeout on interruption, so
+        // rebuild them before every retry. Unlike macOS poll, it also
+        // supports terminal and /dev/null control inputs.
+        let mut readable = FdSet::new();
+        if let Some(input) = input {
             readable.insert(input);
-            for owner in owners {
-                readable.insert(*owner);
-            }
-            let mut zero = TimeVal::new(0, 0);
-            match select(
-                None,
-                Some(&mut readable),
-                None,
-                None,
-                if wait { None } else { Some(&mut zero) },
-            ) {
-                Ok(_) => {
-                    // Exit always takes precedence over input, including
-                    // commands already prefetched into the fixed buffer.
-                    if owners.iter().any(|owner| readable.contains(*owner)) {
-                        return Ok(Ready::OwnerExited);
-                    }
-                    if readable.contains(input) {
-                        return Ok(Ready::Input);
-                    }
-                    if !wait {
-                        return Ok(Ready::None);
-                    }
-                }
-                Err(Errno::EINTR) => {}
-                Err(_) => return Err("control_io"),
-            }
+        }
+        for owner in owners {
+            readable.insert(*owner);
+        }
+        let mut zero = TimeVal::new(0, 0);
+        match select(
+            None,
+            Some(&mut readable),
+            None,
+            None,
+            if input.is_some() {
+                None
+            } else {
+                Some(&mut zero)
+            },
+        ) {
+            Ok(_) => return Ok(owners.iter().any(|owner| readable.contains(*owner))),
+            Err(Errno::EINTR) => {}
+            Err(error) => return Err(error.into()),
         }
     }
 }

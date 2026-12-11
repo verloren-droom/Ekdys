@@ -70,7 +70,7 @@ fn execute(arguments: &[OsString]) -> Result<(), &'static str> {
     ekdys_server::authorization::state::validate_location(state.path, configuration, checkpoint)?;
     let key = read_authorization_key(false)?;
     let mut input = Zeroizing::new([0u8; MAX_BOOTSTRAP_BYTES + 1]);
-    let size = read_pipe_input(input.as_mut(), PipeInput::Publication)?;
+    let size = read_pipe_input(input.as_mut())?;
     let raw = std::str::from_utf8(&input[..size]).map_err(|_| "invalid_publication_input")?;
     let packages = packages.map(PackagePaths::load).transpose()?;
     let packages = PackagePublication::new(publication, packages, state.path, state.hash, &key)?;

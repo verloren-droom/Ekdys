@@ -155,7 +155,7 @@ impl PrivateSecurity {
         })
     }
 
-    fn with_attributes<T>(
+    pub(crate) fn with_attributes<T>(
         &self,
         inheritance: u32,
         create: impl FnOnce(&SECURITY_ATTRIBUTES) -> io::Result<T>,
@@ -196,6 +196,10 @@ impl PrivateSecurity {
 
     /// Check the owner and discretionary ACL of the same open object.
     pub fn owns(&self, file: &File) -> bool {
+        self.owns_handle(file)
+    }
+
+    pub(crate) fn owns_handle(&self, file: &impl AsRawHandle) -> bool {
         let mut owner: *mut core::ffi::c_void = null_mut();
         let mut dacl: *mut ACL = null_mut();
         let mut descriptor: *mut core::ffi::c_void = null_mut();

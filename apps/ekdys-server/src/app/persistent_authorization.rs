@@ -155,12 +155,12 @@ impl PersistentAuthorization<'_> {
         })
     }
 
-    pub fn permission_response<Fd: AsFd>(
+    pub fn permission_response<I: InputSource>(
         &mut self,
         command: PermissionCommand,
         manifests: (&Manifest, Option<&Manifest>),
-        input: &mut ControlInput<Fd>,
-        owners: &[BorrowedFd<'_>],
+        input: &mut ControlInput<I>,
+        owners: &[I::Owner<'_>],
         control: &ControlSender,
     ) -> Result<Option<String>, &'static str> {
         let (capability, approval) = match command {
@@ -197,11 +197,11 @@ impl PersistentAuthorization<'_> {
         }))
     }
 
-    pub fn transition<Fd: AsFd>(
+    pub fn transition<I: InputSource>(
         &mut self,
         locked: bool,
-        input: &mut ControlInput<Fd>,
-        owners: &[BorrowedFd<'_>],
+        input: &mut ControlInput<I>,
+        owners: &[I::Owner<'_>],
         control: &ControlSender,
     ) -> Result<String, &'static str> {
         // Freeze first, including before an unlock proposal. Lost replies may
@@ -217,12 +217,12 @@ impl PersistentAuthorization<'_> {
 
     /// Persist one explicit administrator decision for the exact admitted
     /// package/permission. Saved Allow is never a permit or a startup approval.
-    pub fn decide<Fd: AsFd>(
+    pub fn decide<I: InputSource>(
         &mut self,
         capability: Capability,
         allow: bool,
-        input: &mut ControlInput<Fd>,
-        owners: &[BorrowedFd<'_>],
+        input: &mut ControlInput<I>,
+        owners: &[I::Owner<'_>],
         control: &ControlSender,
     ) -> Result<String, &'static str> {
         let prepared = match self.prepare_permission(capability, allow, control) {
@@ -276,11 +276,11 @@ impl PersistentAuthorization<'_> {
         })
     }
 
-    fn finish_permission<Fd: AsFd>(
+    fn finish_permission<I: InputSource>(
         &mut self,
         prepared: PreparedPermission,
-        input: &mut ControlInput<Fd>,
-        owners: &[BorrowedFd<'_>],
+        input: &mut ControlInput<I>,
+        owners: &[I::Owner<'_>],
         control: &ControlSender,
     ) -> Result<String, &'static str> {
         self.commit(prepared.candidate, input, owners)?;
@@ -293,11 +293,11 @@ impl PersistentAuthorization<'_> {
         }
     }
 
-    fn commit<Fd: AsFd>(
+    fn commit<I: InputSource>(
         &mut self,
         candidate: StateCandidate,
-        input: &mut ControlInput<Fd>,
-        owners: &[BorrowedFd<'_>],
+        input: &mut ControlInput<I>,
+        owners: &[I::Owner<'_>],
     ) -> Result<(), &'static str> {
         write_stdout(format_args!(
             "authorization_state_prepared {} {} {} {}\n",
@@ -482,7 +482,7 @@ pub(super) fn offline_command(
         } = operation
         {
             let mut input = [0; CIPHERTEXT_CHARS + 1];
-            let size = read_pipe_input(&mut input, PipeInput::Publication)?;
+            let size = read_pipe_input(&mut input)?;
             let ciphertext =
                 std::str::from_utf8(&input[..size]).map_err(|_| "invalid_authorization_state")?;
             let store = AuthorizationStateStore::commit_rotation(
@@ -607,7 +607,7 @@ fn recover_state(
     binding: &[u8; 32],
 ) -> Result<(), &'static str> {
     let mut input = [0; CIPHERTEXT_CHARS + 1];
-    let size = read_pipe_input(&mut input, PipeInput::Publication)?;
+    let size = read_pipe_input(&mut input)?;
     let ciphertext =
         std::str::from_utf8(&input[..size]).map_err(|_| "invalid_authorization_state")?;
     let _store = AuthorizationStateStore::recover(state, old, new, ciphertext, key, binding)?;

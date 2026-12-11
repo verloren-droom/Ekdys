@@ -96,7 +96,12 @@ fn signed_capability_revocation_publishes_then_survives_fresh_authenticated_mana
 
     for _ in 0..2 {
         let (output, worker_started) = manage_disabled_deployment(&fixture);
-        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "management failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(output.stderr.is_empty());
         assert!(
             !worker_started,

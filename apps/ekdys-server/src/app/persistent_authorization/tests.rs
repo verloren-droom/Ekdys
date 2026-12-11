@@ -2,7 +2,7 @@ use super::*;
 use crate::app::tests::assert_control_action;
 use std::{
     fs::{self, DirBuilder},
-    os::unix::fs::DirBuilderExt,
+    os::unix::{fs::DirBuilderExt, net::UnixStream},
     path::PathBuf,
     sync::{Mutex, atomic::AtomicU64},
 };

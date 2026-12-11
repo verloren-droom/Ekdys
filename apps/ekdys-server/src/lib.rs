@@ -18,7 +18,7 @@ mod limits;
 pub mod net;
 #[cfg(unix)]
 pub mod package_publication;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod pipe_input;
 #[cfg(unix)]
 mod private_file;

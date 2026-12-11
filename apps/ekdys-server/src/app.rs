@@ -1,17 +1,16 @@
-use crate::control::{ControlInput, ControlRead};
+use crate::control::{ControlInput, ControlRead, InputSource, platform};
+use crate::{signing, write_stdout};
 use ekdys_core::{Capability, Manifest, Permission};
 use ekdys_executor::CancellationSignal;
 use ekdys_server::{
     ServerError,
     actor::{self, CONTROL_REPLY_TIMEOUT, Control, ControlAction, ControlSender},
-    authorization::control::{
-        ControlChallenge, ControlIdentity, MAX_CONTROL_REQUEST_BYTES, sign_control,
-    },
+    authorization::control::{ControlChallenge, ControlIdentity},
     authorization::policy::AuthorizationPolicy,
     authorization::sealed::AuthorizationKey,
     bootstrap::credentials::{
         BootstrapTrust, MAX_BOOTSTRAP_BYTES, MAX_PAYLOAD_BYTES, seal_authorization_payload,
-        sign_bootstrap, valid_subject_id,
+        valid_subject_id,
     },
     bootstrap::provider::StartupProviderTrust,
     bootstrap::publication::{
@@ -23,14 +22,11 @@ use ekdys_server::{
     startup_config,
 };
 #[cfg(test)]
-use std::sync::mpsc;
 use std::{
-    fmt,
     io::{self, Write},
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::net::UnixStream,
-    },
+    sync::mpsc,
+};
+use std::{
     path::Path,
     sync::{
         Arc,
@@ -76,65 +72,16 @@ const USAGE: &str = concat!(
     "--help-storage|--help-authorization-history|--help-startup-retirement",
 );
 
-fn write_stdout(arguments: fmt::Arguments<'_>) -> Result<(), &'static str> {
-    let mut stdout = io::stdout().lock();
-    stdout
-        .write_fmt(arguments)
-        .and_then(|_| stdout.flush())
-        .map_err(|_| "control_io")
-}
-
-enum PipeInput {
-    Signing,
-    Publication,
-}
-
-fn read_pipe_input(input: &mut [u8], purpose: PipeInput) -> Result<usize, &'static str> {
-    let (unavailable, requires_pipe, invalid, minimum_bytes) = match purpose {
-        PipeInput::Signing => (
-            "signing_input_unavailable",
-            "signing_input_requires_pipe",
-            "invalid_signing_input",
-            33,
-        ),
-        PipeInput::Publication => (
+fn read_pipe_input(input: &mut [u8]) -> Result<usize, &'static str> {
+    ekdys_server::pipe_input::read_bounded(
+        input,
+        [
             "publication_input_unavailable",
             "publication_input_requires_pipe",
             "invalid_publication_input",
-            1,
-        ),
-    };
-    ekdys_server::pipe_input::read_bounded(
-        input,
-        [unavailable, requires_pipe, invalid],
-        minimum_bytes,
+        ],
+        1,
     )
-}
-
-fn sign_bootstrap_input() -> Result<(), &'static str> {
-    // Each explicit signer owns its fixed input buffer; the common descriptor
-    // adapter borrows it without retaining or reallocating secret bytes.
-    let mut input = Zeroizing::new([0u8; 32 + MAX_PAYLOAD_BYTES + 1]);
-    let size = read_pipe_input(input.as_mut(), PipeInput::Signing)?;
-    let seed = input[..32]
-        .try_into()
-        .map_err(|_| "invalid_signing_input")?;
-    let payload = std::str::from_utf8(&input[32..size]).map_err(|_| "invalid_signing_input")?;
-    let signature = sign_bootstrap(seed, payload)?;
-    let encoded = serde_json::to_string(&signature).map_err(|_| "bootstrap_signing_failed")?;
-    write_stdout(format_args!("{encoded}\n"))
-}
-
-fn sign_control_input() -> Result<(), &'static str> {
-    let mut input = Zeroizing::new([0u8; 32 + MAX_CONTROL_REQUEST_BYTES + 1]);
-    let size = read_pipe_input(input.as_mut(), PipeInput::Signing)?;
-    let seed = input[..32]
-        .try_into()
-        .map_err(|_| "invalid_signing_input")?;
-    let request = std::str::from_utf8(&input[32..size]).map_err(|_| "invalid_signing_input")?;
-    let signature = sign_control(seed, request)?;
-    let encoded = serde_json::to_string(&signature).map_err(|_| "control_signing_failed")?;
-    write_stdout(format_args!("{encoded}\n"))
 }
 
 fn read_authorization_key(require_eof: bool) -> Result<AuthorizationKey, &'static str> {
@@ -185,7 +132,7 @@ fn seal_authorization_input(root: &str, revision: &str) -> Result<(), &'static s
         .ok_or("authorization_revision_invalid")?;
     let key = read_authorization_key(false)?;
     let mut input = Zeroizing::new([0; MAX_PAYLOAD_BYTES + 1]);
-    let size = read_pipe_input(input.as_mut(), PipeInput::Publication)?;
+    let size = read_pipe_input(input.as_mut())?;
     let payload = std::str::from_utf8(&input[..size]).map_err(|_| "invalid_credentials")?;
     let sealed = seal_authorization_payload(root, payload, &key, revision)?;
     write_stdout(format_args!("sealed_authorization {sealed}\n"))
@@ -216,7 +163,7 @@ fn write_credentials_input(
         _ => None,
     };
     let mut input = Zeroizing::new([0u8; MAX_BOOTSTRAP_BYTES + 1]);
-    let size = read_pipe_input(input.as_mut(), PipeInput::Publication)?;
+    let size = read_pipe_input(input.as_mut())?;
     let raw = std::str::from_utf8(&input[..size]).map_err(|_| "invalid_publication_input")?;
     let result = match action {
         CredentialWrite::Publish => {
@@ -282,9 +229,9 @@ fn initialize_credentials(
         .map_err(|_| "credential_publication_unknown")
 }
 
-fn authenticate_control<Fd: AsFd>(
+fn authenticate_control<I: InputSource>(
     challenge: ControlChallenge,
-    input: &mut ControlInput<Fd>,
+    input: &mut ControlInput<I>,
 ) -> Result<Option<ControlIdentity>, &'static str> {
     write_stdout(format_args!(
         "control_challenge {}\n",
@@ -324,10 +271,10 @@ fn apply_credential_configuration(
 
 /// A deployment policy permits a request; it never supplies user consent.
 /// None means stdin ended before an allowed permission was decided.
-fn request_startup_consent<Fd: AsFd>(
+fn request_startup_consent<I: InputSource>(
     manifest: &Manifest,
-    input: &mut ControlInput<Fd>,
-    owners: &[BorrowedFd<'_>],
+    input: &mut ControlInput<I>,
+    owners: &[I::Owner<'_>],
     permitted: impl Fn(Capability) -> bool,
 ) -> Result<Option<bool>, &'static str> {
     let mut approved = true;
@@ -356,11 +303,11 @@ fn request_startup_consent<Fd: AsFd>(
     Ok(Some(approved))
 }
 
-fn request_permission<Fd: AsFd>(
+fn request_permission<I: InputSource>(
     id: &str,
     permission: &Permission,
-    input: &mut ControlInput<Fd>,
-    owners: &[BorrowedFd<'_>],
+    input: &mut ControlInput<I>,
+    owners: &[I::Owner<'_>],
 ) -> Result<Option<bool>, &'static str> {
     write_stdout(format_args!(
         "consent {} {} {} {}s {:?} [yes/deny]\n",
@@ -600,11 +547,8 @@ fn run_command(
         #[cfg(not(all(feature = "sqlcipher", unix)))]
         return Err("storage_feature_required".into());
     }
-    if matches!(arguments.as_slice(), [mode] if mode == "--sign-bootstrap") {
-        return sign_bootstrap_input().map_err(ServerError::from);
-    }
-    if matches!(arguments.as_slice(), [mode] if mode == "--sign-control") {
-        return sign_control_input().map_err(ServerError::from);
+    if let Some(result) = signing::run(&arguments) {
+        return result.map_err(ServerError::from);
     }
     if let Some(result) = startup::offline_command(&arguments, provider) {
         return result.map_err(ServerError::from);
@@ -747,7 +691,7 @@ fn run_startup(
         }
         startup::Operation::Serve { worker, packages } => (worker, packages),
     };
-    let mut control_input = ControlInput::new(io::stdin());
+    let mut control_input = ControlInput::new(platform::stdin()?);
     let Some(administrator) =
         authenticate_control(ControlChallenge::new(administrator)?, &mut control_input)?
     else {
@@ -860,13 +804,12 @@ fn run_startup(
             },
             "owner_notification_failed",
             || {
-                let actor = UnixStream::pair().map_err(|_| "owner_notification_failed")?;
-                let network = UnixStream::pair().map_err(|_| "owner_notification_failed")?;
+                let actor = platform::notification()?;
+                let network = platform::notification()?;
                 let account = account_plugins
                     .as_ref()
                     .map(|endpoint| {
-                        let (exit, lifetime) =
-                            UnixStream::pair().map_err(|_| "owner_notification_failed")?;
+                        let (exit, lifetime) = platform::notification()?;
                         Ok((exit, lifetime, endpoint.ready()?))
                     })
                     .transpose()?;
@@ -1119,7 +1062,7 @@ fn actor_response(
 
 struct AccountThread {
     thread: JoinHandle<Result<Option<serde_json::Value>, &'static str>>,
-    exit: UnixStream,
+    exit: platform::ExitNotification,
     ready: serde_json::Value,
 }
 
@@ -1127,8 +1070,8 @@ struct AccountThread {
 struct BackgroundThreads {
     actor: JoinHandle<Result<(), &'static str>>,
     network: JoinHandle<Result<(), &'static str>>,
-    actor_exit: UnixStream,
-    network_exit: UnixStream,
+    actor_exit: platform::ExitNotification,
+    network_exit: platform::ExitNotification,
     account: Option<AccountThread>,
     shutdown: Arc<AtomicBool>,
 }
@@ -1144,9 +1087,9 @@ struct ManagementState<'a> {
 }
 
 impl BackgroundThreads {
-    fn supervise<Fd: AsFd>(
+    fn supervise<I: for<'a> InputSource<Owner<'a> = platform::Owner<'a>>>(
         self,
-        input: &mut ControlInput<Fd>,
+        input: &mut ControlInput<I>,
         manifests: (&Manifest, Option<&Manifest>),
         control: ControlSender,
         authority: &str,
@@ -1155,11 +1098,13 @@ impl BackgroundThreads {
     ) -> Result<(), &'static str> {
         let (app_manifest, extension_manifest) = manifests;
         let owners = [
-            self.actor_exit.as_fd(),
-            self.network_exit.as_fd(),
+            platform::owner(&self.actor_exit),
+            platform::owner(&self.network_exit),
             self.account
                 .as_ref()
-                .map_or(self.network_exit.as_fd(), |account| account.exit.as_fd()),
+                .map_or(platform::owner(&self.network_exit), |account| {
+                    platform::owner(&account.exit)
+                }),
         ];
         let owners = &owners[..if self.account.is_some() { 3 } else { 2 }];
         let control_result = (|| {

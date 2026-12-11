@@ -81,9 +81,9 @@ macOS已有CLI授权→匿名通道→NSPasteboard原生适配；Android已有�
 | macOS | 兼容设计目标及当前本机实现／验证环境 | 工具链、依赖、文件／控制适配和密钥生命周期的实际范围，见 [进度](../development/progress.md) | M1／M2本机第一方参考范围有限验收，M3的显式依赖、失效回收、事件订阅与SDK分发已有本机证据；正式部署、完整OS沙箱及安装客户端资格分别待验 |
 | Windows（WSL 2） | 复用 Linux x64 Reference 归档 | Ubuntu 文件系统、网络与服务管理 | WSL 2 实机部署待验。 [WSL 2 部署步骤](../../apps/ekdys-server/deploy/windows/README.md) |
 
-当前 SQLCipher 产品存储及服务端文件／控制适配限定 Unix。Windows 插件目录与固定加密记录的只读统计、数据／缓存定向删除已有 ACL 和重解析点检查实现，原生 Windows 测试仍待 CI 及 Windows 环境执行。实际服务端证据包含本机 macOS 及 Linux 参考 VM 内的 TLS／SQLCipher／worker 流程；强隔离优先在 Linux／NAS 验收。macOS 当前限于第一方插件的参考范围。Linux 测试程序内的组合不等于独立服务正式部署、系统秘密保管或实体 NAS 验收。缺少所需安全能力的目标明确拒绝受影响功能，不降级加密、私有文件或授权要求。容器、虚拟机或裸机部署均未选定；服务端不依赖客户端 GUI。不同环境的 OS 隔离与资源限制分别验收，开发机证据不外推为 Linux、Windows 或 NAS 支持。
+当前 SQLCipher 产品存储、服务端私有文件事务及完整启动入口限定 Unix。Windows 插件目录与固定加密记录的只读统计、数据／缓存定向删除已有 ACL 和重解析点检查实现，原生 Windows 测试仍待 CI 及 Windows 环境执行。实际服务端证据包含本机 macOS 及 Linux 参考 VM 内的 TLS／SQLCipher／worker 流程；强隔离优先在 Linux／NAS 验收。macOS 当前限于第一方插件的参考范围。Linux 测试程序内的组合不等于独立服务正式部署、系统秘密保管或实体 NAS 验收。缺少所需安全能力的目标明确拒绝受影响功能，不降级加密、私有文件或授权要求。容器、虚拟机或裸机部署均未选定；服务端不依赖客户端 GUI。不同环境的 OS 隔离与资源限制分别验收，开发机证据不外推为 Linux、Windows 或 NAS 支持。
 
-Windows 服务端网络库已接入套接字就绪通知，原生测试已配置到 Windows 作业。可执行服务的控制、监督和加密持久存储尚待适配及验证。Android 和 iOS 的服务端网络库目标通过交叉检查，实际设备执行及应用生命周期另行验证。 [本批记录](../development/progress.md#当前结论与下一步)
+Windows 服务端网络库已接入套接字就绪通知，原生测试已配置到 Windows 作业。Windows 可执行程序已接入独立离线签名。控制解析器已有 Windows 异步管道和退出通知适配，待接入实际服务启动与监督；加密持久存储仍待适配。Android 和 iOS 的服务端网络库目标通过交叉检查，实际设备执行及应用生命周期另行验证。 [本批记录](../development/progress.md#当前结论与下一步)
 
 平台声明须对应具体层，避免把可复用接口写成整个产品的运行资格：
 

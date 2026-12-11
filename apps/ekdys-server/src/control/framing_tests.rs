@@ -1,4 +1,4 @@
-use super::{ControlInput, ControlRead, InputSource, Ready};
+use super::{ControlInput, ControlRead, InputSource};
 use std::{
     cell::Cell,
     io,
@@ -18,24 +18,18 @@ impl InputSource for Input<'_> {
         Err("storage_root_requires_pipe")
     }
 
-    fn ready(&self, owners: &[Self::Owner<'_>], wait: bool) -> Result<Ready, &'static str> {
-        if owners.iter().any(|owner| owner.load(Ordering::Relaxed)) {
-            Ok(Ready::OwnerExited)
-        } else if wait {
-            Ok(Ready::Input)
-        } else {
-            Ok(Ready::None)
-        }
+    fn owner_exited(&self, owners: &[Self::Owner<'_>]) -> io::Result<bool> {
+        Ok(owners.iter().any(|owner| owner.load(Ordering::Relaxed)))
     }
 
-    fn read(&self, output: &mut [u8]) -> io::Result<usize> {
+    fn read(&self, output: &mut [u8], _: &[Self::Owner<'_>]) -> io::Result<Option<usize>> {
         // Small fragments exercise reads that do not align with line or binary boundaries.
         let bytes = self.bytes.get();
         let count = output.len().min(bytes.len()).min(7);
         output[..count].copy_from_slice(&bytes[..count]);
         self.bytes.set(&bytes[count..]);
         self.exited_during_read.store(true, Ordering::Relaxed);
-        Ok(count)
+        Ok(Some(count))
     }
 }
 

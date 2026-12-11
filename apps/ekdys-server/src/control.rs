@@ -4,7 +4,11 @@ use std::io;
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(unix)]
-mod unix;
+#[path = "control/unix.rs"]
+pub(super) mod platform;
+#[cfg(all(windows, test))]
+#[path = "control/windows.rs"]
+mod windows;
 
 #[cfg(test)]
 mod framing_tests;
@@ -16,9 +20,11 @@ const MAX_LINE_BYTES: usize = 256;
 pub(super) trait InputSource {
     type Owner<'a>;
 
-    /// A simultaneous owner exit takes precedence over input readiness.
-    fn ready(&self, owners: &[Self::Owner<'_>], wait: bool) -> Result<Ready, &'static str>;
-    fn read(&self, bytes: &mut [u8]) -> io::Result<usize>;
+    fn owner_exited(&self, owners: &[Self::Owner<'_>]) -> io::Result<bool>;
+
+    /// Read bounded input, interrupted by the first background owner exit.
+    /// None means owner exit. A zero byte count means EOF.
+    fn read(&self, bytes: &mut [u8], owners: &[Self::Owner<'_>]) -> io::Result<Option<usize>>;
     #[cfg(feature = "sqlcipher")]
     fn require_secret_source(&self) -> Result<(), &'static str>;
 }
@@ -35,12 +41,6 @@ pub(super) struct ControlInput<I: InputSource> {
     buffered: Zeroizing<[u8; MAX_LINE_BYTES]>,
     start: usize,
     end: usize,
-}
-
-pub(super) enum Ready {
-    Input,
-    OwnerExited,
-    None,
 }
 
 impl<I: InputSource> ControlInput<I> {
@@ -70,10 +70,7 @@ impl<I: InputSource> ControlInput<I> {
         if owners.is_empty() {
             return Ok(false);
         }
-        Ok(matches!(
-            self.input.ready(owners, false)?,
-            Ready::OwnerExited
-        ))
+        self.input.owner_exited(owners).map_err(|_| "control_io")
     }
 
     /// Reuse the one input owner and its prefetched secret buffer for each
@@ -115,32 +112,10 @@ impl<I: InputSource> ControlInput<I> {
                 length += count;
                 continue;
             }
-            match self
-                .input
-                .ready(owners, true)
-                .map_err(|_| "storage_root_unavailable")?
-            {
-                Ready::OwnerExited => return Ok(false),
-                Ready::Input => {}
-                Ready::None => return Err("storage_root_unavailable"),
-            }
-            let result = self.input.read(&mut frame[length..]);
-            // Also prioritize an owner that exited while the input was being
-            // consumed, including before reporting EOF or an I/O failure.
-            if self
-                .owner_exited(owners)
-                .map_err(|_| "storage_root_unavailable")?
-            {
-                return Ok(false);
-            }
-            match result {
-                Ok(0) => return Err("invalid_storage_root"),
-                Ok(count) => length += count,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                    ) => {}
+            match read(&self.input, &mut frame[length..], owners) {
+                Ok(None) => return Ok(false),
+                Ok(Some(0)) => return Err("invalid_storage_root"),
+                Ok(Some(count)) => length += count,
                 Err(_) => return Err("storage_root_unavailable"),
             }
         }
@@ -184,33 +159,33 @@ impl<I: InputSource> ControlInput<I> {
                 }
                 continue;
             }
-            match self.input.ready(owners, true)? {
-                Ready::OwnerExited => return Ok(ControlRead::OwnerExited),
-                Ready::Input => {}
-                Ready::None => return Err("control_io"),
-            }
-            match self.input.read(&mut self.buffered[..]) {
-                Ok(0) => {
-                    if self.owner_exited(owners)? {
-                        return Ok(ControlRead::OwnerExited);
-                    }
+            match read(&self.input, &mut self.buffered[..], owners).map_err(|_| "control_io")? {
+                None => return Ok(ControlRead::OwnerExited),
+                Some(0) => {
                     return if length == 0 {
                         Ok(ControlRead::Eof)
                     } else {
                         Err("control_truncated")
                     };
                 }
-                Ok(count) => {
+                Some(count) => {
                     self.start = 0;
                     self.end = count;
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                    ) => {}
-                Err(_) => return Err("control_io"),
             }
         }
     }
+}
+
+fn read<I: InputSource>(
+    input: &I,
+    bytes: &mut [u8],
+    owners: &[I::Owner<'_>],
+) -> io::Result<Option<usize>> {
+    let result = input.read(bytes, owners);
+    // An owner may finish while the OS copies bytes or reports EOF or an error.
+    if !owners.is_empty() && input.owner_exited(owners)? {
+        return Ok(None);
+    }
+    result
 }
