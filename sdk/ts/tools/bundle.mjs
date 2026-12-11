@@ -1,7 +1,7 @@
 export async function bundleScript(options) {
   const { rolldown } = await import("rolldown").catch(error => {
     if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
-    throw new Error("Install the build dependency with npm install --save-dev rolldown@1.3.1");
+    throw new Error("The Rolldown build dependency is missing. Run npm install in the plugin project.");
   });
   const build = await rolldown(options);
   try {

@@ -6,21 +6,26 @@ import { parseManifest } from "../dist/ekdys-sdk.js";
 import { buildPlugin } from "./build.mjs";
 
 const usage = `Usage
-  ekdys-plugin init [--id dev.example.my-plugin] [--target client|server] [--repository https://github.com/OWNER/REPO] [--slug my-plugin] [--project DIRECTORY]
-  ekdys-plugin build [--output DIRECTORY] [--project DIRECTORY]
+  ekdys-plugin init [--target client|server] [--language ts|js] [--id ID] [--repository URL] [--slug SLUG] [--project DIRECTORY]
+  ekdys-plugin build [--output DIRECTORY] [--replace] [--project DIRECTORY]
 
 Build reads src/client and src/server, each with plugin.json and plugin.ts or plugin.js.
-Default output is dist/SLUG-vVERSION. Copy its release/ files to plugin-SLUG-vVERSION.`;
+A GitHub release selector in the manifest enables Release attachments.`;
 
 async function initialize(project, options) {
   const target = options.target ?? "client";
   const slug = options.slug ?? "my-plugin";
+  const language = options.language ?? "ts";
+  if (language !== "ts" && language !== "js") throw new Error("Choose --language ts or js.");
+  if (options.repository && !options.repository.startsWith("https://github.com/")) {
+    throw new Error("Choose a GitHub repository URL.");
+  }
   const publisher = "dev.example";
   const id = options.id ?? `${publisher}.${slug}`;
   const manifest = JSON.stringify({
     formatVersion: 1, apiVersion: 1, id, publisher: id.split(".").slice(0, -1).join("."),
     version: "0.1.0", target, entry: "plugin.js",
-    repository: `${options.repository ?? `https://github.com/example/${slug}`}#release=${slug}`,
+    ...(options.repository && { repository: `${options.repository}#release=${slug}` }),
     permissions: [],
   }, null, 2) + "\n";
   parseManifest(manifest);
@@ -29,14 +34,14 @@ async function initialize(project, options) {
   await mkdir(source);
   try {
     await writeFile(join(source, "plugin.json"), manifest, { flag: "wx" });
-    await writeFile(join(source, "plugin.ts"), "// Implement the plugin entry point here.\n", { flag: "wx" });
+    await writeFile(join(source, `plugin.${language}`), "", { flag: "wx" });
     await mkdir(join(source, "resources"));
     await mkdir(join(source, "languages"));
   } catch (error) {
     await rm(source, { recursive: true, force: true });
     throw error;
   }
-  console.log(`Created ${source}. Implement plugin.ts, then run ekdys-plugin build.`);
+  console.log(`Created ${source}. Implement plugin.${language}, then run ekdys-plugin build.`);
 }
 
 try {
@@ -49,15 +54,16 @@ try {
       options: {
         project: { type: "string" },
         ...(operation === "init"
-          ? { id: { type: "string" }, target: { type: "string" }, repository: { type: "string" }, slug: { type: "string" } }
-          : { output: { type: "string" } }),
+          ? { id: { type: "string" }, target: { type: "string" }, language: { type: "string" },
+              repository: { type: "string" }, slug: { type: "string" } }
+          : { output: { type: "string" }, replace: { type: "boolean" } }),
       },
     });
     const project = resolve(values.project ?? ".");
     if (operation === "init") {
       await initialize(project, values);
     } else {
-      await buildPlugin(project, { output: values.output });
+      await buildPlugin(project, { output: values.output, replace: values.replace });
     }
   } else {
     throw new Error(`Unknown command: ${operation}\n${usage}`);

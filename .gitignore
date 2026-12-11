@@ -131,6 +131,7 @@ core.[0-9]*
 /sdk/ts/.build/
 /sdk/ts/dist/
 /plugins/*/dist/
+/plugins/*/.ekdys-plugin-*/
 /tests/fixtures/plugins/*-ts/plugin.js
 /tests/fixtures/plugins/*-ts/plugin.js.map
 /apps/ekdys-client/android/app/ekdys-runtime/
