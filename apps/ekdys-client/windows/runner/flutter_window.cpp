@@ -132,13 +132,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_GETMINMAXINFO) {
     return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
   }
+  // Restart Manager closes an app with session messages, including when the
+  // window was previously hidden to the tray. The window owns the CLI job.
+  if (message == WM_QUERYENDSESSION) return TRUE;
+  if (message == WM_ENDSESSION) {
+    if (wparam) DestroyWindow(hwnd);
+    return 0;
+  }
   if (keyboard_ && ((message == WM_DEVICECHANGE &&
                      (wparam == DBT_DEVICEARRIVAL || wparam == DBT_DEVICEREMOVECOMPLETE ||
                       wparam == DBT_DEVNODES_CHANGED)) ||
                     (message == WM_ACTIVATEAPP && wparam))) {
     keyboard_->Refresh();
   }
-  if (tray_ && tray_->HandleMessage(message, wparam, lparam)) return 0;
+  if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {

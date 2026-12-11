@@ -270,15 +270,7 @@ void DesktopTray::OpenMenu() {
   }
 }
 
-bool DesktopTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
-  if (message == WM_ENDSESSION && wparam && (lparam & ENDSESSION_CLOSEAPP)) {
-    // Restart Manager has committed the shutdown. Let the ordinary window
-    // exit invoke Flutter's cleanup without diverting WM_CLOSE to the tray.
-    if (!quit_requested_) {
-      quit_requested_ = PostMessageW(window_, WM_CLOSE, 0, 0) != FALSE;
-    }
-    return quit_requested_;
-  }
+bool DesktopTray::HandleMessage(UINT message, LPARAM lparam) {
   if (taskbar_created_ && message == taskbar_created_ && !labels_[0].empty()) {
     visible_ = false;
     if (!AddIcon() && !IsWindowVisible(window_)) ShowWindow(window_, SW_SHOW);
