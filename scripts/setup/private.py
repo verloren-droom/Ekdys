@@ -13,6 +13,8 @@ import tempfile
 from scripts import ROOT
 
 
+BUNDLED = ROOT.is_file()
+PROGRAM_DIRECTORY = ROOT.parent if BUNDLED else ROOT / "target/debug"
 AVAILABILITY = {
     "authority": ("none", "separate-system", "state-service", "hardware"),
     "mail": ("not-configured", "configured"),
@@ -29,14 +31,15 @@ class PublicArguments(argparse.ArgumentParser):
 
 
 def parser():
+    default_location = "配置向导所在目录" if BUNDLED else "工作区 target/debug"
     command = PublicArguments(description=__doc__, epilog=(
-        "第一次使用：python3 -m scripts.setup.private，按固定顺序逐步输入。"
+        "直接运行向导，按固定顺序逐步输入。"
         "向导只读取公开选择；根、密码、邮箱、SMTP授权码和验证码由原Rust私密终端读取。"
         "只保存去隐私摘要，不保存终端正文或参数，不自动重试。"))
-    command.add_argument("--server", type=Path, default=ROOT / "target/debug/ekdys-server",
-                         help="显式选择可信server程序；默认使用工作区调试构建")
-    command.add_argument("--cli", type=Path, default=ROOT / "target/debug/ekdys-cli",
-                         help="显式选择可信CLI程序；默认使用工作区调试构建")
+    command.add_argument("--server", type=Path, default=PROGRAM_DIRECTORY / "ekdys-server",
+                         help=f"显式选择可信服务端程序；默认从{default_location}加载")
+    command.add_argument("--cli", type=Path, default=PROGRAM_DIRECTORY / "ekdys-cli",
+                         help=f"显式选择可信 CLI 程序；默认从{default_location}加载")
     command.add_argument("--log", type=Path,
                          help="指定新的摘要文件；默认自动创建并显示日志路径，不覆盖旧文件")
     areas = command.add_subparsers(dest="area")
@@ -109,7 +112,10 @@ class Summary:
     def __init__(self, path, operation):
         self.operation = operation
         self.fd = None
-        if path is None:
+        if path is None and BUNDLED:
+            self.fd, name = tempfile.mkstemp(prefix="ekdys-setup-", suffix=".json")
+            self.path = Path(name)
+        elif path is None:
             directory = ROOT / ".cache/private-setup"
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             details = directory.lstat()

@@ -10,6 +10,7 @@ import re
 import tarfile
 import tempfile
 
+from scripts.build.server_setup import NAME as SETUP_COMMAND
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.validation import unique_fields
@@ -93,6 +94,10 @@ def write_archive(path, candidate, entries, programs, receipt):
             member = tarfile.TarInfo('release.json')
             member.size = len(receipt)
             tar.addfile(member, io.BytesIO(receipt))
+            setup = read(candidate / SETUP_COMMAND, 128 * 1024)
+            member = tarfile.TarInfo(SETUP_COMMAND)
+            member.size, member.mode = len(setup), 0o755
+            tar.addfile(member, io.BytesIO(setup))
 
 
 def main():

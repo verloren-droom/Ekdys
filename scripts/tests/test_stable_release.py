@@ -1,6 +1,7 @@
 """Exercise version selection and draft publication without contacting GitHub."""
 import json
 from hashlib import sha256
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.build import server_setup
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import PREVIEW_ASSETS, artifact_receipt, versioned_client_asset
 from scripts.release import android, auto_version, client_archives, client_manifest, native_archives, notes, publish_native, server, stable, version
@@ -43,6 +45,8 @@ class StableReleaseTests(unittest.TestCase):
                 record = dict(format=1, version=tag[1:], sourceRevision=commit, files=files,
                               target=entry['target'], flavor=entry['flavor'])
                 (candidate / 'release.json').write_text(json.dumps(record))
+                if 'Server' in entry.get('archives', []):
+                    server_setup.build(candidate / server_setup.NAME)
             paths = {}
             for application in native_archives.PROGRAMS:
                 packaged = native_archives.pack(source, destination, tag, commit, application)
@@ -57,11 +61,37 @@ class StableReleaseTests(unittest.TestCase):
                     programs = native_archives.PROGRAMS[application]
                     expected = [name for name in native_archives.NAMES if name in programs]
                     if application == 'Server':
-                        expected.append('release.json')
+                        expected.extend(('release.json', server_setup.NAME))
                     self.assertEqual(archive.getnames(), expected)
                     for name in programs:
                         self.assertEqual(archive.getmember(name).mode, 0o755)
                         self.assertEqual(archive.extractfile(name).read(), name.encode())
+                    if application == 'Server':
+                        member = archive.getmember(server_setup.NAME)
+                        self.assertEqual(member.mode, 0o755)
+                        if os.name == 'posix':
+                            with tempfile.TemporaryDirectory(dir=root) as isolated:
+                                directory = Path(isolated)
+                                command = directory / member.name
+                                command.write_bytes(archive.extractfile(member).read())
+                                command.chmod(member.mode)
+                                for name in ('ekdys-server', 'ekdys-cli'):
+                                    program = directory / name
+                                    program.write_text('#!/bin/sh\nexit 0\n')
+                                    program.chmod(0o700)
+                                result = subprocess.run([command, '--help'], cwd=root, check=True,
+                                                        capture_output=True, timeout=10)
+                                self.assertIn(b'{inputs,mail,users,client}', result.stdout)
+                                result = subprocess.run([command, 'mail', 'setup', 'unused', 'unused'], cwd=root,
+                                                        capture_output=True, text=True, encoding='utf-8', timeout=10)
+                                log = Path(result.stderr.splitlines()[0].removeprefix('结果日志：'))
+                                try:
+                                    self.assertEqual(result.returncode, 0, result.stderr)
+                                    self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+                                    self.assertEqual(json.loads(log.read_text())['status'], 'succeeded')
+                                finally:
+                                    if log.name.startswith('ekdys-setup-'):
+                                        log.unlink()
             with (patch.dict('os.environ', {'GITHUB_ACTIONS': 'true', 'NATIVE_RUN': '1'}),
                   patch('sys.argv', ['native_archives', 'Server', str(source)]),
                   patch.object(native_archives, 'select_run', return_value=(tag, commit)),
