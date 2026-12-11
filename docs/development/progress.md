@@ -6,7 +6,9 @@
 
 ## 当前结论与下一步
 
-Store 已接入受信记录清理事务。候选持有原 Host 读写票据，只允许修改当前记录，关联记录从同一快照读取。预检拒绝或提交条件失效时保留全部原记录。公开记录的初始修订从全局提交修订分配，删除后重建会拒绝旧 CAS 和旧分段下载。macOS ARM64 SQLCipher 存储 84 项与服务端定向 55 项通过，四次 Store SIGKILL 恢复验证通过。完整八阶段复验两次止于第六阶段的同一用例，出站积压测试的初始化 worker 在 1 秒内未返回首字节。原产物单独复验该用例通过，完整验收仍待定位。生产账号注销入口和 Windows 原生 SQLCipher 另待接入。 [存储契约](../contracts/host/storage.md#受信记录清理)
+聊天历史从服务端账号目录读取经过确认的注销状态。普通联系人引用仍只返回有效账号资料。CLI 将已注销 ID 交给共享渲染器移除已缓存头像，聊天控件保留原作者 ID 和消息序号，并为作者和引用提供中英文标签。macOS ARM64 的账号持久化回归、CLI 定向检查、聊天包构建与两项 Flutter 会话回归通过。Windows x64 GNU 默认服务端与 CLI 通过交叉检查。生产自助注销与恢复入口仍待接线。 [账号投影](../contracts/host/accounts.md)
+
+Store 已接入受信记录清理事务。候选持有原 Host 读写票据，只允许修改当前记录，关联记录从同一快照读取。预检拒绝或提交条件失效时保留全部原记录。公开记录的初始修订从全局提交修订分配，删除后重建会拒绝旧 CAS 和旧分段下载。macOS ARM64 SQLCipher 存储 84 项与服务端定向 55 项通过，四次 Store SIGKILL 恢复验证通过。完整八阶段复验两次止于第六阶段的同一用例，出站积压测试的初始化 worker 在 1 秒内未返回首字节。原产物单独复验该用例通过，按原顺序带五项相邻网络用例复验也通过。完整验收仍待定位。生产账号注销入口和 Windows 原生 SQLCipher 另待接入。 [存储契约](../contracts/host/storage.md#受信记录清理)
 
 Windows 的认证 WebSocket 连接使用 Mio 同时监听 TCP 及原出站队列的可读信号。共享 TLS／WebSocket 层持有期限和收发状态，Windows 适配负责非阻塞套接字与就绪信号。macOS ARM64 的监听、队列唤醒、取消期限和 TLS 登录共 9 项回归通过，服务端严格 Clippy 通过，Windows x64 GNU 服务端测试二进制链接通过。Windows 原生回归已加入客户端构建作业，原生执行和资源实测待验。Windows 服务端启动、账号文件、控制和 SQLCipher 仍有适配缺口。 [会话契约](../contracts/host/event-sessions.md) · [平台矩阵](../clients/platforms.md)
 

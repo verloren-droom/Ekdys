@@ -22,15 +22,20 @@ fn call(engine: &mut Engine, user: &str, command: Value) -> Value {
 fn projection(result: &Value) -> Value {
     assert_eq!(result["operation"], "transform", "{result}");
     let mut value = parse_json(result["value"].as_str().unwrap()).unwrap();
-    if let Some(body) = value.as_object_mut()
-        && let Some(refs) = body.remove("accountNameRefs")
-    {
-        assert!(refs.as_array().is_some_and(|refs| refs.len() <= 20
-            && refs.iter().all(|id| {
-                id.as_str()
-                    .and_then(ekdys_core::encoding::parse_user_id)
-                    .is_some()
-            })));
+    if let Some(body) = value.as_object_mut() {
+        let mut count = 0;
+        for key in ["accountNameRefs", "accountHistoryRefs"] {
+            if let Some(refs) = body.remove(key) {
+                let refs = refs.as_array().unwrap();
+                count += refs.len();
+                assert!(refs.iter().all(|id| {
+                    id.as_str()
+                        .and_then(ekdys_core::encoding::parse_user_id)
+                        .is_some()
+                }));
+            }
+        }
+        assert!(count <= 20);
     }
     value
 }

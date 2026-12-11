@@ -564,7 +564,7 @@ pub fn run(
                                 result.project_reply(|value| {
                                     // Directory verification performs its own TLS I/O.
                                     // Keep cancellation checks cheap during that I/O.
-                                    if accounts.project_names(value, account, &|| {
+                                    if accounts.project_profiles(value, account, &|| {
                                         if shutdown.load(Ordering::Acquire) {
                                             return Err("control_cancelled");
                                         }

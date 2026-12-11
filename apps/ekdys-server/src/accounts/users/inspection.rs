@@ -40,28 +40,26 @@ impl ApplicationAccounts {
         self.registered_accounts
     }
 
-    pub(crate) fn project_names(
+    pub(crate) fn project_profiles(
         &self,
         value: &mut Zeroizing<String>,
         administrator: &str,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
-        if !value.contains(profile::ACCOUNT_NAME_REFS)
-            && !value.contains(ekdys_peer::account::avatar::PREVIEWS_FIELD)
-        {
+        if !profile::has_projection(value) {
             return Ok(false);
         }
         match self.directory.try_lock() {
             Ok(owner) => {
                 let active = owner.active()?;
                 active.current(check)?;
-                profile::project_names(value, Some(active), Some(administrator))?;
+                profile::project_profiles(value, Some(active), Some(administrator))?;
                 active.current(check)
             }
             // A waiting account call may already own the directory. It must
             // be able to complete without the actor waiting for that owner.
             Err(TryLockError::WouldBlock) => {
-                profile::project_names(value, None, Some(administrator))
+                profile::project_profiles(value, None, Some(administrator))
             }
             Err(TryLockError::Poisoned(_)) => Err("user_directory_unavailable"),
         }?;

@@ -1743,6 +1743,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
               items: view.items,
               index: index,
               strings: widget.strings,
+              labels: labels,
               highlighted: _highlight == (owner, item.id),
               account: bridge.usesAccount ? bridge.account : null,
               image: bridge.accountAvatar(item.senderId),

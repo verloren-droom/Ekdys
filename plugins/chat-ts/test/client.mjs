@@ -135,6 +135,20 @@ export function checkClient(source) {
   assert.equal(selected.view.navigation.items.find(item => item.id === selected.view.navigation.selected).group, true);
   assert.deepEqual(selected.view.navigation.headerActions, ["conversation-options"]);
   assert.equal(selected.view.input.maxBytes, 576);
+  const retained = render(list.state, {action:"conversation", value:list.view.navigation.items[0].id}, {
+    name:"Group", messages:[
+      {sequence:1, sender:"user:"+author, text:null},
+      {sequence:2, sender:"user:"+caller, text:"Retained", reference:{sequence:1, sender:"user:"+author}},
+    ],
+    deletedAccountIds:["user:"+author], members:[caller], unreadCount:0,
+    readThrough:2, nextBefore:null, nextAfter:null, latestSequence:2,
+  });
+  assert.equal(retained.view.items[0].sender, "Deleted account");
+  assert.equal(retained.view.items[0].senderId, "user:" + author);
+  assert.equal(retained.view.items[1].quote.author, "Deleted account");
+  assert.equal(retained.view.localizations.en.labels["item.m1.sender"], "Deleted account");
+  assert.equal(retained.view.localizations.zh.labels["item.m1.sender"], "已注销账号");
+  assert.equal(retained.view.localizations.zh.labels["item.m2.quote-author"], "已注销账号");
   const sync = selected.view.syncAction;
   assert.deepEqual(JSON.parse(intent(selected, sync).accountRequest),
     {operation: "conversation_window", group: id, before: null});

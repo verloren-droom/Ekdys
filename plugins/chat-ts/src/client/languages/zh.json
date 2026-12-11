@@ -8,6 +8,7 @@
     "emptyConversation": "发条消息，开始聊天",
     "requestFailed": "聊天请求被拒绝或服务不可用",
     "withdrawnPreview": "消息已撤回",
+    "deletedAccount": "已注销账号",
     "nextDirectory": "更多会话",
     "olderMessages": "早期消息",
     "newerMessages": "较新消息",

@@ -8,6 +8,7 @@
     "emptyConversation": "Send a message to start the conversation",
     "requestFailed": "Chat request was declined or unavailable",
     "withdrawnPreview": "Message withdrawn",
+    "deletedAccount": "Deleted account",
     "nextDirectory": "More conversations",
     "olderMessages": "Earlier messages",
     "newerMessages": "More recent messages",

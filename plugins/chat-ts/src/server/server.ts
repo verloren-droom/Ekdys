@@ -23,10 +23,11 @@ const data: DataHandler = input => {
       typeof result.response !== "string") return result;
   const body = object(parseJsonValue(result.response));
   const refs = new Set<string>();
-  function add(value: unknown) {
+  const historyRefs = new Set<string>();
+  function add(value: unknown, target = refs) {
     if (typeof value !== "string") return;
     const id = value.startsWith("user:") || value.startsWith("peer:") ? value.slice(5) : value;
-    if (identifier(id) && id !== "0".repeat(32)) refs.add("user:" + id);
+    if (identifier(id) && id !== "0".repeat(32)) target.add("user:" + id);
   }
   if (body.status === "sent") add(input.request.source.slice("subject:".length));
   if (body.status === "none" || body.status === "incoming" || body.status === "outgoing" || body.status === "friend") {
@@ -35,8 +36,8 @@ const data: DataHandler = input => {
   if (Array.isArray(body.messages)) {
     for (const row of body.messages) {
       const message = object(row);
-      add(message.sender);
-      if (message.reference !== undefined) add(object(message.reference).sender);
+      add(message.sender, historyRefs);
+      if (message.reference !== undefined) add(object(message.reference).sender, historyRefs);
     }
   }
   if (Array.isArray(body.entries)) {
@@ -50,11 +51,14 @@ const data: DataHandler = input => {
   }
   // The response still has to fit the storage transform budget. Keep the
   // authorized body intact and attach as many display names as it can carry.
-  const count = Math.min(20, Math.floor((2048 - 20 - utf8Bytes(result.response)) / 40));
-  if (count > 0 && refs.size) {
-    return { ...result, response: JSON.stringify({ ...body, accountNameRefs: [...refs].slice(0, count) }) };
-  }
-  return result;
+  const count = Math.min(20, Math.floor((2048 - 44 - utf8Bytes(result.response)) / 40));
+  if (count <= 0 || (!refs.size && !historyRefs.size)) return result;
+  const history = [...historyRefs].slice(0, count);
+  const names = [...refs].filter(id => !historyRefs.has(id)).slice(0, count - history.length);
+  return { ...result, response: JSON.stringify({
+    ...body, ...(history.length ? { accountHistoryRefs: history } : {}),
+    ...(names.length ? { accountNameRefs: names } : {}),
+  }) };
 };
 
 const evaluate: DataHandler = ({ request, record, guards, projection }) => {

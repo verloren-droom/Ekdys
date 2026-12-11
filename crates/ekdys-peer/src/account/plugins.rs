@@ -11,6 +11,8 @@ pub const PROFILE: u8 = 12;
 pub const MAX_CALL_BYTES: usize = ekdys_core::MAX_PLUGIN_INPUT_BYTES;
 pub const MAX_ATTACHMENT_FRAME_BYTES: usize = 14 * 1024;
 pub const MAX_REPLY_BYTES: usize = 3072;
+pub const MAX_ACCOUNT_PROJECTION_REFS: usize = 20;
+pub const DELETED_ACCOUNT_IDS: &str = "deletedAccountIds";
 
 const PACKAGE_DIGEST_BYTES: usize = 32;
 const SESSION_ID_BYTES: usize = 32;

@@ -4,7 +4,11 @@ mod moderation;
 mod network;
 use ekdys_peer::{
     Conversation,
-    account::{avatar, profile},
+    account::{
+        avatar,
+        plugins::{DELETED_ACCOUNT_IDS, MAX_ACCOUNT_PROJECTION_REFS},
+        profile,
+    },
 };
 pub(super) use moderation::Profiles;
 pub(super) use moderation::write_policy;
@@ -159,7 +163,23 @@ fn resolved_name(id: &str, stored: Option<&[u8]>) -> Result<Zeroizing<String>, &
     Ok(Zeroizing::new(format!("User-{suffix}")))
 }
 
-pub(crate) const ACCOUNT_NAME_REFS: &str = "accountNameRefs";
+const ACCOUNT_NAME_REFS: &str = "accountNameRefs";
+const ACCOUNT_HISTORY_REFS: &str = "accountHistoryRefs";
+const ACCOUNT_NAMES: &str = "accountNames";
+
+pub(super) fn has_projection(value: &str) -> bool {
+    value.trim_start().starts_with('{')
+        && (value.contains(r"\u")
+            || [
+                ACCOUNT_NAME_REFS,
+                ACCOUNT_HISTORY_REFS,
+                ACCOUNT_NAMES,
+                DELETED_ACCOUNT_IDS,
+                avatar::PREVIEWS_FIELD,
+            ]
+            .iter()
+            .any(|field| value.contains(field)))
+}
 
 #[derive(Default)]
 pub(super) struct AvatarPreviews {
@@ -268,40 +288,71 @@ fn avatar_preview(active: &Active, id: &str) -> Result<Option<Zeroizing<String>>
 
 /// Resolve only an explicitly requested projection from the selected application's
 /// reply. The CLI removes avatar previews before dispatching to the widget.
-pub(super) fn project_names(
+pub(super) fn project_profiles(
     value: &mut Zeroizing<String>,
     active: Option<&Active>,
     administrator: Option<&str>,
 ) -> Result<(), &'static str> {
     const LIMIT: usize = ekdys_peer::account::plugins::MAX_REPLY_BYTES;
-    if !value.contains(ACCOUNT_NAME_REFS) && !value.contains(avatar::PREVIEWS_FIELD) {
+    if !has_projection(value) {
         return Ok(());
     }
     let invalid = "account_profile_projection_invalid";
     let mut body: serde_json::Value = serde_json::from_str(value).map_err(|_| invalid)?;
-    let Some(body) = body.as_object_mut() else {
-        return Ok(());
-    };
+    let body = body.as_object_mut().ok_or(invalid)?;
     body.remove(avatar::PREVIEWS_FIELD);
-    let ids = body
-        .remove(ACCOUNT_NAME_REFS)
-        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
-    let ids = ids
-        .as_array()
-        .filter(|ids| ids.len() <= 20)
-        .ok_or(invalid)?;
-    body.remove("accountNames");
-    let base = serde_json::to_string(body).map_err(|_| invalid)?;
-    let mut remaining = LIMIT.saturating_sub(base.len() + 18);
+    body.remove(ACCOUNT_NAMES);
+    body.remove(DELETED_ACCOUNT_IDS);
+    let mut references = Vec::new();
+    for (field, history) in [(ACCOUNT_HISTORY_REFS, true), (ACCOUNT_NAME_REFS, false)] {
+        if let Some(raw) = body.remove(field) {
+            let serde_json::Value::Array(ids) = raw else {
+                return Err(invalid);
+            };
+            if references.len() + ids.len() > MAX_ACCOUNT_PROJECTION_REFS {
+                return Err(invalid);
+            }
+            for id in ids {
+                let serde_json::Value::String(id) = id else {
+                    return Err(invalid);
+                };
+                let key = ekdys_core::encoding::parse_user_id(&id).ok_or(invalid)?;
+                references.push((id, key, history));
+            }
+        }
+    }
+    let base = Zeroizing::new(serde_json::to_string(body).map_err(|_| invalid)?);
+    let mut remaining = LIMIT.saturating_sub(base.len());
     let mut names = serde_json::Map::new();
+    let mut deleted = Vec::<serde_json::Value>::new();
     let mut preview_ids = Vec::new();
-    for row in ids {
-        let id = row.as_str().ok_or(invalid)?;
-        let key = ekdys_core::encoding::parse_user_id(id).ok_or(invalid)?;
-        if names.contains_key(id) {
+    for (id, key, history) in &references {
+        if names.contains_key(id)
+            || deleted
+                .iter()
+                .any(|item| item.as_str() == Some(id.as_str()))
+        {
             continue;
         }
-        let is_administrator = administrator == Some(id)
+        if *history
+            && active.is_some_and(|active| {
+                active.history.deletions.get(key) == Some(&DeletionStatus::Deleted)
+            })
+        {
+            let cost = id.len()
+                + 3
+                + if deleted.is_empty() {
+                    DELETED_ACCOUNT_IDS.len() + 6
+                } else {
+                    0
+                };
+            if let Some(next) = remaining.checked_sub(cost) {
+                remaining = next;
+                deleted.push(serde_json::Value::String(id.clone()));
+            }
+            continue;
+        }
+        let is_administrator = administrator == Some(id.as_str())
             || active
                 .and_then(|active| active.services.as_ref()?.routes.administrator.as_ref())
                 .is_some_and(|route| {
@@ -315,7 +366,7 @@ pub(super) fn project_names(
             && active
                 .users
                 .iter()
-                .any(|user| user.id == key && user.enabled)
+                .any(|user| user.id == *key && user.enabled)
         {
             nickname(active, id)?
         } else {
@@ -323,19 +374,30 @@ pub(super) fn project_names(
         };
         let cost = id.len()
             + 4
+            + if names.is_empty() {
+                ACCOUNT_NAMES.len() + 6
+            } else {
+                0
+            }
             + serde_json::to_string(name.as_str())
                 .map_err(|_| invalid)?
                 .len();
         if let Some(next) = remaining.checked_sub(cost) {
             remaining = next;
-            names.insert(id.to_owned(), serde_json::Value::String(name.to_string()));
+            names.insert(id.clone(), serde_json::Value::String(name.to_string()));
             if !is_administrator {
                 preview_ids.push(id);
             }
         }
     }
     if !names.is_empty() {
-        body.insert("accountNames".into(), serde_json::Value::Object(names));
+        body.insert(ACCOUNT_NAMES.into(), serde_json::Value::Object(names));
+    }
+    if !deleted.is_empty() {
+        body.insert(
+            DELETED_ACCOUNT_IDS.into(),
+            serde_json::Value::Array(deleted),
+        );
     }
     if let Some(active) = active {
         let mut previews = serde_json::Map::new();
@@ -346,10 +408,7 @@ pub(super) fn project_names(
                 break;
             }
             if let Ok(Some(encoded)) = avatar_preview(active, id) {
-                previews.insert(
-                    id.to_owned(),
-                    serde_json::Value::String(encoded.to_string()),
-                );
+                previews.insert(id.clone(), serde_json::Value::String(encoded.to_string()));
                 available -= preview_cost;
             }
         }
@@ -596,6 +655,28 @@ fn account_deletion_removes_only_owned_profiles_and_retains_id_across_reopen() {
         owner.active().unwrap().history.deletions.get(&id),
         Some(&DeletionStatus::Pending)
     );
+    let projected = |active: &Active, history: bool| {
+        let field = if history {
+            ACCOUNT_HISTORY_REFS
+        } else {
+            ACCOUNT_NAME_REFS
+        };
+        let mut value = Zeroizing::new(
+            serde_json::json!({
+                (field): [&alice, &bob],
+                (ACCOUNT_NAMES): {(&alice): "untrusted name"},
+            })
+            .to_string(),
+        );
+        project_profiles(&mut value, Some(active), None).unwrap();
+        serde_json::from_str::<serde_json::Value>(&value).unwrap()
+    };
+    let pending_projection = projected(owner.active().unwrap(), true);
+    assert!(pending_projection.get(DELETED_ACCOUNT_IDS).is_none());
+    assert_eq!(
+        pending_projection[ACCOUNT_NAMES],
+        serde_json::json!({(&bob): "Bob"})
+    );
     assert_eq!(
         owner
             .with_session(&mut sibling, &control, |_, _| Ok(()))
@@ -626,6 +707,24 @@ fn account_deletion_removes_only_owned_profiles_and_retains_id_across_reopen() {
     assert_eq!(
         active.history.deletions.get(&id),
         Some(&DeletionStatus::Deleted)
+    );
+    let history = projected(active, true);
+    assert_eq!(history[DELETED_ACCOUNT_IDS], serde_json::json!([&alice]));
+    assert_eq!(history[ACCOUNT_NAMES], serde_json::json!({(&bob): "Bob"}));
+    assert!(projected(active, false).get(DELETED_ACCOUNT_IDS).is_none());
+    let mut forged = Zeroizing::new(format!(r#"{{"\u0064eletedAccountIds":["{bob}"]}}"#));
+    project_profiles(&mut forged, Some(active), None).unwrap();
+    assert_eq!(forged.as_str(), "{}");
+    let mut too_many = Zeroizing::new(
+        serde_json::json!({
+            (ACCOUNT_HISTORY_REFS): vec![&alice; MAX_ACCOUNT_PROJECTION_REFS],
+            (ACCOUNT_NAME_REFS): [&bob],
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        project_profiles(&mut too_many, Some(active), None),
+        Err("account_profile_projection_invalid")
     );
     for field in [Field::Nickname, Field::Avatar] {
         assert!(

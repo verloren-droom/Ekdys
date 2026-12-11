@@ -427,6 +427,7 @@ export function checkAccountDeletion(source) {
   const peer = "user:" + alice;
   const history = JSON.parse(call("history", { peer, before: null }, privateChat).response);
   assert.deepEqual(history.messages.map(row => [row.sequence, row.text]), [[1, null], [2, response.text]]);
+  assert.deepEqual(history.accountHistoryRefs, [peer, "user:" + bob]);
   assert.throws(() => call("send", { peer, token: token(5), text: "Cannot recreate" }, privateChat));
   assert.throws(() => call("invite", { peer }, privateChat));
   const previouslyClosed = replace(alice + bob, { ...privateChat, relation: "none" });

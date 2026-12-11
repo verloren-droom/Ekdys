@@ -112,10 +112,9 @@ async function connect(index) {
         if (typeof result.value !== "string") return result;
         // This signed-subject fixture has no account directory. The ordinary
         // account and administrator regressions cover actual name resolution.
-        const { accountNameRefs, ...value } = JSON.parse(result.value);
-        if (accountNameRefs !== undefined) {
-          assert(accountNameRefs.length <= 20 && accountNameRefs.every(id => /^user:[a-f0-9]{32}$/.test(id)));
-        }
+        const { accountNameRefs = [], accountHistoryRefs = [], ...value } = JSON.parse(result.value);
+        const references = [...accountNameRefs, ...accountHistoryRefs];
+        assert(references.length <= 20 && references.every(id => /^user:[a-f0-9]{32}$/.test(id)));
         return { ...result, value: JSON.stringify(value) };
       },
     };

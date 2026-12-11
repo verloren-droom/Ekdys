@@ -12,7 +12,7 @@ import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSe
 
 export type ConnectionMessages = SearchMessages & GroupMessages & Record<
   "title" | "navigationLabel" | "emptyDirectory" | "chooseConversation" |
-  "retract" | "markRead" | "retractExpired" | "pin" | "removeFriend" | "createGroup" |
+  "retract" | "markRead" | "retractExpired" | "pin" | "removeFriend" | "createGroup" | "deletedAccount" |
   "addContacts" | "requests" | "emptyConversation" | "requestFailed" | "withdrawnPreview" |
   "nextDirectory" | "olderMessages" | "newerMessages" | "latestMessages" | "sentOutsideHistory" |
   "sendAttachment" | "imageMessage" | "conversationOptions" | "muteConversation" | "confirmRemoveFriend" | "newMessages" | "conversationLimit" | "writeMessage",
@@ -24,7 +24,7 @@ type Entry = Preferences & {
   key: string; friendship?: number; name?: string; lastMessageAt?: number;
   lastMessageSequence?: number; lastMessagePreview?: string | null; unreadCount?: number;
 };
-type ChatItem = WidgetListItem & { attachmentSlot?: number };
+type ChatItem = WidgetListItem & { attachmentSlot?: number; senderDeleted?: true; quoteAuthorDeleted?: true };
 type State = {
   entries: Entry[];
   incoming: number;
@@ -208,19 +208,22 @@ function boundedMessages(messages: ChatItem[], keepOldest: boolean): ChatItem[] 
 
 function window(
   state: State, selected: Entry, raw: Record<string, JsonValue>, caller: string,
-  keepHistory: boolean,
+  keepHistory: boolean, deletedAccount: string,
 ): State {
   if (!Array.isArray(raw.messages) || raw.messages.length > 2) fail();
+  const deleted = (id: string) => Array.isArray(raw.deletedAccountIds) && raw.deletedAccountIds.includes("user:" + id);
   const messages = raw.messages.map((value): ChatItem => {
     const item = fields(value);
     const author = sender(item.sender);
+    const senderDeleted = deleted(author);
     const sequence = number(item.sequence);
     if (sequence === 0) fail();
     const message = {
       id: "m" + sequence,
       side: author === caller ? "outgoing" as const : "incoming" as const,
-      sender: accountName(raw, author),
+      sender: senderDeleted ? deletedAccount : accountName(raw, author),
       senderId: "user:" + author,
+      ...(senderDeleted ? { senderDeleted: true as const } : {}),
       ...messageTime(item.sentAt === undefined ? undefined : number(item.sentAt)),
     };
     if (item.text === null) return { ...message, text: null };
@@ -235,9 +238,11 @@ function window(
     const highlights = highlightMentions(selected.key, body);
     if (item.reference === undefined) return { ...message, ...highlights, text: body };
     const reference = fields(item.reference);
-    return { ...message, ...highlights, text: body, quote: {
+    const quoted = sender(reference.sender);
+    const quoteAuthorDeleted = deleted(quoted);
+    return { ...message, ...highlights, text: body, ...(quoteAuthorDeleted ? { quoteAuthorDeleted: true } : {}), quote: {
       id: "m" + number(reference.sequence),
-      author: accountName(raw, sender(reference.sender)),
+      author: quoteAuthorDeleted ? deletedAccount : accountName(raw, quoted),
       ...(reference.text === undefined ? {} : { text: text(reference.text) }),
     } };
   });
@@ -484,7 +489,7 @@ export function connected(
     }, fallback, catalogs, undefined, hasNewUnread(state, update.entries));
   }
   if (syncing && state && target && projection) {
-    const updated = window(state, target, projection, caller, false);
+    const updated = window(state, target, projection, caller, false, catalogs[fallback]!.deletedAccount);
     const first = updated.messages[0], fresh = updated.messages.at(-1);
     const previous = state.messages.filter(item =>
       first && fresh && sequenceOf(item) < sequenceOf(first));
@@ -560,7 +565,7 @@ export function connected(
     else if (action === "mark-read") {
       next = { ...state, readThrough: number(projection.readThrough), entries: state.entries.map(entry =>
         entry.key === target.key ? { ...entry, unreadCount: number(projection.unreadCount) } : entry) };
-    } else next = window(state, target, projection, caller, action === older);
+    } else next = window(state, target, projection, caller, action === older, catalogs[fallback]!.deletedAccount);
   }
   if (next.search) {
     const { search: _finished, ...conversationState } = next;
@@ -657,9 +662,12 @@ function conversationView(
     navigationLabel: messages.navigationLabel,
     navigationEmptyText: messages.emptyDirectory,
   });
-  const localize = (messages: ConnectionMessages) => ({
-    ...label(messages),
-    labels: {
+  const historicalLabels = next.messages.flatMap(item => [
+    ...(item.senderDeleted ? [`item.${item.id}.sender`] : []),
+    ...(item.quoteAuthorDeleted ? [`item.${item.id}.quote-author`] : []),
+  ]);
+  const localize = (messages: ConnectionMessages) => {
+    const labels = {
       "status.requests": messages.requests,
       "indicator.belloff": messages.muteConversation,
       "action.retract": messages.retract,
@@ -675,8 +683,13 @@ function conversationView(
       }),
       ...(next.selected === null ? {} : { [`action.${optionsAction}`]: messages.conversationOptions }),
       ...(next.selected === null ? {} : { input: messages.writeMessage, "attachments.label": messages.sendAttachment }),
-    },
-  });
+    };
+    return { ...label(messages), labels: {
+      ...labels,
+      ...Object.fromEntries(historicalLabels.slice(0, Math.max(0, 32 - Object.keys(labels).length))
+        .map(key => [key, messages.deletedAccount])),
+    } };
+  };
   const messages = catalogs[fallback]!;
   const defaultText = label(messages);
   return {
@@ -704,7 +717,7 @@ function conversationView(
         ]),
       ],
       shortcutActions: ["create-group", "requests"],
-      items: next.messages.map(({ attachmentSlot: _slot, ...item }) => {
+      items: next.messages.map(({ attachmentSlot: _slot, senderDeleted: _deleted, quoteAuthorDeleted: _quoted, ...item }) => {
         if (item.text === null || item.side === undefined) return item;
         const menuAction = item.side === "outgoing" ? { id: "retract", label: messages.retract } :
           sequenceOf(item) > (next.readThrough ?? 0) ? { id: "mark-read", label: messages.markRead } : undefined;
@@ -725,7 +738,12 @@ function conversationView(
         ...(pins.length === 0 ? {} : { pinned: pins }),
         items: navigationItems,
       },
-      localizations: languageAlternatives({ fallback, catalogs }, localize),
+      localizations: {
+        ...languageAlternatives({ fallback, catalogs }, localize),
+        ...(historicalLabels.length === 0 ? {} : {
+          [fallback]: { labels: Object.fromEntries(historicalLabels.map(key => [key, messages.deletedAccount])) },
+        }),
+      },
     },
   };
 }

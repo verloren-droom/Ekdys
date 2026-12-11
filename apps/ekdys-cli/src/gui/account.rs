@@ -6,7 +6,7 @@ use super::{
 use ekdys_core::parse_json;
 use ekdys_peer::account::{
     avatar,
-    plugins::{CallReply, validate_call},
+    plugins::{CallReply, DELETED_ACCOUNT_IDS, MAX_ACCOUNT_PROJECTION_REFS, validate_call},
     presence,
     session::AccountSession,
 };
@@ -156,6 +156,7 @@ pub struct Account<'a> {
     sample: Option<TrafficSample>,
     plugin_denied: Option<&'static str>,
     avatar_previews: Option<Value>,
+    deleted_account_ids: Option<Value>,
     attachment: bool,
 }
 
@@ -175,6 +176,7 @@ impl<'a> Account<'a> {
             sample: None,
             plugin_denied: None,
             avatar_previews: None,
+            deleted_account_ids: None,
             attachment: false,
         }
     }
@@ -230,6 +232,13 @@ impl Outcome {
             {
                 reply["pluginConnection"] = json!({"traffic": account.sample});
             }
+        }
+        if reply["status"] == "view"
+            && let Some(ids) = &account.deleted_account_ids
+            && reply.to_string().len() + ids.to_string().len() + DELETED_ACCOUNT_IDS.len() + 4
+                <= crate::gui_frames::MAX_RESPONSE
+        {
+            reply[DELETED_ACCOUNT_IDS] = ids.clone();
         }
         if reply["status"] == "view"
             && let Some(previews) = &account.avatar_previews
@@ -855,28 +864,41 @@ fn evaluate(
         return Ok(json!({"attachmentPart": data}).to_string());
     }
     if let CallReply::Read(value) | CallReply::Committed(value) = &mut reply
-        && value.contains(avatar::PREVIEWS_FIELD)
+        && (value.contains(avatar::PREVIEWS_FIELD) || value.contains(DELETED_ACCOUNT_IDS))
         && let Ok(mut object) = parse_json(value)
-        && let Some(previews) = object
-            .as_object_mut()
-            .and_then(|fields| fields.remove(avatar::PREVIEWS_FIELD))
+        && let Some(fields) = object.as_object_mut()
     {
-        if let Some(fields) = previews.as_object()
-            && !fields.is_empty()
-            && fields.len() <= avatar::MAX_PREVIEWS
-            && fields.iter().all(|(id, preview)| {
-                ekdys_core::encoding::parse_user_id(id).is_some()
-                    && preview.as_str().is_some_and(|encoded| {
-                        encoded.len() == data_encoding::BASE64.encode_len(avatar::PREVIEW_BYTES)
-                            && data_encoding::BASE64
-                                .decode(encoded.as_bytes())
-                                .is_ok_and(|bytes| bytes.len() == avatar::PREVIEW_BYTES)
+        if let Some(ids) = fields.get(DELETED_ACCOUNT_IDS)
+            && ids.as_array().is_some_and(|ids| {
+                !ids.is_empty()
+                    && ids.len() <= MAX_ACCOUNT_PROJECTION_REFS
+                    && ids.iter().all(|id| {
+                        id.as_str()
+                            .and_then(ekdys_core::encoding::parse_user_id)
+                            .is_some()
                     })
             })
         {
-            account.avatar_previews = Some(previews);
+            account.deleted_account_ids = Some(ids.clone());
         }
-        *value = Zeroizing::new(object.to_string());
+        if let Some(previews) = fields.remove(avatar::PREVIEWS_FIELD) {
+            if let Some(fields) = previews.as_object()
+                && !fields.is_empty()
+                && fields.len() <= avatar::MAX_PREVIEWS
+                && fields.iter().all(|(id, preview)| {
+                    ekdys_core::encoding::parse_user_id(id).is_some()
+                        && preview.as_str().is_some_and(|encoded| {
+                            encoded.len() == data_encoding::BASE64.encode_len(avatar::PREVIEW_BYTES)
+                                && data_encoding::BASE64
+                                    .decode(encoded.as_bytes())
+                                    .is_ok_and(|bytes| bytes.len() == avatar::PREVIEW_BYTES)
+                        })
+                })
+            {
+                account.avatar_previews = Some(previews);
+            }
+            *value = Zeroizing::new(object.to_string());
+        }
     }
     body["accountResult"] = match &reply {
         CallReply::Read(value) => json!({"status":"read","value":value.as_str()}),

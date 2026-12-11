@@ -107,6 +107,7 @@ class _WorkspaceBridge extends ClientBridge {
     List<PluginListItem>? items,
     PluginAttachments? attachments,
     int? pending,
+    Map<String, PluginLocalization> localizations = const {},
   }) {
     view = PluginView(
       (view?.revision ?? 0) + 1,
@@ -122,6 +123,7 @@ class _WorkspaceBridge extends ClientBridge {
             ]
           : const [],
       conversation: conversation,
+      localizations: localizations,
       attachments: attachments ?? imageControls,
       statusItems: [
         if (pending != null)
@@ -6674,6 +6676,47 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('historical author and quote use the selected labels', (
+    tester,
+  ) async {
+    final bridge = _WorkspaceBridge(conversation: true);
+    await tester.pumpWidget(EkdysClient(bridge: bridge));
+    await tester.pumpAndSettle();
+    bridge.show(
+      'alice',
+      items: const [
+        PluginListItem(
+          'first',
+          null,
+          side: PluginMessageSide.incoming,
+          sender: 'Historical author',
+          senderId: 'user:first',
+        ),
+        PluginListItem(
+          'second',
+          'Retained reply',
+          side: PluginMessageSide.outgoing,
+          quote: (id: 'first', author: 'Historical author', text: null),
+        ),
+      ],
+      localizations: const {
+        'en': (
+          text: null,
+          trayLabel: null,
+          navigationLabel: null,
+          navigationEmptyText: null,
+          labels: {
+            'item.first.sender': 'Deleted sender',
+            'item.second.quote-author': 'Deleted quoted author',
+          },
+        ),
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Deleted sender'), findsOneWidget);
+    expect(find.text('Deleted quoted author'), findsOneWidget);
   });
 
   testWidgets('account chat reuses the signed-in avatar for its owner', (

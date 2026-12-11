@@ -1022,7 +1022,7 @@ impl DirectoryAccess<'_> {
                                     );
                                     if let CallReply::Read(value) | CallReply::Committed(value) =
                                         &mut reply
-                                        && super::profile::project_names(value, Some(active), None)
+                                        && super::profile::project_profiles(value, Some(active), None)
                                             .is_err()
                                     {
                                         return Ok(match reply {

@@ -1566,6 +1566,14 @@ class ClientBridge extends ChangeNotifier {
   }
 
   void _acceptPluginConnection(Map<String, dynamic> response) {
+    if (response.remove('deletedAccountIds') case final List<dynamic> ids
+        when response['status'] == 'view' && ids.length <= 20) {
+      for (final id in ids.whereType<String>()) {
+        if (_accountAvatars.remove(id) case final avatar?) {
+          unawaited(avatar.image.evict());
+        }
+      }
+    }
     if (response.remove('accountAvatars')
         case final Map<String, dynamic> previews
         when response['status'] == 'view' && previews.length <= 6) {

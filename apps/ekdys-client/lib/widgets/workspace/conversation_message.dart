@@ -33,6 +33,7 @@ class ConversationMessage extends StatelessWidget {
     required this.strings,
     required this.highlighted,
     required this.onExpand,
+    this.labels,
     this.account,
     this.image,
     this.onAttachmentTap,
@@ -53,6 +54,7 @@ class ConversationMessage extends StatelessWidget {
   final ClientStrings strings;
   final bool highlighted;
   final VoidCallback onExpand;
+  final Map<String, String>? labels;
   final AccountConnection? account;
   final ImageProvider? image;
   final VoidCallback? onAttachmentTap;
@@ -430,6 +432,8 @@ class ConversationMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = items[index];
     final body = item.text;
+    final authorLabel = labels?['item.${item.id}.sender'];
+    final author = authorLabel ?? item.sender;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final key = ValueKey('plugin-item-${item.id}');
@@ -441,7 +445,7 @@ class ConversationMessage extends StatelessWidget {
         child: Align(
           alignment: Alignment.center,
           child: Semantics(
-            label: [?item.sender, label, ?item.time].join(' · '),
+            label: [?author, label, ?item.time].join(' · '),
             excludeSemantics: true,
             child: AnimatedContainer(
               key: key,
@@ -452,7 +456,7 @@ class ConversationMessage extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                label,
+                authorLabel == null ? label : '$authorLabel · $label',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: highlighted
@@ -485,11 +489,10 @@ class ConversationMessage extends StatelessWidget {
     );
     final showsPreview = _hasAttachmentContent;
     final join = Radius.circular(radius.x / 3);
-    final sender = outgoing ? null : item.sender;
+    final sender = outgoing ? null : author;
     final caption = [?sender, ?item.time].join('  ·  ');
     return LayoutBuilder(
       builder: (context, bounds) {
-        final author = item.sender;
         final id = item.senderId;
         final hasAvatar =
             author != null &&
@@ -634,7 +637,9 @@ class ConversationMessage extends StatelessWidget {
                                             key: ValueKey(
                                               'plugin-quote-${item.id}',
                                             ),
-                                            author: quote.author,
+                                            author:
+                                                labels?['item.${item.id}.quote-author'] ??
+                                                quote.author,
                                             text:
                                                 quote.text ??
                                                 strings
