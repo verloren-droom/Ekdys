@@ -37,6 +37,11 @@ Name: "{autoprograms}\Ekdys"; Filename: "{app}\Ekdys.exe"; WorkingDir: "{app}"
 Filename: "{app}\Ekdys.exe"; Description: "{cm:LaunchProgram,Ekdys}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  QueryAndSynchronize = $101000;
+  SessionEnded = $0016;
+  CloseApplication = 1;
+
 function GetWindowThreadProcessId(Window: HWND; var ProcessId: DWORD): DWORD;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
 function OpenProcess(Access: DWORD; Inherit: BOOL; ProcessId: DWORD): THandle;
@@ -50,10 +55,6 @@ function CloseHandle(Handle: THandle): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
 
 function PrepareToInstall(var NeedsRestart: Boolean): string;
-const
-  QueryAndSynchronize = $101000;
-  SessionEnded = $0016;
-  CloseApplication = 1;
 var
   Window: HWND;
   Process: THandle;
