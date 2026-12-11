@@ -144,7 +144,7 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
         "registration" => {
             use ekdys_peer::account::registration::Change;
             let operation =
-                terminal.line("Registration (list/approve/reject/require/open/get-mail-template/set-mail-template): ", 17)?;
+                terminal.line("Registration (list/approve/reject/require/open/get-mail-domains/set-mail-domains/get-mail-template/set-mail-template): ", 17)?;
             let change = match operation.as_str() {
                 "list" => {
                     let after = terminal.line("Next page cursor (empty for first page): ", 32)?;
@@ -162,6 +162,16 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
                 "require" | "open" => Change::Require {
                     required: operation.as_str() == "require",
                 },
+                "get-mail-domains" => Change::GetMailDomains,
+                "set-mail-domains" => {
+                    let text = terminal.line(
+                        "Allowed email domains separated by spaces (empty allows all): ",
+                        2304,
+                    )?;
+                    Change::SetMailDomains {
+                        domains: text.split_ascii_whitespace().map(str::to_owned).collect(),
+                    }
+                }
                 "get-mail-template" => Change::GetMailTemplate,
                 "set-mail-template" => {
                     let request = terminal.line(

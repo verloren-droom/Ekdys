@@ -177,6 +177,7 @@ final class AccountConnection extends ChangeNotifier {
   static const maxProfileBytes = 131072;
   static const maxOriginLength = 267;
   static final _accountId = RegExp(r'^user:[0-9a-f]{32}$');
+  static final _mailDomainCharacters = RegExp(r'[^a-z0-9.-]');
   static final _mailbox = RegExp(r'^[!-?A-~]+@[!-?A-~]+$');
   static bool validAccountMailbox(String value) =>
       value.length <= 254 && _mailbox.hasMatch(value);
@@ -2023,6 +2024,7 @@ final class AccountConnection extends ChangeNotifier {
                   'get-pending-count',
                   'get-mail-template',
                   'get-mail-sender',
+                  'get-mail-domains',
                 }.contains(registration['operation'])) ||
             (maintenance != null && maintenance['operation'] != 'list'),
       );
@@ -2144,6 +2146,19 @@ final class AccountConnection extends ChangeNotifier {
             id == registration['id'] &&
                 approved == registration['approved'] &&
                 response.length == 3,
+          (
+            'get-mail-domains' || 'set-mail-domains',
+            {'state': 'mail-domains', 'domains': final List domains},
+          ) =>
+            response.length == 2 &&
+                domains.length <= 16 &&
+                domains.every(
+                  (domain) =>
+                      domain is String &&
+                      domain.length <= 253 &&
+                      domain.isNotEmpty &&
+                      !_mailDomainCharacters.hasMatch(domain),
+                ),
           ('get-policy', {'state': 'configured', 'required': bool _}) =>
             response.length == 2,
           (

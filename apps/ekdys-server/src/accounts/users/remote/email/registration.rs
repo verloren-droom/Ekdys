@@ -188,7 +188,7 @@ impl DirectoryAccess<'_> {
             self.finish_registration(
                 service,
                 &flow,
-                challenges,
+                (challenges, approvals),
                 pending,
                 &mut |candidate, phase| {
                     committed = matches!(phase, PasswordChangePhase::Committed);
@@ -212,7 +212,7 @@ impl DirectoryAccess<'_> {
         &mut self,
         service: &mut Service<'_>,
         flow: &Flow<'_>,
-        challenges: &mut EmailChallenges,
+        (challenges, approvals): (&mut EmailChallenges, &RegistrationApprovals),
         (recipient, issued): (Zeroizing<String>, IssuedChallenge),
         observe: &mut impl FnMut(&Candidate, PasswordChangePhase) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
@@ -224,6 +224,13 @@ impl DirectoryAccess<'_> {
             protocol::Operation::Register,
             |answer, control| {
                 let code = answer.code;
+                match approvals.require_mailbox(&recipient) {
+                    Ok(()) => (),
+                    Err("user_mail_domain_rejected") => {
+                        return Ok(CodeAttempt::Rejected(protocol::CodeRejection::Ended));
+                    }
+                    Err(error) => return Err(error),
+                }
                 self.with(&control, |owner| owner.require_current(&control))?;
                 let error = |e: VerificationError| e.account_error("user_registration_rejected");
                 let verified = if public {
@@ -275,7 +282,17 @@ impl DirectoryAccess<'_> {
             |_, submitted| {
                 let account = self.with(control, |owner| {
                     owner.require_current(control)?;
-                    activation.commit(owner, control, &|| Ok(()), || submitted.set(true))
+                    // The directory owner remains exclusive. Reuse its directory
+                    // lease when the approvals file has the same parent.
+                    let lease = owner
+                        .active()?
+                        .target
+                        .directory
+                        .try_clone()
+                        .map_err(|_| "account_unavailable")?;
+                    approvals.with_allowed_mailbox(&recipient, &lease, || {
+                        activation.commit(owner, control, &|| Ok(()), || submitted.set(true))
+                    })
                 })?;
                 let mut output = Zeroizing::new(Vec::with_capacity(512));
                 account.deliver_credentials(&mut *output)?;

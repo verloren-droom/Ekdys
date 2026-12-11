@@ -6,6 +6,36 @@ use zeroize::Zeroizing;
 pub const MAIL_CODE: &str = "{{code}}";
 pub const MAX_SUBJECT_BYTES: usize = 96;
 pub const MAX_BODY_BYTES: usize = 512;
+const MAX_MAIL_DOMAINS: usize = 16;
+const MAX_MAIL_DOMAIN_BYTES: usize = 253;
+const MAX_MAIL_DOMAINS_BYTES: usize = 2048;
+
+/// Normalize a deployment's ordinary account email domains for exact matching.
+pub fn normalize_mail_domains(domains: &mut [String]) -> Result<(), &'static str> {
+    let invalid = "registration_mail_domains_invalid";
+    if domains.len() > MAX_MAIL_DOMAINS {
+        return Err(invalid);
+    }
+    let mut bytes = 0;
+    for domain in &mut *domains {
+        if domain.len() > MAX_MAIL_DOMAIN_BYTES
+            || !domain.contains('.')
+            || !super::email::valid_mail_domain(domain)
+        {
+            return Err(invalid);
+        }
+        bytes += domain.len();
+        domain.make_ascii_lowercase();
+    }
+    if bytes > MAX_MAIL_DOMAINS_BYTES {
+        return Err(invalid);
+    }
+    domains.sort_unstable();
+    if domains.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid);
+    }
+    Ok(())
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +78,10 @@ impl MailTemplate {
 #[serde(tag = "operation", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
     GetPolicy,
+    GetMailDomains,
+    SetMailDomains {
+        domains: Vec<String>,
+    },
     GetPendingCount,
     List {
         after: Option<String>,
@@ -127,6 +161,9 @@ impl Change {
                 ..
             } => return template.validate(),
             Self::SetMailSender { sender, .. } => return sender.validate(),
+            Self::SetMailDomains { domains } => {
+                return normalize_mail_domains(&mut domains.clone());
+            }
             _ => None,
         };
         if id.is_some_and(|id| parse_hex::<16>(id).is_none_or(|bytes| bytes == [0; 16])) {

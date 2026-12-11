@@ -69,6 +69,7 @@ pub fn email_workflow_rejected(code: &str) -> bool {
             | "peer_account_password_invalid"
             | "user_login_rate_limited"
             | "user_registration_rejected"
+            | "user_mail_domain_rejected"
             | "user_recovery_rejected"
             | "user_email_change_rejected"
             | "user_directory_confirmation"
@@ -365,7 +366,13 @@ fn run<'a>(
     flow.control = flow.control.until(issued.expires);
     match workflow {
         Workflow::Register(owner, recipient) => DirectoryAccess::Exclusive(owner)
-            .finish_registration(service, flow, challenges, (recipient, issued), observe),
+            .finish_registration(
+                service,
+                flow,
+                (challenges, approvals),
+                (recipient, issued),
+                observe,
+            ),
         Workflow::Recover(mut work) => finish(
             service,
             flow,

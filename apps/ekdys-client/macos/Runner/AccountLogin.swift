@@ -928,7 +928,12 @@ final class AccountLogin {
       case "decide":
         return registration.count == 3 && registration["approved"] is Bool &&
           (registration["id"] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil
-      case "get-policy", "get-pending-count", "get-mail-template", "get-mail-sender": return registration.count == 1
+      case "get-policy", "get-pending-count", "get-mail-template", "get-mail-sender", "get-mail-domains": return registration.count == 1
+      case "set-mail-domains":
+        guard registration.count == 2, let domains = registration["domains"] as? [String],
+              domains.count <= 16 else { return false }
+        return domains.reduce(0) { $0 + $1.utf8.count } <= 2048 &&
+          domains.allSatisfy { (1...253).contains($0.utf8.count) }
       case "set-mail-sender":
         guard registration.count == 3, let revision = registration["revision"] as? Int,
               revision > 0, UInt32(exactly: revision) != nil,

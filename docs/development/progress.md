@@ -10,6 +10,8 @@ GitHub 插件安装以精确 Release 标签链接为入口。CLI 校验附件及
 
 初版替换仍使用 `0.1.1`。聊天和 AI Agent 清单保留原版本，来源只声明 Release 标识。Rust／TypeScript 清单、CLI 来源收据与客户端测试同步迁移。本机 140 项 Rust 回归、13 项 Flutter 回归和 91 项 SDK 测试通过，另有 1 项 Rust 夹具显式跳过。本次采用同标签替换附件，常规更新继续选择严格更新的版本。 [来源契约](../contracts/host/package-sources.md)
 
+管理员可设置普通账号新注册的邮箱域名允许列表，空列表允许全部域名。审批、发码与激活复用服务端加密策略快照，激活在提交期间持有策略读租约。已注册用户的登录、找回、修改密码及换邮箱沿原流程。macOS ARM64 的 17 项注册及邮箱回环回归、6 项 Flutter 管理界面回归、严格 Clippy 和文档检查通过。 [普通账号契约](../contracts/host/accounts.md#注册审批)
+
 Windows MSVC 已通过异步读取消和回收、原生控制帧及退出唤醒。离线签名夹具提前关闭写端，子进程因此拒绝已断开的管道。夹具现在由启动者保持写端并在排空后交付 EOF，同时监督并回收直接子进程。修正后的测试已通过 Windows x64 GNU 链接，并移到打包前的 Windows 原生检查。 [首次原生作业](https://github.com/verloren-droom/Ekdys/actions/runs/48719724667/job/149762891449)
 
 客户端 `register-public` 移出 Unix 限制。Windows 只接收直接启动者创建的私有异步管道。各平台共用有界加密帧、原期限及固定 TLS 注册入口，输出帧头由一次写入交付。macOS ARM64 的真实 CLI 通过注册状态与公开配置 5 项、远程账户 23 项，2 项显式跳过。Windows x64 GNU 通过 CLI 与注册状态夹具交叉检查，安装作业使用随包 CLI 运行同一合成 TLS 旅程。Windows 的图形账号、凭据恢复及持续登录另待接入。 [客户端接入](local-servers.md)

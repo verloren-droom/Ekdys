@@ -836,6 +836,13 @@ final class ClientStrings {
   String get refreshServerAnnouncements => _text('refreshServerAnnouncements');
   String get noVisibleAnnouncements => _text('noVisibleAnnouncements');
   String get announcementReadFailed => _text('announcementReadFailed');
+  String get registrationMailDomains => _text('registrationMailDomains');
+  String get registrationMailDomainsHelp =>
+      _text('registrationMailDomainsHelp');
+  String get registrationMailDomainsSaved =>
+      _text('registrationMailDomainsSaved');
+  String get registrationMailDomainsInvalid =>
+      _text('registrationMailDomainsInvalid');
   String get registrationApprovals => _text('registrationApprovals');
   String get registrationApplications => _text('registrationApplications');
   String get registrationNoRequests => _text('registrationNoRequests');

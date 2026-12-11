@@ -158,6 +158,100 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
     }
   }
 
+  Future<void> _editMailDomains() async {
+    final connection = widget.connection;
+    final session = connection.session;
+    final page = widget.page;
+    final s = widget.strings;
+    setState(() => _loading = true);
+    try {
+      final current = await connection.manageAdministrator(
+        registration: {'operation': 'get-mail-domains'},
+      );
+      if (!mounted || widget.page != page || connection.session != session) {
+        return;
+      }
+      if (current == null) {
+        throw PlatformException(code: 'registration_approval_busy');
+      }
+      setState(() => _loading = false);
+      var input = (current['domains'] as List).join('\n');
+      final domains = await showDialog<List<String>>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(s.registrationMailDomains),
+          scrollable: true,
+          content: SizedBox(
+            width: 420,
+            child: TextFormField(
+              key: const ValueKey('registration-mail-domains-input'),
+              initialValue: input,
+              minLines: 3,
+              maxLines: 8,
+              maxLength: 2304,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: s.registrationMailDomains,
+                hintText: 'qq.com\n163.com\nyeah.net',
+                helperText: s.registrationMailDomainsHelp,
+                helperMaxLines: 3,
+              ),
+              onChanged: (value) => input = value,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('registration-mail-domains-save'),
+              onPressed: () => Navigator.pop(context, [
+                for (final part in input.split(RegExp(r'[\s,，]+')))
+                  if (part.isNotEmpty) part,
+              ]),
+              child: Text(s.save),
+            ),
+          ],
+        ),
+      );
+      if (!mounted ||
+          widget.page != page ||
+          connection.session != session ||
+          domains == null) {
+        return;
+      }
+      setState(() => _loading = true);
+      final receipt = await connection.manageAdministrator(
+        registration: {'operation': 'set-mail-domains', 'domains': domains},
+      );
+      if (receipt == null && connection.session == session) {
+        throw PlatformException(code: 'registration_approval_busy');
+      }
+      if (mounted && widget.page == page && connection.session == session) {
+        showClientSuccess(context, s.registrationMailDomainsSaved);
+      }
+    } on Object catch (error) {
+      if (mounted && widget.page == page && connection.session == session) {
+        setState(() => _loading = false);
+        await showClientError(context, s, switch (error) {
+          PlatformException(code: 'registration_mail_domains_invalid') =>
+            s.registrationMailDomainsInvalid,
+          PlatformException(code: 'registration_approval_busy') =>
+            s.registrationMailBusy,
+          PlatformException(code: 'account_management_unknown') =>
+            s.accountManagementUnknown,
+          _ => s.accountManagementFailed,
+        });
+      }
+    } finally {
+      if (mounted && widget.page == page && connection.session == session) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
   _RegistrationApplication _parse(Object? row) {
     if (row
         case {
@@ -257,6 +351,16 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
                       );
                     }
                   },
+          ),
+        ),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            key: const ValueKey('registration-mail-domains'),
+            leading: const Icon(Icons.domain_outlined),
+            title: Text(s.registrationMailDomains),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: busy || _loading ? null : _editMailDomains,
           ),
         ),
         if (_loading) const LinearProgressIndicator(),

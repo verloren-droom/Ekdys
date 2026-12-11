@@ -541,6 +541,8 @@ CLI结构化入口为`server manage RECORD PROFILE CURRENT_SHA256`，使用原�
 
 独立应用的 `--plugin-account` 可显式装配同一目录的注册端口。注册使用原邮箱流程及独立邮件权威。应用插件调用仍绑定已认证会话、选定客户端包和应用入口。启用注册的部署允许当前有效的普通账号参与该入口，保留原应用权限和每次敏感操作的当前状态复核。正常停服后在私密监督输出中交付已复核的目录摘要，供监督方选择下一次启动。受信管理计划只对同一运行中的计划沿用该回执。进程异常退出或回执遗失时须独立核对账号当前状态。
 
+普通账号邮箱域名规则通过同一 `registration` 管理入口配置。`get-mail-domains` 读取，`set-mail-domains` 提交 `domains` 数组。回执为 `{"state":"mail-domains","domains":[...]}`。最多接受 16 个不同的完整 ASCII DNS 域名，按小写排序，空列表允许全部域名。规则随加密审批快照写入，旧快照省略该字段时按空列表读取。注册申请、发码及账号激活按当前规则核验。管理员账号、已注册用户的登录、找回密码、修改密码和更换邮箱沿原有授权和验证流程。
+
 注册邮件模板沿同一个已认证的 `registration` 管理入口读取与更新。读取请求为 `{"operation":"get-mail-template"}`。更新请求为 `{"operation":"set-mail-template","revision":0,"template":{"subject":"欢迎注册","body":"验证码：{{code}}"}}`，显式 `template: null` 恢复默认。读写成功都返回 `state: "mail-template"`、`revision`、`custom`、当前 `template` 和服务端 `default`。写入沿管理员确认及当前状态复核，版本标识仍为 1。修订初始值为 0，变更时递增，旧修订返回 `registration_mail_template_changed`，重新读取后才能提交。模板与审批状态一起认证加密，保存不触发发信。发送资格预留时选取同一快照中的当前模板。关闭审批时直达验证的新申请也使用该模板。[邮件呈现边界](mail.md#输入与秘密)
 
 ### 服务器公告

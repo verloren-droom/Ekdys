@@ -338,6 +338,7 @@ impl Action {
                 | Self::Registration(
                     registration::Change::List { .. }
                         | registration::Change::GetPolicy
+                        | registration::Change::GetMailDomains
                         | registration::Change::GetPendingCount
                         | registration::Change::GetMailTemplate
                         | registration::Change::GetMailSender

@@ -237,6 +237,7 @@ void main() {
       final strings = ClientStrings.resolve(const Locale('en'));
       var rules = <Map<String, Object?>>[];
       var approvalRequired = true;
+      var mailDomains = <String>[];
       var pendingRegistration = true;
       const defaultMail = {'subject': 'Welcome', 'body': 'Enter {{code}}.'};
       var mailRevision = 0;
@@ -539,6 +540,15 @@ void main() {
                     throw PlatformException(code: 'account_management_unknown');
                   }
                   return mailTemplateReceipt();
+                case 'get-mail-domains':
+                  return {'state': 'mail-domains', 'domains': mailDomains};
+                case 'set-mail-domains':
+                  final domains = (registration['domains'] as List)
+                      .cast<String>();
+                  mailDomains = [
+                    for (final domain in domains) domain.toLowerCase(),
+                  ]..sort();
+                  return {'state': 'mail-domains', 'domains': mailDomains};
                 case 'get-policy':
                   return {'state': 'configured', 'required': approvalRequired};
                 case 'list':
@@ -1226,6 +1236,22 @@ void main() {
       await tester.tap(policy);
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(policy).value, isFalse);
+
+      final domains = find.byKey(const ValueKey('registration-mail-domains'));
+      final domainInput = find.byKey(
+        const ValueKey('registration-mail-domains-input'),
+      );
+      await tap(domains);
+      expect(tester.widget<TextFormField>(domainInput).initialValue, '');
+      await tester.enterText(domainInput, 'QQ.COM\n163.com, yeah.net');
+      await tap(find.byKey(const ValueKey('registration-mail-domains-save')));
+      expect(mailDomains, ['163.com', 'qq.com', 'yeah.net']);
+      await tap(domains);
+      expect(
+        tester.widget<TextFormField>(domainInput).initialValue,
+        '163.com\nqq.com\nyeah.net',
+      );
+      await tap(find.text(strings.cancel));
 
       await tap(find.byKey(const ValueKey('registration-mail-sender')));
       final senderEmail = find.widgetWithText(

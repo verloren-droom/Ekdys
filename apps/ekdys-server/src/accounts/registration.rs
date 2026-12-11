@@ -69,6 +69,8 @@ struct Snapshot {
     version: u8,
     required: bool,
     applications: Vec<Application>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mail_domains: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mail_template: Option<SavedTemplate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +114,25 @@ struct SavedTemplate {
 }
 
 impl Snapshot {
+    fn accepts_mailbox(&self, mailbox: &str) -> bool {
+        self.mail_domains.is_empty()
+            || mailbox.split_once('@').is_some_and(|(_, domain)| {
+                self.mail_domains
+                    .iter()
+                    .any(|entry| entry.eq_ignore_ascii_case(domain))
+            })
+    }
+
+    fn require_mailbox(&self, mailbox: &str) -> Result<(), &'static str> {
+        self.accepts_mailbox(mailbox)
+            .then_some(())
+            .ok_or("user_mail_domain_rejected")
+    }
+
+    fn mail_domains_receipt(&self) -> Value {
+        json!({"state":"mail-domains", "domains":self.mail_domains})
+    }
+
     fn pending(&self, time: u64) -> impl Iterator<Item = &Application> {
         self.applications
             .iter()
@@ -199,6 +220,7 @@ impl RegistrationApprovals {
             version: 1,
             required: true,
             applications: Vec::new(),
+            mail_domains: Vec::new(),
             mail_template: None,
             mail_sender: None,
         })?;
@@ -218,6 +240,22 @@ impl RegistrationApprovals {
         Ok(store)
     }
 
+    pub(super) fn require_mailbox(&self, mailbox: &str) -> Result<(), &'static str> {
+        self.read()?.require_mailbox(mailbox)
+    }
+
+    pub(super) fn with_allowed_mailbox<T>(
+        &self,
+        mailbox: &str,
+        held_directory: &File,
+        publish: impl FnOnce() -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        self.with_directory_lease(Some(held_directory), |target| {
+            self.read_target(target)?.require_mailbox(mailbox)?;
+            publish()
+        })
+    }
+
     pub(super) fn submit(
         &self,
         directory: [u8; 32],
@@ -232,6 +270,9 @@ impl RegistrationApprovals {
         }
         let mailbox = canonical_mailbox(mailbox)?;
         self.update_with_directory(current, held_directory, |snapshot, time| {
+            if !snapshot.accepts_mailbox(&mailbox) {
+                return Ok(((Decision::Rejected, None), false));
+            }
             if let Some(request) = snapshot.applications.iter_mut().find(|request| {
                 request.directory == directory && request.mailbox.as_str() == mailbox.as_str()
             }) {
@@ -300,6 +341,10 @@ impl RegistrationApprovals {
         let time = now()?;
         let snapshot =
             self.with_directory_lease(held_directory, |target| self.read_target(target))?;
+        if !snapshot.accepts_mailbox(&mailbox) {
+            current()?;
+            return Ok(Status::Rejected);
+        }
         let decision = snapshot
             .applications
             .iter()
@@ -386,6 +431,12 @@ impl RegistrationApprovals {
             current()?;
             return Ok(json!({"state":"configured","required":required}));
         }
+        if matches!(change, Change::GetMailDomains) {
+            current()?;
+            let receipt = self.read()?.mail_domains_receipt();
+            current()?;
+            return Ok(receipt);
+        }
         if matches!(change, Change::GetMailTemplate) {
             current()?;
             let snapshot = self.read()?;
@@ -423,6 +474,12 @@ impl RegistrationApprovals {
                 let changed = snapshot.required != required;
                 snapshot.required = required;
                 Ok((json!({"state":"configured","required":required}), changed))
+            }
+            Change::SetMailDomains { mut domains } => {
+                ekdys_peer::account::registration::normalize_mail_domains(&mut domains)?;
+                let changed = snapshot.mail_domains != domains;
+                snapshot.mail_domains = domains;
+                Ok((snapshot.mail_domains_receipt(), changed))
             }
             Change::Decide { id, approved } => {
                 let Some(request) = snapshot
@@ -483,6 +540,7 @@ impl RegistrationApprovals {
             }
             Change::GetPolicy
             | Change::GetPendingCount
+            | Change::GetMailDomains
             | Change::List { .. }
             | Change::GetMailTemplate
             | Change::GetMailSender => {
@@ -677,7 +735,11 @@ impl RegistrationApprovals {
             serde_json::from_slice(body).map_err(|_| invalid)?;
         let mut ids = BTreeSet::new();
         let mut recipients = BTreeSet::new();
-        if snapshot.version != 1
+        let mut canonical_domains = snapshot.mail_domains.clone();
+        if ekdys_peer::account::registration::normalize_mail_domains(&mut canonical_domains)
+            .is_err()
+            || canonical_domains != snapshot.mail_domains
+            || snapshot.version != 1
             || snapshot.mail_template.as_ref().is_some_and(|saved| {
                 saved.revision == 0
                     || saved
@@ -763,6 +825,86 @@ fn delivery_deadline(time: u64) -> Result<u64, &'static str> {
 mod tests {
     use super::*;
     use crate::accounts::tests::Directory;
+
+    #[test]
+    fn ordinary_registration_domains_default_open_and_apply_to_pending_requests() {
+        let directory = Directory::new();
+        let path = directory.path().with_file_name("approvals.enc");
+        let deployment = "6".repeat(64);
+        let key = || Zeroizing::new([12; 32]);
+        let open = || RegistrationApprovals::open(&path, &deployment, key()).unwrap();
+        RegistrationApprovals::initialize(&path, &deployment, key()).unwrap();
+        let store = open();
+        let current = || Ok(());
+        let submit = |store: &RegistrationApprovals, mailbox| {
+            store
+                .submit(
+                    [1; 32],
+                    [2; 32],
+                    mailbox,
+                    (None, RegistrationAction::Apply),
+                    None,
+                    &current,
+                )
+                .map(|(decision, _)| decision)
+        };
+        let status = |store: &RegistrationApprovals, mailbox| {
+            store.status([1; 32], [2; 32], mailbox, None, &current)
+        };
+        assert_eq!(
+            store.change(Change::GetMailDomains, &current).unwrap(),
+            json!({"state":"mail-domains","domains":[]})
+        );
+        assert!(submit(&store, "previous@outside.test") == Ok(Decision::Pending));
+        let expected = json!({"state":"mail-domains","domains":["163.com","qq.com","yeah.net"]});
+        let domains = vec!["QQ.COM".into(), "yeah.net".into(), "163.com".into()];
+        assert_eq!(
+            store
+                .change(Change::SetMailDomains { domains }, &current)
+                .unwrap(),
+            expected
+        );
+        for domains in [
+            vec!["qq.com".into(), "QQ.COM".into()],
+            vec!["*.qq.com".into()],
+            vec!["user@qq.com".into()],
+        ] {
+            assert_eq!(
+                store.change(Change::SetMailDomains { domains }, &current),
+                Err("registration_mail_domains_invalid")
+            );
+        }
+        drop(store);
+        let store = open();
+        assert_eq!(
+            store.change(Change::GetMailDomains, &current).unwrap(),
+            expected
+        );
+        assert_eq!(
+            status(&store, "previous@outside.test"),
+            Ok(Status::Rejected)
+        );
+        assert!(submit(&store, "example@qq.com.evil.test") == Ok(Decision::Rejected));
+        assert!(submit(&store, "example@sub.qq.com") == Ok(Decision::Rejected));
+        assert!(submit(&store, "example@QQ.COM") == Ok(Decision::Pending));
+        assert_eq!(store.require_mailbox("example@163.com"), Ok(()));
+        assert_eq!(
+            store.require_mailbox("previous@outside.test"),
+            Err("user_mail_domain_rejected")
+        );
+        store
+            .change(
+                Change::SetMailDomains {
+                    domains: Vec::new(),
+                },
+                &current,
+            )
+            .unwrap();
+        assert_eq!(
+            status(&store, "previous@outside.test"),
+            Ok(Status::PendingApproval)
+        );
+    }
 
     #[test]
     fn template_is_encrypted_revision_checked_and_reset_without_clearing_requests() {
