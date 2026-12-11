@@ -207,7 +207,7 @@ impl FileFailure {
                         .begin_write(&host, &record, None, &value, crate::Compression::Disabled)
                         .unwrap()
                         .commit(&host),
-                    Ok(1)
+                    Ok(index as u64 + 1)
                 );
             }
             expect_copy(&mut store, &host);
@@ -538,7 +538,7 @@ fn expect_copy(store: &mut Store, host: &Host) {
             .finish(host)
             .unwrap()
             .unwrap();
-        assert_eq!(record.revision, 1);
+        assert_eq!(record.revision, index as u64 + 1);
         assert!(
             record.value.as_slice() == copy_value(index).as_slice(),
             "copy record content mismatch"
@@ -562,7 +562,8 @@ fn expect_updated_copy(store: &mut Store, host: &Host) {
         } else {
             copy_value(index)
         };
-        assert_eq!(record.revision, if index == 0 { 2 } else { 1 });
+        let revision = if index == 0 { 2 } else { index as u64 + 1 };
+        assert_eq!(record.revision, revision);
         assert!(
             record.value.as_slice() == expected.as_slice(),
             "updated copy content mismatch"

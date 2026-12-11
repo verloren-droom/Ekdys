@@ -360,7 +360,11 @@ fn registration_approval(server_only: bool, exhaust: bool) {
             assert!(credentials.get("password").is_none());
             assert_eq!(accounts.enabled(&|| Ok(())).unwrap(), [id]);
             let mut reply = secret(&serde_json::json!({ "accountNameRefs": [id] }).to_string());
-            assert!(accounts.project_profiles(&mut reply, "", &|| Ok(())).unwrap());
+            assert!(
+                accounts
+                    .project_profiles(&mut reply, "", &|| Ok(()))
+                    .unwrap()
+            );
             let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
             assert!(reply.get("accountNameRefs").is_none());
             assert_eq!(reply["accountNames"][id], format!("User-{}", &id[5..13]));

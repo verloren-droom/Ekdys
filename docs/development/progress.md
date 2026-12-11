@@ -6,7 +6,9 @@
 
 ## 当前结论与下一步
 
-服务端控制输入的命令行和固定长度秘密帧使用同一份平台无关解析。Unix 适配负责等待输入、后台退出通知和原秘密通道校验。macOS ARM64 SQLCipher 的服务端二进制 34 项和真实启动 85 项通过，42 项显式专项在本次启动套件中跳过。Windows x64 GNU 构建并链接同一解析的测试二进制，已加入 Windows 原生作业。Windows 尚需实际控制输入和监督适配。 [控制契约](../contracts/host/events.md#管理与后台收尾)
+GitHub 的 macOS 和 Ubuntu 工作区检查发现两处 Rust 格式差异，已按固定工具链修正。三次 macOS 原生存储作业均通过前八阶段及四次 Store 强制终止恢复，随后文件增长故障夹具在准备阶段失败。复制夹具已按逐条分配的初始修订验证写入、失败目标和新所有者恢复。本机沿原 64 KiB 文件增长限额通过写入和复制的六个子进程，原 270 秒验收计划及十一项产物校验继续适用。 [工作区失败日志](https://github.com/verloren-droom/Ekdys/actions/runs/48696841755/job/149686099948) · [原生存储失败日志](https://github.com/verloren-droom/Ekdys/actions/runs/48696841755/job/149686099962)
+
+服务端控制输入的命令行和固定长度秘密帧使用同一份平台无关解析。Unix 适配负责等待输入、后台退出通知和原秘密通道校验。macOS ARM64 SQLCipher 的服务端二进制 34 项和真实启动 85 项通过，42 项显式专项在本次启动套件中跳过。Linux ARM64 musl 的 8 项控制输入回归在 512 MiB 参考虚拟机通过。Windows x64 GNU 构建并链接同一解析的测试二进制，已加入 Windows 原生作业。Windows 尚需实际控制输入和监督适配。 [控制契约](../contracts/host/events.md#管理与后台收尾)
 
 聊天历史从服务端账号目录读取经过确认的注销状态。普通联系人引用仍只返回有效账号资料。CLI 将已注销 ID 交给共享渲染器移除已缓存头像，聊天控件保留原作者 ID 和消息序号，并为作者和引用提供中英文标签。macOS ARM64 的账号持久化回归、CLI 定向检查、聊天包构建与两项 Flutter 会话回归通过。Windows x64 GNU 默认服务端与 CLI 通过交叉检查。生产自助注销与恢复入口仍待接线。 [账号投影](../contracts/host/accounts.md)
 
