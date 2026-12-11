@@ -23,8 +23,10 @@ use windows_sys::Win32::{
 
 /// Create a private pipe with a read-only, overlapped child endpoint and a
 /// synchronous writer. The launcher must pass the reader only as the direct
-/// child's standard input and close its writer to deliver EOF. A writer that
-/// sends more than the pipe can buffer must arrange for the child to drain it.
+/// child's standard input. For EOF-terminated commands, retain the writer
+/// through peer validation and data delivery. File::sync_all waits until the
+/// child consumes the buffered data. Supervise and reap the child while
+/// submitting and draining input so a stalled child cannot strand the writer.
 pub fn input_pipe() -> io::Result<(OwnedHandle, File)> {
     pipe(true)
 }

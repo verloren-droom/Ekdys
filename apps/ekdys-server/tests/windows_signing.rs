@@ -5,6 +5,7 @@ use ekdys_server::authorization::control::sign_control;
 use std::{
     io::Write,
     process::{Command, Stdio},
+    thread,
 };
 
 #[path = "support/windows_child.rs"]
@@ -34,12 +35,20 @@ fn signer_accepts_the_direct_launchers_private_pipe_and_refuses_other_stdin() {
 
     let (reader, mut writer) = input_pipe().unwrap();
     let child = signer().stdin(Stdio::from(reader)).spawn().unwrap();
-    let sent = writer
-        .write_all(&seed)
-        .and_then(|()| writer.write_all(request.as_bytes()));
-    drop(writer);
-    let output = windows_child::finish(child);
-    sent.unwrap();
+    let output = thread::scope(|threads| {
+        let send = threads.spawn(move || {
+            writer.write_all(&seed)?;
+            writer.write_all(request.as_bytes())?;
+            // Windows keeps the verified server endpoint connected until all
+            // submitted bytes are consumed. Dropping it then supplies EOF.
+            writer.sync_all()
+        });
+        // If the child stalls, kill and reap it before joining the writer.
+        // Closing the child endpoint releases a pending pipe flush.
+        let output = windows_child::finish(child);
+        send.join().unwrap().unwrap();
+        output
+    });
     assert!(
         output.status.success(),
         "{}",

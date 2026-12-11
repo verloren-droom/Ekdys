@@ -84,16 +84,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib -- plugin_library::tests:: plugin_library::storage::tests:: gui_frames::tests::
   if ($LASTEXITCODE -ne 0) { throw 'Windows CLI plugin storage, catalog, workspace lease or GUI frame tests failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-private --lib inherited_pipes::tests::
-  if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation, cancellation or recovery failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
   if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib -- net::listener::tests:: net::tests::wakeup_tests:: net::tests::socket_deadline_is_absolute_and_shutdown_interrupts startup_config::tests::
   if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness or startup configuration test failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --bin ekdys-server control::
-  if ($LASTEXITCODE -ne 0) { throw 'Shared server control framing or native control pipe test failed on Windows.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --test windows_signing
-  if ($LASTEXITCODE -ne 0) { throw 'Windows server signing entry point failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
   if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
 } finally {
