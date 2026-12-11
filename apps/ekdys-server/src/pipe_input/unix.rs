@@ -1,4 +1,4 @@
-use super::Reader;
+use super::{ReadKind, Reader};
 use nix::{
     errno::Errno,
     sys::stat::{SFlag, fstat},
@@ -38,16 +38,24 @@ fn read_pipe(
 pub(super) fn with_reader<T>(
     unavailable: &'static str,
     requires_pipe: &'static str,
+    kind: ReadKind,
     consume: impl FnOnce(&mut Reader<'_>, bool) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     let input = io::stdin();
     if let Some(files) = crate::current::files::active() {
-        files.check()?;
+        let check_each_read = matches!(kind, ReadKind::Bounded);
+        if !check_each_read {
+            files.check()?;
+        }
         let mut source = ekdys_executor::local_channel::LocalChannel::new(input.as_fd())?;
         source.deadline = source.deadline.min(files.deadline()?);
         let value = consume(
             &mut |bytes| {
-                files.check()?;
+                // A fixed frame is checked before reading and again before
+                // delivery. A bounded stream is also checked at each refill.
+                if check_each_read {
+                    files.check()?;
+                }
                 source.read(bytes).map_err(|_| unavailable)
             },
             true,

@@ -130,13 +130,16 @@ fn current_input(address: SocketAddrV4, pki: &pki::Pki) -> Zeroizing<Vec<u8>> {
 }
 #[track_caller]
 fn line(input: &mut BufReader<UnixStream>) -> serde_json::Value {
+    read_line(input).expect("missing management response")
+}
+
+fn read_line(input: &mut BufReader<UnixStream>) -> Option<serde_json::Value> {
     let mut bytes = String::new();
-    input.read_line(&mut bytes).unwrap();
-    assert!(
-        bytes.len() < 65536 && !bytes.is_empty(),
-        "missing management response"
-    );
-    serde_json::from_str(&bytes).unwrap()
+    if input.read_line(&mut bytes).unwrap() == 0 {
+        return None;
+    }
+    assert!(bytes.len() < 65536, "oversized management response");
+    Some(serde_json::from_str(&bytes).unwrap())
 }
 fn frame(input: &mut UnixStream, bytes: &[u8]) {
     input
@@ -613,7 +616,13 @@ fn exercise_management(cli: Option<&Path>) {
                     let prompt = line(&mut channel);
                     assert_eq!(prompt["message"], "authorization_key_required");
                     frame(channel.get_mut(), &KEY);
-                    let challenge = line(&mut channel);
+                    let Some(challenge) = read_line(&mut channel) else {
+                        let result = remote.join().unwrap();
+                        panic!(
+                            "management step {step} closed before its challenge ({:?})",
+                            result.err()
+                        );
+                    };
                     let challenge = challenge["message"]
                         .as_str()
                         .unwrap()
