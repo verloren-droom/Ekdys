@@ -10,5 +10,6 @@
   "entry": "plugin.js",
   "permissions": [
     {"capability":"client.https.request","scope":"self","purpose":"Check your access key, list models and send your question to the selected provider","required":false}
-  ]
+  ],
+  "contributions": [{ "type": "ui.navigation", "label": "AI Agent" }]
 }

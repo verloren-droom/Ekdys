@@ -7,8 +7,8 @@ import {
   catalogRequest, modelRequest, providerIds, providerName, readCatalog, readReply, readResponse, validGateway,
   type Catalog, type Connection, type Model, type Provider,
 } from "./providers.js";
-type Messages = typeof import("./languages/en.json");
-declare const AI_AGENT_LANGUAGES: LanguageTable<Messages>;
+type Messages = (typeof import("./languages/en.json"))["messages"];
+declare const EKDYS_LANGUAGES: LanguageTable<Messages>;
 type Notice = keyof Messages;
 type Stage = "workspace" | "history" | "record" | "settings" | "endpoint" | "credential" | "models";
 type Turn = {question: string; answer: string; model: Model};
@@ -228,8 +228,8 @@ function viewLocalization(base: WidgetView, translated: WidgetView): WidgetLocal
 }
 
 function snapshot(state: State, notice?: Notice): WidgetSnapshot {
-  const view = renderView(state, languageMessages(AI_AGENT_LANGUAGES), notice);
-  view.localizations = languageAlternatives(AI_AGENT_LANGUAGES, messages =>
+  const view = renderView(state, languageMessages(EKDYS_LANGUAGES), notice);
+  view.localizations = languageAlternatives(EKDYS_LANGUAGES, messages =>
     viewLocalization(view, renderView(state, messages, notice)));
   return {widgetVersion: 1, state, view};
 }

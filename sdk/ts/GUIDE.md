@@ -18,7 +18,7 @@ npm --prefix sdk/ts test
 python3 -m scripts.build.plugin_sdk --output .cache/plugin-sdk
 ```
 
-`build`只构建SDK：先由TypeScript生成中间JS和声明，再将模块化源码打包为 `sdk/ts/dist/ekdys-sdk.js`（ESM）和 `sdk/ts/dist/ekdys-sdk.d.ts`。包根入口 `@ekdys/plugin-sdk` 提供类型和函数；包文件清单只交付这两个公开产物、包元数据、说明及 MIT 许可证。SDK构建可独立于仓库测试目录执行；`build.mjs`与`build-tools.mjs`属于开发构建工具，不进入SDK运行产物。
+`build` 生成 SDK 制品。包根入口 `@ekdys/plugin-sdk` 由 `dist/ekdys-sdk.js`（ESM）和 `dist/ekdys-sdk.d.ts` 提供函数和类型。`dist/ekdys-plugin.mjs` 是独立的构建命令入口，npm 制品同时包含它使用的归档工具。 [开箱构建与导出](README.md#构建并导出插件)
 
 `build:fixtures` 先构建 SDK，再用公开类型声明构建合成测试夹具。使用 SDK 运行时函数的夹具将依赖打成单文件，只向 worker 暴露 `globalThis.handle`。`typecheck` 构建 SDK 并检查夹具类型，省略夹具 JS 生成。 [测试夹具](../../tests/fixtures/plugins/README.md)
 

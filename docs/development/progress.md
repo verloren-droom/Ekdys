@@ -8,6 +8,8 @@
 
 GitHub 插件安装以精确 Release 标签链接为入口。CLI 校验附件及构建归档，检查更新时按相同发布标识和三段数字版本选择候选。第一方发布流程仅上传 Release 附件。已实测公开的 `plugin-chat-ts-v0.1.1` 客户端归档安装、包摘要复核及当前版本检查。macOS ARM64 的 CLI、核心、包准入及原生更新共 147 项 Rust 测试通过，1 项显式跳过。Flutter 92 项、SDK 91 项及发布工具 3 项通过，Windows x64 GNU 交叉检查通过。Flutter 测试首轮遇到磁盘不足，后续修正签名计划与在线候选使用独立版本的测试断言，三套组件测试复跑通过。 [插件包来源](../contracts/host/package-sources.md) · [真实下载标签](https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1)
 
+SDK 将 `ekdys-plugin init` 和 `ekdys-plugin build` 打包为一个 `.mjs` 文件。初始化生成客户端或服务端的空白项目结构。第一方和独立插件复用 JavaScript 打包、资源和语言处理、归档及 Release 校验清单。SDK 打包检查在仓库外离线安装，核对空白模板，填入双目标夹具后核对归档与资源并执行导出的多语言 JS。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)
+
 初版替换仍使用 `0.1.1`。聊天和 AI Agent 清单保留原版本，来源只声明 Release 标识。Rust／TypeScript 清单、CLI 来源收据与客户端测试同步迁移。本机 140 项 Rust 回归、13 项 Flutter 回归和 91 项 SDK 测试通过，另有 1 项 Rust 夹具显式跳过。本次采用同标签替换附件，常规更新继续选择严格更新的版本。 [来源契约](../contracts/host/package-sources.md)
 
 管理员可设置普通账号新注册的邮箱域名允许列表，空列表允许全部域名。审批、发码与激活复用服务端加密策略快照，激活在提交期间持有策略读租约。已注册用户的登录、找回、修改密码及换邮箱沿原流程。macOS ARM64 的 17 项注册及邮箱回环回归、6 项 Flutter 管理界面回归、严格 Clippy 和文档检查通过。 [普通账号契约](../contracts/host/accounts.md#注册审批)

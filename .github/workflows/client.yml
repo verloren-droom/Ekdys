@@ -131,13 +131,15 @@ jobs:
         with:
           node-version: '24.22.2'
           package-manager-cache: false
-      - name: Generate Windows Rust test fixtures
+      - name: Generate Windows test fixtures and verify plugin builds
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           npm --prefix sdk/ts ci --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix sdk/ts run build:fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node plugins/build.mjs
           exit $LASTEXITCODE
       - name: Verify Windows worker process isolation
         if: matrix.platform == 'windows'

@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 import io
+import json
 import os
 import stat
 import tarfile
@@ -59,3 +60,16 @@ def write_archive(path, files):
     except BaseException:
         path.unlink()
         raise
+
+
+def write_checksums(path, slug, version, packages):
+    """Write the shared Release attachment receipt from exact archive bytes."""
+    entries = []
+    for target, package_digest, archive in sorted(packages):
+        with archive.open("rb") as source:
+            archive_digest = hashlib.file_digest(source, "sha256").hexdigest()
+        entries.append(dict(target=target, asset=archive.name, packageSha256=package_digest,
+                            archiveSha256=archive_digest))
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        json.dump(dict(plugin=slug, version=version, packages=entries), output, indent=2)
+        output.write("\n")

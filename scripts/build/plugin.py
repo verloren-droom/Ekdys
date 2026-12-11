@@ -63,33 +63,39 @@ def verified_resource_bundle(directory, resources):
     return data
 
 
-def package_files(directory):
-    original = read_file(directory / "plugin.json", MANIFEST_BYTES)
+def package_files(directory, *, built_entry=None, built_manifest=None, shared_resources=None):
+    original = read_file(built_manifest or directory / "plugin.json", MANIFEST_BYTES)
     manifest = json.loads(original.decode("utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(manifest, dict):
         raise ValueError("expected a plugin manifest")
     entry = manifest.get("entry")
     if entry not in SCRIPT_ENTRIES:
         raise ValueError("unrecognized plugin script entry")
-    script = read_file(directory / entry, SOURCE_BYTES)
+    script = read_file(built_entry if built_entry is not None else directory / entry, SOURCE_BYTES)
     script.decode("utf-8")
     files = {"plugin.json": original, entry: script}
-    resource_dir = directory / "resources"
-    if resource_dir.is_symlink():
+    resource_dirs = [directory / "resources"]
+    if shared_resources is not None:
+        resource_dirs.append(shared_resources)
+    if any(path.is_symlink() for path in resource_dirs):
         raise ValueError("resources must be a directory")
+    resource_dirs = [path for path in resource_dirs if path.exists()]
     if "resources" in manifest:
-        if resource_dir.exists():
+        if resource_dirs:
             raise ValueError("built resources and source directory cannot be combined")
         bundle = verified_resource_bundle(directory, manifest["resources"])
         if bundle:
             files["resources.bin"] = bundle
         return files
-    if not resource_dir.exists():
-        return files
-    with os.scandir(resource_dir) as entries:
-        names = sorted(Path(entry.path) for entry in islice(entries, MAX_RESOURCES + 1))
-    if len(names) > MAX_RESOURCES:
-        raise ValueError(f"at most {MAX_RESOURCES} resources are supported")
+    names = []
+    for resource_dir in resource_dirs:
+        with os.scandir(resource_dir) as entries:
+            names.extend(Path(entry.path) for entry in islice(entries, MAX_RESOURCES + 1 - len(names)))
+        if len(names) > MAX_RESOURCES:
+            raise ValueError(f"at most {MAX_RESOURCES} resources are supported")
+    names.sort(key=lambda path: path.name)
+    if len({path.name for path in names}) != len(names):
+        raise ValueError("resource names must be unique across shared and target directories")
     metadata, bundle = [], io.BytesIO()
     for path in names:
         name = path.name

@@ -4734,7 +4734,7 @@ void main() {
     await loadScreenshotFonts(tester);
     final root = GlobalKey();
     final image = File('assets/brand/logo.png').readAsBytesSync();
-    final other = File('../../plugins/chat-ts/assets/logo.png')
+    final other = File('../../plugins/chat-ts/resources/logo.png')
         .readAsBytesSync();
     final directory = Directory.systemTemp.createTempSync(
       'ekdys-image-viewer-',

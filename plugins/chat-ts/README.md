@@ -51,7 +51,7 @@
 ```sh
 npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund
 npm --prefix sdk/ts run build
-node plugins/chat-ts/build.mjs
+node plugins/build.mjs chat-ts
 ```
 
 <details>
@@ -79,7 +79,7 @@ python3 -c 'from pathlib import Path; from scripts.build.logos import png; asset
 ## 源码布局
 
 - `src/client/` 提供工作区、好友申请和群聊交互。 [客户端入口](src/client/plugin.ts)
-- `src/server/` 负责访问检查、消息存储和聊天管理。 [服务端入口](src/server/server.ts)
+- `src/server/` 负责访问检查、消息存储和聊天管理。 [服务端入口](src/server/plugin.ts)
 - `src/shared/` 定义两端共用的消息限额、引用、提及和群角色规则。 [角色规则](src/shared/group-roles.ts)
 - `examples/` 提供公开接口消费者。 [开放接口](docs/extensions.md)
 - `test/` 包含构建时处理器检查、安装端回归、真实 worker 和回环验收。 [回环与手工验收](test/integration/README.md)

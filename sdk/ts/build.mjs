@@ -24,3 +24,8 @@ await bundle({
 // Preserve the existing transfer APIs' standard AbortSignal type dependency.
 const declarations = new URL("dist/ekdys-sdk.d.ts", import.meta.url);
 await writeFile(declarations, '/// <reference lib="dom" />\n' + await readFile(declarations, "utf8"));
+await bundle({
+  input: `${root}tools/plugin.mjs`,
+  platform: "node",
+  external: ["rolldown", "../dist/ekdys-sdk.js"],
+}, { file: `${root}dist/ekdys-plugin.mjs`, format: "es", codeSplitting: false, sourcemap: false });

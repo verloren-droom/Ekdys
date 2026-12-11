@@ -21,20 +21,3 @@ export async function bundle(options, output) {
     await build.close();
   }
 }
-
-export async function bundleScript(options) {
-  const build = await rolldown(options);
-  try {
-    const { output } = await build.generate({
-      file: "plugin.js", format: "iife", minify: true, sourcemap: false, comments: { jsdoc: false },
-    });
-    const [entry] = output;
-    if (output.length !== 1 || entry.type !== "chunk" || !entry.isEntry ||
-        entry.imports.length !== 0 || entry.dynamicImports.length !== 0) {
-      throw new Error("Expected a single self-contained plugin script");
-    }
-    return entry.code;
-  } finally {
-    await build.close();
-  }
-}

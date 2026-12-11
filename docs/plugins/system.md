@@ -65,6 +65,8 @@
 
 ### 构建插件包归档
 
+新插件可用 SDK 自带的 `ekdys-plugin init` 生成最小源码及清单，再用 `ekdys-plugin build` 导出单文件 JavaScript、本地安装目录和 GitHub Release 附件。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)
+
 构建输入包含 `plugin.json` 和清单指定的入口脚本。选择一个尚不存在的输出目录。命令写入安装所需的文件及 `ekdys-plugin.tar.gz`，已有目录会直接拒绝。
 
 ```sh

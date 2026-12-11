@@ -2,8 +2,8 @@ import type { WidgetHandler } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { connected, navigationCount } from "./connected.js";
 import { offline, social, type Messages } from "./social.js";
 
-declare const CHAT_LANGUAGES: { fallback: string; catalogs: Record<string, Messages> };
-const { fallback, catalogs } = CHAT_LANGUAGES;
+declare const EKDYS_LANGUAGES: { fallback: string; catalogs: Record<string, Messages> };
+const { fallback, catalogs } = EKDYS_LANGUAGES;
 
 const handle: WidgetHandler = input => {
   if (input.widgetVersion !== 1) throw new Error("invalid_chat_widget_event");

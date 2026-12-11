@@ -461,7 +461,7 @@ fn actual_cli_workspace_reads_chat_under_current_grant() {
                 let confirmed = act(&projected["revision"], sync, None);
                 assert_eq!(confirmed["view"]["items"][1]["id"], "m2");
                 assert!(confirmed["view"]["items"][1]["text"].is_null());
-                let image = include_bytes!("../../../assets/logo.png");
+                let image = include_bytes!("../../../resources/logo.png");
                 let token = "ab".repeat(16);
                 let image_digest = encode_hex(ring::digest::digest(&ring::digest::SHA256, image).as_ref());
                 let mut revision = confirmed["revision"].clone();
@@ -651,7 +651,7 @@ fn actual_cli_workspace_reads_chat_under_current_grant() {
                                 let segment = value(call(json!({"operation":"attachment_read","peer":peer,"sequence":3,"slot":1,"part":part}))?, false);
                                 loaded.extend(data_encoding::BASE64.decode(segment["data"].as_str().unwrap().as_bytes()).unwrap());
                             }
-                            assert_eq!(loaded, include_bytes!("../../../assets/logo.png"));
+                            assert_eq!(loaded, include_bytes!("../../../resources/logo.png"));
                             assert_eq!(window["messages"][0]["attachment"]["name"], "brief.txt");
                             assert_eq!(window["messages"][1]["attachment"]["name"], "checklist.txt");
                             let expected = "Synthetic attachment from the chat fixture.\n".repeat(32);

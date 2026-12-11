@@ -12,7 +12,7 @@ import tempfile
 from scripts import ROOT
 from scripts.build.plugin import package_files
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.plugin_archive import package_sha256, read_file, write_archive
+from scripts.ekdys_tools.plugin_archive import package_sha256, read_file, write_archive, write_checksums
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.stable import gh
 from scripts.release.version import VERSION
@@ -91,9 +91,8 @@ def release_plugin(slug, packages, repository, commit, tags, releases):
         return False
     directory = packages[0].archive.parent
     checksums = directory / 'checksums.json'
-    entries = [dict(target=item.role, asset=item.archive.name, packageSha256=item.digest,
-                    archiveSha256=file_sha256(item.archive)) for item in packages]
-    checksums.write_text(json.dumps(dict(plugin=slug, version=version, packages=entries), indent=2) + '\n')
+    write_checksums(checksums, slug, version,
+                    ((item.role, item.digest, item.archive) for item in packages))
     attachments = [*(item.archive for item in packages), checksums]
     expected = {path.name: ('sha256:' + file_sha256(path), path.stat().st_size) for path in attachments}
     release = releases.get(tag)

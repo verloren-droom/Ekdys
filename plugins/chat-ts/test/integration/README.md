@@ -4,7 +4,7 @@
 
 ```sh
 npm --prefix sdk/ts run build
-node plugins/chat-ts/build.mjs
+node plugins/build.mjs chat-ts
 python3 - <<'PY'
 from pathlib import Path
 import subprocess

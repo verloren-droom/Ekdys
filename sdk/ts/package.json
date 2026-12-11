@@ -11,9 +11,14 @@
       "import": "./dist/ekdys-sdk.js"
     }
   },
+  "bin": {
+    "ekdys-plugin": "./dist/ekdys-plugin.mjs"
+  },
   "files": [
     "dist/ekdys-sdk.js",
-    "dist/ekdys-sdk.d.ts"
+    "dist/ekdys-sdk.d.ts",
+    "dist/ekdys-plugin.mjs",
+    "scripts/"
   ],
   "scripts": {
     "build": "node build.mjs",

@@ -123,7 +123,7 @@ def main():
     if args.platform == 'macos':
         run([sys.executable, '-m', 'scripts.build.ci_dependencies'])
         run(['npm', '--prefix', 'sdk/ts', 'run', 'build:fixtures'])
-        run(['node', 'plugins/chat-ts/build.mjs'])
+        run(['node', 'plugins/build.mjs', 'chat-ts'])
         run([sys.executable, '-m', 'scripts.checks.client', 'check', '--flutter', flutter,
              '--chat-package', ROOT / 'plugins/chat-ts/dist/client'], timeout=1200)
         run([sys.executable, '-m', 'scripts.checks.client', 'build', '--flutter', flutter], timeout=1200)

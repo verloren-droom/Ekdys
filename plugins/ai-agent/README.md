@@ -61,7 +61,7 @@ API Key、提供方地址和模型选择只在当前工作区的内存中使用�
 ```sh
 npm ci --prefix sdk/ts
 node sdk/ts/build.mjs
-node plugins/ai-agent/build.mjs
+node plugins/build.mjs ai-agent
 python3 -m scripts.build.plugin plugins/ai-agent/dist/client .cache/ai-agent-package
 ```
 

@@ -23,6 +23,7 @@
     }
   ],
   "contributions": [
+    { "type": "ui.navigation", "badgeOrder": ["mismatch", "count", "update"], "label": "Chat" },
     { "type": "ui.server-connection" }
   ]
 }

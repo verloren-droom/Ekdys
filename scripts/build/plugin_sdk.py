@@ -12,7 +12,14 @@ from scripts.ekdys_tools.processes import run_process_group
 
 
 SDK = ROOT / "sdk/ts"
-PUBLIC_FILES = ("dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "README.md")
+PUBLIC_FILES = (
+    "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs", "README.md",
+)
+PACKAGING_FILES = (
+    "scripts/__init__.py", "scripts/build/__init__.py", "scripts/build/plugin.py",
+    "scripts/build/plugin_release.py", "scripts/ekdys_tools/__init__.py",
+    "scripts/ekdys_tools/plugin_archive.py",
+)
 PROBE = """import {
   attachmentPartCount, createLanguageTable, languageAlternatives, utf8Bytes, type PluginHandler,
 } from "@ekdys/plugin-sdk";
@@ -40,16 +47,18 @@ def pack(output):
             if code or outlived:
                 raise RuntimeError(f"{args[0]} failed or left running children")
 
-        (stage / "dist").mkdir()
-        for name in PUBLIC_FILES:
-            shutil.copyfile(SDK / name, stage / name)
+        for base, files in ((SDK, PUBLIC_FILES), (ROOT, PACKAGING_FILES)):
+            for name in files:
+                destination = stage / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(base / name, destination)
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         manifest = json.loads((SDK / "package.json").read_text())
         del manifest["scripts"], manifest["devDependencies"]
         (stage / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         run(["npm", "pack", "--ignore-scripts", "--offline"], stage)
         archive, = stage.glob("*.tgz")
-        expected = sorted(f"package/{name}" for name in (*PUBLIC_FILES, "package.json", "LICENSE"))
+        expected = sorted(f"package/{name}" for name in (*PUBLIC_FILES, *PACKAGING_FILES, "package.json", "LICENSE"))
         with tarfile.open(archive, "r:gz") as package:
             members = package.getmembers()
             if sorted(m.name for m in members) != expected or not all(m.isfile() for m in members):
@@ -62,6 +71,50 @@ def pack(output):
         run(["node", str(SDK / "node_modules/typescript/bin/tsc"), "--strict", "--module",
              "nodenext", "--target", "es2022", "probe.mts"], consumer)
         run(["node", "probe.mjs"], consumer)
+        tool = consumer / "node_modules/.bin/ekdys-plugin"
+        run(["node", str(tool), "init"], consumer)
+        run(["node", str(tool), "init", "--target", "server"], consumer)
+        for target in ("client", "server"):
+            source = consumer / "src" / target
+            manifest = json.loads((source / "plugin.json").read_text(encoding="utf-8"))
+            if (manifest["target"] != target or manifest["permissions"]
+                    or set(path.name for path in source.iterdir()) != {
+                        "plugin.json", "plugin.ts", "resources", "languages"}
+                    or not (source / "plugin.ts").read_text(encoding="utf-8").strip().startswith("//")
+                    or any(path for name in ("resources", "languages") for path in (source / name).iterdir())):
+                raise ValueError("plugin initialization must create an empty target")
+            (source / "plugin.ts").write_text(
+                'declare const EKDYS_LANGUAGES: { catalogs: { zh: { title: string } } };\n'
+                'Object.assign(globalThis, { handle: () => EKDYS_LANGUAGES.catalogs.zh.title });\n', encoding="utf-8",
+            )
+            (source / "languages/index.json").write_text('{"fallback":"en","languages":["en","zh"]}', encoding="utf-8")
+            for locale, title in (("en", "Tasks"), ("zh", "任务")):
+                (source / f"languages/{locale}.json").write_text(
+                    json.dumps(dict(locale=locale, messages=dict(title=title))), encoding="utf-8",
+                )
+        resource = b"hello from the exported plugin"
+        (consumer / "src/client/resources/message.txt").write_bytes(resource)
+        # Supply the same pinned bundler used to build the SDK to the offline project.
+        (consumer / "node_modules/rolldown").symlink_to(SDK / "node_modules/rolldown", target_is_directory=True)
+        run(["node", str(tool), "build"], consumer)
+        exported = consumer / "dist/my-plugin-v0.1.0"
+        receipt = json.loads((exported / "release/checksums.json").read_text())
+        if [item["target"] for item in receipt["packages"]] != ["client", "server"]:
+            raise ValueError("the plugin export omitted a release target")
+        for item in receipt["packages"]:
+            target = item["target"]
+            directory = exported / target
+            with tarfile.open(exported / "release" / item["asset"], "r:gz") as package:
+                expected = ["plugin.json", "plugin.js", *(["resources.bin"] if target == "client" else [])]
+                if package.getnames() != expected or any(
+                        package.extractfile(name).read() != (directory / name).read_bytes() for name in expected):
+                    raise ValueError("the archive differs from the local plugin files")
+            if target == "client" and (directory / "resources.bin").read_bytes() != resource:
+                raise ValueError("the plugin export omitted the client resource")
+        script = exported / "client/plugin.js"
+        run(["node", "--input-type=module", "-e",
+             "await import(process.argv[1]); if (globalThis.handle() !== '任务') process.exit(1)",
+             script.as_uri()], consumer)
         return archive.replace(output / archive.name)
 
 

@@ -26,8 +26,10 @@ const event = topic => ({
     topic, depth: 0, causation: null, payload: { text: "synthetic message" } },
 });
 
-test("the public SDK ships one ESM bundle and one declaration without exposing internal validators", async () => {
-  assert.deepEqual((await readdir(new URL("../dist/", import.meta.url))).sort(), ["ekdys-sdk.d.ts", "ekdys-sdk.js"]);
+test("the public SDK ships one build command, one runtime bundle and one declaration bundle", async () => {
+  assert.deepEqual((await readdir(new URL("../dist/", import.meta.url))).sort(), [
+    "ekdys-plugin.mjs", "ekdys-sdk.d.ts", "ekdys-sdk.js",
+  ]);
   for (const name of ["createExtensionHandler", "parseManifest", "parseWidgetSnapshot", "parseEventView",
     "createDataRequest", "downloadRecord", "uploadRecord", "utf8Bytes", "validUnicode"])
     assert.equal(typeof sdk[name], "function", name);

@@ -32,10 +32,10 @@ type Messages = Record<Operation | Field | typeof sections[number][0] | typeof l
   "serviceTitle" | "serviceInput" | "adminTitle" | "mutedAccount" |
   "searchAccounts" | "searchGroups" | "unmute", string>;
 
-declare const CHAT_LANGUAGES: LanguageTable<Messages>;
+declare const EKDYS_LANGUAGES: LanguageTable<Messages>;
 
 export function language(locale?: string): Messages {
-  return languageMessages(CHAT_LANGUAGES, locale);
+  return languageMessages(EKDYS_LANGUAGES, locale);
 }
 
 export function adminView(locale: string) {
