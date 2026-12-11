@@ -67,7 +67,7 @@ fn run(wrong_role: bool, lost_result: bool) {
             .stderr(Stdio::piped());
         let mut child = Process(Some(command.spawn().unwrap()));
         drop(command);
-        let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+        let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
         let request = serde_json::json!({"server":"one","authority":"11".repeat(32),"deployment":"22".repeat(32),"user":format!("user:{}","33".repeat(16)),"action":"restart","password":"a".repeat(64),"chain":std::str::from_utf8(pki.chain(0)).unwrap(),"key":std::str::from_utf8(&pki.key(0)).unwrap()});
         channel.write_all(&[9; 32]).unwrap();
         send_private(&mut channel, &cipher, &request);

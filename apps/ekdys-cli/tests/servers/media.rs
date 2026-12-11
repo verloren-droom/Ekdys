@@ -32,7 +32,7 @@ fn request_cli(
         .stderr(Stdio::piped());
     let mut process = Process(Some(command.spawn().unwrap()));
     drop(command);
-    let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+    let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
     let preview = if plugin {
         serde_json::json!({"kind":"plugin","request": "{\"version\":1,\"kind\":\"data\",\"id\":1,\"revision\":1,\"inputRevision\":1,\"action\":\"preview\",\"value\":\"rgba\"}"})
     } else {

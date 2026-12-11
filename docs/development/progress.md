@@ -6,7 +6,9 @@
 
 ## 当前结论与下一步
 
-Windows 服务端可执行程序接入离线 `--sign-bootstrap` 和 `--sign-control`。签名和控制 framing 复用共享实现。Windows 适配校验直接启动者和私有异步字节管道，在后台退出时取消并收回同一次读取。Unix 的审批、存储交接和监督只引用控制适配，不直接维护描述符。macOS ARM64 的 SQLCipher 服务端二进制 34 项通过。 签名和授权启动专项 11 项通过，1 项显式跳过。串行启动套件两次均为 84 项通过、42 项显式跳过，各有一个不同夹具在 1 秒内未返回 worker 首字节。诊断显示原请求已完整写入，两个夹具单独复验均通过。第三次按原期限和真实 worker 串行复验通过 85 项，42 项显式跳过。Windows x64 GNU 已链接服务端、管道和签名测试。真实句柄取消、共享控制读帧和签名进程已接入 MSVC 原生作业。Windows 的实际 `--serve` 仍需接入启动与监督、私有文件事务和加密存储。 [控制契约](../contracts/host/events.md#管理与后台收尾) · [签名契约](../contracts/host/event-sessions.md)
+客户端 `register-public` 移出 Unix 限制。Windows 只接收直接启动者创建的私有异步管道。各平台共用有界加密帧、原期限及固定 TLS 注册入口，输出帧头由一次写入交付。macOS ARM64 的真实 CLI 通过注册状态与公开配置 5 项、远程账户 23 项，2 项显式跳过。Windows x64 GNU 通过 CLI 与注册状态夹具交叉检查，安装作业使用随包 CLI 运行同一合成 TLS 旅程。Windows 的图形账号、凭据恢复及持续登录另待接入。 [客户端接入](local-servers.md)
+
+Windows 服务端可执行程序接入离线 `--sign-bootstrap` 和 `--sign-control`。签名和控制 framing 复用共享实现。Windows 适配校验直接启动者和私有异步字节管道，在后台退出时取消并收回同一次读取。Unix 的审批、存储交接和监督只引用控制适配，不直接维护描述符。macOS ARM64 的 SQLCipher 服务端二进制 34 项通过。签名和授权启动专项 11 项通过，1 项显式跳过。串行启动套件两次均为 84 项通过、42 项显式跳过，各有一个不同夹具在 1 秒内未返回 worker 首字节。诊断显示原请求已完整写入，两个夹具单独复验均通过。第三次按原期限和真实 worker 串行复验通过 85 项，42 项显式跳过。Windows x64 GNU 已链接服务端、管道和签名测试。真实句柄取消、共享控制读帧和签名进程已接入 MSVC 原生作业。Windows 的实际 `--serve` 仍需接入启动与监督、私有文件事务和加密存储。 [控制契约](../contracts/host/events.md#管理与后台收尾) · [签名契约](../contracts/host/event-sessions.md)
 
 Android 开发构建再次在 Flutter 的 Kotlin JVM 插件解析阶段失败。已核对 Maven Central 与其 Google 托管镜像提供相同的插件标记和实现 POM 字节。Android CI 的 Kotlin 插件仓库先查询镜像，继续提供原 Maven Central 和 Gradle Plugin Portal。原有一次有界重试在失败时保留详细仓库解析日志。 [Android 失败作业](https://github.com/verloren-droom/Ekdys/actions/runs/48710811512/job/149733341421)
 

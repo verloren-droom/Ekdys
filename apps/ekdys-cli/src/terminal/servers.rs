@@ -6,10 +6,11 @@ mod login;
 mod management;
 mod media;
 mod rotation;
+use super::server_frames::*;
 use super::write_stdout;
-use ekdys_cli::servers::{
-    Change, Control, Registry, RegistryKey, ServerProfile,
-    local::{LocalCipher, MAX_MESSAGE_BYTES},
+use ekdys_cli::{
+    server_channel::LocalCipher,
+    servers::{Change, Control, Registry, RegistryKey, ServerProfile},
 };
 use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_executor::local_channel::LocalChannel;
@@ -33,7 +34,6 @@ ekdys-cli server login-password RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server connect-account RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server connect-public-account CONNECTION_SHA256\n\
 ekdys-cli server manage-public CONNECTION_SHA256\n\
-ekdys-cli server register-public CONNECTION_SHA256\n\
 ekdys-cli server devices RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server rotate-password RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server email RECORD PROFILE CURRENT_SHA256\n\
@@ -100,88 +100,6 @@ impl ProfileRequest<'_> {
         )
     }
 }
-fn secret_text<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Zeroizing<String>, D::Error> {
-    String::deserialize(deserializer).map(Zeroizing::new)
-}
-fn optional_secret<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Zeroizing<String>>, D::Error> {
-    secret_text(deserializer).map(Some)
-}
-fn text(value: &OsString) -> Result<&str, &'static str> {
-    value.to_str().ok_or("server_arguments_invalid")
-}
-
-fn selected_public_profile(
-    profile: &str,
-    requested: &str,
-    expected: &str,
-) -> Result<ServerProfile, &'static str> {
-    let server = ServerProfile::parse_public(profile.as_bytes())?;
-    if expected != requested || server.connection_reference()["connectionSha256"] != expected {
-        return Err("server_origin_mismatch");
-    }
-    Ok(server)
-}
-fn input_error(error: io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::TimedOut => "server_deadline_exceeded",
-        _ => "server_channel_failed",
-    }
-}
-fn deliver(
-    channel: &mut LocalChannel<'_>,
-    cipher: &LocalCipher,
-    tag: u8,
-    value: &impl serde::Serialize,
-) -> Result<(), &'static str> {
-    let json = Zeroizing::new(serde_json::to_vec(value).map_err(|_| "server_result_invalid")?);
-    deliver_bytes(channel, cipher, tag, json)
-}
-fn deliver_bytes(
-    channel: &mut LocalChannel<'_>,
-    cipher: &LocalCipher,
-    tag: u8,
-    payload: Zeroizing<Vec<u8>>,
-) -> Result<(), &'static str> {
-    let body = cipher.seal(tag, payload)?;
-    channel
-        .write_all(&[tag])
-        .and_then(|()| channel.write_all(&(body.len() as u32).to_be_bytes()))
-        .and_then(|()| channel.write_all(&body))
-        .and_then(|()| channel.flush())
-        .map_err(input_error)
-}
-// One shape check for every confidential local command. Typed structs alone
-// also accept positional arrays in serde, which are not part of this protocol.
-fn parse_request<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, &'static str> {
-    serde_json::from_slice::<ekdys_core::JsonObject<T>>(bytes)
-        .map(|ekdys_core::JsonObject(value)| value)
-        .map_err(|_| "server_request_invalid")
-}
-fn request(
-    channel: &mut LocalChannel<'_>,
-    cipher: &LocalCipher,
-) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let mut length = [0; 4];
-    channel.read_exact(&mut length).map_err(input_error)?;
-    request_body(channel, cipher, length)
-}
-fn request_body(
-    channel: &mut LocalChannel<'_>,
-    cipher: &LocalCipher,
-    length: [u8; 4],
-) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let length = u32::from_be_bytes(length) as usize;
-    if length <= 48 || length > MAX_MESSAGE_BYTES + 48 {
-        return Err("server_channel_invalid");
-    }
-    let mut envelope = vec![0; length];
-    channel.read_exact(&mut envelope).map_err(input_error)?;
-    cipher.open(0, &envelope)
-}
 pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if args.first().is_some_and(|arg| arg == "terminal") {
         return console::run(&args[1..]);
@@ -195,16 +113,15 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
                 && matches!(options, [flag] if flag == "--protected-approvals")))
         && matches!(
             operation.to_str(),
-            Some("connect-public-account" | "manage-public" | "register-public")
+            Some("connect-public-account" | "manage-public")
         )
     {
         let expected = text(digest)?;
         let input = io::stdin();
         let mut channel = LocalChannel::new(input.as_fd())?;
-        let cipher = LocalCipher::new(RegistryKey::new(read_root(&mut channel)?)?, expected)?;
+        let cipher = LocalCipher::new(read_root(&mut channel)?, expected)?;
         return match operation.to_str() {
             Some("manage-public") => management::run_public(expected, &cipher, &mut channel),
-            Some("register-public") => email::run_public(expected, &cipher, &mut channel),
             _ => login::run_public(!options.is_empty(), expected, &cipher, &mut channel),
         };
     }
@@ -236,7 +153,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     let input = io::stdin();
     let mut channel = LocalChannel::new(input.as_fd())?;
     let root = read_root(&mut channel)?;
-    let cipher = LocalCipher::new(RegistryKey::new(root.clone())?, text(profile)?)?;
+    let cipher = LocalCipher::new(root.clone(), text(profile)?)?;
     let key = RegistryKey::new(root)?;
     if operation == "manage" {
         return management::run(
@@ -410,19 +327,13 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         })
 }
 
-fn read_root(channel: &mut LocalChannel<'_>) -> Result<Zeroizing<[u8; 32]>, &'static str> {
-    let mut root = Zeroizing::new([0; 32]);
-    channel.read_exact(root.as_mut()).map_err(input_error)?;
-    Ok(root)
-}
-
 fn public_connection(profile: &str, check_network: bool) -> Result<(), &'static str> {
     if parse_hex::<32>(profile).is_none_or(|value| value == [0; 32]) {
         return Err("server_arguments_invalid");
     }
     let input = io::stdin();
     let mut channel = LocalChannel::new(input.as_fd())?;
-    let cipher = LocalCipher::new(RegistryKey::new(read_root(&mut channel)?)?, profile)?;
+    let cipher = LocalCipher::new(read_root(&mut channel)?, profile)?;
     let input = request(&mut channel, &cipher)?;
     let selection = ServerProfile::parse_public(&input)?;
     drop(input);

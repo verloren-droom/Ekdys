@@ -41,7 +41,7 @@ use windows_sys::{
 
 mod launcher;
 
-pub use launcher::input_pipe;
+pub use launcher::{input_pipe, output_pipe};
 
 const MAX_OWNERS: usize = 3;
 
@@ -334,6 +334,17 @@ impl InheritedPipes {
             input: InheritedInput::new(input).map_err(|_| "gui_channel_failed")?,
             output,
         })
+    }
+
+    /// Secret-bearing commands also require both pipe endpoints to have
+    /// private access for the current user before exchanging any bytes.
+    pub fn stdio_private() -> io::Result<Self> {
+        let pipes = Self::stdio().map_err(io::Error::other)?;
+        let security = crate::files::PrivateSecurity::current_user()?;
+        if !security.owns_handle(&pipes.input.handle) || !security.owns_handle(&pipes.output) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(pipes)
     }
 
     pub fn read(&self, bytes: &mut [u8], deadline: Option<Instant>) -> io::Result<usize> {

@@ -1,4 +1,6 @@
 //! Public deployment selection and verified transport diagnostics.
+pub(crate) mod email;
+
 use crate::https;
 use ekdys_core::JsonObject;
 use ekdys_core::encoding::{encode_hex, parse_hex};
@@ -394,7 +396,6 @@ impl ServerProfile {
         )
     }
 
-    #[cfg(unix)]
     pub(crate) fn registration_client(&self) -> Result<ekdys_peer::PasswordClient, &'static str> {
         ekdys_peer::PasswordClient::registration(
             &self.certificate,

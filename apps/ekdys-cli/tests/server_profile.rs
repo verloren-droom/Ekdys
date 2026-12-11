@@ -2,6 +2,10 @@
 #[path = "../../../tests/support/peer_pki.rs"]
 mod pki;
 
+#[cfg(any(unix, windows))]
+#[path = "server_profile/registration.rs"]
+mod registration;
+
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{management, password, services};
 use pki::{Pki, hash};

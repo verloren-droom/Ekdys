@@ -1,4 +1,8 @@
 //! Local plugin-host commands and trusted consent; no remote account state.
+#[cfg(any(unix, windows))]
+mod registration;
+#[cfg(any(unix, windows))]
+mod server_frames;
 mod server_profile;
 #[cfg(unix)]
 mod servers;

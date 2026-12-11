@@ -66,7 +66,7 @@ fn actual_cli_mailbox_prompts_and_receipts_stay_encrypted() {
         let mut child = Process(Some(command.spawn().unwrap()));
         drop(command);
         channel.write_all(&[9; 32]).unwrap();
-        let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+        let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
         let id = format!("user:{}", "3".repeat(32));
         let new_password = "5".repeat(64);
         let code = if *operation == "recover" {

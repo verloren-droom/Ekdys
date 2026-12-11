@@ -110,7 +110,7 @@ fn run(lose_reply: bool) {
             .stderr(Stdio::piped());
         let mut child = Process(Some(command.spawn().unwrap()));
         drop(command);
-        let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+        let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
         let binding = json!({
             "authority":"11".repeat(32), "deployment":"22".repeat(32), "user":user,
         });

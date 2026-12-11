@@ -52,8 +52,8 @@ pub(super) fn run(
     },&control,|candidate| {
         control.check()?;
         reading.set(true);
-        deliver(&mut channel.borrow_mut(),cipher,1,&serde_json::json!({"state":"prepared","recordHash":encode_hex(&candidate.hash),"revision":candidate.revision,"revokesAllDevices":true}))?;
-        let payload=request(&mut channel.borrow_mut(),cipher)?;
+        deliver(&mut **channel.borrow_mut(),cipher,1,&serde_json::json!({"state":"prepared","recordHash":encode_hex(&candidate.hash),"revision":candidate.revision,"revokesAllDevices":true}))?;
+        let payload=request(&mut **channel.borrow_mut(),cipher)?;
         let reply:Confirm<'_>=parse_request(&payload)?;
         reading.set(false);
         control.check()?;

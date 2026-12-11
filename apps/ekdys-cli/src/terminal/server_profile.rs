@@ -13,6 +13,7 @@ use std::{
 const USAGE: &str = "ekdys-cli server check-public PROFILE_JSON\n\
     ekdys-cli server public-profile inspect | public-profile check ORIGIN | public-profile discover ORIGIN\n\
     public-profile reads only public profile JSON from stdin.\n\
+    ekdys-cli server register-public CONNECTION_SHA256\n\
     Check a public server profile supplied by your deployment administrator.\n";
 
 pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
@@ -38,6 +39,10 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
             public_profile(Some(origin), operation == "discover")
         }
         [command, ..] if command == "public-profile" => Err("server_arguments_invalid"),
+        [command, digest] if command == "register-public" => {
+            super::registration::open(digest.to_str().ok_or("server_arguments_invalid")?)
+        }
+        [command, ..] if command == "register-public" => Err("server_arguments_invalid"),
         #[cfg(unix)]
         _ => super::servers::run(args),
         #[cfg(windows)]

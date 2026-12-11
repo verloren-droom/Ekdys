@@ -209,8 +209,8 @@ fn local_binding_is_explicit_and_does_not_grant_or_contact_a_server() {
 
 #[test]
 fn local_configuration_frames_authenticate_direction_profile_and_every_byte() {
-    use super::local::{LocalCipher, MAX_MESSAGE_BYTES};
-    let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+    use crate::server_channel::{LocalCipher, MAX_MESSAGE_BYTES};
+    let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
     let plaintext = b"https://private.example.test plugin-instance";
     for tag in [0, 1, 2] {
         let envelope = cipher
@@ -223,7 +223,7 @@ fn local_configuration_frames_authenticate_direction_profile_and_every_byte() {
             Some("server_channel_authentication")
         );
         assert_eq!(
-            LocalCipher::new(key(), &"2".repeat(64))
+            LocalCipher::new(Zeroizing::new([9; 32]), &"2".repeat(64))
                 .unwrap()
                 .open(tag, &envelope)
                 .err(),

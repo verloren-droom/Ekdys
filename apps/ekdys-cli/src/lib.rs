@@ -16,6 +16,8 @@ mod plugin_library;
 mod tcp;
 
 mod https;
+#[cfg(any(unix, windows))]
+pub mod server_channel;
 pub mod server_profile;
 #[cfg(unix)]
 pub mod servers;

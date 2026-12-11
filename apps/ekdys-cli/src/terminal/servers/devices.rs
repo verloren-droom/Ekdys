@@ -85,12 +85,12 @@ pub(super) fn run(
             control.check()?;
             reading.set(true);
             deliver(
-                &mut channel.borrow_mut(),
+                &mut **channel.borrow_mut(),
                 cipher,
                 1,
                 &serde_json::json!({"state":"device-proof","message":encode_hex(message)}),
             )?;
-            let payload = request(&mut channel.borrow_mut(), cipher)?;
+            let payload = request(&mut **channel.borrow_mut(), cipher)?;
             let reply: Reply<'_> = parse_request(&payload)?;
             reading.set(false);
             control.check()?;
@@ -105,12 +105,12 @@ pub(super) fn run(
             control.check()?;
             reading.set(true);
             deliver(
-                &mut channel.borrow_mut(),
+                &mut **channel.borrow_mut(),
                 cipher,
                 1,
                 &metadata(candidate, "prepared"),
             )?;
-            let payload = request(&mut channel.borrow_mut(), cipher)?;
+            let payload = request(&mut **channel.borrow_mut(), cipher)?;
             let reply: Reply<'_> = parse_request(&payload)?;
             reading.set(false);
             control.check()?;
@@ -126,7 +126,7 @@ pub(super) fn run(
             reading.set(true);
             current()?;
             deliver(
-                &mut channel.borrow_mut(),
+                &mut **channel.borrow_mut(),
                 cipher,
                 2,
                 &metadata(&candidate, "committed"),

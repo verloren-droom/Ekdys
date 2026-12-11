@@ -222,7 +222,7 @@ ekdys-cli server terminal change-email ABSOLUTE_RECORD PROFILE CURRENT_SHA256
 
 终端收集所选服务器、邮箱和 TLS 材料。自助注册默认先提交审批申请。待审回执结束本次 CLI 操作，邮件服务无需发送验证码。`registration-status` 用同一份信任配置查询原申请。管理员批准后，申请人继续 `register` 进入验证码步骤。查询不会发码，有效期内的重复请求只允许一次发送。关闭审批后，新申请可直接进入验证码步骤，已提交申请保留原决定。换邮箱另需本人 ID 和当前密码。注册在验证码步骤输入并确认自选密码。验证码验证后须确认完整候选摘要，注册成功后使用邮箱和自选密码登录。终端找回和换邮箱的凭据只向私密终端交付一次。投递未知和提交结果未知分别沿原对账流程处理。全过程最长 300 秒，单请求 15 秒。
 
-受信程序可使用 `ekdys-cli server email RECORD PROFILE CURRENT_SHA256`，图形注册调用 `ekdys-cli server register-public CONNECTION_SHA256`。两者沿用同 UID 匿名加密通道。待审时 tag2 返回 `{"state":"pending-approval"}`。注册暂时无法发码时，tag2 返回 `{"state":"email-unavailable"}`。进入验证时，tag1 先返回 `verification-required`，随后接收加密 `{code}`（注册必须附带 `newPassword`）。若同一验证码仍可更正，tag1 返回 `{"state":"verification-retry"}` 并接收下一次手动输入。猜测额度耗尽时 tag2 返回 `{"state":"verification-ended"}`。候选回执为 tag1 的 `prepared/recordHash/revision`，确认仍使用加密 `{record_hash}`，tag2 交付经核对的账号回执。注册回执含 ID、角色、记录摘要与修订。[账号契约](../contracts/host/accounts.md#认证客户端的远端邮箱流程)
+受信程序可使用 `ekdys-cli server email RECORD PROFILE CURRENT_SHA256`，图形注册调用 `ekdys-cli server register-public CONNECTION_SHA256`。Unix 两个入口都使用同 UID 匿名套接字。Windows 的 `register-public` 使用直接启动者传入的两条私有异步字节管道，分别核验当前用户访问权限、读写方向和创建者。各平台共用加密帧、期限及绑定当前服务器选择的 TLS 注册流程。Windows 图形前端接入另行验收。待审时 tag2 返回 `{"state":"pending-approval"}`。注册暂时无法发码时，tag2 返回 `{"state":"email-unavailable"}`。进入验证时，tag1 先返回 `verification-required`，随后接收加密 `{code}`（注册必须附带 `newPassword`）。若同一验证码仍可更正，tag1 返回 `{"state":"verification-retry"}` 并接收下一次手动输入。猜测额度耗尽时 tag2 返回 `{"state":"verification-ended"}`。候选回执为 tag1 的 `prepared/recordHash/revision`，确认仍使用加密 `{record_hash}`，tag2 交付经核对的账号回执。注册回执含 ID、角色、记录摘要与修订。[账号契约](../contracts/host/accounts.md#认证客户端的远端邮箱流程)
 
 服务端命令为：
 

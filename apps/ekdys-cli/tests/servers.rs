@@ -10,7 +10,7 @@ mod management;
 mod pki;
 #[path = "servers/plugins.rs"]
 mod plugins;
-use ekdys_cli::servers::local::LocalCipher;
+use ekdys_cli::server_channel::LocalCipher;
 use ekdys_cli::servers::{Change, Control, Registry, RegistryKey, ServerProfile};
 use ekdys_core::encoding::parse_hex;
 use ekdys_package::Package;
@@ -131,7 +131,7 @@ fn cli_request(
     // Command retains its Stdio specification for a possible later spawn.
     // Release that parent copy so a child refusal produces real channel EOF.
     drop(command);
-    let cipher = LocalCipher::new(key(), PROFILE).unwrap();
+    let cipher = LocalCipher::new(Zeroizing::new([9; 32]), PROFILE).unwrap();
     let mut input = Zeroizing::new(vec![9; 32]);
     if let Some(request) = request {
         let body = cipher.seal(0, Zeroizing::new(request.to_vec())).unwrap();

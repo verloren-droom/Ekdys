@@ -142,12 +142,12 @@ fn exchange(
             reading.set(true);
             let mut channel = channel.borrow_mut();
             deliver(
-                &mut channel,
+                &mut **channel,
                 cipher,
                 1,
                 &serde_json::json!({"state":"confirmation-required", "action": confirmation_action, "deployment":deployment, "instance":authority, "confirmation":encode_hex(hash)}),
             )?;
-            let payload = request(&mut channel, cipher)?;
+            let payload = request(&mut **channel, cipher)?;
             let confirmed: Confirm<'_> = parse_request(&payload)?;
             reading.set(false);
             control.check()?;

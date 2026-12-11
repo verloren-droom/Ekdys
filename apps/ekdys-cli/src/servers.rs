@@ -2,7 +2,6 @@
 mod email;
 mod management;
 pub use management::{AdministratorLogin, ManagementClient};
-pub mod local;
 mod policy;
 mod session;
 use crate::https;

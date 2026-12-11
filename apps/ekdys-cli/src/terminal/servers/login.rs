@@ -515,7 +515,7 @@ fn run_login(
     };
     let deliver_identity = |value: serde_json::Value| {
         deliver(
-            &mut channel.borrow_mut(),
+            &mut **channel.borrow_mut(),
             cipher,
             2,
             &identity_with_traffic(value),
@@ -551,7 +551,7 @@ fn run_login(
             }
             deliver_identity(reply)?;
             if let Some(pixels) = value.pixels {
-                deliver_bytes(&mut channel.borrow_mut(), cipher, 2, pixels)?;
+                deliver_bytes(&mut **channel.borrow_mut(), cipher, 2, pixels)?;
             }
             Ok(())
         };
@@ -590,7 +590,7 @@ fn run_login(
                     current()?;
                 }
             } else {
-                request(&mut channel.borrow_mut(), cipher)?
+                request(&mut **channel.borrow_mut(), cipher)?
             };
             let command = parse_request::<Command>(&payload)?;
             if command.sequence() != sequence {
@@ -600,7 +600,7 @@ fn run_login(
                 if lifetime.is_none() {
                     return Err("server_request_invalid");
                 }
-                let pixels = request(&mut channel.borrow_mut(), cipher)?;
+                let pixels = request(&mut **channel.borrow_mut(), cipher)?;
                 avatar::validate(&pixels)?;
                 Some(pixels)
             } else {
@@ -808,7 +808,7 @@ fn run_login(
                             value: projection,
                         };
                         reading.set(true);
-                        deliver(&mut channel.borrow_mut(), cipher, 2, &receipt)
+                        deliver(&mut **channel.borrow_mut(), cipher, 2, &receipt)
                     })();
                     match reply {
                         CallReply::Committed(_) | CallReply::Unknown => {
@@ -913,7 +913,7 @@ fn run_login(
             let mut body = Zeroizing::new(Vec::with_capacity(320));
             receipt.deliver(&mut *body)?;
             current()?;
-            deliver_bytes(&mut channel.borrow_mut(), cipher, 2, body)?;
+            deliver_bytes(&mut **channel.borrow_mut(), cipher, 2, body)?;
         }
         Ok(())
     };
@@ -971,7 +971,7 @@ fn run_login(
                     reading.set(true);
                     let mut channel = channel.borrow_mut();
                     deliver(
-                        &mut channel,
+                        &mut **channel,
                         cipher,
                         1,
                         &serde_json::json!({"message":encode_hex(message)}),
