@@ -1,6 +1,6 @@
 #[cfg(unix)]
 mod app;
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 mod control;
 #[cfg(unix)]
 mod process_name;

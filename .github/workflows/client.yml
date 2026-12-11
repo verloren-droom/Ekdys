@@ -317,6 +317,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib -- net::listener::tests:: net::tests::wakeup_tests:: net::tests::socket_deadline_is_absolute_and_shutdown_interrupts startup_config::tests::
             if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness or startup configuration test failed.' }
+            rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --bin ekdys-server control::framing_tests::
+            if ($LASTEXITCODE -ne 0) { throw 'Shared server control framing test failed on Windows.' }
             rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
             if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
           } finally {

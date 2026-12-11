@@ -188,7 +188,7 @@ pub(super) fn response<Fd: AsFd>(
             "create storage" | "open storage" | "unlock storage"
         )
     });
-    input.require_pipe().map_err(|code| {
+    input.require_secret_source().map_err(|code| {
         if protected.is_some() {
             provider_input_error(code)
         } else {
@@ -219,7 +219,7 @@ pub(super) fn response<Fd: AsFd>(
         }
         None => {
             let root = input
-                .read_storage_root(owners)?
+                .read_secret_frame::<32>(owners)?
                 .ok_or("background_owner_exited")?;
             reference.unseal(root)
         }

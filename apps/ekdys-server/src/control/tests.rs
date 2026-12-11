@@ -1,5 +1,11 @@
 use super::*;
-use std::{io::Write, os::unix::net::UnixStream, sync::mpsc, thread, time::Duration};
+use std::{
+    io::Write,
+    os::{fd::AsFd, unix::net::UnixStream},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 fn closed_input(bytes: &[u8]) -> ControlInput<UnixStream> {
     let (mut writer, reader) = UnixStream::pair().unwrap();
@@ -397,8 +403,11 @@ fn production_storage_root_source_requires_fifo_without_consuming_other_input() 
     assert_eq!(nix::unistd::write(&writer, &[0xa7; 32]), Ok(32));
     assert_eq!(nix::unistd::write(&writer, b"metrics\n"), Ok(8));
     let mut pipe_input = ControlInput::new(reader);
-    assert_eq!(pipe_input.require_pipe(), Ok(()));
-    assert!(matches!(pipe_input.read_storage_root(&[]), Ok(Some(_))));
+    assert_eq!(pipe_input.require_secret_source(), Ok(()));
+    assert!(matches!(
+        pipe_input.read_secret_frame::<32>(&[]),
+        Ok(Some(_))
+    ));
     assert_eq!(
         pipe_input.read_line(&[]),
         Ok(ControlRead::Line("metrics".to_owned()))
@@ -408,7 +417,7 @@ fn production_storage_root_source_requires_fifo_without_consuming_other_input() 
 
     let mut socket_input = closed_input(b"metrics\n");
     assert_eq!(
-        socket_input.require_pipe(),
+        socket_input.require_secret_source(),
         Err("storage_root_requires_pipe")
     );
     assert_eq!(
@@ -416,5 +425,8 @@ fn production_storage_root_source_requires_fifo_without_consuming_other_input() 
         Ok(ControlRead::Line("metrics".to_owned()))
     );
     let null_input = ControlInput::new(std::fs::File::open("/dev/null").unwrap());
-    assert_eq!(null_input.require_pipe(), Err("storage_root_requires_pipe"));
+    assert_eq!(
+        null_input.require_secret_source(),
+        Err("storage_root_requires_pipe")
+    );
 }
