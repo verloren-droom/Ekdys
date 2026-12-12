@@ -1,7 +1,7 @@
 use super::{Decisions, Transport};
 use ekdys_cli::gui::SharedDecisions;
 use ekdys_executor::local_channel::LocalChannel;
-use std::{os::fd::AsFd, path::Path, time::Instant};
+use std::{os::fd::AsFd, path::Path};
 
 pub(super) fn with_channel<T>(
     run: impl FnOnce(&mut dyn Transport) -> Result<T, &'static str>,
@@ -17,22 +17,4 @@ pub(super) fn with_decisions<T>(
     let keeper = std::io::stderr();
     let store = SharedDecisions::new(library, keeper.as_fd())?;
     run(&store)
-}
-
-impl Transport for LocalChannel<'_> {
-    fn started(&self) -> Instant {
-        self.started
-    }
-
-    fn deadline(&self) -> Instant {
-        self.deadline
-    }
-
-    fn set_deadline(&mut self, deadline: Instant) {
-        self.deadline = deadline;
-    }
-
-    fn peer_is_idle(&self) -> bool {
-        self.peer_is_idle()
-    }
 }

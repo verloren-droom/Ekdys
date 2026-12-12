@@ -1,4 +1,9 @@
-use super::write_stdout;
+use super::{
+    account_transport::{with_channel, with_decisions},
+    execution::worker_path,
+    write_stdout,
+};
+use ekdys_cli::account_channel::{PreparedLogin, manage, register};
 use ekdys_cli::server_profile::{
     Control, INSPECTION_TIMEOUT, MAX_PROFILE_BYTES, PROBE_TIMEOUT, ServerProfile,
     public_profile_response,
@@ -42,7 +47,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         }
         [command, ..] if command == "public-profile" => Err("server_arguments_invalid"),
         [command, digest] if command == "register-public" => {
-            super::registration::open(digest.to_str().ok_or("server_arguments_invalid")?)
+            let digest = digest.to_str().ok_or("server_arguments_invalid")?;
+            with_channel(digest, |cipher, channel| register(digest, cipher, channel))
         }
         [command, ..] if command == "register-public" => Err("server_arguments_invalid"),
         [command, digest, options @ ..]
@@ -50,14 +56,19 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
                 && (options.is_empty()
                     || matches!(options, [flag] if flag == "--protected-approvals")) =>
         {
-            super::login::open(
-                !options.is_empty(),
-                digest.to_str().ok_or("server_arguments_invalid")?,
-            )
+            let digest = digest.to_str().ok_or("server_arguments_invalid")?;
+            with_channel(digest, |cipher, channel| {
+                let login = PreparedLogin::read(digest, cipher, channel)?;
+                let library = login.library().map(Path::to_owned);
+                with_decisions(!options.is_empty(), library.as_deref(), |decisions| {
+                    login.run(decisions, worker_path, cipher, channel)
+                })
+            })
         }
         [command, ..] if command == "connect-public-account" => Err("server_arguments_invalid"),
         [command, digest] if command == "manage-public" => {
-            super::management::open(digest.to_str().ok_or("server_arguments_invalid")?)
+            let digest = digest.to_str().ok_or("server_arguments_invalid")?;
+            with_channel(digest, |cipher, channel| manage(digest, cipher, channel))
         }
         [command, ..] if command == "manage-public" => Err("server_arguments_invalid"),
         #[cfg(unix)]

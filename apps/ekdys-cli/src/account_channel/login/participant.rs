@@ -10,7 +10,7 @@ struct ParticipantSession<'a> {
     supports_presence: std::cell::Cell<bool>,
     attachment_pages: std::cell::Cell<bool>,
     supports_device_connections: std::cell::Cell<bool>,
-    management: ekdys_cli::server_profile::ManagementClient<'a, 'a>,
+    management: crate::server_profile::ManagementClient<'a, 'a>,
     credential: Lease,
     control: &'a Control<'a>,
     attached: Option<([u8; 32], Lease, u64)>,
@@ -191,7 +191,7 @@ pub(super) fn run(
     server: &ServerProfile,
     user: &str,
     token: Lease,
-    library: &Path,
+    (library, worker_path): (&Path, WorkerPath),
     store: Option<&dyn account::Decisions>,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
@@ -216,7 +216,7 @@ pub(super) fn run(
         credential,
         attached: None,
     };
-    let worker = crate::terminal::execution::worker_path()?;
+    let worker = worker_path()?;
     let mut workspace = store.map_or_else(Workspace::default, |store| {
         Workspace::with_decisions(store, deployment, user)
     });

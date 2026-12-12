@@ -1,5 +1,7 @@
 //! CLI-owned application modules; not a released client SDK.
 #[cfg(any(unix, windows))]
+pub mod account_channel;
+#[cfg(any(unix, windows))]
 pub mod gui;
 #[cfg(any(unix, windows))]
 mod gui_channel;

@@ -3,7 +3,7 @@
 use super::{
     Identity, LocalCipher, Login, Transport, parse_request, request, run_login, secret_text,
 };
-use ekdys_cli::{
+use crate::{
     server_profile::Control,
     servers::{DeviceLogin, HostPasswordLogin, PluginAccountTarget, Registry, RegistryKey},
 };
@@ -103,14 +103,13 @@ impl Target {
     }
 }
 
-pub(in crate::terminal) fn run(
+pub fn run_registered(
     mode: &str,
-    path: &Path,
-    profile: &str,
-    expected: &str,
+    (path, profile, expected): (&Path, &str, &str),
     key: RegistryKey,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
+    worker_path: super::WorkerPath,
 ) -> Result<(), &'static str> {
     let payload = request(channel, cipher)?;
     let login = parse_request::<Request>(&payload)?;
@@ -193,6 +192,7 @@ pub(in crate::terminal) fn run(
             tls_key,
             target: target.as_ref(),
         }),
+        worker_path,
         cipher,
         channel,
     )

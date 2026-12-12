@@ -1,10 +1,7 @@
 //! Private structured frontend. The device signing key stays with its caller.
-use super::{
-    account_transport::{Transport, with_decisions},
-    server_frames::*,
-};
-use ekdys_cli::gui::account::{self, Workspace};
-use ekdys_cli::{
+use super::{Transport, WorkerPath, server_frames::*};
+use crate::gui::account::{self, Workspace};
+use crate::{
     server_channel::LocalCipher,
     server_profile::{Control, ServerProfile},
 };
@@ -30,7 +27,7 @@ mod plugins;
 #[cfg(unix)]
 mod registry;
 #[cfg(unix)]
-pub(super) use registry::run;
+pub use registry::run_registered;
 #[derive(Deserialize)]
 #[serde(
     tag = "operation",
@@ -232,50 +229,80 @@ struct PublicLogin<'a> {
     library: Option<String>,
 }
 
-pub(super) fn open(protected: bool, expected: &str) -> Result<(), &'static str> {
-    with_public_channel(expected, |cipher, channel| {
-        run_public(protected, expected, cipher, channel)
-    })
+/// A validated selection and credentials for one private login.
+pub struct PreparedLogin {
+    server: ServerProfile,
+    user: String,
+    credential: Credential,
+    library: Option<String>,
 }
 
-fn run_public(
-    protected: bool,
-    expected: &str,
-    cipher: &LocalCipher,
-    channel: &mut dyn Transport,
-) -> Result<(), &'static str> {
-    let payload = request(channel, cipher)?;
-    let request = parse_request::<PublicLogin<'_>>(&payload)?;
-    let server = selected_public_profile(&request.profile, request.connection_sha256, expected)?;
-    let library = request.library.as_deref().map(Path::new);
-    if library.is_some_and(|path| !path.is_absolute() || path.file_name().is_none()) {
-        return Err("plugin_library_path_invalid");
+impl PreparedLogin {
+    pub fn read(
+        expected: &str,
+        cipher: &LocalCipher,
+        channel: &mut dyn Transport,
+    ) -> Result<Self, &'static str> {
+        let payload = request(channel, cipher)?;
+        let request = parse_request::<PublicLogin<'_>>(&payload)?;
+        let server =
+            selected_public_profile(&request.profile, request.connection_sha256, expected)?;
+        let library = request.library;
+        if library
+            .as_deref()
+            .map(Path::new)
+            .is_some_and(|path| !path.is_absolute() || path.file_name().is_none())
+        {
+            return Err("plugin_library_path_invalid");
+        }
+        server
+            .password_selection()?
+            .ok_or("server_profile_invalid")?;
+        let credential = Credential::from_public(
+            request
+                .password
+                .as_ref()
+                .map(|value| ekdys_peer::account::password::user_password(value.as_str()))
+                .transpose()?,
+            request.remember,
+            request.resume,
+            false,
+        )?;
+        Ok(Self {
+            server,
+            user: request.user.to_owned(),
+            credential,
+            library,
+        })
     }
-    let (authority, deployment) = server
-        .password_selection()?
-        .ok_or("server_profile_invalid")?;
-    let user = request.user.to_owned();
-    let credential = Credential::from_public(
-        request
-            .password
-            .as_ref()
-            .map(|value| ekdys_peer::account::password::user_password(value.as_str()))
-            .transpose()?,
-        request.remember,
-        request.resume,
-        false,
-    )?;
-    drop(payload);
-    with_decisions(protected, library, |decisions| {
+
+    pub fn library(&self) -> Option<&Path> {
+        self.library.as_deref().map(Path::new)
+    }
+
+    pub fn run(
+        self,
+        decisions: Option<&dyn account::Decisions>,
+        worker_path: WorkerPath,
+        cipher: &LocalCipher,
+        channel: &mut dyn Transport,
+    ) -> Result<(), &'static str> {
+        let library = self.library.as_deref().map(Path::new);
+        let credential = self.credential;
+        let server = &self.server;
+        let user = &self.user;
+        let (authority, deployment) = server
+            .password_selection()?
+            .ok_or("server_profile_invalid")?;
         if server.administrator_profile() {
             let Credential::Resume(token) = credential else {
                 return Err("account_workspace_unavailable");
             };
             return participant::run(
-                &server,
-                &user,
+                server,
+                user,
                 token,
-                library.ok_or("plugin_library_path_invalid")?,
+                (library.ok_or("plugin_library_path_invalid")?, worker_path),
                 decisions,
                 cipher,
                 channel,
@@ -288,21 +315,23 @@ fn run_public(
                 generation: None,
             },
             Login::Public {
-                profile: &server,
-                selection: LoginName::parse(authority, deployment, &user)?,
+                profile: server,
+                selection: LoginName::parse(authority, deployment, user)?,
                 credential,
                 library,
                 decisions,
             },
+            worker_path,
             cipher,
             channel,
         )
-    })
+    }
 }
 
 fn run_login(
     identity: Identity<'_>,
     #[cfg_attr(not(unix), allow(unused_mut))] mut login: Login<'_>,
+    worker_path: WorkerPath,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
@@ -404,7 +433,7 @@ fn run_login(
         #[cfg(unix)]
         let mut plugin_sessions = plugins::PluginSessions::new();
         let worker = (lifetime.is_some() && (registry_login || library.is_some()))
-            .then(crate::terminal::execution::worker_path)
+            .then(worker_path)
             .transpose()?;
         let mut workspace = decisions.map_or_else(Workspace::default, |store| {
             Workspace::with_decisions(store, deployment, user)

@@ -1,11 +1,11 @@
 //! The private CLI registration flow. Native launchers hold all input and output.
 
-use super::account_transport::Transport;
+use super::Transport;
 use super::server_frames::{
     deliver, deliver_bytes, optional_secret, parse_request, request, secret_text,
-    selected_public_profile, with_public_channel,
+    selected_public_profile,
 };
-use ekdys_cli::{server_channel::LocalCipher, server_profile::Control};
+use crate::{server_channel::LocalCipher, server_profile::Control};
 use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_peer::account::email;
 use serde::Deserialize;
@@ -14,10 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
-
-pub(super) fn open(expected: &str) -> Result<(), &'static str> {
-    with_public_channel(expected, |cipher, channel| run(expected, cipher, channel))
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +43,7 @@ struct Registration<'a> {
     apply: bool,
 }
 
-fn run(
+pub fn register(
     expected: &str,
     cipher: &LocalCipher,
     channel: &mut (impl Transport + ?Sized),
@@ -83,7 +79,7 @@ type ConfirmInput<'a> =
 type ReceiptOutput<'a> =
     &'a dyn Fn(email::Receipt, &dyn Fn() -> Result<(), &'static str>) -> Result<(), &'static str>;
 
-pub(super) fn exchange(
+pub fn exchange(
     cipher: &LocalCipher,
     channel: &mut (impl Transport + ?Sized),
     run: impl FnOnce(

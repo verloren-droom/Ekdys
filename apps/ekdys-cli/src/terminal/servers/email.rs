@@ -1,6 +1,6 @@
 //! Private local consumer of the shared server-authoritative mailbox protocol.
 use super::*;
-use crate::terminal::registration::exchange;
+use ekdys_cli::account_channel::exchange;
 use ekdys_cli::servers::ServerAccess;
 use ekdys_peer::account::email;
 

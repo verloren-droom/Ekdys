@@ -1,8 +1,8 @@
 //! Fixed service management through the original encrypted local controller.
-use super::{account_transport::Transport, server_frames::*};
+use super::{Transport, server_frames::*};
 #[cfg(unix)]
-use ekdys_cli::servers::{AdministratorLogin, Registry, RegistryKey, ServerAccess};
-use ekdys_cli::{server_channel::LocalCipher, server_profile::Control};
+use crate::servers::{AdministratorLogin, Registry, RegistryKey, ServerAccess};
+use crate::{server_channel::LocalCipher, server_profile::Control};
 use ekdys_core::encoding::{encode_hex, parse_hex};
 #[cfg(unix)]
 use ekdys_executor::local_channel::LocalChannel;
@@ -56,13 +56,7 @@ struct PublicStart<'a> {
     revoke: bool,
 }
 
-pub(super) fn open(expected: &str) -> Result<(), &'static str> {
-    with_public_channel(expected, |cipher, channel| {
-        run_public(expected, cipher, channel)
-    })
-}
-
-fn run_public(
+pub fn manage(
     expected: &str,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
@@ -90,7 +84,7 @@ fn run_public(
 }
 
 #[cfg(unix)]
-pub(super) fn run(
+pub fn manage_registered(
     path: &Path,
     profile: &str,
     expected: &str,

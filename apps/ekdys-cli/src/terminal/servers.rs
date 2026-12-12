@@ -5,7 +5,7 @@ mod email;
 mod media;
 mod rotation;
 use super::write_stdout;
-use super::{login, management, server_frames::*};
+use ekdys_cli::account_channel::{manage_registered, run_registered, server_frames::*};
 use ekdys_cli::{
     server_channel::LocalCipher,
     servers::{Change, Control, Registry, RegistryKey, ServerProfile},
@@ -40,6 +40,10 @@ verified same-UID anonymous socketpair: root32; change/probe then encrypted JSON
 change operations: add, replace, default, bind, unbind, remove; all configuration fields use confidential input\n\
 responses: tag1+len32+encrypted candidate, confirm sha256 as32 bytes, tag2+len32+encrypted result\n\
 probe verifies transport only; no login, grants, alternate server, P2P fallback or replay\n";
+fn text(value: &OsString) -> Result<&str, &'static str> {
+    value.to_str().ok_or("server_arguments_invalid")
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "lowercase", deny_unknown_fields)]
 enum Request<'a> {
@@ -134,7 +138,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     let cipher = LocalCipher::new(root.clone(), text(profile)?)?;
     let key = RegistryKey::new(root)?;
     if operation == "manage" {
-        return management::run(
+        return manage_registered(
             Path::new(path),
             text(profile)?,
             expected.ok_or("server_arguments_invalid")?,
@@ -184,14 +188,17 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         );
     }
     if matches!(operation, "login" | "login-password" | "connect-account") {
-        return login::run(
+        return run_registered(
             operation,
-            Path::new(path),
-            text(profile)?,
-            expected.ok_or("server_arguments_invalid")?,
+            (
+                Path::new(path),
+                text(profile)?,
+                expected.ok_or("server_arguments_invalid")?,
+            ),
             key,
             &cipher,
             &mut channel,
+            super::execution::worker_path,
         );
     }
     let payload = if matches!(operation, "change" | "probe" | "plugin-route") {

@@ -1,11 +1,11 @@
 //! Native custody for the CLI’s encrypted account channel.
 
-use ekdys_cli::gui::account::Decisions;
-use std::{
-    io::{Read, Write},
-    path::Path,
-    time::Instant,
+use ekdys_cli::{
+    account_channel::{Transport, open_cipher},
+    gui::account::Decisions,
+    server_channel::LocalCipher,
 };
+use std::path::Path;
 
 #[cfg(unix)]
 #[path = "account_transport/unix.rs"]
@@ -14,10 +14,15 @@ mod platform;
 #[path = "account_transport/windows.rs"]
 mod platform;
 
-pub(super) fn with_channel<T>(
-    run: impl FnOnce(&mut dyn Transport) -> Result<T, &'static str>,
-) -> Result<T, &'static str> {
-    platform::with_channel(run)
+pub(super) fn with_channel(
+    expected: &str,
+    run: impl FnOnce(&LocalCipher, &mut dyn Transport) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    ekdys_cli::account_channel::validate_binding(expected)?;
+    platform::with_channel(|channel| {
+        let cipher = open_cipher(expected, channel)?;
+        run(&cipher, channel)
+    })
 }
 
 pub(super) fn with_decisions<T>(
@@ -32,11 +37,4 @@ pub(super) fn with_decisions<T>(
     } else {
         run(None)
     }
-}
-
-pub(super) trait Transport: Read + Write {
-    fn started(&self) -> Instant;
-    fn deadline(&self) -> Instant;
-    fn set_deadline(&mut self, deadline: Instant);
-    fn peer_is_idle(&self) -> bool;
 }

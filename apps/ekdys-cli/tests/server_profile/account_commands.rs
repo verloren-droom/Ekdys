@@ -210,6 +210,62 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
 
 #[test]
 fn public_password_login_keeps_the_authenticated_session_through_logout() {
+    public_password_login(|threads, digest, profile| {
+        let mut command = cli();
+        command
+            .args(["server", "connect-public-account", digest])
+            .stderr(Stdio::piped());
+        let (input, output) = channel(&mut command);
+        let child = command.spawn().unwrap();
+        drop(command);
+        let launcher = threads.spawn(move || exchange_login(input, output, profile, digest));
+        let result = finish(child);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
+        launcher.join().unwrap().unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn native_account_library_reuses_the_authenticated_session_without_a_cli_process() {
+    use ekdys_cli::account_channel::{PreparedLogin, open_cipher};
+    use ekdys_executor::local_channel::LocalChannel;
+    use std::os::{fd::AsFd, unix::net::UnixStream};
+
+    public_password_login(|threads, digest, profile| {
+        let (caller, adapter) = UnixStream::pair().unwrap();
+        caller
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        caller
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let input = caller.try_clone().unwrap();
+        let launcher = threads.spawn(move || exchange_login(input, caller, profile, digest));
+        let mut transport = LocalChannel::new(adapter.as_fd()).unwrap();
+        let cipher = open_cipher(digest, &mut transport).unwrap();
+        let login = PreparedLogin::read(digest, &cipher, &mut transport).unwrap();
+        login
+            .run(
+                None,
+                || panic!("account login must not start a worker"),
+                &cipher,
+                &mut transport,
+            )
+            .unwrap();
+        drop(adapter);
+        launcher.join().unwrap().unwrap();
+    });
+}
+
+fn public_password_login(
+    connect: impl for<'scope, 'env> FnOnce(&'scope thread::Scope<'scope, 'env>, &'env str, String),
+) {
     let pki = super::Pki::new();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut selected = profile(&listener, &pki);
@@ -220,13 +276,6 @@ fn public_password_login_keeps_the_authenticated_session_through_logout() {
         .unwrap()
         .connection_reference();
     let digest = reference["connectionSha256"].as_str().unwrap();
-    let mut command = cli();
-    command
-        .args(["server", "connect-public-account", digest])
-        .stderr(Stdio::piped());
-    let (mut input, mut output) = channel(&mut command);
-    let child = command.spawn().unwrap();
-    drop(command);
     thread::scope(|threads| {
         let server = threads.spawn(|| {
             serve(listener, &pki, b"ekdys-account-devices/1", |session| {
@@ -243,38 +292,51 @@ fn public_password_login_keeps_the_authenticated_session_through_logout() {
                 Ok(())
             })
         });
-        let launcher = threads.spawn(move || -> io::Result<()> {
-            let root = [9; 32];
-            let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
-            let user = format!("user:{}", "07".repeat(16));
-            input.write_all(&root)?;
-            let request = serde_json::json!({
-                "profile": profile, "connectionSha256": digest, "user": user, "password": "a".repeat(64),
-            });
-            send_peer_frame(&mut input, &cipher.seal(0, Zeroizing::new(request.to_string().into_bytes())).unwrap())?;
-            let signed_in = read_reply(&mut output, &cipher)?;
-            assert_eq!(signed_in["state"], "logged-in");
-            assert_eq!(signed_in["id"], user);
-            assert_eq!(signed_in["sequence"], 0);
-            send_peer_frame(&mut input, &cipher.seal(0, Zeroizing::new(br#"{"operation":"logout","sequence":1}"#.to_vec())).unwrap())?;
-            let signed_out = read_reply(&mut output, &cipher)?;
-            assert_eq!(signed_out["state"], "logged-out");
-            assert_eq!(signed_out["sequence"], 1);
-            assert_eq!(signed_out["id"], user);
-            // Keep the trusted input owner alive through the CLI's final delivery check.
-            assert_eq!(output.read(&mut [0; 1])?, 0);
-            Ok(())
-        });
-        let result = finish(child);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(result.stdout.is_empty() && result.stderr.is_empty());
-        launcher.join().unwrap().unwrap();
+
+        connect(threads, digest, profile);
         server.join().unwrap().unwrap();
     });
+}
+
+fn exchange_login(
+    mut input: impl Write,
+    mut output: impl Read,
+    profile: String,
+    digest: &str,
+) -> io::Result<()> {
+    let root = [9; 32];
+    let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
+    let user = format!("user:{}", "07".repeat(16));
+    input.write_all(&root)?;
+    let request = serde_json::json!({
+        "profile": profile, "connectionSha256": digest, "user": user, "password": "a".repeat(64),
+    });
+    send_peer_frame(
+        &mut input,
+        &cipher
+            .seal(0, Zeroizing::new(request.to_string().into_bytes()))
+            .unwrap(),
+    )?;
+    let signed_in = read_reply(&mut output, &cipher)?;
+    assert_eq!(signed_in["state"], "logged-in");
+    assert_eq!(signed_in["id"], user);
+    assert_eq!(signed_in["sequence"], 0);
+    send_peer_frame(
+        &mut input,
+        &cipher
+            .seal(
+                0,
+                Zeroizing::new(br#"{"operation":"logout","sequence":1}"#.to_vec()),
+            )
+            .unwrap(),
+    )?;
+    let signed_out = read_reply(&mut output, &cipher)?;
+    assert_eq!(signed_out["state"], "logged-out");
+    assert_eq!(signed_out["sequence"], 1);
+    assert_eq!(signed_out["id"], user);
+    // Keep the trusted input owner alive through the final delivery check.
+    assert_eq!(output.read(&mut [0; 1])?, 0);
+    Ok(())
 }
 
 fn authenticate_subject(
