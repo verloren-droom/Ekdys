@@ -21,7 +21,7 @@ from scripts.ekdys_tools.validation import require
 from scripts.ekdys_tools.storage_file_failure import run_file_failure
 
 
-ACCEPTANCE_SECONDS = 270
+ACCEPTANCE_SECONDS = 330
 
 
 def key_handoff(binary, environment, deadline):

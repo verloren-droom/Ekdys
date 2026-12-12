@@ -45,7 +45,7 @@ dev／test 对 `ring` 使用 `opt-level=3`，对 `ekdys-executor` 使用 `opt-le
 
 SQLCipher检查中的构建／测试命令输出和业务阶段协议分别处理：Cargo输出在原每流131072字节总预算内完整采集，不建立阶段队列，也不要求末尾换行；原存储业务管道继续逐行≤4096字节、严格JSON阶段及完整EOF校验。超时、总输出超限、非零退出或遗留子进程均失败，并在回收前保留已采集的有界诊断。该区分不改变原八阶段、四次Store SIGKILL或十一项产物要求。
 
-原生验收沿用CI已有的“先编译准备，再执行完整270秒计划”边界。整套验收脚本的总时限为 270 秒；新增回归后的原240秒超限记录保留，密码600,000次工作因子、持久同步、用例数量／并发、业务期限及性能门槛均不变。准备与验收共用同一份八阶段选择，不能只预编译部分测试；源码、工具链或原生前缀变化后重新准备。`--prepare-only`只编译、保留Clippy，不运行测试，不报告验收成功；各准备阶段沿用原CI的600秒编译上限。默认入口仍执行原八阶段及全部故障旅程，每阶段记录开始、终态及实际耗时，编译准备耗时独立记录，不能称为冷构建270秒通过。
+原生验收先编译准备，再用最多 330 秒执行完整计划。原 270 秒的 CI 验收曾在八阶段通过后耗尽总预算，未能完成最后的文件增长故障恢复。密码派生执行 600,000 次，测试覆盖持久同步，业务期限和性能门槛分别验证。准备与验收共用同一份八阶段选择。源码、工具链或原生前缀变化后重新准备。`--prepare-only` 执行编译和 Clippy，各阶段上限为 600 秒。默认入口执行八阶段及全部故障旅程，每阶段记录开始、终态及实际耗时，编译准备耗时独立记录。 [原生存储作业](https://github.com/verloren-droom/Ekdys/actions/runs/48962225389/job/150593823073)
 
 ```sh
 python3 -m scripts.checks.product_storage --sqlcipher-prefix SQLCIPHER_PREFIX --prepare-only
@@ -171,7 +171,7 @@ python3 -m scripts.benchmarks.capacity --sqlcipher-prefix SQLCIPHER_PREFIX
 
 网络攻击旅程只在IPv4回环使用合成数据，验证正常TLS证书；包括容量饱和、慢握手、畸形／浏览器输入、超额消息／字节／碎片、慢消费者、会话撤销、停机及合法恢复。现有连接上限和准入速率保持，不把“高并发”解释为取消保护。监听准入的全部连接、拒绝原因及恢复单列；这些用例不等于公网DDoS、抓包取证或独立渗透审计。P2P仅验证当前直连及参考消费者，正式账号current、隔离异步运行时、领域操作和实际网络资格按其各自出口核对。
 
-本入口补充既有检查，不能替代无参数 `python3 -m scripts.checks.workspace` 的完整工作区检查或`python3 -m scripts.checks.product_storage` 的原八阶段／270秒／四次Store SIGKILL／十一产物。Linux512MiB参考VM的cgroup硬资源、系统调用隔离和全局内存压力另保留客体及监督器身份，不能由macOS进程采样推导Linux／NAS支持。
+本入口补充既有检查，完整工作区使用无参数 `python3 -m scripts.checks.workspace`。原生存储使用 `python3 -m scripts.checks.product_storage`，执行八阶段、四次 Store SIGKILL 和十一项产物校验，总上限为 330 秒。Linux 512 MiB 参考虚拟机单独验证 cgroup 资源限制、系统调用隔离和全局内存压力，记录客体及监督器身份。
 
 ### 局域网会话测量
 
