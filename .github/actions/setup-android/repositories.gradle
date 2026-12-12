@@ -1,18 +1,13 @@
 // Apply to the Flutter SDK's included build as well as the app.
 gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
-        def jetbrainsGroups = 'org\\.jetbrains(?:\\.kotlin(?:\\..+)?)?'
-        // Flutter's included Kotlin build also resolves org.jetbrains:annotations.
-        // Prefer the Central mirror before the Portal redirects to rate-limited Central.
+        // The Plugin Portal redirects Maven Central dependencies to rate-limited Central.
+        // Prefer the Central mirror for the complete plugin build classpath.
         maven {
-            name = 'JetBrainsMavenCentralMirror'
+            name = 'MavenCentralMirror'
             url = uri('https://maven-central.storage-download.googleapis.com/maven2')
-            content { includeGroupByRegex(jetbrainsGroups) }
         }
-        mavenCentral {
-            name = 'JetBrainsMavenCentral'
-            content { includeGroupByRegex(jetbrainsGroups) }
-        }
+        mavenCentral()
         gradlePluginPortal()
     }
 }
