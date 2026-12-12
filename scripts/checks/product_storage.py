@@ -21,7 +21,7 @@ from scripts.ekdys_tools.validation import require
 from scripts.ekdys_tools.storage_file_failure import run_file_failure
 
 
-ACCEPTANCE_SECONDS = 330
+ACCEPTANCE_SECONDS = 270
 
 
 def key_handoff(binary, environment, deadline):
@@ -142,10 +142,10 @@ def acceptance_commands(environment, target):
         [environment["CARGO"], "build", "-p", "ekdys-worker", "--locked", "--offline",
          "--target-dir", str(target), "--message-format=json"],
         [environment["CARGO"], "clippy", *server, "--all-targets", "--", "-D", "warnings"],
-        # Keep compiler artifact receipts and failure diagnostics within the
-        # original capture budget as the complete library test set grows.
+        # Bound parallelism for independent server library fixtures. The
+        # storage crash and startup suites retain their serial execution.
         [environment["CARGO"], "test", *server, "--lib", "--message-format=json", "--",
-         "--test-threads=1", "--nocapture", "--format=terse"],
+         "--test-threads=2", "--nocapture", "--format=terse"],
         [environment["CARGO"], "test", *server, "--bin", "ekdys-server", "--message-format=json", "--",
          "--test-threads=1"],
         [environment["CARGO"], "test", *server, "--test", "startup", "--message-format=json", "--",

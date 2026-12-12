@@ -154,7 +154,7 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流公开 Release。CLI 和图形客户端从该 Release 校验并安装构建归档。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
-原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，提前生成 TypeScript 夹具，并在验收计时前构建测试与 worker。准备和验收共用 `CARGO_PROFILE_DEV_OPT_LEVEL=3` 构建，保留开发断言与行号。`python3 -m scripts.checks.product_storage` 使用 330 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。任务保留验证日志、构建日志、生成的收据及许可证。
+原生存储任务在 macOS 15 准备固定版本的静态 SQLCipher，提前生成 TypeScript 夹具，并在验收计时前构建测试与 worker。准备和验收共用 `CARGO_PROFILE_DEV_OPT_LEVEL=3` 构建，保留开发断言与行号。`python3 -m scripts.checks.product_storage` 使用 270 秒总时限，执行八阶段、四次 Store SIGKILL 与恢复，检查十一项产物。服务端库阶段最多同时运行两个测试。任务保留验证日志、构建日志、生成的收据及许可证。
 
 外部 Actions 按完整提交固定。普通检查使用 `contents: read`，检出时禁用凭据保留。发布权限由发布任务单独持有。各平台和目标环境的实际资格见[进度](progress.md)。
 
