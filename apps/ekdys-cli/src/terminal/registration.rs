@@ -1,9 +1,9 @@
 //! The private CLI registration flow. Native launchers hold all input and output.
 
-use super::account_transport::{Transport, with_channel};
+use super::account_transport::Transport;
 use super::server_frames::{
-    deliver, deliver_bytes, optional_secret, parse_request, read_root, request, secret_text,
-    selected_public_profile,
+    deliver, deliver_bytes, optional_secret, parse_request, request, secret_text,
+    selected_public_profile, with_public_channel,
 };
 use ekdys_cli::{server_channel::LocalCipher, server_profile::Control};
 use ekdys_core::encoding::{encode_hex, parse_hex};
@@ -16,13 +16,7 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(super) fn open(expected: &str) -> Result<(), &'static str> {
-    if parse_hex::<32>(expected).is_none_or(|value| value == [0; 32]) {
-        return Err("server_arguments_invalid");
-    }
-    with_channel(|channel| {
-        let cipher = LocalCipher::new(read_root(channel)?, expected)?;
-        run(expected, &cipher, channel)
-    })
+    with_public_channel(expected, |cipher, channel| run(expected, cipher, channel))
 }
 
 #[derive(Deserialize)]

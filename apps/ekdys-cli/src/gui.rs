@@ -1,5 +1,4 @@
 //! One GUI-owned application connection; Host owns each admitted widget.
-#[cfg(unix)]
 pub mod account;
 #[cfg(unix)]
 mod approvals;

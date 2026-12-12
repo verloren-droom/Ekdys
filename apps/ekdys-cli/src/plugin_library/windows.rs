@@ -162,7 +162,6 @@ fn directory_error(error: io::Error) -> &'static str {
     }
 }
 
-#[cfg(test)]
 pub(super) fn open_private_directory(path: &Path) -> Result<File, &'static str> {
     let security = PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?;
     open_private_directory_with(path, &security)

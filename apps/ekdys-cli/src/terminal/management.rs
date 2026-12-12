@@ -1,8 +1,5 @@
 //! Fixed service management through the original encrypted local controller.
-use super::{
-    account_transport::{Transport, with_channel},
-    server_frames::*,
-};
+use super::{account_transport::Transport, server_frames::*};
 #[cfg(unix)]
 use ekdys_cli::servers::{AdministratorLogin, Registry, RegistryKey, ServerAccess};
 use ekdys_cli::{server_channel::LocalCipher, server_profile::Control};
@@ -60,12 +57,8 @@ struct PublicStart<'a> {
 }
 
 pub(super) fn open(expected: &str) -> Result<(), &'static str> {
-    if parse_hex::<32>(expected).is_none_or(|value| value == [0; 32]) {
-        return Err("server_arguments_invalid");
-    }
-    with_channel(|channel| {
-        let cipher = LocalCipher::new(read_root(channel)?, expected)?;
-        run_public(expected, &cipher, channel)
+    with_public_channel(expected, |cipher, channel| {
+        run_public(expected, cipher, channel)
     })
 }
 

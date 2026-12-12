@@ -2,7 +2,7 @@
 use super::*;
 use account::{Lease, OpenReply, PluginConnection};
 use ekdys_peer::account::management::{Action, Participant, participant_key};
-use ekdys_peer::account::presence;
+use ekdys_peer::account::{password::UserSelection, plugins::CallReply, presence};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 
@@ -192,9 +192,9 @@ pub(super) fn run(
     user: &str,
     token: Lease,
     library: &Path,
-    store: Option<ekdys_cli::gui::SharedDecisions<'_>>,
+    store: Option<&dyn account::Decisions>,
     cipher: &LocalCipher,
-    channel: &mut LocalChannel<'_>,
+    channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
     let (authority, deployment) = server
         .password_selection()?
@@ -202,9 +202,9 @@ pub(super) fn run(
     let name = LoginName::Subject(UserSelection::new(authority, deployment, user)?);
     let credential = participant_key(&token);
     drop(token);
-    let lifetime = live::Lifetime::new(channel.started);
-    let idle = channel.idle_observer();
-    let cancelled = || !idle();
+    let lifetime = live::Lifetime::new(channel.started());
+    let channel = RefCell::new(channel);
+    let cancelled = || !channel.borrow().peer_is_idle();
     let traffic = ekdys_peer::Traffic::default();
     let control = Control::for_live(&lifetime, &cancelled).with_traffic(&traffic);
     let mut session = ParticipantSession {
@@ -216,17 +216,22 @@ pub(super) fn run(
         credential,
         attached: None,
     };
+    let worker = crate::terminal::execution::worker_path()?;
     let mut workspace = store.map_or_else(Workspace::default, |store| {
         Workspace::with_decisions(store, deployment, user)
     });
-    let worker = crate::terminal::execution::worker_path()?;
     let identity = |sequence: u32, state: &str| json!({"sequence":sequence,"state":state,"role":"user","authentication":"password","authority":authority,"deployment":deployment,"id":user,"traffic":traffic.take_sample()});
     session.check()?;
-    deliver(channel, cipher, 2, &identity(0, "logged-in"))?;
+    deliver(
+        &mut **channel.borrow_mut(),
+        cipher,
+        2,
+        &identity(0, "logged-in"),
+    )?;
     let mut budget = CommandBudget::new(live::MAX_COMMANDS);
     for sequence in 1..=u32::MAX {
         let raw = loop {
-            if let Some(raw) = request_live(channel, cipher, &lifetime)? {
+            if let Some(raw) = request_live(&mut **channel.borrow_mut(), cipher, &lifetime)? {
                 break raw;
             }
             session.check()?;
@@ -260,15 +265,25 @@ pub(super) fn run(
                 let mut reply = identity(sequence, "workspace");
                 reply["workspace"] = result.receipt(u64::from(sequence), &workspace, &account);
                 // Requests use independently authenticated TLS exchanges; there is no idle network socket.
-                account.delivery(deliver(channel, cipher, 2, &reply))?;
+                account.delivery(deliver(&mut **channel.borrow_mut(), cipher, 2, &reply))?;
             }
             Command::Whoami { .. } => {
                 session.check()?;
-                deliver(channel, cipher, 2, &identity(sequence, "logged-in"))?;
+                deliver(
+                    &mut **channel.borrow_mut(),
+                    cipher,
+                    2,
+                    &identity(sequence, "logged-in"),
+                )?;
             }
             Command::Logout { .. } => {
                 workspace.close(&mut session)?;
-                return deliver(channel, cipher, 2, &identity(sequence, "logged-out"));
+                return deliver(
+                    &mut **channel.borrow_mut(),
+                    cipher,
+                    2,
+                    &identity(sequence, "logged-out"),
+                );
             }
             _ => return Err("server_request_invalid"),
         }

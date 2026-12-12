@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+公开配置的登录、注册与管理共用一套本机加密帧和 Unix／Windows 通道适配。账号工作区通过借用的保管接口读取并更新持久批准，缺少保管时提供会话内批准。macOS ARM64 的 33 项定向回归及 CLI 严格 Clippy 通过，含真实 CLI TLS 登录到退出、注册、管理和持久批准。2 项大文件专项按条件跳过。Windows x64 GNU 链接了同一回归，Android ARM64 与 iOS ARM64 模拟器目标通过 CLI 交叉检查。Windows 原生账号窗体、系统凭据存储及 iOS 安装运行时仍待接入。 [跨端边界](../architecture/overview.md#跨端一致性与维护成本)
+
 公开配置的管理员命令 `manage-public` 和邮箱注册命令共用受保护的本机通道。管理员选择、TLS 认证和发布确认由同一 CLI 实现处理。macOS ARM64 的公开配置、注册和管理回环回归通过，Windows x64 GNU 交叉检查通过，随包 MSVC CLI 的实际结果待复验。Windows 注册夹具显式读回对端 TLS 关闭通知后再释放连接。图形账号入口和持续登录适配仍待完成。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 GitHub 插件安装以精确 Release 标签链接为入口。CLI 校验附件及构建归档，检查更新时按相同发布标识和三段数字版本选择候选。第一方发布流程仅上传 Release 附件。已实测公开的 `plugin-chat-ts-v0.1.1` 客户端归档安装、包摘要复核及当前版本检查。macOS ARM64 的 CLI、核心、包准入及原生更新共 147 项 Rust 测试通过，1 项显式跳过。Flutter 92 项、SDK 91 项及发布工具 3 项通过，Windows x64 GNU 交叉检查通过。Flutter 测试首轮遇到磁盘不足，后续修正签名计划与在线候选使用独立版本的测试断言，三套组件测试复跑通过。 [插件包来源](../contracts/host/package-sources.md) · [真实下载标签](https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1)

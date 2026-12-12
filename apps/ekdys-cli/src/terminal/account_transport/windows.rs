@@ -1,20 +1,34 @@
 //! The Windows launcher passes two checked overlapped pipes to its direct child.
 
-use super::Transport;
+use super::{Decisions, Transport};
 use ekdys_private::inherited_pipes::InheritedPipes;
 use std::{
     io::{self, Read, Write},
+    path::Path,
     time::{Duration, Instant},
 };
 
-pub(super) struct Channel {
+pub(super) fn with_channel<T>(
+    run: impl FnOnce(&mut dyn Transport) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    run(&mut Channel::stdio()?)
+}
+
+pub(super) fn with_decisions<T>(
+    _: &Path,
+    _: impl FnOnce(&dyn Decisions) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    Err("gui_permission_state_unavailable")
+}
+
+struct Channel {
     pipes: InheritedPipes,
     started: Instant,
     deadline: Instant,
 }
 
 impl Channel {
-    pub(super) fn stdio() -> Result<Self, &'static str> {
+    fn stdio() -> Result<Self, &'static str> {
         let started = Instant::now();
         Ok(Self {
             pipes: InheritedPipes::stdio_private().map_err(|_| "local_channel_required")?,

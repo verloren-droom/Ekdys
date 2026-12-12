@@ -1,23 +1,37 @@
 //! Native custody for the CLI’s encrypted account channel.
 
+use ekdys_cli::gui::account::Decisions;
 use std::{
     io::{Read, Write},
+    path::Path,
     time::Instant,
 };
+
+#[cfg(unix)]
+#[path = "account_transport/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "account_transport/windows.rs"]
+mod platform;
 
 pub(super) fn with_channel<T>(
     run: impl FnOnce(&mut dyn Transport) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        let input = std::io::stdin();
-        run(&mut ekdys_executor::local_channel::LocalChannel::new(
-            input.as_fd(),
-        )?)
+    platform::with_channel(run)
+}
+
+pub(super) fn with_decisions<T>(
+    protected: bool,
+    library: Option<&Path>,
+    run: impl FnOnce(Option<&dyn Decisions>) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    if protected {
+        platform::with_decisions(library.ok_or("plugin_library_path_invalid")?, |store| {
+            run(Some(store))
+        })
+    } else {
+        run(None)
     }
-    #[cfg(windows)]
-    run(&mut windows::Channel::stdio()?)
 }
 
 pub(super) trait Transport: Read + Write {
@@ -26,25 +40,3 @@ pub(super) trait Transport: Read + Write {
     fn set_deadline(&mut self, deadline: Instant);
     fn peer_is_idle(&self) -> bool;
 }
-
-#[cfg(unix)]
-impl Transport for ekdys_executor::local_channel::LocalChannel<'_> {
-    fn started(&self) -> Instant {
-        self.started
-    }
-
-    fn deadline(&self) -> Instant {
-        self.deadline
-    }
-
-    fn set_deadline(&mut self, deadline: Instant) {
-        self.deadline = deadline;
-    }
-
-    fn peer_is_idle(&self) -> bool {
-        self.peer_is_idle()
-    }
-}
-
-#[cfg(windows)]
-mod windows;

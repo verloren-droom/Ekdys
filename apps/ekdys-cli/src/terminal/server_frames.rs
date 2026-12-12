@@ -1,14 +1,29 @@
 //! Bounded framed messages shared by the CLI's private account commands.
 
+use super::account_transport::{Transport, with_channel};
 use ekdys_cli::{
     server_channel::{LocalCipher, MAX_MESSAGE_BYTES},
     server_profile::ServerProfile,
 };
+use ekdys_core::encoding::parse_hex;
 use serde::Deserialize;
 #[cfg(unix)]
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use zeroize::Zeroizing;
+
+pub(super) fn with_public_channel(
+    expected: &str,
+    run: impl FnOnce(&LocalCipher, &mut dyn Transport) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    if parse_hex::<32>(expected).is_none_or(|value| value == [0; 32]) {
+        return Err("server_arguments_invalid");
+    }
+    with_channel(|channel| {
+        let cipher = LocalCipher::new(read_root(channel)?, expected)?;
+        run(&cipher, channel)
+    })
+}
 
 pub(super) fn secret_text<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

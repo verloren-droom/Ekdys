@@ -2,6 +2,8 @@
 #[cfg(any(unix, windows))]
 mod account_transport;
 #[cfg(any(unix, windows))]
+mod login;
+#[cfg(any(unix, windows))]
 mod management;
 #[cfg(any(unix, windows))]
 mod registration;

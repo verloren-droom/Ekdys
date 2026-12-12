@@ -4,6 +4,8 @@ pub(crate) mod email;
 pub(crate) mod management;
 #[cfg(any(unix, windows))]
 pub use management::ManagementClient;
+#[cfg(any(unix, windows))]
+mod session;
 
 use crate::https;
 use ekdys_core::JsonObject;

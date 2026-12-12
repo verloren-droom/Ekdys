@@ -293,6 +293,25 @@ pub struct SharedDecisions<'a> {
     keeper: BorrowedFd<'a>,
 }
 
+impl super::account::Decisions for SharedDecisions<'_> {
+    fn get(
+        &self,
+        package: &[u8; 32],
+        scope: &str,
+    ) -> Result<Option<Vec<Capability>>, &'static str> {
+        self.get_scoped(package, Some(scope))
+    }
+
+    fn update(
+        &self,
+        package: &[u8; 32],
+        scope: &str,
+        capabilities: &[Capability],
+    ) -> Result<(), &'static str> {
+        self.update_scoped(package, capabilities, Some(scope))
+    }
+}
+
 impl<'a> SharedDecisions<'a> {
     pub fn new(library: &Path, keeper: BorrowedFd<'a>) -> Result<Self, &'static str> {
         use nix::fcntl::{FcntlArg, FdFlag, fcntl};

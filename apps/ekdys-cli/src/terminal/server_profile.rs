@@ -14,6 +14,7 @@ const USAGE: &str = "ekdys-cli server check-public PROFILE_JSON\n\
     ekdys-cli server public-profile inspect | public-profile check ORIGIN | public-profile discover ORIGIN\n\
     public-profile reads only public profile JSON from stdin.\n\
     ekdys-cli server register-public CONNECTION_SHA256\n\
+    ekdys-cli server connect-public-account CONNECTION_SHA256 [--protected-approvals]\n\
     ekdys-cli server manage-public CONNECTION_SHA256\n\
     Check a public server profile supplied by your deployment administrator.\n";
 
@@ -44,6 +45,17 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
             super::registration::open(digest.to_str().ok_or("server_arguments_invalid")?)
         }
         [command, ..] if command == "register-public" => Err("server_arguments_invalid"),
+        [command, digest, options @ ..]
+            if command == "connect-public-account"
+                && (options.is_empty()
+                    || matches!(options, [flag] if flag == "--protected-approvals")) =>
+        {
+            super::login::open(
+                !options.is_empty(),
+                digest.to_str().ok_or("server_arguments_invalid")?,
+            )
+        }
+        [command, ..] if command == "connect-public-account" => Err("server_arguments_invalid"),
         [command, digest] if command == "manage-public" => {
             super::management::open(digest.to_str().ok_or("server_arguments_invalid")?)
         }

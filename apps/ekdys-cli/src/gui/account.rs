@@ -62,7 +62,18 @@ struct Active<'a> {
 pub struct Workspace<'a> {
     active: Option<Active<'a>>,
     windows: std::collections::HashMap<u64, Active<'a>>,
-    decisions: Option<(super::SharedDecisions<'a>, String)>,
+    decisions: Option<(&'a dyn Decisions, String)>,
+}
+
+pub trait Decisions {
+    fn get(&self, package: &[u8; 32], scope: &str)
+    -> Result<Option<Vec<Capability>>, &'static str>;
+    fn update(
+        &self,
+        package: &[u8; 32],
+        scope: &str,
+        capabilities: &[Capability],
+    ) -> Result<(), &'static str>;
 }
 
 pub type Lease = Zeroizing<[u8; 32]>;
@@ -290,7 +301,7 @@ impl Packages<'_> {
 }
 
 impl<'a> Workspace<'a> {
-    pub fn with_decisions(store: super::SharedDecisions<'a>, deployment: &str, user: &str) -> Self {
+    pub fn with_decisions(store: &'a dyn Decisions, deployment: &str, user: &str) -> Self {
         let mut scope = ring::digest::Context::new(&ring::digest::SHA256);
         scope.update(b"Ekdys plugin approval account\0\x01");
         scope.update(deployment.as_bytes());
@@ -464,7 +475,7 @@ impl<'a> Workspace<'a> {
                 let mut lease = None;
                 if installed && let Some((store, scope)) = &self.decisions {
                     response["canRemember"] = true.into();
-                    let saved = store.get_scoped(runtime.package.sha256(), Some(scope))?;
+                    let saved = store.get(runtime.package.sha256(), scope)?;
                     if let Some(selected) = saved {
                         if review {
                             response["granted"] = json!(selected);
@@ -538,10 +549,10 @@ impl<'a> Workspace<'a> {
                     if active.runtime.installed
                         && let Some((store, scope)) = &self.decisions
                     {
-                        store.update_scoped(
+                        store.update(
                             active.runtime.package.sha256(),
+                            scope,
                             if remember { &selected } else { &[] },
-                            Some(scope),
                         )?;
                         active.runtime.remembered = remember;
                     }
@@ -589,7 +600,7 @@ impl<'a> Workspace<'a> {
                         .map_err(|_| "account_workspace_transport")?;
                 }
                 if let Some((store, scope)) = &self.decisions {
-                    store.update_scoped(package.sha256(), &[], Some(scope))?;
+                    store.update(package.sha256(), scope, &[])?;
                 }
                 Ok(json!({"status":"permissions_revoked"}))
             })(),
@@ -649,13 +660,13 @@ impl<'a> Workspace<'a> {
 
     fn refresh_remembered(
         active: &mut Active<'a>,
-        decisions: Option<&(super::SharedDecisions<'a>, String)>,
+        decisions: Option<&(&'a dyn Decisions, String)>,
     ) -> Result<(), &'static str> {
         if active.runtime.remembered {
             let (store, scope) = decisions.ok_or("gui_permission_state_unavailable")?;
             let runtime = &mut active.runtime;
             let selected = store
-                .get_scoped(runtime.package.sha256(), Some(scope))?
+                .get(runtime.package.sha256(), scope)?
                 .ok_or("gui_permission_state_changed")?;
             if selected != runtime.selected {
                 return Err("gui_permission_state_changed");
@@ -734,7 +745,7 @@ fn evaluate(
     input: &str,
     account: &mut Account<'_>,
     lease: &mut Option<Zeroizing<[u8; 32]>>,
-    decisions: Option<&(super::SharedDecisions<'_>, String)>,
+    decisions: Option<&(&dyn Decisions, String)>,
 ) -> Result<String, CallError> {
     let plugin = &runtime.package.manifest().id;
     let Ok(ticket) = runtime.host.begin_call(plugin, Capability::AccountInvoke) else {
@@ -745,11 +756,7 @@ fn evaluate(
         runtime.current()?;
         if runtime.remembered {
             let (store, scope) = decisions.ok_or("gui_permission_state_unavailable")?;
-            if store
-                .get_scoped(runtime.package.sha256(), Some(scope))?
-                .as_deref()
-                != Some(&runtime.selected)
-            {
+            if store.get(runtime.package.sha256(), scope)?.as_deref() != Some(&runtime.selected) {
                 return Err("gui_permission_state_changed".into());
             }
         }

@@ -162,26 +162,11 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
     thread::scope(|threads| {
         let peer = threads.spawn(|| {
             serve(listener, &pki, b"ekdys-peer/1", |session| {
-                let scope = management::PASSWORD_SCOPE.as_bytes();
-                let mut preface = b"EkdysPeer\x01".to_vec();
-                preface.push(scope.len() as u8);
-                preface.extend_from_slice(scope);
-                let mut offered = vec![0; preface.len()];
-                session.read_exact(&mut offered)?;
-                assert_eq!(offered, preface);
-                session.write_all(&preface)?;
-                session.flush()?;
-                let selected = password::UserSelection::parse(&read_peer_frame(session)?).unwrap();
-                assert_eq!(selected.instance, INSTANCE);
-                assert_eq!(selected.deployment, DEPLOYMENT);
-                assert_eq!(selected.user, [7; 16]);
-                let binding = session
-                    .conn
-                    .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
-                    .unwrap();
-                send_peer_frame(session, &password::challenge(&selected, &binding).unwrap())?;
-                assert_eq!(&*read_peer_frame(session)?, "a".repeat(64).as_bytes());
-                send_peer_frame(session, &management::identity(&selected).unwrap())?;
+                let selected = authenticate_subject(
+                    session,
+                    management::PASSWORD_SCOPE,
+                    management::identity,
+                )?;
                 let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
                 assert_eq!(request.action, management::Action::Status);
                 let hash = request.confirmation(&selected).unwrap();
@@ -223,6 +208,110 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
     assert_eq!(result, serde_json::json!({"state":"running"}));
 }
 
+#[test]
+fn public_password_login_keeps_the_authenticated_session_through_logout() {
+    let pki = super::Pki::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut selected = profile(&listener, &pki);
+    selected["account_authority"] = encode_hex(&INSTANCE).into();
+    selected["account_deployment"] = encode_hex(&DEPLOYMENT).into();
+    let profile = selected.to_string();
+    let reference = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
+        .unwrap()
+        .connection_reference();
+    let digest = reference["connectionSha256"].as_str().unwrap();
+    let mut command = cli();
+    command
+        .args(["server", "connect-public-account", digest])
+        .stderr(Stdio::piped());
+    let (mut input, mut output) = channel(&mut command);
+    let child = command.spawn().unwrap();
+    drop(command);
+    thread::scope(|threads| {
+        let server = threads.spawn(|| {
+            serve(listener, &pki, b"ekdys-account-devices/1", |session| {
+                authenticate_subject(
+                    session,
+                    "dev.ekdys.account-live-password-only",
+                    password::identity,
+                )?;
+                assert_eq!(&*read_peer_frame(session)?, [1, 2].as_slice());
+                send_peer_frame(session, &[1, 2])?;
+                session.conn.send_close_notify();
+                session.flush()?;
+                assert_eq!(session.read(&mut [0; 1])?, 0);
+                Ok(())
+            })
+        });
+        let launcher = threads.spawn(move || -> io::Result<()> {
+            let root = [9; 32];
+            let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
+            let user = format!("user:{}", "07".repeat(16));
+            input.write_all(&root)?;
+            let request = serde_json::json!({
+                "profile": profile, "connectionSha256": digest, "user": user, "password": "a".repeat(64),
+            });
+            send_peer_frame(&mut input, &cipher.seal(0, Zeroizing::new(request.to_string().into_bytes())).unwrap())?;
+            let signed_in = read_reply(&mut output, &cipher)?;
+            assert_eq!(signed_in["state"], "logged-in");
+            assert_eq!(signed_in["id"], user);
+            assert_eq!(signed_in["sequence"], 0);
+            send_peer_frame(&mut input, &cipher.seal(0, Zeroizing::new(br#"{"operation":"logout","sequence":1}"#.to_vec())).unwrap())?;
+            let signed_out = read_reply(&mut output, &cipher)?;
+            assert_eq!(signed_out["state"], "logged-out");
+            assert_eq!(signed_out["sequence"], 1);
+            assert_eq!(signed_out["id"], user);
+            // Keep the trusted input owner alive through the CLI's final delivery check.
+            assert_eq!(output.read(&mut [0; 1])?, 0);
+            Ok(())
+        });
+        let result = finish(child);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
+        launcher.join().unwrap().unwrap();
+        server.join().unwrap().unwrap();
+    });
+}
+
+fn authenticate_subject(
+    session: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
+    scope: &str,
+    identity: impl FnOnce(&password::UserSelection) -> Result<Vec<u8>, &'static str>,
+) -> io::Result<password::UserSelection> {
+    let mut preface = b"EkdysPeer\x01".to_vec();
+    preface.push(scope.len() as u8);
+    preface.extend_from_slice(scope.as_bytes());
+    let mut offered = vec![0; preface.len()];
+    session.read_exact(&mut offered)?;
+    assert_eq!(offered, preface);
+    session.write_all(&preface)?;
+    session.flush()?;
+    let selected = password::UserSelection::parse(&read_peer_frame(session)?).unwrap();
+    assert_eq!(selected.instance, INSTANCE);
+    assert_eq!(selected.deployment, DEPLOYMENT);
+    assert_eq!(selected.user, [7; 16]);
+    let binding = session
+        .conn
+        .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
+        .unwrap();
+    send_peer_frame(session, &password::challenge(&selected, &binding).unwrap())?;
+    assert_eq!(&*read_peer_frame(session)?, "a".repeat(64).as_bytes());
+    send_peer_frame(session, &identity(&selected).unwrap())?;
+    Ok(selected)
+}
+
+fn read_reply(input: &mut impl Read, cipher: &LocalCipher) -> io::Result<serde_json::Value> {
+    let mut tag = [0];
+    input.read_exact(&mut tag)?;
+    assert_eq!(tag[0], 2);
+    let bytes = read_peer_frame(input)?;
+    Ok(serde_json::from_slice(&cipher.open(tag[0], &bytes).unwrap()).unwrap())
+}
+
 fn read_peer_frame(input: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut length = [0; 4];
     input.read_exact(&mut length)?;
@@ -240,7 +329,9 @@ fn send_peer_frame(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn channel(command: &mut std::process::Command) -> (impl Write + use<>, impl Read + use<>) {
+fn channel(
+    command: &mut std::process::Command,
+) -> (impl Write + Send + use<>, impl Read + Send + use<>) {
     use std::os::{fd::OwnedFd, unix::net::UnixStream};
     let (caller, child) = UnixStream::pair().unwrap();
     caller
@@ -254,7 +345,9 @@ fn channel(command: &mut std::process::Command) -> (impl Write + use<>, impl Rea
 }
 
 #[cfg(windows)]
-fn channel(command: &mut std::process::Command) -> (impl Write + use<>, impl Read + use<>) {
+fn channel(
+    command: &mut std::process::Command,
+) -> (impl Write + Send + use<>, impl Read + Send + use<>) {
     let (input, writer) = ekdys_private::inherited_pipes::input_pipe().unwrap();
     let (output, reader) = ekdys_private::inherited_pipes::output_pipe().unwrap();
     command.stdin(input).stdout(output);

@@ -20,9 +20,7 @@ mod storage;
 #[cfg(windows)]
 #[path = "plugin_library/storage_windows.rs"]
 mod storage;
-#[cfg(any(unix, test))]
-use platform::open_private_directory;
-use platform::{Selection, private_directory};
+use platform::{Selection, open_private_directory, private_directory};
 
 const MAX_PACKAGES: usize = 64;
 
@@ -351,7 +349,6 @@ fn workspace_lease(
 
 /// The native account process may open a current installation, while the GUI
 /// CLI retains exclusive ownership of catalog writes.
-#[cfg(any(unix, test))]
 pub(super) fn open_workspace(
     root: &Path,
     digest: &str,
