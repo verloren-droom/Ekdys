@@ -3,7 +3,7 @@
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
 use ekdys_cli::server_channel::LocalCipher;
 use ekdys_core::encoding::encode_hex;
-use ekdys_peer::account::{email, registration::Status};
+use ekdys_peer::account::{email, management, password, registration::Status};
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener},
@@ -84,7 +84,11 @@ fn registration_status_keeps_the_selected_tls_service_and_private_channel() {
                 session.write_all(&(response.len() as u32).to_be_bytes())?;
                 session.write_all(&response)?;
                 session.conn.send_close_notify();
-                session.flush()
+                session.flush()?;
+                // Finish both directions of TLS before closing TCP. Windows
+                // can reset a socket closed with the client's alert unread.
+                assert_eq!(session.read(&mut [0; 1])?, 0);
+                Ok(())
             })
         });
         let child = command.spawn().unwrap();
@@ -116,6 +120,123 @@ fn registration_status_keeps_the_selected_tls_service_and_private_channel() {
         br#"{"state":"pending-approval"}"#
     );
     assert_eq!(output.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn administrator_status_uses_verified_private_channel_and_selected_tls_service() {
+    let pki = super::Pki::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut selected = profile(&listener, &pki);
+    selected["account_authority"] = encode_hex(&INSTANCE).into();
+    selected["account_deployment"] = encode_hex(&DEPLOYMENT).into();
+    selected["account_role"] = "administrator".into();
+    let profile = selected.to_string();
+    let reference = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
+        .unwrap()
+        .connection_reference();
+    let digest = reference["connectionSha256"].as_str().unwrap();
+    refused(
+        cli()
+            .args(["server", "manage-public", digest])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap(),
+        "local_channel_required",
+    );
+
+    let mut command = cli();
+    command
+        .args(["server", "manage-public", digest])
+        .stderr(Stdio::piped());
+    let (mut input, mut output) = channel(&mut command);
+    let root = [9; 32];
+    let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
+    let request = serde_json::json!({
+        "profile": profile, "connectionSha256": digest,
+        "user": format!("user:{}", "07".repeat(16)), "password": "a".repeat(64),
+        "action": management::Action::Status,
+    });
+    let sealed = cipher
+        .seal(0, Zeroizing::new(request.to_string().into_bytes()))
+        .unwrap();
+    thread::scope(|threads| {
+        let peer = threads.spawn(|| {
+            serve(listener, &pki, b"ekdys-peer/1", |session| {
+                let scope = management::PASSWORD_SCOPE.as_bytes();
+                let mut preface = b"EkdysPeer\x01".to_vec();
+                preface.push(scope.len() as u8);
+                preface.extend_from_slice(scope);
+                let mut offered = vec![0; preface.len()];
+                session.read_exact(&mut offered)?;
+                assert_eq!(offered, preface);
+                session.write_all(&preface)?;
+                session.flush()?;
+                let selected = password::UserSelection::parse(&read_peer_frame(session)?).unwrap();
+                assert_eq!(selected.instance, INSTANCE);
+                assert_eq!(selected.deployment, DEPLOYMENT);
+                assert_eq!(selected.user, [7; 16]);
+                let binding = session
+                    .conn
+                    .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
+                    .unwrap();
+                send_peer_frame(session, &password::challenge(&selected, &binding).unwrap())?;
+                assert_eq!(&*read_peer_frame(session)?, "a".repeat(64).as_bytes());
+                send_peer_frame(session, &management::identity(&selected).unwrap())?;
+                let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
+                assert_eq!(request.action, management::Action::Status);
+                let hash = request.confirmation(&selected).unwrap();
+                let response =
+                    management::response(&hash, &serde_json::json!({"state":"running"})).unwrap();
+                send_peer_frame(session, &response)?;
+                session.conn.send_close_notify();
+                session.flush()?;
+                assert_eq!(session.read(&mut [0; 1])?, 0);
+                Ok(())
+            })
+        });
+        let child = command.spawn().unwrap();
+        drop(command);
+        let sent = input
+            .write_all(&root)
+            .and_then(|()| input.write_all(&(sealed.len() as u32).to_be_bytes()))
+            .and_then(|()| input.write_all(&sealed));
+        let result = finish(child);
+        drop(input);
+        sent.unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
+        peer.join().unwrap().unwrap();
+    });
+    let mut header = [0; 5];
+    output.read_exact(&mut header).unwrap();
+    assert_eq!(header[0], 2);
+    let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
+    assert!((49..=4096).contains(&length));
+    let mut envelope = vec![0; length];
+    output.read_exact(&mut envelope).unwrap();
+    let result: serde_json::Value =
+        serde_json::from_slice(&cipher.open(2, &envelope).unwrap()).unwrap();
+    assert_eq!(result, serde_json::json!({"state":"running"}));
+}
+
+fn read_peer_frame(input: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut length = [0; 4];
+    input.read_exact(&mut length)?;
+    let size = u32::from_be_bytes(length) as usize;
+    assert!((1..=4096).contains(&size));
+    let mut body = Zeroizing::new(vec![0; size]);
+    input.read_exact(&mut body)?;
+    Ok(body)
+}
+
+fn send_peer_frame(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    output.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    output.write_all(bytes)?;
+    output.flush()
 }
 
 #[cfg(unix)]
@@ -152,5 +273,5 @@ fn finish(mut child: Child) -> Output {
     };
     let _ = child.kill();
     child.wait().unwrap();
-    panic!("registration child: {error}");
+    panic!("account CLI child: {error}");
 }

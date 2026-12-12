@@ -1,5 +1,6 @@
 //! The private CLI registration flow. Native launchers hold all input and output.
 
+use super::account_transport::{Transport, with_channel};
 use super::server_frames::{
     deliver, deliver_bytes, optional_secret, parse_request, read_root, request, secret_text,
     selected_public_profile,
@@ -10,7 +11,6 @@ use ekdys_peer::account::email;
 use serde::Deserialize;
 use std::{
     cell::{Cell, RefCell},
-    io::{Read, Write},
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -19,47 +19,11 @@ pub(super) fn open(expected: &str) -> Result<(), &'static str> {
     if parse_hex::<32>(expected).is_none_or(|value| value == [0; 32]) {
         return Err("server_arguments_invalid");
     }
-    #[cfg(unix)]
-    let stdin = std::io::stdin();
-    #[cfg(unix)]
-    let mut channel = {
-        use std::os::fd::AsFd;
-        ekdys_executor::local_channel::LocalChannel::new(stdin.as_fd())?
-    };
-    #[cfg(windows)]
-    let mut channel = windows::Channel::stdio()?;
-    let cipher = LocalCipher::new(read_root(&mut channel)?, expected)?;
-    run(expected, &cipher, &mut channel)
+    with_channel(|channel| {
+        let cipher = LocalCipher::new(read_root(channel)?, expected)?;
+        run(expected, &cipher, channel)
+    })
 }
-
-pub(super) trait Transport: Read + Write {
-    fn started(&self) -> Instant;
-    fn deadline(&self) -> Instant;
-    fn set_deadline(&mut self, deadline: Instant);
-    fn peer_is_idle(&self) -> bool;
-}
-
-#[cfg(unix)]
-impl Transport for ekdys_executor::local_channel::LocalChannel<'_> {
-    fn started(&self) -> Instant {
-        self.started
-    }
-
-    fn deadline(&self) -> Instant {
-        self.deadline
-    }
-
-    fn set_deadline(&mut self, deadline: Instant) {
-        self.deadline = deadline;
-    }
-
-    fn peer_is_idle(&self) -> bool {
-        self.peer_is_idle()
-    }
-}
-
-#[cfg(windows)]
-mod windows;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,7 +56,7 @@ struct Registration<'a> {
 fn run(
     expected: &str,
     cipher: &LocalCipher,
-    channel: &mut impl Transport,
+    channel: &mut (impl Transport + ?Sized),
 ) -> Result<(), &'static str> {
     let payload = request(channel, cipher)?;
     let start: Registration<'_> = parse_request(&payload)?;
@@ -127,7 +91,7 @@ type ReceiptOutput<'a> =
 
 pub(super) fn exchange(
     cipher: &LocalCipher,
-    channel: &mut impl Transport,
+    channel: &mut (impl Transport + ?Sized),
     run: impl FnOnce(
         &Control<'_>,
         CodeInput<'_>,

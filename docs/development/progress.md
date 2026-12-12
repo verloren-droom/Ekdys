@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+公开配置的管理员命令 `manage-public` 和邮箱注册命令共用受保护的本机通道。管理员选择、TLS 认证和发布确认由同一 CLI 实现处理。macOS ARM64 的公开配置、注册和管理回环回归通过，Windows x64 GNU 交叉检查通过，随包 MSVC CLI 的实际结果待复验。Windows 注册夹具显式读回对端 TLS 关闭通知后再释放连接。图形账号入口和持续登录适配仍待完成。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
+
 GitHub 插件安装以精确 Release 标签链接为入口。CLI 校验附件及构建归档，检查更新时按相同发布标识和三段数字版本选择候选。第一方发布流程仅上传 Release 附件。已实测公开的 `plugin-chat-ts-v0.1.1` 客户端归档安装、包摘要复核及当前版本检查。macOS ARM64 的 CLI、核心、包准入及原生更新共 147 项 Rust 测试通过，1 项显式跳过。Flutter 92 项、SDK 91 项及发布工具 3 项通过，Windows x64 GNU 交叉检查通过。Flutter 测试首轮遇到磁盘不足，后续修正签名计划与在线候选使用独立版本的测试断言，三套组件测试复跑通过。 [插件包来源](../contracts/host/package-sources.md) · [真实下载标签](https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1)
 
 SDK 将 `ekdys-plugin init` 和 `ekdys-plugin build` 打包为一个 `.mjs` 文件。安装 SDK 即取得构建依赖。初始化支持客户端、服务端及空白 TypeScript 或 JavaScript 入口，本地构建无需 GitHub 仓库。SDK 打包检查在仓库外安装，核对空白模板、双目标、本地包与 Release 附件、资源与语言、重复构建及失败后保留现有产物。第一方插件共用同一输出逻辑。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)

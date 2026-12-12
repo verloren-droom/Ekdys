@@ -1,7 +1,7 @@
 //! CLI-owned server selection; remote account authority stays in the directory.
 mod email;
 mod management;
-pub use management::{AdministratorLogin, ManagementClient};
+pub use management::AdministratorLogin;
 mod policy;
 mod session;
 use crate::https;

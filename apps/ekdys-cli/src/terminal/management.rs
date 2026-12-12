@@ -1,12 +1,27 @@
 //! Fixed service management through the original encrypted local controller.
-use super::*;
-use ekdys_cli::servers::{AdministratorLogin, ServerAccess};
+use super::{
+    account_transport::{Transport, with_channel},
+    server_frames::*,
+};
+#[cfg(unix)]
+use ekdys_cli::servers::{AdministratorLogin, Registry, RegistryKey, ServerAccess};
+use ekdys_cli::{server_channel::LocalCipher, server_profile::Control};
+use ekdys_core::encoding::{encode_hex, parse_hex};
+#[cfg(unix)]
+use ekdys_executor::local_channel::LocalChannel;
+#[cfg(unix)]
+use ekdys_peer::account::password::UserSelection;
 use ekdys_peer::account::{
     management::Action,
-    password::{Credential, LoginName, UserSelection},
+    password::{Credential, LoginName},
 };
+use serde::Deserialize;
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
+use std::path::Path;
+use zeroize::Zeroizing;
 
+#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start<'a> {
@@ -44,10 +59,20 @@ struct PublicStart<'a> {
     revoke: bool,
 }
 
-pub(super) fn run_public(
+pub(super) fn open(expected: &str) -> Result<(), &'static str> {
+    if parse_hex::<32>(expected).is_none_or(|value| value == [0; 32]) {
+        return Err("server_arguments_invalid");
+    }
+    with_channel(|channel| {
+        let cipher = LocalCipher::new(read_root(channel)?, expected)?;
+        run_public(expected, &cipher, channel)
+    })
+}
+
+fn run_public(
     expected: &str,
     cipher: &LocalCipher,
-    channel: &mut LocalChannel<'_>,
+    channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
     let payload = request(channel, cipher)?;
     let start: PublicStart<'_> = parse_request(&payload)?;
@@ -71,6 +96,7 @@ pub(super) fn run_public(
     )
 }
 
+#[cfg(unix)]
 pub(super) fn run(
     path: &Path,
     profile: &str,
@@ -120,7 +146,7 @@ type FinishAction<'a> = &'a dyn Fn(
 ) -> Result<(), &'static str>;
 
 fn exchange(
-    (cipher, channel): (&LocalCipher, &mut LocalChannel<'_>),
+    (cipher, channel): (&LocalCipher, &mut dyn Transport),
     (action, authority, deployment): (Action, &str, &str),
     manage: impl FnOnce(
         Action,
@@ -130,24 +156,25 @@ fn exchange(
     ) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let reading = Cell::new(false);
-    let idle = channel.idle_observer();
-    let cancelled = || !reading.get() && !idle();
-    let control = Control::new(channel.deadline, &cancelled);
+    let deadline = channel.deadline();
     let channel = RefCell::new(channel);
+    let cancelled = || !reading.get() && !channel.borrow().peer_is_idle();
+    let control = Control::new(deadline, &cancelled);
     let confirmation_action = &action.clone();
     manage(
         action,
         &control,
         &|hash| {
             reading.set(true);
-            let mut channel = channel.borrow_mut();
+            let mut owner = channel.borrow_mut();
             deliver(
-                &mut **channel,
+                &mut **owner,
                 cipher,
                 1,
                 &serde_json::json!({"state":"confirmation-required", "action": confirmation_action, "deployment":deployment, "instance":authority, "confirmation":encode_hex(hash)}),
             )?;
-            let payload = request(&mut **channel, cipher)?;
+            let payload = request(&mut **owner, cipher)?;
+            drop(owner);
             let confirmed: Confirm<'_> = parse_request(&payload)?;
             reading.set(false);
             control.check()?;
@@ -156,8 +183,8 @@ fn exchange(
         &|receipt, current| {
             current()?;
             let envelope = cipher.seal(2, receipt)?;
-            let mut channel = channel.borrow_mut();
             current()?;
+            let mut channel = channel.borrow_mut();
             channel
                 .write_all(&[2])
                 .and_then(|()| channel.write_all(&(envelope.len() as u32).to_be_bytes()))

@@ -10,7 +10,7 @@ struct ParticipantSession<'a> {
     supports_presence: std::cell::Cell<bool>,
     attachment_pages: std::cell::Cell<bool>,
     supports_device_connections: std::cell::Cell<bool>,
-    management: ekdys_cli::servers::ManagementClient<'a, 'a>,
+    management: ekdys_cli::server_profile::ManagementClient<'a, 'a>,
     credential: Lease,
     control: &'a Control<'a>,
     attached: Option<([u8; 32], Lease, u64)>,

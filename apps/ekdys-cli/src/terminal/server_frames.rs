@@ -43,7 +43,7 @@ pub(super) fn input_error(error: io::Error) -> &'static str {
     }
 }
 pub(super) fn deliver(
-    channel: &mut impl Write,
+    channel: &mut (impl Write + ?Sized),
     cipher: &LocalCipher,
     tag: u8,
     value: &impl serde::Serialize,
@@ -52,7 +52,7 @@ pub(super) fn deliver(
     deliver_bytes(channel, cipher, tag, json)
 }
 pub(super) fn deliver_bytes(
-    channel: &mut impl Write,
+    channel: &mut (impl Write + ?Sized),
     cipher: &LocalCipher,
     tag: u8,
     payload: Zeroizing<Vec<u8>>,
@@ -74,7 +74,7 @@ pub(super) fn parse_request<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T
         .map_err(|_| "server_request_invalid")
 }
 pub(super) fn request(
-    channel: &mut impl Read,
+    channel: &mut (impl Read + ?Sized),
     cipher: &LocalCipher,
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let mut length = [0; 4];
@@ -82,7 +82,7 @@ pub(super) fn request(
     request_body(channel, cipher, length)
 }
 pub(super) fn request_body(
-    channel: &mut impl Read,
+    channel: &mut (impl Read + ?Sized),
     cipher: &LocalCipher,
     length: [u8; 4],
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
@@ -94,7 +94,9 @@ pub(super) fn request_body(
     channel.read_exact(&mut envelope).map_err(input_error)?;
     cipher.open(0, &envelope)
 }
-pub(super) fn read_root(channel: &mut impl Read) -> Result<Zeroizing<[u8; 32]>, &'static str> {
+pub(super) fn read_root(
+    channel: &mut (impl Read + ?Sized),
+) -> Result<Zeroizing<[u8; 32]>, &'static str> {
     let mut root = Zeroizing::new([0; 32]);
     channel.read_exact(root.as_mut()).map_err(input_error)?;
     Ok(root)

@@ -3,11 +3,10 @@ mod console;
 mod devices;
 mod email;
 mod login;
-mod management;
 mod media;
 mod rotation;
-use super::server_frames::*;
 use super::write_stdout;
+use super::{management, server_frames::*};
 use ekdys_cli::{
     server_channel::LocalCipher,
     servers::{Change, Control, Registry, RegistryKey, ServerProfile},
@@ -33,7 +32,6 @@ ekdys-cli server login RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server login-password RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server connect-account RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server connect-public-account CONNECTION_SHA256\n\
-ekdys-cli server manage-public CONNECTION_SHA256\n\
 ekdys-cli server devices RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server rotate-password RECORD PROFILE CURRENT_SHA256\n\
 ekdys-cli server email RECORD PROFILE CURRENT_SHA256\n\
@@ -108,22 +106,14 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         return write_stdout(format_args!("{USAGE}"));
     }
     if let [operation, digest, options @ ..] = args
-        && (options.is_empty()
-            || (operation == "connect-public-account"
-                && matches!(options, [flag] if flag == "--protected-approvals")))
-        && matches!(
-            operation.to_str(),
-            Some("connect-public-account" | "manage-public")
-        )
+        && operation == "connect-public-account"
+        && (options.is_empty() || matches!(options, [flag] if flag == "--protected-approvals"))
     {
         let expected = text(digest)?;
         let input = io::stdin();
         let mut channel = LocalChannel::new(input.as_fd())?;
         let cipher = LocalCipher::new(read_root(&mut channel)?, expected)?;
-        return match operation.to_str() {
-            Some("manage-public") => management::run_public(expected, &cipher, &mut channel),
-            _ => login::run_public(!options.is_empty(), expected, &cipher, &mut channel),
-        };
+        return login::run_public(!options.is_empty(), expected, &cipher, &mut channel);
     }
     if let [operation, profile] = args
         && matches!(

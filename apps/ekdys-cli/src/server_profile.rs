@@ -1,5 +1,9 @@
 //! Public deployment selection and verified transport diagnostics.
 pub(crate) mod email;
+#[cfg(any(unix, windows))]
+pub(crate) mod management;
+#[cfg(any(unix, windows))]
+pub use management::ManagementClient;
 
 use crate::https;
 use ekdys_core::JsonObject;

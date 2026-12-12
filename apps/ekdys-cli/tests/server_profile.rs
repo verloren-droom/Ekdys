@@ -3,8 +3,8 @@
 mod pki;
 
 #[cfg(any(unix, windows))]
-#[path = "server_profile/registration.rs"]
-mod registration;
+#[path = "server_profile/account_commands.rs"]
+mod account_commands;
 
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{management, password, services};
