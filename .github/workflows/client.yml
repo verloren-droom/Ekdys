@@ -184,6 +184,7 @@ jobs:
               -o "Dir::Etc::SourceList=$ubuntu_sources"
               -o Dir::Etc::SourceParts=-
               -o Acquire::Languages=none
+              -o Acquire::ForceIPv4=true
               -o Acquire::Retries=3
               -o Acquire::http::Timeout=30
               -o Acquire::https::Timeout=30
