@@ -1,6 +1,13 @@
 // Apply to the Flutter SDK's included build as well as the app.
 gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
+        google {
+            content {
+                includeGroupByRegex('com[.]android([.].+)?')
+                includeGroupByRegex('androidx([.].+)?')
+                includeGroup('com.google.testing.platform')
+            }
+        }
         // Gradle's Kotlin DSL plugin is published only on the Plugin Portal.
         // Resolve it before Central, where a 429 can stop repository lookup.
         maven {
