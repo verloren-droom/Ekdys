@@ -255,9 +255,8 @@ pub(super) fn run(
                     workspace.handle(
                         request,
                         u64::from(sequence),
-                        &worker,
                         &mut account,
-                        account::Packages::Installed(library),
+                        Some((&worker, account::Packages::Installed(library))),
                     )?
                 } else {
                     workspace.reject_attachment(&request)

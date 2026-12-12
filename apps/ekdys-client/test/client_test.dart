@@ -2204,6 +2204,13 @@ void main() {
       };
       messenger.setMockMethodCallHandler(account, (call) async {
         if (call.method == 'announcement') return null;
+        if (call.method == 'workspace') {
+          expect(call.arguments['request']['operation'], 'presence');
+          return jsonEncode({
+            'status': 'rejected',
+            'code': 'account_presence_unavailable',
+          });
+        }
         requests.add(call.method);
         switch (call.method) {
           case 'resume':

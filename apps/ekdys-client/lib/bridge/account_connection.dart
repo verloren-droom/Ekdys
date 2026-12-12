@@ -2403,16 +2403,18 @@ final class AccountConnection extends ChangeNotifier {
   bool get hasWorkspaceSession =>
       supported && session != null && runtime.pluginDirectory != null;
 
+  bool get hasDeviceSession =>
+      supported && session != null && (!administrator || hasWorkspaceSession);
+
   Future<Map<String, dynamic>> workspace(
     int owner,
     Map<String, Object?> request,
   ) async {
     final operation = request['operation'];
+    final deviceOperation =
+        operation == 'presence' || operation == 'connection';
     final waitForChannel =
-        operation == 'close' ||
-        (operation != 'presence' &&
-            operation != 'connection' &&
-            devices.syncing);
+        operation == 'close' || (!deviceOperation && devices.syncing);
     if (waitForChannel && busy && session == owner) {
       final elapsed = Stopwatch()..start();
       const budget = Duration(seconds: 16);
@@ -2426,7 +2428,10 @@ final class AccountConnection extends ChangeNotifier {
         await (_channelChange ??= Completer<void>()).future.timeout(remaining);
       }
     }
-    if (_disposed || !hasWorkspaceSession || session != owner || busy) {
+    if (_disposed ||
+        !(deviceOperation ? hasDeviceSession : hasWorkspaceSession) ||
+        session != owner ||
+        busy) {
       throw const CliOperationError('account_workspace_unavailable');
     }
     final attempt = _attempt;

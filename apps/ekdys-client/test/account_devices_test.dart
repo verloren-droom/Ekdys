@@ -53,8 +53,7 @@ void main() {
     'online devices reflow across widths, text scales and persisted visibility',
     (tester) async {
       final storage = _Preferences()..unreadable.add('device.discovery.hidden');
-      final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
-        ..passwordOnly = true;
+      final runtime = TestServerRuntime()..passwordOnly = true;
       final connection = AccountConnection(
         capabilities: const {AccountCapability.signIn},
         runtime: runtime,
@@ -85,6 +84,8 @@ void main() {
       });
       await connection.saveServer(runtime.origin, utf8.encode('{}'));
       expect(await connection.signIn({}), isTrue);
+      expect(connection.hasDeviceSession, isTrue);
+      expect(connection.hasWorkspaceSession, isFalse);
       await tester.pump(Duration.zero);
       expect(platforms, isEmpty);
       expect(directory.preferenceFailed, isTrue);

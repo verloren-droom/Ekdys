@@ -60,7 +60,7 @@ class AccountDevices extends ChangeNotifier {
   }
 
   void observe() {
-    final session = account.hasWorkspaceSession ? account.session : null;
+    final session = account.hasDeviceSession ? account.session : null;
     if (_owner == session || _disposed) return;
     _owner = session;
     _timer?.cancel();

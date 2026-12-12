@@ -365,9 +365,8 @@ impl<'a> Workspace<'a> {
         &mut self,
         request: Request,
         generation: u64,
-        worker: &'a Path,
         account: &mut Account<'_>,
-        packages: Packages<'_>,
+        plugins: Option<(&'a Path, Packages<'_>)>,
     ) -> Result<Outcome, &'static str> {
         (account.current)()?;
         let target = match &request {
@@ -392,7 +391,7 @@ impl<'a> Workspace<'a> {
             && let Some(window) = self.windows.remove(&id)
         {
             let main = self.active.replace(window);
-            let result = self.handle(request, generation, worker, account, packages);
+            let result = self.handle(request, generation, account, plugins);
             if let Some(window) = self.active.take() {
                 self.windows.insert(window.runtime.id, window);
             }
@@ -445,6 +444,7 @@ impl<'a> Workspace<'a> {
                 sha256,
                 review,
             } => (|| {
+                let (worker, packages) = plugins.ok_or("account_workspace_unavailable")?;
                 let loaded = packages.load(package.as_deref(), &sha256);
                 let session_grants = if review {
                     loaded.as_ref().ok().and_then(|(_, package)| {
@@ -590,6 +590,7 @@ impl<'a> Workspace<'a> {
                 })
             })(),
             Request::RevokePermissions { sha256 } => (|| {
+                let (_, packages) = plugins.ok_or("account_workspace_unavailable")?;
                 let (_installation, package) = packages.load(None, &sha256)?;
                 if self
                     .active

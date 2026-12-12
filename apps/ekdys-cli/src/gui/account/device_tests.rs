@@ -86,9 +86,8 @@ fn account_must_still_be_current_when_the_system_answers() {
         workspace.handle(
             serde_json::from_value(value).unwrap(),
             1,
-            worker,
             &mut account,
-            Packages::Installed(worker),
+            Some((worker, Packages::Installed(worker))),
         )
     };
     let Outcome::View(request) = handle(action.clone()).unwrap() else {

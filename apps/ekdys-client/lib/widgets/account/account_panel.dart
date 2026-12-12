@@ -706,7 +706,7 @@ class _AccountPanelState extends State<AccountPanel>
                 ],
               ),
             ),
-            if (widget.connection.hasWorkspaceSession)
+            if (widget.connection.hasDeviceSession)
               PageSection(
                 child: AccountDeviceList(
                   directory: widget.connection.devices,

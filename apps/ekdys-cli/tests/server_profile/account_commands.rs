@@ -3,7 +3,7 @@
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
 use ekdys_cli::server_channel::LocalCipher;
 use ekdys_core::encoding::encode_hex;
-use ekdys_peer::account::{email, management, password, registration::Status};
+use ekdys_peer::account::{email, management, password, presence, registration::Status};
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener},
@@ -284,8 +284,13 @@ fn public_password_login(
                     "dev.ekdys.account-live-password-only",
                     password::identity,
                 )?;
-                assert_eq!(&*read_peer_frame(session)?, [1, 2].as_slice());
-                send_peer_frame(session, &[1, 2])?;
+                let mut presence = [1, presence::COMMAND].to_vec();
+                assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
+                assert_eq!(&*read_peer_frame(session)?, b"null");
+                presence.extend_from_slice(br#"{"visible":false,"devices":[]}"#);
+                send_peer_frame(session, &presence)?;
+                assert_eq!(&*read_peer_frame(session)?, [2, 2].as_slice());
+                send_peer_frame(session, &[2, 2])?;
                 session.conn.send_close_notify();
                 session.flush()?;
                 assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -321,18 +326,44 @@ fn exchange_login(
     assert_eq!(signed_in["state"], "logged-in");
     assert_eq!(signed_in["id"], user);
     assert_eq!(signed_in["sequence"], 0);
+    for (sequence, request, expected) in [
+        (
+            1,
+            serde_json::json!({"operation":"presence","platform":null}),
+            serde_json::json!({"sequence":1,"status":"presence","listing":{"visible":false,"devices":[]}}),
+        ),
+        (
+            2,
+            serde_json::json!({"operation":"open","sha256":"01".repeat(32)}),
+            serde_json::json!({"sequence":2,"status":"rejected","code":"account_workspace_unavailable"}),
+        ),
+    ] {
+        let command =
+            serde_json::json!({"operation":"workspace","sequence":sequence,"request":request});
+        send_peer_frame(
+            &mut input,
+            &cipher
+                .seal(0, Zeroizing::new(command.to_string().into_bytes()))
+                .unwrap(),
+        )?;
+        let reply = read_reply(&mut output, &cipher)?;
+        assert_eq!(reply["state"], "workspace");
+        assert_eq!(reply["sequence"], sequence);
+        assert_eq!(reply["id"], user);
+        assert_eq!(reply["workspace"], expected);
+    }
     send_peer_frame(
         &mut input,
         &cipher
             .seal(
                 0,
-                Zeroizing::new(br#"{"operation":"logout","sequence":1}"#.to_vec()),
+                Zeroizing::new(br#"{"operation":"logout","sequence":3}"#.to_vec()),
             )
             .unwrap(),
     )?;
     let signed_out = read_reply(&mut output, &cipher)?;
     assert_eq!(signed_out["state"], "logged-out");
-    assert_eq!(signed_out["sequence"], 1);
+    assert_eq!(signed_out["sequence"], 3);
     assert_eq!(signed_out["id"], user);
     // Keep the trusted input owner alive through the final delivery check.
     assert_eq!(output.read(&mut [0; 1])?, 0);

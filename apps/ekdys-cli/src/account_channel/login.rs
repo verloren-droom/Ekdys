@@ -617,7 +617,7 @@ fn run_login(
                 Command::Workspace {
                     request: ekdys_core::JsonObject(request),
                     ..
-                } if let Some(worker) = &worker => {
+                } if lifetime.is_some() => {
                     #[cfg(unix)]
                     let shares_connection = |package: &Package| {
                         registry
@@ -629,25 +629,21 @@ fn run_login(
                                 &control,
                             )
                     };
-                    let packages = if let Some(path) = library {
-                        account::Packages::Installed(path)
-                    } else {
-                        #[cfg(windows)]
-                        return Err("server_request_invalid");
+                    let plugins = worker.as_deref().and_then(|worker| {
+                        if let Some(path) = library {
+                            return Some((worker, account::Packages::Installed(path)));
+                        }
                         #[cfg(unix)]
-                        account::Packages::Registry(&shares_connection)
-                    };
+                        if registry_login {
+                            return Some((worker, account::Packages::Registry(&shares_connection)));
+                        }
+                        None
+                    });
                     let mut account =
                         account::Account::new(session, user, current, library.map(|_| &traffic));
                     let delivered = (|| {
                         let result = if admitted {
-                            workspace.handle(
-                                request,
-                                u64::from(sequence),
-                                worker,
-                                &mut account,
-                                packages,
-                            )?
+                            workspace.handle(request, u64::from(sequence), &mut account, plugins)?
                         } else {
                             workspace.reject_attachment(&request)
                         };
