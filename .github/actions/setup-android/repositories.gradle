@@ -1,6 +1,16 @@
 // Apply to the Flutter SDK's included build as well as the app.
 gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
+        // Gradle's Kotlin DSL plugin is published only on the Plugin Portal.
+        // Resolve it before Central, where a 429 can stop repository lookup.
+        maven {
+            name = 'GradleKotlinDsl'
+            url = uri('https://plugins.gradle.org/m2')
+            content {
+                includeModule('org.gradle.kotlin.kotlin-dsl', 'org.gradle.kotlin.kotlin-dsl.gradle.plugin')
+                includeModule('org.gradle.kotlin', 'gradle-kotlin-dsl-plugins')
+            }
+        }
         // The Plugin Portal redirects Maven Central dependencies to rate-limited Central.
         // Prefer the Central mirror for the complete plugin build classpath.
         maven {
