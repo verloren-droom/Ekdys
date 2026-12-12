@@ -49,6 +49,8 @@ macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应
 
 Linux 和 Windows 共用 Flutter 资源、CLI、worker 和构建信息的装配规则。程序后缀、目标架构和系统安装格式由平台决定。
 
+平台完成原生功能、安装及更新验收后，正式产物去掉文件名中的 `preview` 后缀。构建产物、发布附件、更新清单及客户端的识别规则同步切换。预发行标签继续使用上文定义的 `preview.N`。
+
 同一工作流自动暂存 Linux x64 预览归档和 Windows 预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装。Windows 随包提供 Visual C++ 运行库、CLI 和 worker。「插件」页可检查 `.tar.gz`、`.tgz` 或插件目录，显示包内容摘要和适用的归档摘要。worker 在隔离可用前拒绝执行。CI 使用带空格及中文的路径复核安装、归档检查、覆盖安装和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
 
 ### Windows 签名归档
