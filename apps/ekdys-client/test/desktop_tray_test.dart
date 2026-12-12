@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:ekdys_client/desktop_tray.dart';
 import 'package:ekdys_client/account/account_action.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/widgets/account/account_panel.dart';
@@ -127,7 +128,7 @@ void main() {
     tester,
   ) async {
     final account = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: TestServerRuntime(),
       storage: TestServerPreferences(),
     );
@@ -223,7 +224,7 @@ void main() {
         ..passwordOnly = true
         ..administrator = true;
       final account = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -1491,7 +1492,7 @@ void main() {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
       final account = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );

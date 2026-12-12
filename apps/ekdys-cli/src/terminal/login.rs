@@ -4,10 +4,6 @@ use super::{
     server_frames::*,
 };
 use ekdys_cli::gui::account::{self, Workspace};
-#[cfg(unix)]
-use ekdys_cli::servers::{DeviceLogin, HostPasswordLogin, PluginAccountTarget};
-#[cfg(unix)]
-use ekdys_cli::servers::{Registry, RegistryKey};
 use ekdys_cli::{
     server_channel::LocalCipher,
     server_profile::{Control, ServerProfile},
@@ -16,7 +12,7 @@ use ekdys_core::encoding::{encode_hex, parse_hex};
 #[cfg(unix)]
 use ekdys_package::Package;
 #[cfg(unix)]
-use ekdys_peer::account::{DeviceSelection, password::UserSelection, plugins::CallReply};
+use ekdys_peer::account::plugins::CallReply;
 use ekdys_peer::account::{
     avatar, live,
     password::{Credential, LoginName},
@@ -31,64 +27,10 @@ use zeroize::Zeroizing;
 mod participant;
 #[cfg(unix)]
 mod plugins;
-#[derive(Deserialize)]
-#[serde(tag = "operation", rename_all = "lowercase", deny_unknown_fields)]
-enum LoginRequest {
-    #[serde(skip_deserializing)]
-    Public {
-        authority: String,
-        deployment: String,
-        user: String,
-        credential: Credential,
-    },
-    #[cfg(unix)]
-    #[serde(rename = "login")]
-    Device {
-        package: String,
-        instance: String,
-        authority: String,
-        deployment: String,
-        user: String,
-        generation: String,
-        device_key: String,
-        #[serde(deserialize_with = "secret_text")]
-        chain: Zeroizing<String>,
-        #[serde(deserialize_with = "secret_text")]
-        key: Zeroizing<String>,
-    },
-    #[cfg(unix)]
-    Password {
-        authority: String,
-        deployment: String,
-        user: String,
-        #[serde(deserialize_with = "secret_text")]
-        password: Zeroizing<String>,
-        #[serde(default, deserialize_with = "nonempty_secret")]
-        chain: Option<Zeroizing<String>>,
-        #[serde(default, deserialize_with = "nonempty_secret")]
-        key: Option<Zeroizing<String>>,
-        #[serde(default)]
-        target: Option<ekdys_core::JsonObject<Override>>,
-    },
-}
-
 #[cfg(unix)]
-fn nonempty_secret<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Zeroizing<String>>, D::Error> {
-    let value = secret_text(deserializer)?;
-    if value.is_empty() {
-        return Err(serde::de::Error::custom("empty TLS identity"));
-    }
-    Ok(Some(value))
-}
+mod registry;
 #[cfg(unix)]
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Override {
-    package: String,
-    connection_sha256: String,
-}
+pub(super) use registry::run;
 #[derive(Deserialize)]
 #[serde(
     tag = "operation",
@@ -256,27 +198,22 @@ struct PluginCallReceipt<'a> {
     value: Option<&'a str>,
 }
 
-enum Authentication<'a> {
-    Public(LoginName<'a>, Credential),
-    #[cfg(unix)]
-    Device(DeviceSelection),
-    #[cfg(unix)]
-    Password(UserSelection, Credential),
+struct Identity<'a> {
+    authority: &'a str,
+    deployment: &'a str,
+    generation: Option<&'a str>,
 }
 
-enum Location<'a> {
-    #[cfg(unix)]
-    Registry {
-        path: &'a Path,
-        profile: &'a str,
-        expected: &'a str,
-        key: RegistryKey,
+enum Login<'a> {
+    Public {
+        profile: &'a ServerProfile,
+        selection: LoginName<'a>,
+        credential: Credential,
+        library: Option<&'a Path>,
+        decisions: Option<&'a dyn account::Decisions>,
     },
-    Public(
-        &'a ServerProfile,
-        Option<&'a Path>,
-        Option<&'a dyn account::Decisions>,
-    ),
+    #[cfg(unix)]
+    Registry(registry::RegisteredLogin<'a>),
 }
 
 #[derive(Deserialize)]
@@ -317,30 +254,21 @@ fn run_public(
     let (authority, deployment) = server
         .password_selection()?
         .ok_or("server_profile_invalid")?;
-    let login = LoginRequest::Public {
-        authority: authority.into(),
-        deployment: deployment.into(),
-        user: request.user.into(),
-        credential: Credential::from_public(
-            request
-                .password
-                .as_ref()
-                .map(|value| ekdys_peer::account::password::user_password(value.as_str()))
-                .transpose()?,
-            request.remember,
-            request.resume,
-            false,
-        )?,
-    };
+    let user = request.user.to_owned();
+    let credential = Credential::from_public(
+        request
+            .password
+            .as_ref()
+            .map(|value| ekdys_peer::account::password::user_password(value.as_str()))
+            .transpose()?,
+        request.remember,
+        request.resume,
+        false,
+    )?;
     drop(payload);
-    with_decisions(protected, library, |store| {
+    with_decisions(protected, library, |decisions| {
         if server.administrator_profile() {
-            let LoginRequest::Public {
-                user,
-                credential: Credential::Resume(token),
-                ..
-            } = login
-            else {
+            let Credential::Resume(token) = credential else {
                 return Err("account_workspace_unavailable");
             };
             return participant::run(
@@ -348,187 +276,49 @@ fn run_public(
                 &user,
                 token,
                 library.ok_or("plugin_library_path_invalid")?,
-                store,
+                decisions,
                 cipher,
                 channel,
             );
         }
         run_login(
-            "connect-account",
-            Location::Public(&server, library, store),
-            login,
+            Identity {
+                authority,
+                deployment,
+                generation: None,
+            },
+            Login::Public {
+                profile: &server,
+                selection: LoginName::parse(authority, deployment, &user)?,
+                credential,
+                library,
+                decisions,
+            },
             cipher,
             channel,
         )
     })
 }
 
-#[cfg(unix)]
-pub(super) fn run(
-    mode: &str,
-    path: &Path,
-    profile: &str,
-    expected: &str,
-    key: RegistryKey,
-    cipher: &LocalCipher,
-    channel: &mut dyn Transport,
-) -> Result<(), &'static str> {
-    let payload = request(channel, cipher)?;
-    let login = parse_request::<LoginRequest>(&payload)?;
-    drop(payload);
-    run_login(
-        mode,
-        Location::Registry {
-            path,
-            profile,
-            expected,
-            key,
-        },
-        login,
-        cipher,
-        channel,
-    )
-}
-
 fn run_login(
-    mode: &str,
-    location: Location<'_>,
-    login: LoginRequest,
+    identity: Identity<'_>,
+    #[cfg_attr(not(unix), allow(unused_mut))] mut login: Login<'_>,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
-    let password_mode = mode != "login";
-    let lifetime = (mode == "connect-account").then(|| live::Lifetime::new(channel.started()));
-    #[cfg(unix)]
-    let (
-        plugin,
+    let Identity {
         authority,
         deployment,
-        user,
         generation,
-        device_key,
-        password,
-        chain,
-        tls_key,
-        target,
-    ) = match login {
-        LoginRequest::Public {
-            authority,
-            deployment,
-            user,
-            credential,
-        } => (
-            None,
-            authority,
-            deployment,
-            user,
-            None,
-            None,
-            Some(credential),
-            Zeroizing::default(),
-            Zeroizing::default(),
-            None,
-        ),
-        LoginRequest::Device {
-            package,
-            instance,
-            authority,
-            deployment,
-            user,
-            generation,
-            device_key,
-            chain,
-            key,
-        } if !password_mode => (
-            Some((package, instance)),
-            authority,
-            deployment,
-            user,
-            Some(generation),
-            Some(device_key),
-            None,
-            chain,
-            key,
-            None,
-        ),
-        LoginRequest::Password {
-            authority,
-            deployment,
-            user,
-            password,
-            chain,
-            key,
-            target,
-        } if password_mode
-            && (target.is_none() || (lifetime.is_some() && chain.is_some()))
-            && chain.is_some() == key.is_some() =>
-        {
-            (
-                None,
-                authority,
-                deployment,
-                user,
-                None,
-                None,
-                Some(Credential::Password(password)),
-                chain.unwrap_or_default(),
-                key.unwrap_or_default(),
-                target.map(|ekdys_core::JsonObject(target)| target),
-            )
-        }
-        _ => return Err("server_request_invalid"),
+    } = identity;
+    let (password_mode, live, library, decisions) = match &login {
+        Login::Public {
+            library, decisions, ..
+        } => (true, true, *library, *decisions),
+        #[cfg(unix)]
+        Login::Registry(login) => (login.password, login.live, None, None),
     };
-    #[cfg(windows)]
-    let LoginRequest::Public {
-        authority,
-        deployment,
-        user,
-        credential,
-    } = login;
-    #[cfg(windows)]
-    let generation: Option<String> = None;
-    #[cfg(windows)]
-    let authentication = Authentication::Public(
-        LoginName::parse(&authority, &deployment, &user)?,
-        credential,
-    );
-    #[cfg(unix)]
-    let authentication = if let Some(password) = password {
-        match &location {
-            Location::Public(..) => {
-                Authentication::Public(LoginName::parse(&authority, &deployment, &user)?, password)
-            }
-            #[cfg(unix)]
-            Location::Registry { .. } => Authentication::Password(
-                UserSelection::new(&authority, &deployment, &user)?,
-                password,
-            ),
-        }
-    } else {
-        Authentication::Device(DeviceSelection::new(
-            &authority,
-            &deployment,
-            &user,
-            generation.as_deref().ok_or("server_request_invalid")?,
-            device_key.as_deref().ok_or("server_request_invalid")?,
-        )?)
-    };
-    #[cfg(unix)]
-    let package = plugin
-        .map(|(path, instance)| Package::read(Path::new(&path)).map(|package| (package, instance)))
-        .transpose()?;
-    #[cfg(unix)]
-    let override_package = target
-        .as_ref()
-        .map(|target| {
-            if !Path::new(&target.package).is_absolute()
-                || parse_hex::<32>(&target.connection_sha256).is_none()
-            {
-                return Err("server_binding_invalid");
-            }
-            Package::read(Path::new(&target.package))
-        })
-        .transpose()?;
+    let lifetime = live.then(|| live::Lifetime::new(channel.started()));
     // Only expected local reads suspend the idle observer. EOF/errors still
     // terminate those reads on the original deadline; networking remains idle.
     let reading = Cell::new(false);
@@ -546,26 +336,15 @@ fn run_login(
         control
     };
     #[cfg(unix)]
-    let (registry, public, library, decisions) = match location {
-        Location::Registry {
-            path,
-            profile,
-            expected,
-            key,
-        } => (
-            Some(Registry::open(path, profile, expected, key, &control)?),
-            None,
-            None,
-            None,
-        ),
-        Location::Public(server, library, decisions) => (None, Some(server), library, decisions),
+    let (registry, target) = match &mut login {
+        Login::Registry(login) => (Some(login.open(&control)?), login.target),
+        Login::Public { .. } => (None, None),
     };
     #[cfg(unix)]
     let registry_login = registry.is_some();
-    #[cfg(windows)]
-    let Location::Public(public, library, decisions) = location;
-    #[cfg(windows)]
-    let (public, registry_login) = (Some(public), false);
+    #[cfg(not(unix))]
+    let registry_login = false;
+    let public_login = !registry_login;
     let identity_with_traffic = |mut value: serde_json::Value| {
         if password_mode {
             value["traffic"] = serde_json::json!(traffic.take_sample());
@@ -590,8 +369,8 @@ fn run_login(
                 "sequence":sequence, "state":state, "id":user, "role":"user",
                 "authority":authority, "deployment":deployment,
             });
-            if let Some(generation) = &generation {
-                identity["deviceGeneration"] = generation.as_str().into();
+            if let Some(generation) = generation {
+                identity["deviceGeneration"] = generation.into();
             } else {
                 identity["authentication"] = "password".into();
             }
@@ -628,7 +407,7 @@ fn run_login(
             .then(crate::terminal::execution::worker_path)
             .transpose()?;
         let mut workspace = decisions.map_or_else(Workspace::default, |store| {
-            Workspace::with_decisions(store, &deployment, user)
+            Workspace::with_decisions(store, deployment, user)
         });
         let mut plugin_mode = None;
         let mut budget = CommandBudget::new(limit);
@@ -710,7 +489,7 @@ fn run_login(
                     password,
                     new_password,
                     ..
-                } if public.is_some() => {
+                } if public_login => {
                     let subject = user
                         .strip_prefix("user:")
                         .and_then(parse_hex)
@@ -815,7 +594,11 @@ fn run_login(
                         registry
                             .as_ref()
                             .ok_or("server_request_invalid")?
-                            .shares_account_connection(package, override_package.as_ref(), &control)
+                            .shares_account_connection(
+                                package,
+                                target.map(registry::Target::package),
+                                &control,
+                            )
                     };
                     let packages = if let Some(path) = library {
                         account::Packages::Installed(path)
@@ -907,7 +690,7 @@ fn run_login(
                             .ok_or("server_request_invalid")?
                             .shares_account_connection(
                                 &candidate,
-                                override_package.as_ref(),
+                                target.map(registry::Target::package),
                                 &control,
                             )? {
                         plugin_sessions.open(session, &candidate, widget_id, background)?
@@ -988,15 +771,15 @@ fn run_login(
         }
         Ok(())
     };
-    #[cfg(unix)]
-    let key = {
-        let mut tls_key = tls_key;
-        Zeroizing::new(std::mem::take(&mut *tls_key).into_bytes())
-    };
-    let result = match (authentication, public) {
-        (Authentication::Public(selection, password), Some(server)) => server.login_public_account(
+    let result = match login {
+        Login::Public {
+            profile,
+            selection,
+            credential,
+            ..
+        } => profile.login_public_account(
             &selection,
-            password,
+            credential,
             &control,
             |session, selected, current| {
                 operation(
@@ -1008,76 +791,36 @@ fn run_login(
             finished,
         ),
         #[cfg(unix)]
-        (authentication, None) => match (authentication, registry.as_ref()) {
-            (
-                Authentication::Password(selection, Credential::Password(password)),
-                Some(registry),
-            ) => registry.login_password(
-                HostPasswordLogin {
-                    selection: &selection,
-                    chain: chain.as_bytes(),
-                    key,
-                    password,
-                    target: override_package.as_ref().zip(target.as_ref()).map(
-                        |(package, target)| PluginAccountTarget {
-                            package,
-                            connection_sha256: &target.connection_sha256,
-                        },
-                    ),
-                },
-                &control,
-                |session, current| operation(&user, session, current),
-                finished,
-            ),
-            (Authentication::Device(selection), Some(registry)) => {
-                let (package, instance) = package.ok_or("server_request_invalid")?;
-                registry.login(
-                    DeviceLogin {
-                        package: &package,
-                        instance: &instance,
-                        selection: &selection,
-                        chain: chain.as_bytes(),
-                        key,
-                    },
-                    &control,
-                    |message| {
-                        control.check()?;
-                        reading.set(true);
-                        let mut channel = channel.borrow_mut();
-                        deliver(
-                            &mut **channel,
-                            cipher,
-                            1,
-                            &serde_json::json!({"message":encode_hex(message)}),
-                        )?;
-                        let mut signature = [0; 64];
-                        channel.read_exact(&mut signature).map_err(input_error)?;
-                        drop(channel);
-                        reading.set(false);
-                        control.check()?;
-                        Ok(signature)
-                    },
-                    |session, current| operation(&user, session, current),
-                    finished,
-                )
-            }
-            _ => Err("server_request_invalid"),
-        },
-        _ => Err("server_request_invalid"),
+        Login::Registry(login) => login.connect(
+            registry.as_ref().ok_or("server_request_invalid")?,
+            &control,
+            |message| {
+                control.check()?;
+                reading.set(true);
+                let mut channel = channel.borrow_mut();
+                deliver(
+                    &mut **channel,
+                    cipher,
+                    1,
+                    &serde_json::json!({"message":encode_hex(message)}),
+                )?;
+                let mut signature = [0; 64];
+                channel.read_exact(&mut signature).map_err(input_error)?;
+                drop(channel);
+                reading.set(false);
+                control.check()?;
+                Ok(signature)
+            },
+            operation,
+            finished,
+        ),
     };
-    #[cfg(windows)]
-    return rotation.result(result);
     #[cfg(unix)]
-    let closed = registry.map_or(Ok(()), Registry::close);
-    #[cfg(unix)]
-    rotation.result(match (result, closed) {
-        (Err(error), Ok(())) => Err(error),
-        (Err(error), Err(_)) if error.contains("unknown") => {
-            Err("server_registry_unknown_cleanup_failed")
-        }
-        (_, Err(_)) => Err("server_registry_cleanup_failed"),
-        (Ok(()), Ok(())) => Ok(()),
-    })
+    let result = match registry {
+        Some(registry) => registry::close(registry, result),
+        None => result,
+    };
+    rotation.result(result)
 }
 
 fn request_live(

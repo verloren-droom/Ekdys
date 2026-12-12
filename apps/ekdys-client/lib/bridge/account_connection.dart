@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show InternetAddress, InternetAddressType;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +10,7 @@ import '../account/account_avatar.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../sha256.dart';
+import 'account_platform.dart';
 import 'cli_connection.dart';
 import 'plugin_logo.dart';
 import 'plugin_metadata.dart';
@@ -145,28 +146,19 @@ final class AccountSwitchTarget {
 final class AccountConnection extends ChangeNotifier {
   AccountConnection({
     required this.runtime,
-    required this.supported,
+    required this.capabilities,
     SharedPreferencesAsync? storage,
   }) {
     _storage = storage;
     if (supported) _platform.setMethodCallHandler(_handle);
   }
 
-  static const _platform = MethodChannel('app.ekdys/account');
+  static const _platform = AccountPlatform.channel;
   // Native account exchanges have a 15-second I/O deadline. Bound the
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
-  final bool supported;
-
-  static Future<bool> nativeAvailable() async {
-    try {
-      return await _platform.invokeMethod<bool>('available') == true;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
+  final Set<AccountCapability> capabilities;
+  bool get supported => capabilities.contains(AccountCapability.signIn);
 
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
@@ -365,7 +357,7 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<MacOSAccountUpgrade?> macOSAccountUpgrade() async {
     final selection = _selection;
-    if (!Platform.isMacOS ||
+    if (!capabilities.contains(AccountCapability.keychainUpgrade) ||
         !canConnect ||
         !hasAccountProfile ||
         selection == null) {
@@ -420,7 +412,11 @@ final class AccountConnection extends ChangeNotifier {
     MacOSAccountUpgrade upgrade,
     int owner,
   ) async {
-    if (!Platform.isMacOS || _disposed || session != owner) return false;
+    if (!capabilities.contains(AccountCapability.keychainUpgrade) ||
+        _disposed ||
+        session != owner) {
+      return false;
+    }
     try {
       final verified = await _platform.invokeMethod<bool>(
         'verifySavedSession',
@@ -1243,7 +1239,7 @@ final class AccountConnection extends ChangeNotifier {
       selection,
       {
         ...labels,
-        if (Platform.isAndroid) 'darkAppearance': ?darkAppearance,
+        'darkAppearance': ?darkAppearance,
         if (!administrator && emailLabels != null) ...{
           'mailConfigured': ?configuration.registrationMailConfigured,
           'approvalRequired': ?configuration.registrationApprovalRequired,

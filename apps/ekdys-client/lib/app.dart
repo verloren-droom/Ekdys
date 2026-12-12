@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bridge/client_bridge.dart';
 import 'bridge/account_connection.dart';
+import 'bridge/account_platform.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/device_access.dart' show notificationOperation;
 import 'bridge/plugin_library.dart';
@@ -65,7 +66,7 @@ class EkdysClient extends StatefulWidget {
     this.preferences,
     this.accountStorage,
     this.startRuntime = false,
-    this.accountAvailable = false,
+    this.accountCapabilities = const {},
     this.screenPrivacy,
   });
   final ClientBridge bridge;
@@ -73,7 +74,7 @@ class EkdysClient extends StatefulWidget {
   final PresentationPreferences? preferences;
   final SharedPreferencesAsync? accountStorage;
   final bool startRuntime;
-  final bool accountAvailable;
+  final Set<AccountCapability> accountCapabilities;
   final ScreenPrivacy? screenPrivacy;
   @override
   State<EkdysClient> createState() => _EkdysClientState();
@@ -952,7 +953,7 @@ class _EkdysClientState extends State<EkdysClient> {
     );
     _keyboard = KeyboardPresence();
     _accountConnection = AccountConnection(
-      supported: widget.accountAvailable,
+      capabilities: widget.accountCapabilities,
       runtime: bridge.runtime,
       storage: widget.accountStorage,
     )..addListener(_accountChanged);

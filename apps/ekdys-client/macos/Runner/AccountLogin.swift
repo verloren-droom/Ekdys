@@ -124,8 +124,9 @@ final class AccountLogin {
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
-    case "available":
-      result((try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false)
+    case "capabilities":
+      let available = (try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
+      result(available ? ["signIn", "traySync", "keychainUpgrade"] : [String]())
     case "signIn":
       if canReattach { closeWindow() }
       switchableSignIn(call.arguments, result, management: false)
@@ -303,6 +304,7 @@ final class AccountLogin {
 
   private func switchableSignIn(_ raw: Any?, _ result: @escaping FlutterResult, management: Bool) {
     guard var fields = raw as? [String: Any] else { result(failure()); return }
+    fields.removeValue(forKey: "darkAppearance")
     let from = fields.removeValue(forKey: "switchFrom")
     let restoreUser = fields.removeValue(forKey: "restoreUser") as? String
     func run(_ values: [String: Any], _ callback: @escaping FlutterResult, saved: SavedAccount? = nil) {

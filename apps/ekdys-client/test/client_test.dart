@@ -9,6 +9,7 @@ import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/bridge/plugin_inspection.dart';
@@ -1300,7 +1301,6 @@ void main() {
     testWidgets(
       'macOS upgrade reuses the prior profile when Keychain read-back ${stored ? 'succeeds' : 'fails'}',
       (tester) async {
-        if (!Platform.isMacOS) return;
         mockKeyboardPresence(false);
         final locale = Locale(screenshotDirectory.isEmpty ? 'en' : 'zh');
         tester.binding.platformDispatcher.localeTestValue = locale;
@@ -1365,7 +1365,10 @@ void main() {
             key: frame,
             child: EkdysClient(
               bridge: ClientBridge(connection: runtime),
-              accountAvailable: true,
+              accountCapabilities: const {
+                AccountCapability.signIn,
+                AccountCapability.keychainUpgrade,
+              },
               accountStorage: storage,
               themes: _chatScreenshotTheme(),
             ),
@@ -1480,7 +1483,7 @@ void main() {
         await tester.pumpWidget(
           EkdysClient(
             bridge: ClientBridge(connection: runtime),
-            accountAvailable: true,
+            accountCapabilities: const {AccountCapability.signIn},
             accountStorage: storage,
           ),
         );
@@ -1614,7 +1617,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
-          accountAvailable: true,
+          accountCapabilities: const {AccountCapability.signIn},
           accountStorage: storage,
         ),
       );
@@ -1753,7 +1756,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountAvailable: true,
+          accountCapabilities: const {AccountCapability.signIn},
           accountStorage: storage,
         ),
       );
@@ -2095,7 +2098,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountAvailable: true,
+          accountCapabilities: const {AccountCapability.signIn},
           accountStorage: TestServerPreferences(),
         ),
       );
@@ -2255,7 +2258,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
-          accountAvailable: true,
+          accountCapabilities: const {AccountCapability.signIn},
           accountStorage: storage,
         ),
       );
@@ -6730,7 +6733,7 @@ void main() {
     final bridge = _WorkspaceBridge(conversation: true, usesAccount: true);
     final runtime = TestServerRuntime()..passwordOnly = true;
     final account = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -7235,7 +7238,10 @@ void main() {
         ..plugin = 'dev.ekdys.widget'
         ..view = const PluginView(1, 'Current plugin', []);
       await tester.pumpWidget(
-        EkdysClient(bridge: bridge, accountAvailable: true),
+        EkdysClient(
+          bridge: bridge,
+          accountCapabilities: const {AccountCapability.signIn},
+        ),
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 208);

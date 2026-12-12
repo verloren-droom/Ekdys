@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
-import 'bridge/account_connection.dart';
+import 'bridge/account_platform.dart';
 import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
@@ -33,7 +33,7 @@ Future<void> main() async {
     settings,
     (executable, custody),
     pluginDirectory,
-    accountAvailable,
+    accountCapabilities,
     screenPrivacy,
   ) = await (
     languages,
@@ -44,7 +44,7 @@ Future<void> main() async {
       support,
       cli,
     ).wait.then((paths) => _pluginDirectory(paths.$1, paths.$2.$1)),
-    AccountConnection.nativeAvailable(),
+    AccountPlatform.capabilities(),
     preferences.then(
       (settings) => ScreenPrivacy.restore(settings.screenPrivacy),
     ),
@@ -63,7 +63,7 @@ Future<void> main() async {
       themes: library,
       preferences: settings,
       startRuntime: true,
-      accountAvailable: accountAvailable,
+      accountCapabilities: accountCapabilities,
       screenPrivacy: screenPrivacy,
     ),
   );

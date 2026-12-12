@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
@@ -55,7 +56,7 @@ void main() {
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -284,7 +285,7 @@ void main() {
       await tester.pump();
       expect(platforms, hasLength(beforeBackground + 1));
       final reopened = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -308,7 +309,7 @@ void main() {
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final account = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -478,7 +479,7 @@ void main() {
     final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
       ..passwordOnly = true;
     final connection = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -525,7 +526,7 @@ void main() {
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );

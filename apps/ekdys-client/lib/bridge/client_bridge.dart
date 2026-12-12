@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +8,7 @@ import 'package:flutter/services.dart' show PlatformException;
 
 import '../bounded_json.dart';
 import 'account_connection.dart';
+import 'account_platform.dart';
 import 'cli_connection.dart';
 import 'device_access.dart';
 import 'https_request.dart';
@@ -119,8 +119,8 @@ class ClientBridge extends ChangeNotifier {
   PluginTraffic? pluginTraffic;
   bool get usesAccount => _workspace != null;
   bool get canSyncInTray =>
-      Platform.isMacOS &&
-      usesAccount &&
+      _workspace?.account.capabilities.contains(AccountCapability.traySync) ==
+          true &&
       _accountGrants.contains(notificationOperation);
   static final _avatarId = RegExp(r'^user:(?!0{32}$)[a-f0-9]{32}$');
   final _accountAvatars = <String, ({String encoded, MemoryImage image})>{};

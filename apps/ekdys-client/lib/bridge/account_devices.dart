@@ -148,7 +148,7 @@ class AccountDevices extends ChangeNotifier {
     try {
       final result = await account.workspace(owner, {
         'operation': 'presence',
-        'platform': visible ? Platform.operatingSystem : null,
+        'platform': visible ? AccountPlatform.devicePlatform : null,
       });
       if (_disposed || owner != _owner || visible == hidden) return;
       if (result['status'] == 'rejected' &&

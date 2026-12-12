@@ -11,7 +11,7 @@ import '../../../../plugins/chat-ts/test/native_journey.dart';
 import '../support/server_connection.dart' show TestServerPreferences;
 
 import 'package:ekdys_client/app.dart';
-import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/strings.dart';
@@ -51,12 +51,12 @@ Future<void> main() async {
   );
   final boundary = GlobalKey();
   final previewSize = ValueNotifier<Size?>(null);
-  final accountAvailable = await AccountConnection.nativeAvailable();
+  final accountCapabilities = await AccountPlatform.capabilities();
   runApp(
     ValueListenableBuilder<Size?>(
       valueListenable: previewSize,
       child: EkdysClient(
-        accountAvailable: accountAvailable,
+        accountCapabilities: accountCapabilities,
         bridge: bridge,
         themes: themes,
         accountStorage: TestServerPreferences(),

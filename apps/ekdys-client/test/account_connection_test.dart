@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
 import 'package:ekdys_client/bridge/plugin_library.dart';
@@ -28,13 +29,21 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
-      expect(await AccountConnection.nativeAvailable(), isFalse);
-      for (final available in [true, false]) {
+      expect(await AccountPlatform.capabilities(), isEmpty);
+      for (final (reported, expected) in [
+        (<String>[], <AccountCapability>{}),
+        (['traySync'], <AccountCapability>{}),
+        (['signIn'], {AccountCapability.signIn}),
+        (
+          ['signIn', 'traySync', 'keychainUpgrade', 'futureCapability'],
+          AccountCapability.values.toSet(),
+        ),
+      ]) {
         messenger.setMockMethodCallHandler(platform, (call) async {
-          expect(call.method, 'available');
-          return available;
+          expect(call.method, 'capabilities');
+          return reported;
         });
-        expect(await AccountConnection.nativeAvailable(), available);
+        expect(await AccountPlatform.capabilities(), expected);
       }
     },
   );
@@ -43,7 +52,7 @@ void main() {
     final runtime = TestServerRuntime()..passwordOnly = true;
     final storage = TestServerPreferences();
     final connection = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: storage,
     );
@@ -139,7 +148,7 @@ void main() {
         };
       final storage = TestServerPreferences();
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -174,7 +183,7 @@ void main() {
       expect(connection.serverOrigin, 'https://localhost:59720');
 
       final reopened = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -237,7 +246,7 @@ void main() {
         ..passwordOnly = true
         ..administrator = true;
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -297,7 +306,7 @@ void main() {
       ..passwordOnly = true
       ..administrator = true;
     final connection = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -365,7 +374,7 @@ void main() {
     );
     final storage = TestServerPreferences();
     final connection = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: storage,
     );
@@ -474,7 +483,7 @@ void main() {
       pluginDirectory: '/synthetic/plugin-library',
     )..passwordOnly = true;
     final account = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -545,7 +554,7 @@ void main() {
             ..capabilities = {'widget.echo', 'plugin.library'};
       final bridge = ClientBridge(connection: runtime);
       final account = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -687,7 +696,7 @@ void main() {
     (tester) async {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -803,7 +812,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final runtime = TestServerRuntime()..passwordOnly = true;
     final connection = AccountConnection(
-      supported: true,
+      capabilities: const {AccountCapability.signIn},
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -917,7 +926,7 @@ void main() {
         ..passwordOnly = true
         ..registration = true;
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -977,7 +986,7 @@ void main() {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
       final initial = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -989,7 +998,7 @@ void main() {
       );
       initial.dispose();
       final restored = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -1037,7 +1046,7 @@ void main() {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
       final before = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -1074,7 +1083,7 @@ void main() {
       before.dispose();
 
       final reopened = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -1097,7 +1106,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime();
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -1215,7 +1224,7 @@ void main() {
       final runtime = TestServerRuntime();
       final storage = TestServerPreferences();
       final first = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -1243,7 +1252,7 @@ void main() {
       expect(first.origin, origin);
 
       final restored = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
@@ -1281,7 +1290,7 @@ void main() {
         },
       );
       final connection = AccountConnection(
-        supported: true,
+        capabilities: const {AccountCapability.signIn},
         runtime: runtime,
         storage: storage,
       );
