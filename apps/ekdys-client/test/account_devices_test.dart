@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/account_platform.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
@@ -49,6 +50,87 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const capture = String.fromEnvironment('EKDYS_TEST_CAPTURE_DIR');
+  test(
+    'administrator devices are available without a plugin library',
+    () async {
+      final runtime = TestServerRuntime()
+        ..passwordOnly = true
+        ..administrator = true;
+      final account = AccountConnection(
+        capabilities: const {AccountCapability.signIn},
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      addTearDown(() {
+        account.dispose();
+        messenger.setMockMethodCallHandler(_channel, null);
+      });
+      final operations = <String>[];
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        if (call.method == 'signInAdministrator') {
+          expect(call.arguments, isNot(contains('pluginLibrary')));
+          return {
+            'id': _account,
+            'role': 'administrator',
+            'status': {
+              'state': 'ready',
+              'generation': 1,
+              'plugins': <String, Object?>{},
+              'packageSelection': null,
+              'resources': null,
+              'history': <Object?>[],
+            },
+          };
+        }
+        expect(call.method, 'workspace');
+        expect(call.arguments['attempt'], account.session);
+        final operation = call.arguments['request']['operation'] as String;
+        operations.add(operation);
+        return switch (operation) {
+          'presence' => jsonEncode({
+            'status': 'presence',
+            'listing': {'visible': true, 'devices': _items},
+          }),
+          'connection' => jsonEncode({
+            'status': 'device_connection',
+            'connection': null,
+          }),
+          _ => fail('unexpected account operation: $operation'),
+        };
+      });
+
+      await account.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await account.signIn({}), isTrue);
+      final owner = account.session!;
+      expect(account.hasWorkspaceSession, isFalse);
+      expect(account.hasDeviceSession, isTrue);
+      await account.devices.refresh();
+      expect(
+        account.devices.devices.map((device) => device.id),
+        _items.map((device) => device['id']),
+      );
+      await expectLater(
+        account.workspace(owner, {'operation': 'open', 'sha256': 'a' * 64}),
+        throwsA(
+          isA<CliOperationError>().having(
+            (error) => error.code,
+            'code',
+            'account_workspace_unavailable',
+          ),
+        ),
+      );
+      expect(
+        await account.workspace(owner, {
+          'operation': 'connection',
+          'request': {'action': 'status'},
+        }),
+        {'status': 'device_connection', 'connection': null},
+      );
+      expect(operations, ['presence', 'connection']);
+      expect(account.session, owner);
+    },
+  );
+
   testWidgets(
     'online devices reflow across widths, text scales and persisted visibility',
     (tester) async {

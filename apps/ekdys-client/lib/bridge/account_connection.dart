@@ -2403,8 +2403,7 @@ final class AccountConnection extends ChangeNotifier {
   bool get hasWorkspaceSession =>
       supported && session != null && runtime.pluginDirectory != null;
 
-  bool get hasDeviceSession =>
-      supported && session != null && (!administrator || hasWorkspaceSession);
+  bool get hasDeviceSession => supported && session != null;
 
   Future<Map<String, dynamic>> workspace(
     int owner,

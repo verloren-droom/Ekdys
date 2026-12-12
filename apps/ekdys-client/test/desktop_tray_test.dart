@@ -347,6 +347,12 @@ void main() {
           case 'signInAdministrator':
           case 'resumeAdministrator':
             return {'id': id, 'role': 'administrator', 'status': status(1)};
+          case 'workspace':
+            expect(call.arguments['request']['operation'], 'presence');
+            return jsonEncode({
+              'status': 'rejected',
+              'code': 'account_presence_unavailable',
+            });
           case 'manageAdministrator':
             expect(
               call.arguments.keys,
@@ -779,7 +785,12 @@ void main() {
         find.byKey(const ValueKey('account-profile-mailbox')),
         findsOneWidget,
       );
-      await tester.tap(find.byKey(const ValueKey('account-server-management')));
+      final management = find.byKey(
+        const ValueKey('account-server-management'),
+      );
+      await tester.ensureVisible(management);
+      await tester.pumpAndSettle();
+      await tester.tap(management);
       await tester.pumpAndSettle();
       expect(find.text(strings.applicationServiceRunning), findsOneWidget);
       expect(statusQueries, 1);

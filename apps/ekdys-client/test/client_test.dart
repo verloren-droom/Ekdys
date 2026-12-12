@@ -2392,6 +2392,7 @@ void main() {
       await tap(find.byKey(const ValueKey('account-entry')));
       final manage = find.byKey(const ValueKey('account-server-management'));
       final users = find.byKey(const ValueKey('open-serverUsers'));
+      await tester.ensureVisible(manage);
       await tap(manage);
       await tap(users);
       expect(
