@@ -490,6 +490,45 @@ void main() {
     },
   );
 
+  test(
+    'Linux updates discover the published preview archive through the manifest',
+    () async {
+      const target = 'x86_64-unknown-linux-gnu';
+      const preview = 'ekdys-0.2.0-linux-x64-preview.tar.gz';
+      const signed = 'ekdys-0.2.0-linux-x64.tar.gz';
+      final bundle = {
+        'id': 42,
+        'size': 200,
+        'state': 'uploaded',
+        'digest': 'sha256:${'4' * 64}',
+      };
+      final candidate = {
+        ...release('v0.2.0'),
+        'assets': [
+          {...bundle, 'name': preview},
+        ],
+      };
+      final updates = fixtureClientUpdates(
+        fetch: () async => jsonEncode([candidate]),
+      );
+      addTearDown(updates.dispose);
+      await updates.check(
+        const ClientBuildInfo(version: '0.1.1', target: target),
+      );
+      expect(updates.status, UpdateStatus.available);
+      expect(updates.release?.asset?.name, preview);
+
+      candidate['assets'] = [
+        {...bundle, 'name': preview},
+        {...bundle, 'name': signed, 'id': 43},
+      ];
+      await updates.check(
+        const ClientBuildInfo(version: '0.1.1', target: target),
+      );
+      expect(updates.release?.asset?.name, signed);
+    },
+  );
+
   test('checks keep bounded states, reject overlap and preserve available hint on failure', () async {
     var source = jsonEncode([release('v0.2.0')]);
     var fail = false;

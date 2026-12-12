@@ -167,13 +167,18 @@ ClientRelease? parseClientReleases(
     if (latest == null ||
         _available(candidate, latest.version, latest.preview)) {
       final name = _clientAssetName(target, candidate.displayVersion);
+      final linuxPreview =
+          target == 'x86_64-unknown-linux-gnu' && preview == null
+          ? 'ekdys-$version-linux-x64-preview.tar.gz'
+          : null;
       final assets = _assets(value['assets'], {
         _manifestName: _maxManifestBytes,
         ?name: maxClientDownloadBytes,
+        ?linuxPreview: maxClientDownloadBytes,
       });
       latest = ClientRelease(
         version,
-        assets[name],
+        assets[name] ?? assets[linuxPreview],
         preview: preview,
         notes: _releaseNotes(value),
         manifest: assets[_manifestName],
