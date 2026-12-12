@@ -11,6 +11,7 @@ import 'bundled_cli_process.dart';
 import 'frames.dart';
 import 'plugin_inspection.dart';
 import 'plugin_progress.dart';
+import 'server_profile_platform.dart';
 
 enum RuntimeStatus { disconnected, connecting, ready, unavailable, failed }
 
@@ -35,6 +36,7 @@ class CliConnection extends ChangeNotifier {
     this.custody = PluginRuntimeCustody.none,
     this.verifyInstalledExecutable = false,
     this.executable,
+    this.nativeServerProfiles = false,
   });
 
   final PluginRuntimeCustody custody;
@@ -42,6 +44,7 @@ class CliConnection extends ChangeNotifier {
   final bool verifyInstalledExecutable;
   final String? pluginDirectory;
   final String? executable;
+  final bool nativeServerProfiles;
   static Future<String?> locateBundledExecutable([Directory? directory]) async {
     final executableDirectory =
         directory ?? File(Platform.resolvedExecutable).parent;
@@ -76,11 +79,13 @@ class CliConnection extends ChangeNotifier {
   RuntimeStatus status = RuntimeStatus.disconnected;
   BundledCliCommand? _bundledCommands;
   CliCommandCancellation? _publicProfileCheck;
-  Future<CliCommandResult>? _publicProfileRun;
+  Future<Map<String, dynamic>>? _publicProfileRun;
   bool get supportsServerProfiles =>
       executable != null || serverProfileAvailable;
   bool get serverProfileAvailable =>
-      status == RuntimeStatus.ready || _bundledCommands != null;
+      nativeServerProfiles ||
+      status == RuntimeStatus.ready ||
+      _bundledCommands != null;
   LocalPluginInspector? get localPluginInspector {
     final cli = _bundledCommands;
     if (cli == null) return null;
@@ -297,16 +302,79 @@ class CliConnection extends ChangeNotifier {
       return {...response}..remove('sequence');
     }
     final cli = _bundledCommands;
-    if (cli == null || _disposed || busy) {
+    if ((!nativeServerProfiles && cli == null) ||
+        _disposed ||
+        busy ||
+        _publicProfileRun != null) {
       throw const CliOperationError('server_runtime_unavailable');
     }
     final generation = _generation;
-    final cancellation = expectedOrigin == null
-        ? null
-        : CliCommandCancellation();
+    final cancellation = nativeServerProfiles || expectedOrigin != null
+        ? CliCommandCancellation()
+        : null;
     _publicProfileCheck = cancellation;
     busy = true;
-    final running = _publicProfileRun = cli.run(
+    final running = _publicProfileRun = nativeServerProfiles
+        ? _inspectNativeProfile(profile, expectedOrigin, discoverServices)
+        : _inspectBundledProfile(
+            cli!,
+            profile,
+            expectedOrigin,
+            discoverServices,
+            cancellation,
+          );
+    _changed();
+    try {
+      final response = await running;
+      if (generation != _generation ||
+          _disposed ||
+          cancellation?.cancelled == true) {
+        throw const CliOperationError('gui_request_cancelled');
+      }
+      return response;
+    } on Exception {
+      if (cancellation?.cancelled == true) {
+        throw const CliOperationError('gui_request_cancelled');
+      }
+      rethrow;
+    } finally {
+      if (identical(_publicProfileRun, running)) _publicProfileRun = null;
+      if (generation == _generation) {
+        busy = false;
+        _publicProfileCheck = null;
+        _changed();
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _inspectNativeProfile(
+    Uint8List profile,
+    String? expectedOrigin,
+    bool discoverServices,
+  ) async {
+    try {
+      final response = await ServerProfilePlatform.inspect(
+        profile,
+        expectedOrigin,
+        discoverServices,
+      );
+      if (response == null) {
+        throw const FormatException('server_profile_response_invalid');
+      }
+      return decodeBoundedObject(response, maxBytes: 4096);
+    } on PlatformException catch (error) {
+      throw CliOperationError(cliErrorCode(error.code));
+    }
+  }
+
+  Future<Map<String, dynamic>> _inspectBundledProfile(
+    BundledCliCommand cli,
+    Uint8List profile,
+    String? expectedOrigin,
+    bool discoverServices,
+    CliCommandCancellation? cancellation,
+  ) async {
+    final (exitCode, output, diagnostic) = await cli.run(
       [
         'server',
         'public-profile',
@@ -327,40 +395,24 @@ class CliConnection extends ChangeNotifier {
       unavailable: 'server_runtime_unavailable',
       failed: 'server_profile_response_invalid',
     );
-    _changed();
-    try {
-      final (exitCode, output, diagnostic) = await running;
-      if (generation != _generation ||
-          _disposed ||
-          cancellation?.cancelled == true) {
-        throw const CliOperationError('gui_request_cancelled');
-      }
-      if (exitCode != 0 && output.isEmpty) {
-        final message = utf8.decode(diagnostic);
-        if (message.endsWith('\n')) {
-          throw CliOperationError(cliErrorCode(message.trimRight()));
-        }
-      }
-      if (exitCode != 0 || diagnostic.isNotEmpty) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      return decodeBoundedObject(utf8.decode(output), maxBytes: 4096);
-    } on Exception {
-      if (cancellation?.cancelled == true) {
-        throw const CliOperationError('gui_request_cancelled');
-      }
-      rethrow;
-    } finally {
-      if (identical(_publicProfileRun, running)) _publicProfileRun = null;
-      if (generation == _generation) {
-        busy = false;
-        _publicProfileCheck = null;
-        _changed();
+    if (exitCode != 0 && output.isEmpty) {
+      final message = utf8.decode(diagnostic);
+      if (message.endsWith('\n')) {
+        throw CliOperationError(cliErrorCode(message.trimRight()));
       }
     }
+    if (exitCode != 0 || diagnostic.isNotEmpty) {
+      throw const FormatException('server_profile_response_invalid');
+    }
+    return decodeBoundedObject(utf8.decode(output), maxBytes: 4096);
   }
 
-  void cancelServerProfileCheck() => _publicProfileCheck?.cancel();
+  void cancelServerProfileCheck() {
+    final request = _publicProfileCheck;
+    if (request == null || request.cancelled) return;
+    request.cancel();
+    if (nativeServerProfiles) unawaited(ServerProfilePlatform.cancel());
+  }
 
   Future<Map<String, dynamic>> request(
     String operation,

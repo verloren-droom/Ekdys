@@ -6,6 +6,28 @@ import XCTest
 
 final class RunnerTests: XCTestCase {
   @MainActor
+  func testNativeServerProfileRejectsMalformedInput() async throws {
+    let profiles = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.serverProfiles)
+    func call(_ method: String, _ args: Any? = nil) async -> Any? {
+      await withCheckedContinuation { continuation in
+        profiles.handle(FlutterMethodCall(methodName: method, arguments: args)) {
+          continuation.resume(returning: $0)
+        }
+      }
+    }
+    let available = await call("available")
+    XCTAssertEqual(available as? Bool, true)
+    let request: [String: Any] = [
+      "profile": FlutterStandardTypedData(bytes: Data("{}{}".utf8)),
+      "discoverServices": false,
+    ]
+    for _ in 0..<2 {
+      let value = await call("inspect", request)
+      XCTAssertEqual((value as? FlutterError)?.code, "server_request_invalid")
+    }
+  }
+
+  @MainActor
   func testLocalClipboard() throws {
     let board = UIPasteboard.withUniqueName()
     defer { UIPasteboard.remove(withName: board.name) }

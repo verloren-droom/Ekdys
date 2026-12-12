@@ -11,6 +11,7 @@
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
+		B85600010000000000000001 /* ServerProfileChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000001 /* ServerProfileChannel.swift */; };
 		EF7000010000000000000001 /* DeviceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000001 /* DeviceAccess.swift */; };
 		EF7000010000000000000002 /* DeviceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000002 /* DeviceCapture.swift */; };
 		EF7000010000000000000003 /* DevicePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000003 /* DevicePlatform.swift */; };
@@ -55,6 +56,7 @@
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		B85600020000000000000001 /* ServerProfileChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfileChannel.swift; sourceTree = "<group>"; };
 		EF7000020000000000000001 /* DeviceAccess.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceAccess.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000002 /* DeviceCapture.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceCapture.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000003 /* DevicePlatform.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "DevicePlatform.swift"; sourceTree = "<group>"; };
@@ -134,6 +136,7 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				B85600020000000000000001 /* ServerProfileChannel.swift */,
 				EF7000020000000000000001 /* DeviceAccess.swift */,
 				EF7000020000000000000002 /* DeviceCapture.swift */,
 				EF7000020000000000000003 /* DevicePlatform.swift */,
@@ -171,6 +174,7 @@
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
 				9740EEB61CF901F6004384FC /* Run Script */,
+				B85600030000000000000001 /* Build Rust client bridge */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
@@ -253,6 +257,17 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		B85600030000000000000001 /* Build Rust client bridge */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build Rust client bridge";
+			outputPaths = ("$(DERIVED_FILE_DIR)/libekdys_ios_bridge.a");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/native/build.sh\"";
+		};
 		3B06AD1E1E4923F5004D2608 /* Thin Binary */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -300,6 +315,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				B85600010000000000000001 /* ServerProfileChannel.swift in Sources */,
 				EF7000010000000000000001 /* DeviceAccess.swift in Sources */,
 				EF7000010000000000000002 /* DeviceCapture.swift in Sources */,
 				EF7000010000000000000003 /* DevicePlatform.swift in Sources */,
@@ -408,6 +424,7 @@
 					"@executable_path/Frameworks",
 				);
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Runner/Runner.entitlements;
+				OTHER_LDFLAGS = ("$(inherited)", "$(DERIVED_FILE_DIR)/libekdys_ios_bridge.a", "-liconv");
 				PRODUCT_BUNDLE_IDENTIFIER = com.benfach.ekdys.client;
 				PRODUCT_NAME = Ekdys;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -593,6 +610,7 @@
 					"@executable_path/Frameworks",
 				);
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Runner/Runner.entitlements;
+				OTHER_LDFLAGS = ("$(inherited)", "$(DERIVED_FILE_DIR)/libekdys_ios_bridge.a", "-liconv");
 				PRODUCT_BUNDLE_IDENTIFIER = com.benfach.ekdys.client;
 				PRODUCT_NAME = Ekdys;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -616,6 +634,7 @@
 					"@executable_path/Frameworks",
 				);
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Runner/Runner.entitlements;
+				OTHER_LDFLAGS = ("$(inherited)", "$(DERIVED_FILE_DIR)/libekdys_ios_bridge.a", "-liconv");
 				PRODUCT_BUNDLE_IDENTIFIER = com.benfach.ekdys.client;
 				PRODUCT_NAME = Ekdys;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";

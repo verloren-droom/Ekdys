@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "apps/ekdys-cli",
+    "apps/ekdys-client/ios/native",
     "apps/ekdys-server",
     "apps/ekdys-worker",
     "apps/ekdys-media-worker",

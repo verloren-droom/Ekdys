@@ -28,6 +28,8 @@
 	<string>Read one text tag when you approve a plugin NFC action.</string>
 	<key>NSLocationDefaultAccuracyReduced</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to the Ekdys server you select on your local network.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Check once for nearby Bluetooth broadcasts when you allow a plugin to scan.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

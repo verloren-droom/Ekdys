@@ -85,7 +85,7 @@ macOS 和 Android 分别使用 Data Protection Keychain 与 Android Keystore 保
 | 平台 | 本机密钥保管及签名准备 |
 | --- | --- |
 | macOS | 在 Apple Developer 团队为 `com.benfach.ekdys.client` 注册 App ID。用证书绑定的私钥和同一 App ID 的 macOS 描述文件签名。Apple Development 可做开发验证。站外发布使用 Developer ID Application，并完成适用的 Hardened Runtime、公证和发布验收。 |
-| iOS | 在 Xcode 登录 Apple Developer 团队，为 `com.benfach.ekdys.client` 选择 Team 和匹配的描述文件。真机开发使用 Apple Development，TestFlight 和 App Store 使用 Apple Distribution 或 Xcode 管理的分发签名。当前第三方插件运行宿主另行验收。 |
+| iOS | Xcode 从仓库固定的 Rust 工具链构建并静态链接服务器配置入口。真机使用 `aarch64-apple-ios`，Apple Silicon 模拟器使用 `aarch64-apple-ios-sim`，Intel 模拟器使用 `x86_64-apple-ios`。直接在 Xcode 构建前用 `rustup target add` 安装对应目标。在 Xcode 为 `com.benfach.ekdys.client` 选择 Team 和描述文件。真机开发使用 Apple Development，TestFlight 和 App Store 使用 Apple Distribution 或 Xcode 管理的分发签名。第三方插件运行宿主另行验收。 |
 | Android | 已签名测试包可验证 Android Keystore。正式分发先确定自管 APK 或 Google Play App Signing，再生成对应密钥。Play 上传密钥用于发布流程，设备用安装包的签名身份验证同包更新。 |
 | Windows | 本机密钥可使用用户范围 DPAPI。正式安装包使用受信代码签名或 Microsoft Store 的签名流程。当前本机聊天缓存的密钥适配待验收。 |
 | Linux | 桌面本机密钥可使用 Secret Service。发行版仓库和安装包按目标渠道独立签名，检查凭据服务缺失或锁定时的行为。当前本机聊天缓存的密钥适配待验收。 |

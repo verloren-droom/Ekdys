@@ -1,5 +1,6 @@
 import 'package:ekdys_client/widgets/brand_logo.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,6 +33,67 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
   final serverEntry = find.byKey(const ValueKey('server-settings'));
+
+  test(
+    'native server profiles cancel, drain and recover without a CLI',
+    () async {
+      const channel = MethodChannel('app.ekdys/server-profile');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final runtime = CliConnection(nativeServerProfiles: true);
+      addTearDown(runtime.dispose);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final reply = Completer<String>();
+      final cancellation = Completer<void>();
+      const origin = 'https://fixture.example.test';
+      const receipt = '{"status":"server_profile"}';
+      final profile = utf8.encode('{}');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'cancel') {
+          cancellation.complete();
+          return null;
+        }
+        expect(call.method, 'inspect');
+        expect(call.arguments['profile'], profile);
+        if (call.arguments['expectedOrigin'] != null) {
+          expect(call.arguments['expectedOrigin'], origin);
+          expect(call.arguments['discoverServices'], isTrue);
+          return reply.future;
+        }
+        expect(call.arguments['discoverServices'], isFalse);
+        return receipt;
+      });
+      expect(runtime.serverProfileAvailable, isTrue);
+      final pending = runtime.requestServerProfile(
+        profile,
+        expectedOrigin: origin,
+        discoverServices: true,
+      );
+      final cancelled = expectLater(
+        pending,
+        throwsA(
+          isA<CliOperationError>().having(
+            (error) => error.code,
+            'code',
+            'gui_request_cancelled',
+          ),
+        ),
+      );
+      final closing = runtime.close();
+      await cancellation.future;
+      await expectLater(
+        runtime.requestServerProfile(profile, discoverServices: false),
+        throwsA(isA<CliOperationError>()),
+      );
+      reply.complete(receipt);
+      await cancelled;
+      await closing;
+      expect(
+        await runtime.requestServerProfile(profile, discoverServices: false),
+        jsonDecode(receipt),
+      );
+    },
+  );
 
   if (Platform.environment['EKDYS_TEST_INSTALLED_CLI'] case final String path) {
     test(

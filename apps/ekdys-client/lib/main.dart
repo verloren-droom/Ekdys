@@ -8,6 +8,7 @@ import 'bridge/account_platform.dart';
 import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
+import 'bridge/server_profile_platform.dart';
 import 'theme/theme_assets.dart';
 import 'theme/theme_library.dart';
 import 'strings.dart';
@@ -34,6 +35,7 @@ Future<void> main() async {
     (executable, custody),
     pluginDirectory,
     accountCapabilities,
+    nativeServerProfiles,
     screenPrivacy,
   ) = await (
     languages,
@@ -45,6 +47,7 @@ Future<void> main() async {
       cli,
     ).wait.then((paths) => _pluginDirectory(paths.$1, paths.$2.$1)),
     AccountPlatform.capabilities(),
+    ServerProfilePlatform.available(),
     preferences.then(
       (settings) => ScreenPrivacy.restore(settings.screenPrivacy),
     ),
@@ -55,6 +58,7 @@ Future<void> main() async {
       custody: custody,
       verifyInstalledExecutable: executable != null,
       executable: executable,
+      nativeServerProfiles: nativeServerProfiles,
     ),
   );
   runApp(

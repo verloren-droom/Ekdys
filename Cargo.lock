@@ -252,6 +252,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ekdys-ios-bridge"
+version = "0.1.1"
+dependencies = [
+ "ekdys-cli",
+]
+
+[[package]]
 name = "ekdys-media"
 version = "0.1.1"
 dependencies = [

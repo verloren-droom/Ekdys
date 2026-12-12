@@ -20,6 +20,7 @@ from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digest
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.macos_image import build_macos_disk_image
 from scripts.ekdys_tools.processes import run_process_group
+from scripts.ekdys_tools.rust_toolchain import pinned_channel
 
 APP = ROOT / 'apps/ekdys-client'
 MACOS_FLUTTER_ARCHIVES = {
@@ -152,6 +153,10 @@ def main():
         artifact = output / PREVIEW_ASSETS['android']
         shutil.copy2(APP / 'build/app/outputs/flutter-apk/app-release.apk', artifact)
     else:
+        if args.platform == 'ios':
+            channel = pinned_channel()
+            run(['rustup', 'toolchain', 'install', channel, '--profile', 'minimal'])
+            run(['rustup', 'target', 'add', '--toolchain', channel, targets['ios']])
         options = ['--no-codesign'] if args.platform == 'ios' else []
         run([flutter, '--suppress-analytics', 'build', args.platform, '--release', '--no-pub',
              '--tree-shake-icons', *options], APP, timeout=1200)
