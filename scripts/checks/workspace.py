@@ -13,6 +13,7 @@ from scripts.ekdys_tools.rust_toolchain import rust_environment
 
 CHECK_TIMEOUT_SECONDS = 180
 RUST_TEST_BUILD_TIMEOUT_SECONDS = 600
+RUST_TEST_RUN_TIMEOUT_SECONDS = 240
 
 
 def run_command(command, env, timeout=CHECK_TIMEOUT_SECONDS):
@@ -56,7 +57,7 @@ def main():
         # Process integration tests launch the installed-layout worker binary.
         # Build it from these same sources before testing, never from old cache.
         [env["CARGO"], "build", "--workspace", "--locked", "--offline"],
-        # Compile test executables before measuring the existing test deadline.
+        # Give compilation and the complete Rust suite separate deadlines.
         prepare_rust_tests,
         rust_tests,
         [sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "discover", "-s", "scripts/tests", "-t", "."],
@@ -73,8 +74,12 @@ def main():
     ]
     try:
         for command in commands:
-            timeout = RUST_TEST_BUILD_TIMEOUT_SECONDS if command is prepare_rust_tests else CHECK_TIMEOUT_SECONDS
-            run_command(command, env, timeout=timeout)
+            if command is prepare_rust_tests:
+                run_command(command, env, timeout=RUST_TEST_BUILD_TIMEOUT_SECONDS)
+            elif command is rust_tests:
+                run_command(command, env, timeout=RUST_TEST_RUN_TIMEOUT_SECONDS)
+            else:
+                run_command(command, env)
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1

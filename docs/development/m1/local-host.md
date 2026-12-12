@@ -84,7 +84,7 @@ rustup run 1.99.1 cargo fetch --locked
 npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org --cache .cache/npm
 ```
 
-本地检查默认使用仓库内 Cargo 缓存，也允许已有 `CARGO_HOME` 覆盖；必须先准备依赖。负向 VM 测试有合作式中断，检查进程另设每条命令 180 秒外部超时。目前检查入口要求 POSIX 进程组回收：正常/非零退出、超时、SIGTERM 或 KeyboardInterrupt 均执行整组收尾并等待直接子进程；直接进程已退出而组内仍有后代时明确失败，不能用零退出码掩盖遗留进程。其他环境明确拒绝，待实现可靠的进程树管理后再扩展检查支持。
+本地检查默认使用仓库内 Cargo 缓存，也允许已有 `CARGO_HOME` 覆盖。运行前先准备依赖。负向 VM 测试有合作式中断。工作区检查为 Rust 测试产物编译设 600 秒外部超时，为完整 Rust 测试执行设 240 秒，其余命令各为 180 秒。目前检查入口要求 POSIX 进程组回收：正常/非零退出、超时、SIGTERM 或 KeyboardInterrupt 均执行整组收尾并等待直接子进程；直接进程已退出而组内仍有后代时明确失败，不能用零退出码掩盖遗留进程。其他环境明确拒绝，待实现可靠的进程树管理后再扩展检查支持。
 
 ```sh
 python3 -m scripts.checks.workspace

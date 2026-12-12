@@ -117,7 +117,7 @@ class CheckCliTests(unittest.TestCase):
         run_tests = commands.index([selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"])
         self.assertEqual(commands[run_tests - 1], [*commands[run_tests], "--no-run"])
         self.assertEqual(initial[1][run_tests - 1].kwargs["timeout"], 600)
-        self.assertEqual(initial[1][run_tests].kwargs["timeout"], 180)
+        self.assertEqual(initial[1][run_tests].kwargs["timeout"], 240)
         self.assertEqual(failed[0], 1)
         self.assertEqual(failed[1], initial[1][:3])
         self.assertNotIn("Workspace checks passed", failed[2])

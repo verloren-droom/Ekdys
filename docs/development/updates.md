@@ -150,7 +150,7 @@ python3 -m scripts.build.native_release --output NEW_CANDIDATE --sequence SEQUEN
 
 文档工作流检查本地链接和当前产品版本的更新日志。macOS 产品、存储及客户端任务共用 OpenSSL 准备步骤。任务运行失败时可从该任务的日志制品查找首个失败环节。 [文档检查](../../.github/workflows/docs.yml)
 
-[Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。原生更新旅程用 release profile 构建四个程序，通过发行打包器的大小和摘要检查后执行合成签名、安装及恢复。后续验证私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`。Rust 测试先离线编译测试产物，期限为 600 秒，再执行工作区测试，期限为 180 秒。工作区其余步骤各有 180 秒期限。准备和验证日志同时输出到 Actions 步骤和制品。
+[Product checks](../../.github/workflows/ci.yml) 在 Ubuntu 24.04 和 macOS 15 上使用锁定的 Rust、Node.js 和依赖。`python3 -m scripts.checks.workspace` 先生成并测试 TypeScript 夹具，再运行包含这些夹具的 Rust Clippy、构建及测试，同时执行第一方插件构建与测试、Python 工具及文档检查。原生更新旅程用 release profile 构建四个程序，通过发行打包器的大小和摘要检查后执行合成签名、安装及恢复。后续验证私密账号终端及账号与邮件持久预算。依赖准备与离线检查共用 `CARGO_HOME`。Rust 测试先离线编译测试产物，期限为 600 秒，再用 240 秒执行完整工作区测试，含集成测试和文档测试。工作区其余步骤各有 180 秒期限。准备和验证日志同时输出到 Actions 步骤和制品。
 
 Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 可在插件项目中离线安装。默认分支产品检查通过后，第一方插件工作流用同一提交构建、计算 CLI 包摘要并验证归档。发布任务按插件读取清单版本，版本递增时创建 `plugin-<名称>-v<版本>` 标签和 Release，包含该插件的全部目标归档及 `checksums.json`。GitHub 确认附件摘要后，工作流公开 Release。CLI 和图形客户端从该 Release 校验并安装构建归档。版本相同且包内容变化时，继续提供原已发版的制品，直到提升该插件版本。也可在 `main` 手动运行该工作流。 [SDK 安装](../../sdk/ts/README.md#在插件项目中使用) · [插件发布工作流](../../.github/workflows/plugin-packages.yml)
 
