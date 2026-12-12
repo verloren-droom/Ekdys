@@ -150,7 +150,9 @@ internal class AccountLogin(
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
-                "capabilities" -> result.success(if (available) listOf("signIn") else emptyList<String>())
+                "capabilities" -> result.success(
+                    if (available) listOf("signIn", "keepSessionWhenHidden") else emptyList<String>(),
+                )
                 "signInAdministrator" -> switchableSignIn(call, result, management = true)
                 "resumeAdministrator" -> signIn(call, result, restoring = true, management = true)
                 "manageAdministrator" -> manage(call, result, logout = false)

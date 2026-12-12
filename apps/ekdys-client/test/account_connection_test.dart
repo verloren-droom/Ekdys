@@ -35,7 +35,13 @@ void main() {
         (['traySync'], <AccountCapability>{}),
         (['signIn'], {AccountCapability.signIn}),
         (
-          ['signIn', 'traySync', 'keychainUpgrade', 'futureCapability'],
+          [
+            'signIn',
+            'keepSessionWhenHidden',
+            'traySync',
+            'keychainUpgrade',
+            'futureCapability',
+          ],
           AccountCapability.values.toSet(),
         ),
       ]) {

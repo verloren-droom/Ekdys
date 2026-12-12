@@ -2,7 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-enum AccountCapability { signIn, traySync, keychainUpgrade }
+enum AccountCapability {
+  signIn,
+  keepSessionWhenHidden,
+  traySync,
+  keychainUpgrade,
+}
 
 /// Resolves the installed native adapter once at application startup.
 abstract final class AccountPlatform {

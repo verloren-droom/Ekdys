@@ -1145,13 +1145,15 @@ class _EkdysClientState extends State<EkdysClient> {
     final check = _signInCheck;
     if (check != null && check.isActive) check.navigator?.removeRoute(check);
     final runsInTray = _tray.available;
+    final keepsSession = _accountConnection.capabilities.contains(
+      AccountCapability.keepSessionWhenHidden,
+    );
     if (runsInTray && _retainingTrayInterface) return;
     for (final owner in _owners) {
       if (!runsInTray || owner.usesAccount) unawaited(owner.stop());
     }
     if (!_accountPickerOpen &&
-        ((!runsInTray && !Platform.isAndroid) ||
-            _accountConnection.id == null)) {
+        ((!runsInTray && !keepsSession) || _accountConnection.id == null)) {
       unawaited(_accountConnection.close());
     }
   }
