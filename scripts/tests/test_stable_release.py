@@ -84,9 +84,12 @@ class StableReleaseTests(unittest.TestCase):
                                 self.assertIn(b'{inputs,mail,users,client}', result.stdout)
                                 result = subprocess.run([command, 'mail', 'setup', 'unused', 'unused'], cwd=root,
                                                         capture_output=True, text=True, encoding='utf-8', timeout=10)
-                                log = Path(result.stderr.splitlines()[0].removeprefix('结果日志：'))
+                                self.assertEqual(result.returncode, 0, result.stderr)
+                                logs = [line.removeprefix('结果日志：') for line in result.stderr.splitlines()
+                                        if line.startswith('结果日志：')]
+                                self.assertEqual(len(logs), 1, result.stderr)
+                                log = Path(logs[0])
                                 try:
-                                    self.assertEqual(result.returncode, 0, result.stderr)
                                     self.assertEqual(log.stat().st_mode & 0o777, 0o600)
                                     self.assertEqual(json.loads(log.read_text())['status'], 'succeeded')
                                 finally:

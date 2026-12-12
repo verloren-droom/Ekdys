@@ -214,25 +214,26 @@ def perform(args):
             stage = "write_summary"
             summary.declare({name: getattr(args, name) for name in AVAILABILITY})
             print("环境声明已保存；本次没有验证邮件、设备或独立状态服务。执行后可让协作者读取上述日志。", file=sys.stderr)
-            return 0
-        stage = "select_tool"
-        executable, arguments = selection(args)
-        # Resolve only the explicitly trusted tool, not a PATH executable or a
-        # downloaded candidate. Secrets and product transactions stay in Rust.
-        executable = executable.resolve(strict=True)
-        if not executable.is_file() or not os.access(executable, os.X_OK):
-            raise OSError
-        summary.write("running")
-        stage = "run_tool"
-        status, code = supervise(executable, arguments)
-        stage = "write_summary"
-        summary.write(status, code)
-        # Only static, non-secret diagnostics; log location was selected by the
-        # operator or can be found under the documented default directory.
-        label = {"succeeded": "已完成", "failed": "失败或未完成", "interrupted": "已中断",
-                 "timed_out": "已超时"}[status]
-        print(f"操作结束：{label}（status={status}，exitCode={code}）。查看上述摘要；脚本不会自动重试。", file=sys.stderr)
-        return 0 if status == "succeeded" else 1
+            outcome = 0
+        else:
+            stage = "select_tool"
+            executable, arguments = selection(args)
+            # Resolve only the explicitly trusted tool, not a PATH executable or a
+            # downloaded candidate. Secrets and product transactions stay in Rust.
+            executable = executable.resolve(strict=True)
+            if not executable.is_file() or not os.access(executable, os.X_OK):
+                raise OSError
+            summary.write("running")
+            stage = "run_tool"
+            status, code = supervise(executable, arguments)
+            stage = "write_summary"
+            summary.write(status, code)
+            # Only static, non-secret diagnostics; log location was selected by the
+            # operator or can be found under the documented default directory.
+            label = {"succeeded": "已完成", "failed": "失败或未完成", "interrupted": "已中断",
+                     "timed_out": "已超时"}[status]
+            print(f"操作结束：{label}（status={status}，exitCode={code}）。查看上述摘要；脚本不会自动重试。", file=sys.stderr)
+            outcome = 0 if status == "succeeded" else 1
     except (OSError, subprocess.SubprocessError) as error:
         # Do not claim a failed log write means a product operation did not run.
         guidance = {
@@ -243,14 +244,16 @@ def perform(args):
         }
         print(f"private_setup_failed stage={stage} errno={getattr(error, 'errno', None)}："
               + guidance[stage] + " 不自动重试。", file=sys.stderr)
-        return 1
+        outcome = 1
     finally:
         if summary is not None:
             try:
                 summary.close()
             except OSError:
                 print("private_setup_summary_close_failed：日志关闭失败；保留记录并先核对结果，不自动重试。", file=sys.stderr)
-                return 1
+                outcome = 1
+
+    return outcome
 
 
 def main():
