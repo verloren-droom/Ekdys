@@ -192,7 +192,7 @@ pub fn run_registered(
             tls_key,
             target: target.as_ref(),
         }),
-        worker_path,
+        Some(worker_path),
         cipher,
         channel,
     )

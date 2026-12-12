@@ -237,6 +237,12 @@ pub struct PreparedLogin {
     library: Option<String>,
 }
 
+/// Dependencies supplied by a trusted adapter for an installed plugin library.
+pub struct PluginRuntime<'a> {
+    pub worker_path: WorkerPath,
+    pub decisions: Option<&'a dyn account::Decisions>,
+}
+
 impl PreparedLogin {
     pub fn read(
         expected: &str,
@@ -282,12 +288,14 @@ impl PreparedLogin {
 
     pub fn run(
         self,
-        decisions: Option<&dyn account::Decisions>,
-        worker_path: WorkerPath,
+        runtime: Option<PluginRuntime<'_>>,
         cipher: &LocalCipher,
         channel: &mut dyn Transport,
     ) -> Result<(), &'static str> {
         let library = self.library.as_deref().map(Path::new);
+        if library.is_some() != runtime.is_some() {
+            return Err("plugin_library_path_invalid");
+        }
         let credential = self.credential;
         let server = &self.server;
         let user = &self.user;
@@ -298,15 +306,7 @@ impl PreparedLogin {
             let Credential::Resume(token) = credential else {
                 return Err("account_workspace_unavailable");
             };
-            return participant::run(
-                server,
-                user,
-                token,
-                (library.ok_or("plugin_library_path_invalid")?, worker_path),
-                decisions,
-                cipher,
-                channel,
-            );
+            return participant::run(server, user, token, library.zip(runtime), cipher, channel);
         }
         run_login(
             Identity {
@@ -319,9 +319,9 @@ impl PreparedLogin {
                 selection: LoginName::parse(authority, deployment, user)?,
                 credential,
                 library,
-                decisions,
+                decisions: runtime.as_ref().and_then(|runtime| runtime.decisions),
             },
-            worker_path,
+            runtime.map(|runtime| runtime.worker_path),
             cipher,
             channel,
         )
@@ -331,7 +331,7 @@ impl PreparedLogin {
 fn run_login(
     identity: Identity<'_>,
     #[cfg_attr(not(unix), allow(unused_mut))] mut login: Login<'_>,
-    worker_path: WorkerPath,
+    worker_path: Option<WorkerPath>,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
@@ -432,8 +432,9 @@ fn run_login(
         };
         #[cfg(unix)]
         let mut plugin_sessions = plugins::PluginSessions::new();
-        let worker = (lifetime.is_some() && (registry_login || library.is_some()))
-            .then(worker_path)
+        let worker = worker_path
+            .filter(|_| lifetime.is_some())
+            .map(|resolve| resolve())
             .transpose()?;
         let mut workspace = decisions.map_or_else(Workspace::default, |store| {
             Workspace::with_decisions(store, deployment, user)

@@ -8,9 +8,9 @@ pub mod server_frames;
 #[cfg(unix)]
 mod unix;
 
-pub use login::PreparedLogin;
 #[cfg(unix)]
 pub use login::run_registered;
+pub use login::{PluginRuntime, PreparedLogin};
 pub use management::manage;
 #[cfg(unix)]
 pub use management::manage_registered;

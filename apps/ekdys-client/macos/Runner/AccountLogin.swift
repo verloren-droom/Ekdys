@@ -749,13 +749,13 @@ final class AccountLogin {
   }
 
   private func participantWorkspace(_ request: [String: Any], _ result: @escaping FlutterResult) {
-    guard let owner = administrator, let library = owner.library else { result(failure("account_workspace_unavailable")); return }
+    guard let owner = administrator else { result(failure("account_workspace_unavailable")); return }
     let fresh = participant == nil
     let failedRequest = request["operation"] as? String == "action"
       ? "account_workspace_unknown" : "account_workspace_unavailable"
     do {
       if fresh {
-        let keeper = try ApprovalCustody.channel(library: library)
+        let keeper = try owner.library.flatMap { try ApprovalCustody.channel(library: $0) }
         defer { try? keeper?.close() }
         participant = try AccountSession(cli: Self.cli(), publicBinding: owner.digest, approvalChannel: keeper)
         participantSequence = 0
@@ -767,8 +767,10 @@ final class AccountLogin {
       io.async {
         let reply = try? { () throws -> String in
           if fresh {
-            _ = try active.accountRequest(["profile":owner.profile,"connectionSha256":owner.digest,
-              "user":owner.id,"resume":owner.token,"library":library], sequence:0,state:"logged-in",identity:identity)
+            var login = ["profile":owner.profile,"connectionSha256":owner.digest,
+              "user":owner.id,"resume":owner.token]
+            login["library"] = owner.library
+            _ = try active.accountRequest(login, sequence:0,state:"logged-in",identity:identity)
           }
           let response = try active.accountRequest(["operation":"workspace","sequence":sequence,"request":request],
             sequence:sequence,state:"workspace",identity:identity)

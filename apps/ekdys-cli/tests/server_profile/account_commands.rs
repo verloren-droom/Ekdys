@@ -3,7 +3,13 @@
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
 use ekdys_cli::server_channel::LocalCipher;
 use ekdys_core::encoding::encode_hex;
-use ekdys_peer::account::{email, management, password, presence, registration::Status};
+use ekdys_peer::account::{
+    email,
+    management::{self, Participant},
+    password, presence,
+    registration::Status,
+};
+use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener},
@@ -12,6 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+
+const PASSWORD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const RESUME: [u8; 32] = [10; 32];
+const DEVICE_LISTING: &str =
+    r#"{"visible":false,"devices":[],"connectionStatus":{"connection":null}}"#;
 
 #[test]
 fn registration_status_keeps_the_selected_tls_service_and_private_channel() {
@@ -165,6 +176,7 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
                 let selected = authenticate_subject(
                     session,
                     management::PASSWORD_SCOPE,
+                    PASSWORD.as_bytes(),
                     management::identity,
                 )?;
                 let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
@@ -211,23 +223,79 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
 #[test]
 fn public_password_login_keeps_the_authenticated_session_through_logout() {
     public_password_login(|threads, digest, profile| {
-        let mut command = cli();
-        command
-            .args(["server", "connect-public-account", digest])
-            .stderr(Stdio::piped());
-        let (input, output) = channel(&mut command);
-        let child = command.spawn().unwrap();
-        drop(command);
-        let launcher = threads.spawn(move || exchange_login(input, output, profile, digest));
-        let result = finish(child);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(result.stdout.is_empty() && result.stderr.is_empty());
-        launcher.join().unwrap().unwrap();
+        cli_account_session(threads, digest, profile, ("password", PASSWORD));
     });
+}
+
+#[test]
+fn administrator_devices_work_without_a_plugin_library() {
+    let pki = super::Pki::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (profile, reference) = account_profile(&listener, &pki, true);
+    let digest = reference["connectionSha256"].as_str().unwrap();
+    let resume = encode_hex(&RESUME);
+    thread::scope(|threads| {
+        let server = threads.spawn(|| {
+            let exchanges = [
+                (Participant::Check, json!({"state":"authenticated","devices":true,"deviceConnections":true})),
+                (
+                    Participant::Presence { platform: None, connection_status: true },
+                    json!({"state":"presence","listing":serde_json::from_str::<Value>(DEVICE_LISTING).unwrap()}),
+                ),
+                (
+                    Participant::Connection { request: presence::ConnectionRequest::Status },
+                    json!({"state":"connection","connection":null}),
+                ),
+            ];
+            let credential = management::participant_key(&RESUME);
+            for (action, reply) in exchanges {
+                serve(listener.try_clone()?, &pki, b"ekdys-peer/1", |session| {
+                    let selected = authenticate_subject(
+                        session,
+                        management::PASSWORD_SCOPE,
+                        &*credential,
+                        management::identity,
+                    )?;
+                    let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
+                    assert_eq!(request.action, management::Action::Participant(action));
+                    let hash = request.confirmation(&selected).unwrap();
+                    send_peer_frame(session, &management::response(&hash, &reply).unwrap())?;
+                    session.conn.send_close_notify();
+                    session.flush()?;
+                    assert_eq!(session.read(&mut [0; 1])?, 0);
+                    Ok(())
+                })?;
+            }
+            Ok::<(), io::Error>(())
+        });
+        cli_account_session(threads, digest, profile, ("resume", &resume));
+        server.join().unwrap().unwrap();
+    });
+}
+
+fn cli_account_session<'scope, 'env: 'scope>(
+    threads: &'scope thread::Scope<'scope, 'env>,
+    digest: &'env str,
+    profile: String,
+    credential: (&'env str, &'env str),
+) {
+    let mut command = cli();
+    command
+        .args(["server", "connect-public-account", digest])
+        .stderr(Stdio::piped());
+    let (input, output) = channel(&mut command);
+    let child = command.spawn().unwrap();
+    drop(command);
+    let launcher =
+        threads.spawn(move || exchange_login(input, output, profile, digest, credential));
+    let result = finish(child);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    launcher.join().unwrap().unwrap();
 }
 
 #[cfg(unix)]
@@ -246,18 +314,12 @@ fn native_account_library_reuses_the_authenticated_session_without_a_cli_process
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let input = caller.try_clone().unwrap();
-        let launcher = threads.spawn(move || exchange_login(input, caller, profile, digest));
+        let launcher = threads
+            .spawn(move || exchange_login(input, caller, profile, digest, ("password", PASSWORD)));
         let mut transport = LocalChannel::new(adapter.as_fd()).unwrap();
         let cipher = open_cipher(digest, &mut transport).unwrap();
         let login = PreparedLogin::read(digest, &cipher, &mut transport).unwrap();
-        login
-            .run(
-                None,
-                || panic!("account login must not start a worker"),
-                &cipher,
-                &mut transport,
-            )
-            .unwrap();
+        login.run(None, &cipher, &mut transport).unwrap();
         drop(adapter);
         launcher.join().unwrap().unwrap();
     });
@@ -268,29 +330,29 @@ fn public_password_login(
 ) {
     let pki = super::Pki::new();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let mut selected = profile(&listener, &pki);
-    selected["account_authority"] = encode_hex(&INSTANCE).into();
-    selected["account_deployment"] = encode_hex(&DEPLOYMENT).into();
-    let profile = selected.to_string();
-    let reference = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
-        .unwrap()
-        .connection_reference();
+    let (profile, reference) = account_profile(&listener, &pki, false);
     let digest = reference["connectionSha256"].as_str().unwrap();
     thread::scope(|threads| {
         let server = threads.spawn(|| {
-            serve(listener, &pki, b"ekdys-account-devices/1", |session| {
+            serve(listener, &pki, b"ekdys-account-devices/2", |session| {
                 authenticate_subject(
                     session,
                     "dev.ekdys.account-live-password-only",
+                    PASSWORD.as_bytes(),
                     password::identity,
                 )?;
                 let mut presence = [1, presence::COMMAND].to_vec();
                 assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
                 assert_eq!(&*read_peer_frame(session)?, b"null");
-                presence.extend_from_slice(br#"{"visible":false,"devices":[]}"#);
+                presence.extend_from_slice(DEVICE_LISTING.as_bytes());
                 send_peer_frame(session, &presence)?;
-                assert_eq!(&*read_peer_frame(session)?, [2, 2].as_slice());
-                send_peer_frame(session, &[2, 2])?;
+                assert_eq!(&*read_peer_frame(session)?, &[2, presence::CONNECTION]);
+                assert_eq!(&*read_peer_frame(session)?, br#"{"action":"status"}"#);
+                let mut connection = vec![2, presence::CONNECTION];
+                connection.extend_from_slice(b"null");
+                send_peer_frame(session, &connection)?;
+                assert_eq!(&*read_peer_frame(session)?, &[3, 2]);
+                send_peer_frame(session, &[3, 2])?;
                 session.conn.send_close_notify();
                 session.flush()?;
                 assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -303,18 +365,37 @@ fn public_password_login(
     });
 }
 
+fn account_profile(
+    listener: &TcpListener,
+    pki: &super::Pki,
+    administrator: bool,
+) -> (String, Value) {
+    let mut selected = profile(listener, pki);
+    selected["account_authority"] = encode_hex(&INSTANCE).into();
+    selected["account_deployment"] = encode_hex(&DEPLOYMENT).into();
+    if administrator {
+        selected["account_role"] = "administrator".into();
+    }
+    let profile = selected.to_string();
+    let reference = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
+        .unwrap()
+        .connection_reference();
+    (profile, reference)
+}
+
 fn exchange_login(
     mut input: impl Write,
     mut output: impl Read,
     profile: String,
     digest: &str,
+    (field, credential): (&str, &str),
 ) -> io::Result<()> {
     let root = [9; 32];
     let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
     let user = format!("user:{}", "07".repeat(16));
     input.write_all(&root)?;
     let request = serde_json::json!({
-        "profile": profile, "connectionSha256": digest, "user": user, "password": "a".repeat(64),
+        "profile": profile, "connectionSha256": digest, "user": user, (field): credential,
     });
     send_peer_frame(
         &mut input,
@@ -330,12 +411,17 @@ fn exchange_login(
         (
             1,
             serde_json::json!({"operation":"presence","platform":null}),
-            serde_json::json!({"sequence":1,"status":"presence","listing":{"visible":false,"devices":[]}}),
+            json!({"sequence":1,"status":"presence","listing":serde_json::from_str::<Value>(DEVICE_LISTING).unwrap()}),
         ),
         (
             2,
             serde_json::json!({"operation":"open","sha256":"01".repeat(32)}),
             serde_json::json!({"sequence":2,"status":"rejected","code":"account_workspace_unavailable"}),
+        ),
+        (
+            3,
+            json!({"operation":"connection","request":{"action":"status"}}),
+            json!({"sequence":3,"status":"device_connection","connection":null}),
         ),
     ] {
         let command =
@@ -357,13 +443,13 @@ fn exchange_login(
         &cipher
             .seal(
                 0,
-                Zeroizing::new(br#"{"operation":"logout","sequence":3}"#.to_vec()),
+                Zeroizing::new(br#"{"operation":"logout","sequence":4}"#.to_vec()),
             )
             .unwrap(),
     )?;
     let signed_out = read_reply(&mut output, &cipher)?;
     assert_eq!(signed_out["state"], "logged-out");
-    assert_eq!(signed_out["sequence"], 3);
+    assert_eq!(signed_out["sequence"], 4);
     assert_eq!(signed_out["id"], user);
     // Keep the trusted input owner alive through the final delivery check.
     assert_eq!(output.read(&mut [0; 1])?, 0);
@@ -373,6 +459,7 @@ fn exchange_login(
 fn authenticate_subject(
     session: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
     scope: &str,
+    credential: &[u8],
     identity: impl FnOnce(&password::UserSelection) -> Result<Vec<u8>, &'static str>,
 ) -> io::Result<password::UserSelection> {
     let mut preface = b"EkdysPeer\x01".to_vec();
@@ -392,7 +479,7 @@ fn authenticate_subject(
         .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
         .unwrap();
     send_peer_frame(session, &password::challenge(&selected, &binding).unwrap())?;
-    assert_eq!(&*read_peer_frame(session)?, "a".repeat(64).as_bytes());
+    assert_eq!(&*read_peer_frame(session)?, credential);
     send_peer_frame(session, &identity(&selected).unwrap())?;
     Ok(selected)
 }

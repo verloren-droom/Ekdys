@@ -3,7 +3,7 @@ use super::{
     execution::worker_path,
     write_stdout,
 };
-use ekdys_cli::account_channel::{PreparedLogin, manage, register};
+use ekdys_cli::account_channel::{PluginRuntime, PreparedLogin, manage, register};
 use ekdys_cli::server_profile::{
     Control, INSPECTION_TIMEOUT, MAX_PROFILE_BYTES, PROBE_TIMEOUT, ServerProfile,
     public_profile_response,
@@ -61,7 +61,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
                 let login = PreparedLogin::read(digest, cipher, channel)?;
                 let library = login.library().map(Path::to_owned);
                 with_decisions(!options.is_empty(), library.as_deref(), |decisions| {
-                    login.run(decisions, worker_path, cipher, channel)
+                    let runtime = library.as_ref().map(|_| PluginRuntime {
+                        worker_path,
+                        decisions,
+                    });
+                    login.run(runtime, cipher, channel)
                 })
             })
         }

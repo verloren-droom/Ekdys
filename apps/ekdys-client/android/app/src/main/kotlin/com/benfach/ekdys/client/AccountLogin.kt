@@ -56,8 +56,7 @@ internal class AccountLogin(
     private val savedAccount = SavedAccount(activity)
     @Volatile private var generation = Any()
     @Volatile private var session: AndroidAccountSession? = null
-    @Volatile private var participant: AndroidAccountSession? = null
-    private var participantSequence = 0
+    @Volatile private var participant: Participant? = null
     private var pending: MethodChannel.Result? = null
     private val available: Boolean
         get() = executable() != null && AccountTransport.available
@@ -74,6 +73,9 @@ internal class AccountLogin(
     private var user: String? = null
     private var directory: DirectoryIdentity? = null
     private class Administrator(val user: String, val token: String, val digest: String, val profile: String, val library: String?)
+    private class Participant(val session: AndroidAccountSession) {
+        var sequence = 0 // Accessed only by the account I/O executor.
+    }
     private var administrator: Administrator? = null
     private var sequence = 0
     private var signInDigest: String? = null
@@ -87,7 +89,7 @@ internal class AccountLogin(
         val attempt: Int, val generation: Any, val session: AndroidAccountSession?,
         val user: String?, val directory: DirectoryIdentity?, val sequence: Int,
         val digest: String?, val administrator: Administrator?,
-        val participant: AndroidAccountSession?, val participantSequence: Int, val recovery: Recovery?,
+        val participant: Participant?, val recovery: Recovery?,
     )
     private var previousAccount: PreviousAccount? = null
     private val mailboxLocal = Regex("[A-Za-z0-9.!#\$%&'*+/=?^_`{|}~-]{1,64}")
@@ -927,7 +929,7 @@ internal class AccountLogin(
         val restoreUser = call.argument<String>("restoreUser")
         val selected = retainedAccounts.firstOrNull { it.digest == digest && it.user == restoreUser }
         val previous = PreviousAccount(from, generation, session, user, directory, sequence,
-            signInDigest, administrator, participant, participantSequence, recovery)
+            signInDigest, administrator, participant, recovery)
         previousAccount = previous
         exitWatch?.let(ui::removeCallbacks)
         exitWatch = null
@@ -939,7 +941,6 @@ internal class AccountLogin(
         signInDigest = null
         administrator = null
         participant = null
-        participantSequence = 0
         recovery = null
 
         fun finish(value: Any?, error: String?) {
@@ -965,7 +966,6 @@ internal class AccountLogin(
                 signInDigest = previous.digest
                 administrator = previous.administrator
                 participant = previous.participant
-                participantSequence = previous.participantSequence
                 recovery = previous.recovery
                 previous.session?.let { watchExit(it, generation) }
             }
@@ -998,7 +998,7 @@ internal class AccountLogin(
     private fun retirePrevious() {
         val previous = previousAccount ?: return
         previousAccount = null
-        for (owner in listOfNotNull(previous.session, previous.participant)) {
+        for (owner in listOfNotNull(previous.session, previous.participant?.session)) {
             owner.cancel()
             io.execute { release(owner) }
         }
@@ -1433,42 +1433,46 @@ internal class AccountLogin(
     }
 
     private fun retireParticipant() {
-        val retiring = participant
+        val retiring = participant?.session
         participant = null
-        participantSequence = 0
         retiring?.cancel()
         if (retiring != null) io.execute { retiring.join() }
     }
 
     private fun participantWorkspace(owner: Administrator, request: JSONObject, result: MethodChannel.Result) {
-        val library = requireNotNull(owner.library)
+        val library = owner.library
         val selection = requireNotNull(directory)
         check(pending == null)
         val token = generation
         pending = result
         io.execute {
             val outcome = runCatching {
-                val active = participant ?: ApprovalCustody.channel(activity, library).use { keeper ->
-                    AndroidAccountSession(requireNotNull(executable()), owner.digest, AccountOperation.ACCOUNT, keeper)
-                }.also { created ->
-                    participant = created
+                check(generation == token)
+                val active = participant ?: run {
+                    val created = library?.let { ApprovalCustody.channel(activity, it) }.use { keeper ->
+                        AndroidAccountSession(requireNotNull(executable()), owner.digest, AccountOperation.ACCOUNT, keeper)
+                    }
+                    val opened = Participant(created)
+                    participant = opened
                     try {
                         check(generation == token)
                         created.bootstrap()
-                        val login = JSONObject().put("profile",owner.profile).put("connectionSha256",owner.digest)
-                            .put("user",owner.user).put("resume",owner.token).put("library",library)
+                        val login = JSONObject().put("profile", owner.profile).put("connectionSha256", owner.digest)
+                            .put("user", owner.user).put("resume", owner.token)
+                        if (library != null) login.put("library", library)
                         val reply = try { created.request(login) } finally { login.remove("resume") }
-                        identity(reply,selection,owner.user,0,"logged-in")
+                        identity(reply, selection, owner.user, 0, "logged-in")
                     } catch (error: Exception) {
+                        if (participant === opened) participant = null
                         created.cancel()
                         created.join()
-                        if (participant === created) participant = null
                         throw error
                     }
+                    opened
                 }
-                val next = ++participantSequence
-                val reply = active.request(JSONObject().put("operation","workspace").put("sequence", next).put("request",request))
-                identity(reply,selection,owner.user,next,"workspace")
+                val next = ++active.sequence
+                val reply = active.session.request(JSONObject().put("operation", "workspace").put("sequence", next).put("request", request))
+                identity(reply, selection, owner.user, next, "workspace")
                 reply.getJSONObject("workspace").also { require(it.getInt("sequence") == next) }.toString()
             }
             ui.post {

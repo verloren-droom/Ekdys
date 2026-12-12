@@ -1,4 +1,4 @@
-//! The account owner exposes only ordinary application input to an administrator's installed plugin.
+//! A scoped administrator participant session for account devices and applications.
 use super::*;
 use account::{Lease, OpenReply, PluginConnection};
 use ekdys_peer::account::management::{Action, Participant, participant_key};
@@ -191,8 +191,7 @@ pub(super) fn run(
     server: &ServerProfile,
     user: &str,
     token: Lease,
-    (library, worker_path): (&Path, WorkerPath),
-    store: Option<&dyn account::Decisions>,
+    runtime: Option<(&Path, PluginRuntime<'_>)>,
     cipher: &LocalCipher,
     channel: &mut dyn Transport,
 ) -> Result<(), &'static str> {
@@ -216,7 +215,12 @@ pub(super) fn run(
         credential,
         attached: None,
     };
-    let worker = worker_path()?;
+    let runtime = runtime
+        .map(|(library, runtime)| {
+            (runtime.worker_path)().map(|worker| (worker, library, runtime.decisions))
+        })
+        .transpose()?;
+    let store = runtime.as_ref().and_then(|(_, _, decisions)| *decisions);
     let mut workspace = store.map_or_else(Workspace::default, |store| {
         Workspace::with_decisions(store, deployment, user)
     });
@@ -252,12 +256,10 @@ pub(super) fn run(
                 let mut account =
                     account::Account::new(&mut session, user, &current, Some(&traffic));
                 let result = if admitted {
-                    workspace.handle(
-                        request,
-                        u64::from(sequence),
-                        &mut account,
-                        Some((&worker, account::Packages::Installed(library))),
-                    )?
+                    let plugins = runtime.as_ref().map(|(worker, library, _)| {
+                        (worker.as_path(), account::Packages::Installed(library))
+                    });
+                    workspace.handle(request, u64::from(sequence), &mut account, plugins)?
                 } else {
                     workspace.reject_attachment(&request)
                 };
