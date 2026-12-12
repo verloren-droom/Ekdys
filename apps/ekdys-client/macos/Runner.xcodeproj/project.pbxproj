@@ -32,6 +32,8 @@
 		E1D100012000000000000001 /* DesktopTray.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000001 /* DesktopTray.swift */; };
 		E1D100012000000000000002 /* AccountSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000002 /* AccountSession.swift */; };
 		E1D100012000000000000003 /* AccountLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000003 /* AccountLogin.swift */; };
+		B85600040000000000000001 /* AccountForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600050000000000000001 /* AccountForms.swift */; };
+		B85600040000000000000002 /* SavedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600050000000000000002 /* SavedAccount.swift */; };
 		E1D100012000000000000004 /* ApprovalCustody.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000004 /* ApprovalCustody.swift */; };
 		E1D100012000000000000005 /* PluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000005 /* PluginRuntime.swift */; };
 		E1D100012000000000000006 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000006 /* LaunchAtLogin.swift */; };
@@ -99,6 +101,8 @@
 		E1D100022000000000000001 /* DesktopTray.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopTray.swift; sourceTree = "<group>"; };
 		E1D100022000000000000002 /* AccountSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSession.swift; sourceTree = "<group>"; };
 		E1D100022000000000000003 /* AccountLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLogin.swift; sourceTree = "<group>"; };
+		B85600050000000000000001 /* AccountForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountForms.swift; sourceTree = "<group>"; };
+		B85600050000000000000002 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedAccount.swift; sourceTree = "<group>"; };
 		E1D100022000000000000004 /* ApprovalCustody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCustody.swift; sourceTree = "<group>"; };
 		E1D100022000000000000005 /* PluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRuntime.swift; sourceTree = "<group>"; };
 		E1D100022000000000000006 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
@@ -209,6 +213,8 @@
 				E1DD00022000000000000001 /* ../../apple/DeviceCapture.swift */,
 				E1D100022000000000000002 /* AccountSession.swift */,
 				E1D100022000000000000003 /* AccountLogin.swift */,
+				B85600050000000000000001 /* AccountForms.swift */,
+				B85600050000000000000002 /* SavedAccount.swift */,
 				E1D100022000000000000004 /* ApprovalCustody.swift */,
 				E1D100022000000000000005 /* PluginRuntime.swift */,
 				E1D1000220000000000000C9 /* ReviewedDocument.swift */,
@@ -411,6 +417,8 @@
 				E1DD00012000000000000001 /* ../../apple/DeviceCapture.swift in Sources */,
 				E1D100012000000000000002 /* AccountSession.swift in Sources */,
 				E1D100012000000000000003 /* AccountLogin.swift in Sources */,
+				B85600040000000000000001 /* AccountForms.swift in Sources */,
+				B85600040000000000000002 /* SavedAccount.swift in Sources */,
 				E1D100012000000000000004 /* ApprovalCustody.swift in Sources */,
 				E1D100012000000000000005 /* PluginRuntime.swift in Sources */,
 				E1D1000120000000000000C9 /* ReviewedDocument.swift in Sources */,

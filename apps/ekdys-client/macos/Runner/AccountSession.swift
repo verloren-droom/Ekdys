@@ -125,6 +125,27 @@ final class AccountSession {
     id.hasPrefix("user:") && hex(String(id.dropFirst(5)), length: 16) != nil
   }
 
+  static func validLoginName(_ value: String) -> Bool {
+    validMailbox(value) || validSubject(value)
+  }
+
+  static func validUserPassword(_ value: String) -> Bool {
+    value.unicodeScalars.count >= 8 && value.utf8.count <= 64
+      && !value.unicodeScalars.contains { scalar in
+        switch scalar.value {
+        case 0x00ad, 0x034f, 0x061c, 0x115f...0x1160, 0x17b4...0x17b5,
+             0x180b...0x180f, 0x200b...0x200f, 0x2028...0x202e, 0x2060...0x206f,
+             0x2800, 0x3164, 0xe000...0xf8ff, 0xfe00...0xfe0f, 0xfeff,
+             0xffa0, 0xfff0...0xffff, 0x13430...0x13455, 0x1bca0...0x1bca3,
+             0x1d173...0x1d17a, 0xe0000...0xe0fff, 0xf0000...0x10ffff:
+          return true
+        default:
+          return scalar.properties.isWhitespace || scalar.properties.generalCategory == .control
+            || scalar.value & 0xfffe == 0xfffe
+        }
+      }
+  }
+
   static func validMailbox(_ value: String) -> Bool {
     let parts = value.split(separator: "@", omittingEmptySubsequences: false)
     guard parts.count == 2, value.utf8.count <= 254 else { return false }
