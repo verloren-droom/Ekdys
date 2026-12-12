@@ -42,5 +42,6 @@ gradle.beforeSettings { settings ->
 }
 
 gradle.beforeProject { project ->
+    useCentralMirror(project.buildscript.repositories)
     useCentralMirror(project.repositories)
 }
