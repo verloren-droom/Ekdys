@@ -309,7 +309,8 @@ final class AccountLogin {
         request, sequence: sequence, state: state, identity: active.identity, pixels: pixels
       )
       let ending = logout || reply == nil
-      if ending { active.transport.cancel() }
+      // Keep the local peer alive until Rust finishes validating delivery.
+      if reply == nil { active.transport.cancel() }
       let closed = ending && active.transport.wait() == nil
       DispatchQueue.main.async {
         guard self.session === active else { result(Self.failure()); return }

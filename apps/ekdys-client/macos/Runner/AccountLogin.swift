@@ -998,7 +998,8 @@ final class AccountLogin {
         sequence: next, state: command.state, identity: selected, pixels: pixels
       )
       let ending = command == .logout || response == nil
-      if ending { active.cancel() }
+      // A logout receipt precedes the CLI's final check that the owner is present.
+      if response == nil { active.cancel() }
       let closed = ending && active.join()
       DispatchQueue.main.async {
         let current = self.session === active

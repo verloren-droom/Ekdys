@@ -895,8 +895,8 @@ internal class AccountLogin(
         return try { proof.joinToString("") { "%02x".format(it) } } finally { proof.fill(0) }
     }
 
-    private fun release(owner: AndroidAccountSession): Boolean {
-        owner.cancel()
+    private fun release(owner: AndroidAccountSession, cancel: Boolean = true): Boolean {
+        if (cancel) owner.cancel()
         val closed = owner.join()
         if (session === owner) session = null
         return closed
@@ -1534,6 +1534,7 @@ internal class AccountLogin(
             exitWatch = null
         }
         io.execute {
+            var logoutAcknowledged = false
             val outcome = runCatching {
                 try {
                     val storageCleared = !logout || savedAccount.remove()
@@ -1546,6 +1547,7 @@ internal class AccountLogin(
                     if (workspace != null) request.put("request", workspace)
                     val reply = active.request(request, pixels)
                     val sample = identity(reply, selection, who, next, command.state)
+                    logoutAcknowledged = logout
                     check(storageCleared)
                     when (command) {
                         AccountCommand.PROFILE -> {
@@ -1585,7 +1587,8 @@ internal class AccountLogin(
                     if (!logout) release(active)
                     throw error
                 } finally {
-                    if (logout) check(release(active))
+                    // The CLI still checks that the owner stays connected after delivery.
+                    if (logout) check(release(active, cancel = !logoutAcknowledged))
                 }
             }
             ui.post {

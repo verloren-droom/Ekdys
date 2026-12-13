@@ -222,9 +222,26 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
 
 #[test]
 fn public_password_login_keeps_the_authenticated_session_through_logout() {
-    public_password_login(|threads, digest, profile| {
-        cli_account_session(threads, digest, profile, ("password", PASSWORD));
+    public_password_login(&[PASSWORD.as_bytes()], |threads, digest, profile| {
+        cli_account_session(threads, digest, profile, LoginCredential::Password);
     });
+}
+
+#[test]
+fn public_account_remember_and_resume_use_the_same_protected_entry() {
+    let mut remembered = Zeroizing::new(PASSWORD.as_bytes().to_vec());
+    remembered.extend_from_slice(&RESUME);
+    public_password_login(&[&remembered, &RESUME], |threads, digest, profile| {
+        cli_account_session(threads, digest, profile.clone(), LoginCredential::Remember);
+        cli_account_session(threads, digest, profile, LoginCredential::Resume);
+    });
+}
+
+#[derive(Clone, Copy)]
+enum LoginCredential {
+    Password,
+    Remember,
+    Resume,
 }
 
 #[test]
@@ -233,7 +250,6 @@ fn administrator_devices_work_without_a_plugin_library() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let (profile, reference) = account_profile(&listener, &pki, true);
     let digest = reference["connectionSha256"].as_str().unwrap();
-    let resume = encode_hex(&RESUME);
     thread::scope(|threads| {
         let server = threads.spawn(|| {
             let exchanges = [
@@ -268,7 +284,7 @@ fn administrator_devices_work_without_a_plugin_library() {
             }
             Ok::<(), io::Error>(())
         });
-        cli_account_session(threads, digest, profile, ("resume", &resume));
+        cli_account_session(threads, digest, profile, LoginCredential::Resume);
         server.join().unwrap().unwrap();
     });
 }
@@ -277,7 +293,7 @@ fn cli_account_session<'scope, 'env: 'scope>(
     threads: &'scope thread::Scope<'scope, 'env>,
     digest: &'env str,
     profile: String,
-    credential: (&'env str, &'env str),
+    credential: LoginCredential,
 ) {
     let mut command = cli();
     command
@@ -305,7 +321,7 @@ fn native_account_library_reuses_the_authenticated_session_without_a_cli_process
     use ekdys_executor::local_channel::LocalChannel;
     use std::os::{fd::AsFd, unix::net::UnixStream};
 
-    public_password_login(|threads, digest, profile| {
+    public_password_login(&[PASSWORD.as_bytes()], |threads, digest, profile| {
         let (caller, adapter) = UnixStream::pair().unwrap();
         caller
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -314,8 +330,9 @@ fn native_account_library_reuses_the_authenticated_session_without_a_cli_process
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let input = caller.try_clone().unwrap();
-        let launcher = threads
-            .spawn(move || exchange_login(input, caller, profile, digest, ("password", PASSWORD)));
+        let launcher = threads.spawn(move || {
+            exchange_login(input, caller, profile, digest, LoginCredential::Password)
+        });
         let mut transport = LocalChannel::new(adapter.as_fd()).unwrap();
         let cipher = open_cipher(digest, &mut transport).unwrap();
         let login = PreparedLogin::read(digest, &cipher, &mut transport).unwrap();
@@ -326,6 +343,7 @@ fn native_account_library_reuses_the_authenticated_session_without_a_cli_process
 }
 
 fn public_password_login(
+    credentials: &[&[u8]],
     connect: impl for<'scope, 'env> FnOnce(&'scope thread::Scope<'scope, 'env>, &'env str, String),
 ) {
     let pki = super::Pki::new();
@@ -334,30 +352,38 @@ fn public_password_login(
     let digest = reference["connectionSha256"].as_str().unwrap();
     thread::scope(|threads| {
         let server = threads.spawn(|| {
-            serve(listener, &pki, b"ekdys-account-devices/2", |session| {
-                authenticate_subject(
-                    session,
-                    "dev.ekdys.account-live-password-only",
-                    PASSWORD.as_bytes(),
-                    password::identity,
+            for credential in credentials {
+                serve(
+                    listener.try_clone()?,
+                    &pki,
+                    b"ekdys-account-devices/2",
+                    |session| {
+                        authenticate_subject(
+                            session,
+                            "dev.ekdys.account-live-password-only",
+                            credential,
+                            password::identity,
+                        )?;
+                        let mut presence = [1, presence::COMMAND].to_vec();
+                        assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
+                        assert_eq!(&*read_peer_frame(session)?, b"null");
+                        presence.extend_from_slice(DEVICE_LISTING.as_bytes());
+                        send_peer_frame(session, &presence)?;
+                        assert_eq!(&*read_peer_frame(session)?, &[2, presence::CONNECTION]);
+                        assert_eq!(&*read_peer_frame(session)?, br#"{"action":"status"}"#);
+                        let mut connection = vec![2, presence::CONNECTION];
+                        connection.extend_from_slice(b"null");
+                        send_peer_frame(session, &connection)?;
+                        assert_eq!(&*read_peer_frame(session)?, &[3, 2]);
+                        send_peer_frame(session, &[3, 2])?;
+                        session.conn.send_close_notify();
+                        session.flush()?;
+                        assert_eq!(session.read(&mut [0; 1])?, 0);
+                        Ok(())
+                    },
                 )?;
-                let mut presence = [1, presence::COMMAND].to_vec();
-                assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
-                assert_eq!(&*read_peer_frame(session)?, b"null");
-                presence.extend_from_slice(DEVICE_LISTING.as_bytes());
-                send_peer_frame(session, &presence)?;
-                assert_eq!(&*read_peer_frame(session)?, &[2, presence::CONNECTION]);
-                assert_eq!(&*read_peer_frame(session)?, br#"{"action":"status"}"#);
-                let mut connection = vec![2, presence::CONNECTION];
-                connection.extend_from_slice(b"null");
-                send_peer_frame(session, &connection)?;
-                assert_eq!(&*read_peer_frame(session)?, &[3, 2]);
-                send_peer_frame(session, &[3, 2])?;
-                session.conn.send_close_notify();
-                session.flush()?;
-                assert_eq!(session.read(&mut [0; 1])?, 0);
-                Ok(())
-            })
+            }
+            Ok::<_, io::Error>(())
         });
 
         connect(threads, digest, profile);
@@ -388,15 +414,23 @@ fn exchange_login(
     mut output: impl Read,
     profile: String,
     digest: &str,
-    (field, credential): (&str, &str),
+    credential: LoginCredential,
 ) -> io::Result<()> {
     let root = [9; 32];
     let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
     let user = format!("user:{}", "07".repeat(16));
     input.write_all(&root)?;
-    let request = serde_json::json!({
-        "profile": profile, "connectionSha256": digest, "user": user, (field): credential,
+    let mut request = serde_json::json!({
+        "profile": profile, "connectionSha256": digest, "user": user,
     });
+    match credential {
+        LoginCredential::Password => request["password"] = PASSWORD.into(),
+        LoginCredential::Remember => {
+            request["password"] = PASSWORD.into();
+            request["remember"] = encode_hex(&RESUME).into();
+        }
+        LoginCredential::Resume => request["resume"] = encode_hex(&RESUME).into(),
+    }
     send_peer_frame(
         &mut input,
         &cipher

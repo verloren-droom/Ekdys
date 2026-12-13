@@ -38,7 +38,7 @@ final class RunnerTests: XCTestCase {
       }
     }
     let capabilities = await call("capabilities")
-    XCTAssertEqual(capabilities as? [String], ["ordinarySignIn"])
+    XCTAssertEqual(capabilities as? [String], ["ordinarySignIn", "accountEmail"])
     for method in ["signIn", "resume", "changePassword", "checkSession"] {
       let response = await call(method)
       XCTAssertEqual((response as? FlutterError)?.code, "account_connection_failed")
