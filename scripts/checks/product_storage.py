@@ -142,14 +142,14 @@ def acceptance_commands(environment, target):
         [environment["CARGO"], "build", "-p", "ekdys-worker", "--locked", "--offline",
          "--target-dir", str(target), "--message-format=json"],
         [environment["CARGO"], "clippy", *server, "--all-targets", "--", "-D", "warnings"],
-        # Bound parallelism for independent server library fixtures. The
-        # storage crash and startup suites retain their serial execution.
+        # Library and startup fixtures have independent state and listeners.
+        # Bound parallelism while keeping the Store crash harness serial.
         [environment["CARGO"], "test", *server, "--lib", "--message-format=json", "--",
          "--test-threads=2", "--nocapture", "--format=terse"],
         [environment["CARGO"], "test", *server, "--bin", "ekdys-server", "--message-format=json", "--",
          "--test-threads=1"],
         [environment["CARGO"], "test", *server, "--test", "startup", "--message-format=json", "--",
-         "--test-threads=1", "--nocapture"],
+         "--test-threads=2", "--nocapture"],
     ]
 
 
