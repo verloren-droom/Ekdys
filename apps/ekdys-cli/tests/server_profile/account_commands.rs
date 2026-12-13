@@ -7,9 +7,9 @@ use ekdys_cli::{
 };
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{
-    email,
+    avatar, email,
     management::{self, Participant},
-    password, presence,
+    password, presence, profile as account_profile_wire,
     registration::Status,
 };
 use serde_json::{Value, json};
@@ -385,8 +385,21 @@ fn public_password_login(
                         let mut connection = vec![3, presence::CONNECTION];
                         connection.extend_from_slice(b"null");
                         send_peer_frame(session, &connection)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[4, 2]);
-                        send_peer_frame(session, &[4, 2])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[4, account_profile_wire::READ]);
+                        let mailbox = b"member@example.test";
+                        let mut profile = vec![4, account_profile_wire::READ, 1, 1, mailbox.len() as u8];
+                        profile.extend_from_slice(mailbox);
+                        profile.extend_from_slice(b"Member");
+                        send_peer_frame(session, &profile)?;
+                        send_peer_frame(session, br#"{"avatar":"none","nickname":"published","avatarWait":0,"nicknameWait":0,"submission":null}"#)?;
+                        send_peer_frame(session, &(avatar::FRAME_BYTES as u32).to_be_bytes())?;
+                        let mut pixels = vec![0; avatar::FRAME_BYTES];
+                        pixels[1] = 40;
+                        for chunk in pixels.chunks(4096) {
+                            send_peer_frame(session, chunk)?;
+                        }
+                        assert_eq!(&*read_peer_frame(session)?, &[5, 2]);
+                        send_peer_frame(session, &[5, 2])?;
                         session.conn.send_close_notify();
                         session.flush()?;
                         assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -445,6 +458,9 @@ fn exchange_login(
     login
         .send(&codec, &mut input, &user, credential)
         .map_err(io::Error::other)?;
+    let administrator = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
+        .map_err(io::Error::other)?
+        .administrator_profile();
     let mut session = login
         .receive(codec, &mut output, &user)
         .map_err(io::Error::other)?;
@@ -471,6 +487,19 @@ fn exchange_login(
             .workspace(&mut input, &mut output, &request)
             .map_err(io::Error::other)?;
         assert_eq!(reply, expected);
+    }
+    if !administrator {
+        let profile = session
+            .profile(&mut input, &mut output)
+            .map_err(io::Error::other)?;
+        assert_eq!(profile.nickname.as_str(), "Member");
+        assert_eq!(
+            profile.mailbox.as_deref().map(String::as_str),
+            Some("member@example.test")
+        );
+        let pixels = profile.pixels.unwrap();
+        assert_eq!(pixels.len(), avatar::FRAME_BYTES);
+        assert_eq!(&pixels[..2], &[0, 40]);
     }
     session
         .logout(&mut input, &mut output)

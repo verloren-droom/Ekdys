@@ -5,6 +5,7 @@ use super::{
     server_frames::parse_request,
 };
 use ekdys_core::JsonObject;
+use ekdys_peer::account::{avatar, email, profile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -25,12 +26,13 @@ pub struct FrontendSession {
 enum Command<'a> {
     Whoami { sequence: u32 },
     Workspace { sequence: u32, request: &'a Value },
+    Profile { sequence: u32 },
     Logout { sequence: u32 },
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
+struct Receipt<T> {
     sequence: u32,
     state: String,
     id: String,
@@ -39,8 +41,26 @@ struct Receipt {
     deployment: String,
     authentication: String,
     traffic: JsonObject<LoginTraffic>,
-    #[serde(default)]
-    workspace: Option<JsonObject<Value>>,
+    #[serde(flatten)]
+    result: T,
+}
+
+#[derive(Deserialize)]
+struct Empty {}
+
+#[derive(Deserialize)]
+struct WorkspaceResult {
+    workspace: JsonObject<Value>,
+}
+
+#[derive(Deserialize)]
+struct ProfileResult {
+    present: bool,
+    #[serde(deserialize_with = "super::server_frames::secret_text")]
+    nickname: Zeroizing<String>,
+    #[serde(deserialize_with = "super::server_frames::secret_text")]
+    mailbox: Zeroizing<String>,
+    moderation: JsonObject<profile::Moderation>,
 }
 
 impl FrontendSession {
@@ -66,7 +86,7 @@ impl FrontendSession {
         input: &mut impl Read,
     ) -> Result<&LoginTraffic, &'static str> {
         let sequence = self.take_sequence()?;
-        self.exchange(
+        self.exchange::<Empty>(
             output,
             input,
             Command::Whoami { sequence },
@@ -84,17 +104,53 @@ impl FrontendSession {
         request: &Value,
     ) -> Result<Value, &'static str> {
         let sequence = self.take_sequence()?;
-        let workspace = self
-            .exchange(
-                output,
-                input,
-                Command::Workspace { sequence, request },
-                "workspace",
-                sequence,
-            )?
-            .ok_or(INVALID)?;
+        let result: WorkspaceResult = self.exchange(
+            output,
+            input,
+            Command::Workspace { sequence, request },
+            "workspace",
+            sequence,
+        )?;
+        let JsonObject(workspace) = result.workspace;
+        if workspace["sequence"] != sequence {
+            return Err(INVALID);
+        }
         self.next_sequence = sequence.checked_add(1);
         Ok(workspace)
+    }
+
+    pub fn profile(
+        &mut self,
+        output: &mut impl Write,
+        input: &mut impl Read,
+    ) -> Result<profile::Profile, &'static str> {
+        let sequence = self.take_sequence()?;
+        let result: ProfileResult = self.exchange(
+            output,
+            input,
+            Command::Profile { sequence },
+            "profile",
+            sequence,
+        )?;
+        if !email::valid_mailbox(&result.mailbox) || !profile::valid_nickname(&result.nickname) {
+            return Err(INVALID);
+        }
+        let pixels = if result.present {
+            let (_, pixels) =
+                self.frames
+                    .receive(input, Some(ReplyKind::Result), avatar::MAX_BYTES)?;
+            avatar::validate(&pixels)?;
+            Some(pixels)
+        } else {
+            None
+        };
+        self.next_sequence = sequence.checked_add(1);
+        Ok(profile::Profile {
+            moderation: Some(result.moderation.0),
+            mailbox: Some(result.mailbox),
+            nickname: result.nickname,
+            pixels,
+        })
     }
 
     pub fn logout(
@@ -103,7 +159,7 @@ impl FrontendSession {
         input: &mut impl Read,
     ) -> Result<&LoginTraffic, &'static str> {
         let sequence = self.take_sequence()?;
-        self.exchange(
+        self.exchange::<Empty>(
             output,
             input,
             Command::Logout { sequence },
@@ -119,27 +175,26 @@ impl FrontendSession {
         self.next_sequence.take().ok_or(INVALID)
     }
 
-    fn exchange(
+    fn exchange<T: serde::de::DeserializeOwned>(
         &mut self,
         output: &mut impl Write,
         input: &mut impl Read,
         command: Command<'_>,
         state: &str,
         sequence: u32,
-    ) -> Result<Option<Value>, &'static str> {
-        let workspace = state == "workspace";
+    ) -> Result<T, &'static str> {
         let request = serde_json::to_vec(&command).map_err(|_| "server_request_invalid")?;
         self.frames.send(output, Zeroizing::new(request))?;
         let (_, body) = self.frames.receive(
             input,
             Some(ReplyKind::Result),
-            if workspace {
+            if state == "workspace" {
                 WORKSPACE_LIMIT
             } else {
                 IDENTITY_LIMIT
             },
         )?;
-        let reply: Receipt = parse_request(&body).map_err(|_| INVALID)?;
+        let reply: Receipt<T> = parse_request(&body).map_err(|_| INVALID)?;
         if reply.sequence != sequence
             || reply.state != state
             || reply.id != self.identity.id
@@ -148,14 +203,10 @@ impl FrontendSession {
             || reply.deployment != self.identity.deployment
             || reply.authentication != "password"
             || reply.traffic.0.elapsed_micros == 0
-            || match &reply.workspace {
-                Some(JsonObject(value)) => !workspace || value["sequence"] != sequence,
-                None => workspace,
-            }
         {
             return Err(INVALID);
         }
         self.identity.traffic = reply.traffic.0;
-        Ok(reply.workspace.map(|JsonObject(value)| value))
+        Ok(reply.result)
     }
 }
