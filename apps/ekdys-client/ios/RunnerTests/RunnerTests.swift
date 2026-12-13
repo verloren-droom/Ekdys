@@ -5,6 +5,19 @@ import XCTest
 @testable import Ekdys
 
 final class RunnerTests: XCTestCase {
+  func testNativeAccountTransportCancelsAndAcceptsANewExchange() throws {
+    let binding = String(repeating: "a", count: 64)
+    for operation in [AccountTransport.Operation.login, .management, .registration] {
+      let transport = try AccountTransport(binding: binding, operation: operation)
+      transport.cancel()
+      XCTAssertEqual(transport.wait(), "server_channel_failed")
+    }
+
+    let transport = try AccountTransport(binding: binding, operation: .login)
+    try transport.channel.sendJSON(["broken": true])
+    XCTAssertEqual(transport.wait(), "server_request_invalid")
+  }
+
   @MainActor
   func testNativeServerProfileRejectsMalformedInput() async throws {
     let profiles = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.serverProfiles)
