@@ -1,7 +1,7 @@
 //! Native login selection and identity receipt, independent of the window and IPC.
 
 use super::{
-    FrontendFrames, ReplyKind,
+    FrontendFrames, FrontendSession, ReplyKind,
     server_frames::{parse_request, selected_public_profile},
 };
 use crate::server_profile::MAX_PROFILE_BYTES;
@@ -55,15 +55,15 @@ pub struct LoginTraffic {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LoginReceipt {
+pub(super) struct LoginReceipt {
     pub id: String,
     #[serde(deserialize_with = "traffic_object")]
     pub traffic: LoginTraffic,
     sequence: u32,
     state: String,
     role: String,
-    authority: String,
-    deployment: String,
+    pub(super) authority: String,
+    pub(super) deployment: String,
     authentication: String,
 }
 
@@ -113,6 +113,16 @@ impl<'a> FrontendLogin<'a> {
     }
 
     pub fn receive(
+        &self,
+        frames: FrontendFrames,
+        input: &mut impl Read,
+        user: &str,
+    ) -> Result<FrontendSession, &'static str> {
+        let identity = self.read_receipt(&frames, input, user)?;
+        Ok(FrontendSession::new(frames, identity))
+    }
+
+    fn read_receipt(
         &self,
         frames: &FrontendFrames,
         input: &mut impl Read,
@@ -185,11 +195,11 @@ mod tests {
             wire
         };
         let received = login
-            .receive(&frontend, &mut wire(&receipt).as_slice(), &id)
+            .read_receipt(&frontend, &mut wire(&receipt).as_slice(), &id)
             .unwrap();
         assert_eq!(received.id, id);
         let received = login
-            .receive(
+            .read_receipt(
                 &frontend,
                 &mut wire(&receipt).as_slice(),
                 "member@example.test",
@@ -210,10 +220,30 @@ mod tests {
             changed[field] = wrong;
             assert_eq!(
                 login
-                    .receive(&frontend, &mut wire(&changed).as_slice(), &id)
+                    .read_receipt(&frontend, &mut wire(&changed).as_slice(), &id)
                     .err(),
                 Some("account_connection_failed")
             );
         }
+
+        let mut session = login
+            .receive(frontend, &mut wire(&receipt).as_slice(), &id)
+            .unwrap();
+        let mut command = Vec::new();
+        // A valid but stale login receipt cannot acknowledge a session command.
+        assert_eq!(
+            session
+                .check(&mut command, &mut wire(&receipt).as_slice())
+                .err(),
+            Some("account_connection_failed")
+        );
+        let sent = command.len();
+        assert!(sent > 0);
+        assert!(
+            session
+                .check(&mut command, &mut wire(&receipt).as_slice())
+                .is_err()
+        );
+        assert_eq!(command.len(), sent);
     }
 }

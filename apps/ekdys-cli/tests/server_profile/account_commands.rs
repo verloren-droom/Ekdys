@@ -2,7 +2,7 @@
 
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
 use ekdys_cli::{
-    account_channel::{FrontendCredential, FrontendFrames, FrontendLogin, ReplyKind},
+    account_channel::{FrontendCredential, FrontendFrames, FrontendLogin},
     server_channel::LocalCipher,
 };
 use ekdys_core::encoding::encode_hex;
@@ -255,8 +255,12 @@ fn administrator_devices_work_without_a_plugin_library() {
     let digest = reference["connectionSha256"].as_str().unwrap();
     thread::scope(|threads| {
         let server = threads.spawn(|| {
+            let checked = || {
+                (Participant::Check, json!({"state":"authenticated","devices":true,"deviceConnections":true}))
+            };
             let exchanges = [
-                (Participant::Check, json!({"state":"authenticated","devices":true,"deviceConnections":true})),
+                checked(),
+                checked(),
                 (
                     Participant::Presence { platform: None, connection_status: true },
                     json!({"state":"presence","listing":serde_json::from_str::<Value>(DEVICE_LISTING).unwrap()}),
@@ -361,24 +365,28 @@ fn public_password_login(
                     &pki,
                     b"ekdys-account-devices/2",
                     |session| {
-                        authenticate_subject(
+                        let selected = authenticate_subject(
                             session,
                             "dev.ekdys.account-live-password-only",
                             credential,
                             password::identity,
                         )?;
-                        let mut presence = [1, presence::COMMAND].to_vec();
+                        assert_eq!(&*read_peer_frame(session)?, &[1, 1]);
+                        let mut identity = vec![1, 1];
+                        identity.extend_from_slice(&password::identity(&selected).unwrap());
+                        send_peer_frame(session, &identity)?;
+                        let mut presence = [2, presence::COMMAND].to_vec();
                         assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
                         assert_eq!(&*read_peer_frame(session)?, b"null");
                         presence.extend_from_slice(DEVICE_LISTING.as_bytes());
                         send_peer_frame(session, &presence)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[2, presence::CONNECTION]);
+                        assert_eq!(&*read_peer_frame(session)?, &[3, presence::CONNECTION]);
                         assert_eq!(&*read_peer_frame(session)?, br#"{"action":"status"}"#);
-                        let mut connection = vec![2, presence::CONNECTION];
+                        let mut connection = vec![3, presence::CONNECTION];
                         connection.extend_from_slice(b"null");
                         send_peer_frame(session, &connection)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[3, 2]);
-                        send_peer_frame(session, &[3, 2])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[4, 2]);
+                        send_peer_frame(session, &[4, 2])?;
                         session.conn.send_close_notify();
                         session.flush()?;
                         assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -437,56 +445,37 @@ fn exchange_login(
     login
         .send(&codec, &mut input, &user, credential)
         .map_err(io::Error::other)?;
-    let signed_in = login
-        .receive(&codec, &mut output, &user)
+    let mut session = login
+        .receive(codec, &mut output, &user)
         .map_err(io::Error::other)?;
-    assert_eq!(signed_in.id, user);
-    assert!(signed_in.traffic.uploaded > 0 && signed_in.traffic.downloaded > 0);
-    let send = |target: &mut _, body: Vec<u8>| {
-        codec
-            .send(target, Zeroizing::new(body))
-            .map_err(io::Error::other)
-    };
-    let receive = |source: &mut _| {
-        let (_, body) = codec
-            .receive(source, Some(ReplyKind::Result), 4096)
-            .map_err(io::Error::other)?;
-        serde_json::from_slice::<Value>(&body).map_err(io::Error::other)
-    };
-    for (sequence, request, expected) in [
+    assert_eq!(session.id(), user);
+    assert!(session.traffic().uploaded > 0 && session.traffic().downloaded > 0);
+    session
+        .check(&mut input, &mut output)
+        .map_err(io::Error::other)?;
+    for (request, expected) in [
         (
-            1,
             serde_json::json!({"operation":"presence","platform":null}),
-            json!({"sequence":1,"status":"presence","listing":serde_json::from_str::<Value>(DEVICE_LISTING).unwrap()}),
+            json!({"sequence":2,"status":"presence","listing":serde_json::from_str::<Value>(DEVICE_LISTING).unwrap()}),
         ),
         (
-            2,
             serde_json::json!({"operation":"open","sha256":"01".repeat(32)}),
-            serde_json::json!({"sequence":2,"status":"rejected","code":"account_workspace_unavailable"}),
+            serde_json::json!({"sequence":3,"status":"rejected","code":"account_workspace_unavailable"}),
         ),
         (
-            3,
             json!({"operation":"connection","request":{"action":"status"}}),
-            json!({"sequence":3,"status":"device_connection","connection":null}),
+            json!({"sequence":4,"status":"device_connection","connection":null}),
         ),
     ] {
-        let command =
-            serde_json::json!({"operation":"workspace","sequence":sequence,"request":request});
-        send(&mut input, command.to_string().into_bytes())?;
-        let reply = receive(&mut output)?;
-        assert_eq!(reply["state"], "workspace");
-        assert_eq!(reply["sequence"], sequence);
-        assert_eq!(reply["id"], user);
-        assert_eq!(reply["workspace"], expected);
+        let reply = session
+            .workspace(&mut input, &mut output, &request)
+            .map_err(io::Error::other)?;
+        assert_eq!(reply, expected);
     }
-    send(
-        &mut input,
-        br#"{"operation":"logout","sequence":4}"#.to_vec(),
-    )?;
-    let signed_out = receive(&mut output)?;
-    assert_eq!(signed_out["state"], "logged-out");
-    assert_eq!(signed_out["sequence"], 4);
-    assert_eq!(signed_out["id"], user);
+    session
+        .logout(&mut input, &mut output)
+        .map_err(io::Error::other)?;
+    assert!(session.check(&mut input, &mut output).is_err());
     // Keep the trusted input owner alive through the final delivery check.
     assert_eq!(output.read(&mut [0; 1])?, 0);
     Ok(())

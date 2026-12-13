@@ -2,6 +2,7 @@
 
 mod frontend;
 mod frontend_login;
+mod frontend_session;
 mod login;
 mod management;
 mod registration;
@@ -11,7 +12,8 @@ pub mod server_frames;
 mod unix;
 
 pub use frontend::{FrontendFrames, ReplyKind};
-pub use frontend_login::{FrontendCredential, FrontendLogin, LoginReceipt, LoginTraffic};
+pub use frontend_login::{FrontendCredential, FrontendLogin, LoginTraffic};
+pub use frontend_session::FrontendSession;
 #[cfg(unix)]
 pub use login::run_registered;
 pub use login::{PluginRuntime, PreparedLogin};

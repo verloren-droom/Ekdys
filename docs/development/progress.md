@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+普通账号前端复用同一 Rust 会话完成连接检查、设备请求及退出。会话持有私密帧密钥和命令序号，拒绝旧回执和失败后的重发。macOS ARM64 的公开配置与 TLS 回归 10 项通过，覆盖记住会话、恢复、在线设备和收到回执后自然退出。桌面原生窗体及平台桥接待接入。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
+
 提交 `7f061f8` 的 Android、iOS、Linux 和 macOS 客户端构建及三项产品检查通过。Windows 的独立传输夹具通过，安装后的随包 CLI 在读取首帧前退出。Windows 管道已改为设置当前用户为所有者并给继承端保留读取 ACL 所需的 `READ_CONTROL`，Windows x64 GNU 已交叉构建并链接，安装复验待运行。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/49108399865) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49108399904)
 
 Windows 和 Linux 新增登录恢复记录的系统存储适配。隔离的 Linux ARM64 虚拟机用 Ubuntu 24.04 的 GNOME Keyring 和临时 D-Bus，跨进程验证写入、读取、替换、配置摘要不符、清除、服务缺失及默认集合锁定。服务读回的媒体类型可被规范化，记录仍按固定格式和配置摘要验证。Windows x64 GNU 的生产和凭据夹具代码通过编译链接，Credential Manager 待 Windows 原生作业验证。两端仍需接入图形登录和应用重启恢复。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
