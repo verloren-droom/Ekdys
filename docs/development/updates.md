@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | macOS arm64 | 含 CLI／worker 的 DMG，应用采用 ad-hoc 签名 | Actions、开发预览及当前正式 Release |
 | Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
-| Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz | Actions 与开发预览 Release |
+| Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz。启用系统凭据适配的构建需要 libsecret 运行库（Ubuntu 为 `libsecret-1-0`） | Actions 与开发预览 Release |
 | Windows x64 | 未签名界面预览安装 EXE | Actions、开发预览及当前正式 Release |
 | iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions、开发预览及当前正式 Release |
 

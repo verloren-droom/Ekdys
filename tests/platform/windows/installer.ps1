@@ -66,7 +66,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not configure the Windows account transp
 cmake --build $accountTransport --config Release --parallel 2
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows account transport test.' }
 ctest --test-dir $accountTransport -C Release --output-on-failure
-if ($LASTEXITCODE -ne 0) { throw 'Windows account transport or installed CLI admission failed.' }
+if ($LASTEXITCODE -ne 0) { throw 'Windows account transport, installed CLI admission, or credential storage failed.' }
 $installedReceipt = Join-Path $installDir 'data/flutter_assets/assets/build-info.json'
 $package = Get-Content -LiteralPath $installedReceipt -Raw | ConvertFrom-Json
 $info = & $cli update build-info | ConvertFrom-Json

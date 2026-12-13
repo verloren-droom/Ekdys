@@ -17,6 +17,7 @@ add_executable(${BINARY_NAME}
   "file_drop.cc"
   "keyboard_presence.cc"
   "launch_at_login.cc"
+  "saved_account.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -30,6 +31,12 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+
+pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
+if(LIBSECRET_FOUND)
+  target_compile_definitions(${BINARY_NAME} PRIVATE EKDYS_LIBSECRET)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::LIBSECRET)
+endif()
 
 # Use the desktop's tray integration when present; keep a usable window when absent.
 pkg_check_modules(APPINDICATOR QUIET IMPORTED_TARGET ayatana-appindicator3-0.1)

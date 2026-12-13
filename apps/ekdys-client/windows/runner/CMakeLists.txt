@@ -16,6 +16,7 @@ add_executable(${BINARY_NAME} WIN32
   "file_drop.cpp"
   "keyboard_presence.cpp"
   "plugin_runtime.cpp"
+  "saved_account.cpp"
   "main.cpp"
   "utf8.cpp"
   "win32_window.cpp"

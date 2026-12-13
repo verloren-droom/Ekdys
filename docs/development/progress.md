@@ -6,6 +6,10 @@
 
 ## 当前结论与下一步
 
+提交 `7f061f8` 的 Android、iOS、Linux 和 macOS 客户端构建及三项产品检查通过。Windows 的独立传输夹具通过，安装后的随包 CLI 在读取首帧前退出。Windows 管道已改为设置当前用户为所有者并给继承端保留读取 ACL 所需的 `READ_CONTROL`，Windows x64 GNU 已交叉构建并链接，安装复验待运行。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/49108399865) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49108399904)
+
+Windows 和 Linux 新增登录恢复记录的系统存储适配。隔离的 Linux ARM64 虚拟机用 Ubuntu 24.04 的 GNOME Keyring 和临时 D-Bus，跨进程验证写入、读取、替换、配置摘要不符、清除、服务缺失及默认集合锁定。服务读回的媒体类型可被规范化，记录仍按固定格式和配置摘要验证。Windows x64 GNU 的生产和凭据夹具代码通过编译链接，Credential Manager 待 Windows 原生作业验证。两端仍需接入图形登录和应用重启恢复。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
+
 Windows 和 Linux 的原生账号传输接入构建。Windows 沿现有私有异步管道和作业管理启动 CLI，Linux 用 GLib 子进程及匿名套接字对。两个平台增加同一组传输、取消、超时、回收及随包 CLI 准入测试。macOS ARM64 已运行 GLib 适配的两项夹具，Windows x64 GNU 交叉构建和链接通过，原生运行通过各自的客户端作业取证。桌面图形账号、凭据保管和会话恢复仍待接到该传输。此前 `4e922e2` 的五端构建和产品检查已全部通过。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49106338460) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49106338450)
 
 普通账号、管理员、邮件和账号插件工作区分别声明能力。macOS 与 Android 保持已接入的入口，iOS 单独声明普通账号和邮件。退出回执交付后，三个原生适配器保持私密通道有效直至执行入口结束。Rust 前端复用 CLI 的配置绑定、有界加密帧和登录请求，校验回执所属服务部署和账号。macOS ARM64 通过 121 项相关 Flutter 回归及后续 20 项账号复验，CLI 单元及公开配置回归 85 项通过、1 项剪贴板专项跳过。macOS 原生账号通道已通过合成登录、资料与公告、退出及子进程回收实测。Windows x64 GNU 通过 CLI 账号夹具交叉检查。Windows／Linux 仍需原生窗体、系统凭据及恢复接入。 [账号契约](../contracts/host/client-ui.md#服务器配置与登录) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
