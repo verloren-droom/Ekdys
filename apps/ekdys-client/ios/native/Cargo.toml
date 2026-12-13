@@ -12,6 +12,10 @@ crate-type = ["staticlib"]
 [dependencies]
 ekdys-cli = { path = "../../../ekdys-cli" }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+ekdys-executor = { path = "../../../../crates/ekdys-executor" }
+nix.workspace = true
+
 [lints.rust]
 unsafe_code = "deny"
 

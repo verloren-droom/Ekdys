@@ -1,4 +1,7 @@
-//! The Runner's synchronous C boundary. Rust owns all profile and TLS policy.
+//! The Runner's synchronous C boundary. Rust owns account and TLS policy.
+
+#[cfg(target_vendor = "apple")]
+mod account;
 
 use ekdys_cli::server_profile::{
     Control, INSPECTION_TIMEOUT, MAX_PROFILE_BYTES, PROBE_TIMEOUT, public_profile_response,
