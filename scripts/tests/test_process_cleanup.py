@@ -362,7 +362,8 @@ class ToolProcessCleanupTests(unittest.TestCase):
 
     def test_initial_group_permission_reaps_owned_child_and_preserves_denial_before_recovery(self):
         real_killpg = os.killpg
-        for mode in ("live_permission", "exited_permission", "persistent_probe_permission"):
+        for mode in ("live_permission", "exited_permission", "exiting_permission",
+                     "persistent_probe_permission"):
             with self.subTest(mode=mode):
                 children, signals = [], []
                 clock = {"now": 100.0}
@@ -385,6 +386,11 @@ class ToolProcessCleanupTests(unittest.TestCase):
                     self.assertEqual(group, children[0].pid)
                     signals.append(signum)
                     if signum == signal.SIGKILL:
+                        if mode == "exiting_permission":
+                            owner = children[0]
+                            self.assertIsNone(owner.poll())
+                            owner.stdin.close()
+                            self.assertEqual(owner.wait(timeout=5), 0)
                         raise denied
                     self.assertEqual(signum, 0)
                     if mode == "persistent_probe_permission":
@@ -397,7 +403,8 @@ class ToolProcessCleanupTests(unittest.TestCase):
                     clock["now"] += seconds
 
                 source = "import sys,time; print('ready',flush=True); " + (
-                    "sys.stdin.buffer.read(1)" if mode == "exited_permission" else "time.sleep(600)")
+                    "sys.stdin.buffer.read(1)"
+                    if mode in ("exited_permission", "exiting_permission") else "time.sleep(600)")
                 fake_time = SimpleNamespace(monotonic=lambda: clock["now"], sleep=advance)
                 result, failure = None, None
                 try:
@@ -431,6 +438,10 @@ class ToolProcessCleanupTests(unittest.TestCase):
                 if mode == "exited_permission":
                     self.assertIsNone(failure)
                     self.assertEqual(result, ("completed", 0, False))
+                    self.assertEqual(signals, [signal.SIGKILL, 0])
+                elif mode == "exiting_permission":
+                    self.assertIs(failure, operation_failure)
+                    self.assertIsNone(result)
                     self.assertEqual(signals, [signal.SIGKILL, 0])
                 else:
                     self.assertIs(failure, denied)

@@ -126,10 +126,12 @@ def cleanup_process_group(process):
         else:
             group_observed = True
         if group_absent:
-            # An already exited owner followed only by denied/absent group
-            # lookups has no evidence of live descendants. A signal refusal
-            # against a live child remains visible even after fallback cleanup.
-            if signal_error is not None and (not exited or group_observed):
+            # The owner can exit normally between poll and killpg. After it
+            # is reaped, ESRCH confirms the group is gone. Keep any refusal
+            # when we observed the group or needed to kill a live owner.
+            if signal_error is not None and (
+                group_observed or (not exited and process.returncode < 0)
+            ):
                 raise signal_error
             return exited and group_observed
         remaining = deadline - time.monotonic()
