@@ -118,7 +118,7 @@ struct AccountGuiProbe {
                                       sequence: sequence, state: "logged-out", identity: identity)
       guard [login.traffic, whoami.traffic, logout.traffic].allSatisfy({
         ($0["uploaded"] ?? 0) > 0 && ($0["downloaded"] ?? 0) > 0 && ($0["elapsedMicros"] ?? 0) > 0
-      }) else { exit(3) }
+      }), active.join() else { exit(3) }
     } catch {
       exit(1)
     }
