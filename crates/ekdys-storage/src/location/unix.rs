@@ -115,11 +115,29 @@ pub(super) fn directory_info(directory: &File) -> Result<Metadata> {
     Ok(metadata)
 }
 
-pub(super) fn lock_directory(directory: &File) -> Result<()> {
-    directory.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => "storage_busy",
-        TryLockError::Error(_) => "storage_unavailable",
-    })
+pub(super) struct DirectoryLease(File);
+
+impl DirectoryLease {
+    pub(super) fn acquire(directory: File) -> Result<Self> {
+        directory.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => "storage_busy",
+            TryLockError::Error(_) => "storage_unavailable",
+        })?;
+        Ok(Self(directory))
+    }
+
+    pub(super) fn file(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for DirectoryLease {
+    fn drop(&mut self) {
+        // A child starting concurrently can briefly share this open file
+        // description until exec closes CLOEXEC descriptors. Release the
+        // lease now that the storage owner has finished, even in that window.
+        let _ = self.0.unlock();
+    }
 }
 
 pub(super) fn sync_directory(directory: &File) -> io::Result<()> {

@@ -305,7 +305,7 @@ SQLCipher的原始DEK供给语句在一次预分配的Zeroizing字符串中构�
 
 路径由部署提供，不内置开发机位置。目录及主库／sidecar检查euid、私有权限、常规文件、单硬链接和最终路径NOFOLLOW，目录非阻塞lease贯穿连接关闭。父目录先借用components规整末尾可忽略语法，再以NOFOLLOW打开原目录，之后才规范化绝对路径并比较实际dev／ino；不能先canonicalize消除末级目录链接再检查。此规则统一适用于create／open／copy／handoff，指向另一合法私有目录的末级链接也拒绝。
 
-原目录FD贯穿Location寿命。每次位置复核仍真实打开当前规范父目录，检查其私有权限与dev／ino，再以该次临时目录FD通过openat打开主库及三个sidecar的最终文件名；文件仍要求读访问、NOFOLLOW、NONBLOCK、CLOEXEC及原元数据检查，主库另核原dev／ino，缺失sidecar允许。三个sidecar最终名在Location建立时生成并持有，复核不重复拼接完整路径。临时目录FD保留到本次子文件复核结束后关闭，不新增常驻FD；检查子文件时比逐次绝对路径打开多暂持一个目录FD。可信祖先链接仍按原边界处理。本库经文件名交SQLite打开，**不等于FD-only沙箱**；同UID主动绕锁、管理员、不可信祖先目录及ACL不在该保护范围。部署方必须保有这些信任前提。
+原目录FD贯穿Location寿命。目录租约由原生适配持有，Location 销毁时显式解锁后关闭 FD。并发启动其他进程时，短暂共享同一打开文件描述的副本不会延长旧租约。每次位置复核仍真实打开当前规范父目录，检查其私有权限与dev／ino，再以该次临时目录FD通过openat打开主库及三个sidecar的最终文件名；文件仍要求读访问、NOFOLLOW、NONBLOCK、CLOEXEC及原元数据检查，主库另核原dev／ino，缺失sidecar允许。三个sidecar最终名在Location建立时生成并持有，复核不重复拼接完整路径。临时目录FD保留到本次子文件复核结束后关闭，不新增常驻FD；检查子文件时比逐次绝对路径打开多暂持一个目录FD。可信祖先链接仍按原边界处理。本库经文件名交SQLite打开，**不等于FD-only沙箱**；同UID主动绕锁、管理员、不可信祖先目录及ACL不在该保护范围。部署方必须保有这些信任前提。
 
 主库、索引／元数据、WAL／回滚日志在SQLCipher保护内；SHM保存协调元数据，临时内容留内存。Rust自有root／DEK／读取候选缓冲用Zeroizing，静态错误不打印SQL、钥或正文；不能据此承诺清除密码库、OS和已合法交付的全部副本。Host锁定拒绝后续调用和旧候选，但Host不拥有SQLCipher连接。受信组合控制方应先整体锁Host，使旧grant失效，再完成／取消候选并调用Store.lock；库锁失败仍保持Host锁，不补偿放开。Store.lock成功释放原生持钥连接和页缓存；保留的Context／Usage／lease不是正文或钥。原Engine的组合锁接线见下节，不代替外部保管或产品供钥协议。
 

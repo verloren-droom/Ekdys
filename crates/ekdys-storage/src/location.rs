@@ -6,7 +6,6 @@ use crate::Result;
 use ring::digest::{Context as DigestContext, SHA256};
 use std::{
     ffi::OsString,
-    fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
 };
@@ -14,15 +13,15 @@ use std::{
 #[cfg(unix)]
 mod unix;
 use unix::{
-    FileIdentity, create_private_file, directory_info, file_error, file_info, identity, inspect,
-    lock_directory, open_directory, open_private_file, open_private_file_if_exists,
+    DirectoryLease, FileIdentity, create_private_file, directory_info, file_error, file_info,
+    identity, inspect, open_directory, open_private_file, open_private_file_if_exists,
     open_private_file_in, same_modification, sync_directory,
 };
 
 const SIDECAR_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 pub(crate) struct Location {
-    directory: File,
+    lease: DirectoryLease,
     path: PathBuf,
     sidecars: [OsString; SIDECAR_SUFFIXES.len()],
     identity: Option<FileIdentity>,
@@ -61,12 +60,12 @@ impl Location {
             return Err("storage_invalid_target");
         }
         if let Some(source) = source {
-            let source = source.directory.metadata().map_err(file_error)?;
+            let source = source.lease.file().metadata().map_err(file_error)?;
             if identity(&source) == identity(&retained) {
                 return Err("storage_invalid_target");
             }
         }
-        lock_directory(&directory)?;
+        let lease = DirectoryLease::acquire(directory)?;
         let path = parent.join(name);
         // Check sidecars before SQLite can open or recover them. We never
         // remove unknown files or adopt a target found through a final link.
@@ -87,7 +86,7 @@ impl Location {
             sidecar
         });
         Ok(Self {
-            directory,
+            lease,
             path,
             sidecars,
             identity,
@@ -124,7 +123,7 @@ impl Location {
     }
 
     pub(crate) fn verify(&self) -> Result<()> {
-        let retained = directory_info(&self.directory)?;
+        let retained = directory_info(self.lease.file())?;
         let parent = self.path.parent().ok_or("storage_invalid_target")?;
         let (directory, current) = open_directory(parent)?;
         if identity(&current) != identity(&retained) {
@@ -143,7 +142,7 @@ impl Location {
 
     pub(crate) fn synchronize(&self) -> Result<()> {
         self.verify()?;
-        sync_directory(&self.directory).map_err(|_| "storage_initialization_unknown")
+        sync_directory(self.lease.file()).map_err(|_| "storage_initialization_unknown")
     }
 
     /// Seal the exact main file only after its sole SQLite connection is
@@ -197,7 +196,7 @@ impl Location {
             .map_err(|_| "storage_backup_committed_file_failed")?;
         Self::check_sidecars(&self.path, true)
             .map_err(|_| "storage_backup_committed_file_failed")?;
-        sync_directory(&self.directory).map_err(|_| "storage_backup_committed_sync_unknown")?;
+        sync_directory(self.lease.file()).map_err(|_| "storage_backup_committed_sync_unknown")?;
         let mut hash = [0; 32];
         hash.copy_from_slice(digest.finish().as_ref());
         Ok((hash, bytes))
@@ -209,5 +208,40 @@ impl Location {
         let mut path = self.path.as_os_str().to_owned();
         path.push("-wal");
         inspect(Path::new(&path)).map(|metadata| metadata.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn dropping_the_location_releases_its_lease_before_a_shared_descriptor_closes() {
+        let directory =
+            std::env::temp_dir().join(format!("ekdys-storage-lease-{}", std::process::id()));
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                fs::remove_dir(&self.0).unwrap();
+            }
+        }
+        let fixture = Fixture(directory);
+        let path = fixture.0.join("records.db");
+        let first = Location::prepare(&path, true).unwrap();
+        // Model the open file description retained by a child before exec.
+        let inherited = first.lease.file().try_clone().unwrap();
+        assert_eq!(Location::prepare(&path, true).err(), Some("storage_busy"));
+        drop(first);
+        let replacement = Location::prepare(&path, true).unwrap();
+        drop(inherited);
+        assert_eq!(Location::prepare(&path, true).err(), Some("storage_busy"));
+        drop(replacement);
+        assert!(Location::prepare(&path, true).is_ok());
     }
 }
