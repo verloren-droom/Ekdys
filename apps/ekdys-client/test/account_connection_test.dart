@@ -34,12 +34,13 @@ void main() {
         (<String>[], <AccountCapability>{}),
         (['traySync'], <AccountCapability>{}),
         (['accountEmail'], <AccountCapability>{}),
-        (['signIn'], {AccountCapability.signIn}),
+        (['administratorSignIn', 'accountWorkspace'], <AccountCapability>{}),
         (['ordinarySignIn'], {AccountCapability.ordinarySignIn}),
         (
           [
-            'signIn',
             'ordinarySignIn',
+            'administratorSignIn',
+            'accountWorkspace',
             'accountEmail',
             'keepSessionWhenHidden',
             'traySync',
@@ -62,7 +63,7 @@ void main() {
     final runtime = TestServerRuntime()..passwordOnly = true;
     final storage = TestServerPreferences();
     final connection = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: storage,
     );
@@ -158,7 +159,7 @@ void main() {
         };
       final storage = TestServerPreferences();
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -193,7 +194,7 @@ void main() {
       expect(connection.serverOrigin, 'https://localhost:59720');
 
       final reopened = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -250,13 +251,16 @@ void main() {
   );
 
   testWidgets(
-    'an unanswered administrator request releases the account controls',
+    'administrator requests work without email or an account plugin workspace',
     (tester) async {
-      final runtime = TestServerRuntime()
+      final runtime = TestServerRuntime(pluginDirectory: '/private/plugins')
         ..passwordOnly = true
         ..administrator = true;
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: const {
+          AccountCapability.ordinarySignIn,
+          AccountCapability.administratorSignIn,
+        },
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -275,7 +279,12 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(platform, (call) async {
         if (call.method == 'signInAdministrator') {
-          if ((call.arguments as Map).containsKey('switchFrom')) return null;
+          final args = call.arguments as Map;
+          expect(
+            args.keys,
+            isNot(contains(anyOf('emailLabels', 'pluginLibrary'))),
+          );
+          if (args.containsKey('switchFrom')) return null;
           return {'id': id, 'role': 'administrator', 'status': status};
         }
         expect(call.method, 'manageAdministrator');
@@ -284,6 +293,8 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
       await connection.saveServer(runtime.origin, utf8.encode('{}'));
       expect(await connection.signIn({}), isTrue);
+      expect(connection.hasDeviceSession, isTrue);
+      expect(connection.hasWorkspaceSession, isFalse);
       final owner = connection.session;
       final target = (await connection.prepareSwitch())!;
       expect(await connection.signIn({}, switchTarget: target), isFalse);
@@ -316,7 +327,7 @@ void main() {
       ..passwordOnly = true
       ..administrator = true;
     final connection = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -384,7 +395,7 @@ void main() {
     );
     final storage = TestServerPreferences();
     final connection = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: storage,
     );
@@ -493,7 +504,7 @@ void main() {
       pluginDirectory: '/synthetic/plugin-library',
     )..passwordOnly = true;
     final account = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -564,7 +575,7 @@ void main() {
             ..capabilities = {'widget.echo', 'plugin.library'};
       final bridge = ClientBridge(connection: runtime);
       final account = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -706,7 +717,7 @@ void main() {
     (tester) async {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -822,7 +833,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final runtime = TestServerRuntime()..passwordOnly = true;
     final connection = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -936,7 +947,7 @@ void main() {
         ..passwordOnly = true
         ..registration = true;
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -988,9 +999,13 @@ void main() {
     },
   );
 
-  for (final email in [false, true]) {
+  for (final (email, workspace) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     test(
-      'ordinary sign-in requests email independently of other capabilities ($email)',
+      'ordinary sign-in has independent email ($email) and workspace ($workspace)',
       () async {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1001,6 +1016,7 @@ void main() {
           capabilities: {
             AccountCapability.ordinarySignIn,
             if (email) AccountCapability.accountEmail,
+            if (workspace) AccountCapability.accountWorkspace,
           },
           runtime: runtime,
           storage: TestServerPreferences(),
@@ -1015,9 +1031,10 @@ void main() {
           final args = call.arguments as Map;
           expect(args['connectionSha256'], runtime.digest);
           expect(args.containsKey('emailLabels'), email);
+          expect(args.containsKey('management'), isFalse);
           expect(
-            args.keys,
-            isNot(contains(anyOf('management', 'pluginLibrary'))),
+            args['pluginLibrary'],
+            workspace ? runtime.pluginDirectory : null,
           );
           return {
             'id': 'user:${'a' * 32}',
@@ -1034,7 +1051,7 @@ void main() {
           isTrue,
         );
         expect(connection.hasDeviceSession, isTrue);
-        expect(connection.hasWorkspaceSession, isFalse);
+        expect(connection.hasWorkspaceSession, workspace);
       },
     );
   }
@@ -1047,7 +1064,7 @@ void main() {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
       final initial = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1059,7 +1076,7 @@ void main() {
       );
       initial.dispose();
       final restored = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1107,7 +1124,7 @@ void main() {
       final runtime = TestServerRuntime()..passwordOnly = true;
       final storage = TestServerPreferences();
       final before = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1144,7 +1161,7 @@ void main() {
       before.dispose();
 
       final reopened = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1167,7 +1184,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final runtime = TestServerRuntime();
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -1285,7 +1302,7 @@ void main() {
       final runtime = TestServerRuntime();
       final storage = TestServerPreferences();
       final first = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1313,7 +1330,7 @@ void main() {
       expect(first.origin, origin);
 
       final restored = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -1351,7 +1368,7 @@ void main() {
         },
       );
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );

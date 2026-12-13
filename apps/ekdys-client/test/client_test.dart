@@ -1326,7 +1326,7 @@ void main() {
             child: EkdysClient(
               bridge: ClientBridge(connection: runtime),
               accountCapabilities: const {
-                AccountCapability.signIn,
+                ...testAccountCapabilities,
                 AccountCapability.keychainUpgrade,
               },
               accountStorage: storage,
@@ -1443,7 +1443,7 @@ void main() {
         await tester.pumpWidget(
           EkdysClient(
             bridge: ClientBridge(connection: runtime),
-            accountCapabilities: const {AccountCapability.signIn},
+            accountCapabilities: testAccountCapabilities,
             accountStorage: storage,
           ),
         );
@@ -1577,7 +1577,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
-          accountCapabilities: const {AccountCapability.signIn},
+          accountCapabilities: testAccountCapabilities,
           accountStorage: storage,
         ),
       );
@@ -1716,7 +1716,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountCapabilities: const {AccountCapability.signIn},
+          accountCapabilities: testAccountCapabilities,
           accountStorage: storage,
         ),
       );
@@ -2058,7 +2058,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountCapabilities: const {AccountCapability.signIn},
+          accountCapabilities: testAccountCapabilities,
           accountStorage: TestServerPreferences(),
         ),
       );
@@ -2225,7 +2225,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
-          accountCapabilities: const {AccountCapability.signIn},
+          accountCapabilities: testAccountCapabilities,
           accountStorage: storage,
         ),
       );
@@ -6653,7 +6653,7 @@ void main() {
     final bridge = _WorkspaceBridge(conversation: true, usesAccount: true);
     final runtime = TestServerRuntime()..passwordOnly = true;
     final account = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -7160,7 +7160,7 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountCapabilities: const {AccountCapability.signIn},
+          accountCapabilities: testAccountCapabilities,
         ),
       );
       await tester.pumpAndSettle();

@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 enum AccountCapability {
   ordinarySignIn,
   accountEmail,
-  signIn,
+  administratorSignIn,
+  accountWorkspace,
   keepSessionWhenHidden,
   traySync,
   keychainUpgrade,
@@ -20,11 +21,7 @@ abstract final class AccountPlatform {
     try {
       final values = await channel.invokeListMethod<String>('capabilities');
       if (values == null ||
-          !values.any(
-            (value) =>
-                value == AccountCapability.signIn.name ||
-                value == AccountCapability.ordinarySignIn.name,
-          )) {
+          !values.contains(AccountCapability.ordinarySignIn.name)) {
         return const {};
       }
       return Set.unmodifiable(

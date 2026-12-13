@@ -1,5 +1,4 @@
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
@@ -40,7 +39,7 @@ void main() {
 
     final runtime = TestServerRuntime()..passwordOnly = true;
     final account = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );

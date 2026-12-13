@@ -158,11 +158,15 @@ final class AccountConnection extends ChangeNotifier {
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
   final Set<AccountCapability> capabilities;
-  bool get _fullAccount => capabilities.contains(AccountCapability.signIn);
+  bool get supported => capabilities.contains(AccountCapability.ordinarySignIn);
+  bool get _administratorSignIn =>
+      capabilities.contains(AccountCapability.administratorSignIn);
   bool get _accountEmail =>
-      _fullAccount || capabilities.contains(AccountCapability.accountEmail);
-  bool get supported =>
-      _fullAccount || capabilities.contains(AccountCapability.ordinarySignIn);
+      capabilities.contains(AccountCapability.accountEmail);
+  String? get _accountPluginLibrary =>
+      capabilities.contains(AccountCapability.accountWorkspace)
+      ? runtime.pluginDirectory
+      : null;
 
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
@@ -249,7 +253,9 @@ final class AccountConnection extends ChangeNotifier {
   bool get administrator => id != null && _serverManagement != null;
   bool get administratorProfile => _selection?.reference.administrator == true;
   bool get canSignIn =>
-      supported && hasAccountProfile && (!administratorProfile || _fullAccount);
+      supported &&
+      hasAccountProfile &&
+      (!administratorProfile || _administratorSignIn);
   bool isCurrentLogin(RecentLogin login) =>
       id == login.account && _selection?.reference.digest == login.digest;
   bool get canRegister =>
@@ -447,7 +453,7 @@ final class AccountConnection extends ChangeNotifier {
           _recentLoginLimit,
         ))
           if (_decodeRecentLogin(entry) case final login?
-              when !login.administrator || supported)
+              when !login.administrator || _administratorSignIn)
             login,
       ];
     } on Object {
@@ -593,7 +599,7 @@ final class AccountConnection extends ChangeNotifier {
     if (reference.digest != login.digest ||
         reference.origin != login.origin ||
         reference.administrator != login.administrator ||
-        (reference.administrator && !supported)) {
+        (reference.administrator && !_administratorSignIn)) {
       throw const FormatException('server_profile_response_invalid');
     }
     if (login.sharedProfile case final stored?) {
@@ -641,7 +647,11 @@ final class AccountConnection extends ChangeNotifier {
           ? _chooseEntry(current, ServerEntry.account)
           : current;
       final selection = target.selection;
-      if (!selection.reference.passwordOnly || session != owner) return;
+      if (!selection.reference.passwordOnly ||
+          (selection.reference.administrator && !_administratorSignIn) ||
+          session != owner) {
+        return;
+      }
       if (confirm != null && !await confirm(_preview(target))) return;
       if (session == owner && !_disposed) {
         result = AccountSwitchTarget._(target, login);
@@ -1232,12 +1242,12 @@ final class AccountConnection extends ChangeNotifier {
         ? configuration.entries[ServerEntry.account] ?? configuration.selection
         : configuration.selection;
     if (!selection.reference.passwordOnly ||
-        (selection.reference.administrator && !_fullAccount)) {
+        (selection.reference.administrator && !_administratorSignIn)) {
       return false;
     }
     final administrator = selection.reference.administrator;
     final alternate =
-        _fullAccount &&
+        _administratorSignIn &&
             !administrator &&
             fresh &&
             configuration.administratorSelectors.isNotEmpty
@@ -1282,7 +1292,7 @@ final class AccountConnection extends ChangeNotifier {
     if (selection == null ||
         !hasAccountProfile ||
         id != null ||
-        (administratorProfile && !_fullAccount)) {
+        (administratorProfile && !_administratorSignIn)) {
       return false;
     }
     try {
@@ -1352,8 +1362,7 @@ final class AccountConnection extends ChangeNotifier {
         if (switching) 'switchFrom': previous,
         if (switchTarget?.login case final login?) 'restoreUser': login.account,
         'emailLabels': ?emailLabels,
-        if (_fullAccount && runtime.pluginDirectory != null)
-          'pluginLibrary': runtime.pluginDirectory!,
+        'pluginLibrary': ?_accountPluginLibrary,
       });
       if (_attempt != attempt || response == null) return false;
       if (_signInEnded) {
@@ -2410,7 +2419,7 @@ final class AccountConnection extends ChangeNotifier {
   Future<bool> refreshProfile() => _accountCommand('profile');
 
   bool get hasWorkspaceSession =>
-      _fullAccount && session != null && runtime.pluginDirectory != null;
+      session != null && _accountPluginLibrary != null;
 
   bool get hasDeviceSession => supported && session != null;
 

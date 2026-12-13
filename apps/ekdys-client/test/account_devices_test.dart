@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
@@ -57,7 +56,7 @@ void main() {
         ..passwordOnly = true
         ..administrator = true;
       final account = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -137,7 +136,7 @@ void main() {
       final storage = _Preferences()..unreadable.add('device.discovery.hidden');
       final runtime = TestServerRuntime()..passwordOnly = true;
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -368,7 +367,7 @@ void main() {
       await tester.pump();
       expect(platforms, hasLength(beforeBackground + 1));
       final reopened = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -392,7 +391,7 @@ void main() {
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final account = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );
@@ -562,7 +561,7 @@ void main() {
     final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
       ..passwordOnly = true;
     final connection = AccountConnection(
-      capabilities: const {AccountCapability.signIn},
+      capabilities: testAccountCapabilities,
       runtime: runtime,
       storage: TestServerPreferences(),
     );
@@ -609,7 +608,7 @@ void main() {
       final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
         ..passwordOnly = true;
       final connection = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: TestServerPreferences(),
       );

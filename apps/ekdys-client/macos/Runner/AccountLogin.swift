@@ -125,7 +125,9 @@ final class AccountLogin {
     switch call.method {
     case "capabilities":
       let available = (try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
-      result(available ? ["signIn", "traySync", "keychainUpgrade"] : [String]())
+      result(available ? [
+        "ordinarySignIn", "administratorSignIn", "accountEmail", "accountWorkspace", "traySync", "keychainUpgrade",
+      ] : [String]())
     case "signIn":
       if canReattach { closeWindow() }
       switchableSignIn(call.arguments, result, management: false)

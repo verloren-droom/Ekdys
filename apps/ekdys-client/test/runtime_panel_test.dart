@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
@@ -231,7 +230,7 @@ void main() {
       final runtime = _PublicProfileRuntime();
       final storage = TestServerPreferences();
       final account = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );
@@ -280,7 +279,7 @@ void main() {
     await tester.pumpWidget(
       EkdysClient(
         bridge: ClientBridge(connection: _PublicProfileRuntime()),
-        accountCapabilities: const {AccountCapability.signIn},
+        accountCapabilities: testAccountCapabilities,
       ),
     );
     await tester.tap(find.byKey(const ValueKey('navigation-settings')));
@@ -505,7 +504,7 @@ void main() {
         () => messenger.setMockMethodCallHandler(accountChannel, null),
       );
       final account = AccountConnection(
-        capabilities: const {AccountCapability.signIn},
+        capabilities: testAccountCapabilities,
         runtime: runtime,
         storage: storage,
       );

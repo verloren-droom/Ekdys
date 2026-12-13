@@ -152,7 +152,10 @@ internal class AccountLogin(
         try {
             when (call.method) {
                 "capabilities" -> result.success(
-                    if (available) listOf("signIn", "keepSessionWhenHidden") else emptyList<String>(),
+                    if (available) listOf(
+                        "ordinarySignIn", "administratorSignIn", "accountEmail",
+                        "accountWorkspace", "keepSessionWhenHidden",
+                    ) else emptyList<String>(),
                 )
                 "signInAdministrator" -> switchableSignIn(call, result, management = true)
                 "resumeAdministrator" -> signIn(call, result, restoring = true, management = true)

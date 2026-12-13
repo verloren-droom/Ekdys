@@ -1,9 +1,17 @@
 import 'dart:convert';
 
+import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const testAccountCapabilities = {
+  AccountCapability.ordinarySignIn,
+  AccountCapability.administratorSignIn,
+  AccountCapability.accountEmail,
+  AccountCapability.accountWorkspace,
+};
 
 class TestServerRuntime extends CliConnection {
   TestServerRuntime({super.pluginDirectory}) {
