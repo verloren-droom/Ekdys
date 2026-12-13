@@ -103,7 +103,6 @@ internal class AccountLogin(
             ".." !in local && domain.split('.').all(mailboxDomainLabel::matches)
     }
     private val accountId = Regex("user:[0-9a-f]{32}")
-    private val accountPassword = Regex("[0-9a-f]{64}")
 
     private fun validUserPassword(value: String): Boolean {
         val bytes = value.toByteArray(Charsets.UTF_8)
@@ -704,7 +703,15 @@ internal class AccountLogin(
                         val joined = active.join()
                         if (session === active) session = null
                         require(receipt == null || joined)
-                        receipt
+                        val completed = submitted && receipt != null && receipt.optString("role") == "user" &&
+                            receipt.optString("id").matches(accountId) &&
+                            if (recovery) {
+                                receipt.length() == 5 && decodeHex(receipt.optString("password"), 32) != null
+                            } else {
+                                receipt.length() == 4 && !receipt.has("password")
+                            }
+                        answer = null
+                        completed to receipt?.takeIf { it.length() == 1 }?.optString("state")
                     } finally {
                         if (session === active) release(active)
                     }
@@ -713,14 +720,8 @@ internal class AccountLogin(
                     if (generation != token || dialog !== alert) return@post
                     codeReply?.complete(null)
                     codeReply = null
-                    val receipt = outcome.getOrNull()
-                    val who = receipt?.optString("id").orEmpty()
-                    val validReceipt = if (recovery) {
-                        receipt?.length() == 5 && receipt.optString("password").matches(accountPassword)
-                    } else {
-                        receipt?.length() == 4 && !receipt.has("password")
-                    }
-                    if (submitted && validReceipt && receipt?.optString("role") == "user" && who.matches(accountId)) {
+                    val terminal = outcome.getOrNull()
+                    if (terminal?.first == true) {
                         cooldownUntil = 0
                         ui.removeCallbacks(updateCooldown)
                         if (!recovery) {
@@ -738,7 +739,7 @@ internal class AccountLogin(
                     busy = false
                     submitting = false
                     alert.setCancelable(true)
-                    val status = when (val state = receipt?.takeIf { it.length() == 1 }?.optString("state")) {
+                    val status = when (val state = terminal?.second) {
                         "pending-approval", "approved", "rejected" -> {
                             registration = address to state
                             pendingRegistration = if (state == "pending-approval") settings.digest to address else null

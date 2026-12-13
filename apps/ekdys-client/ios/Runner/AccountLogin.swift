@@ -11,6 +11,7 @@ final class AccountLogin {
     let authority: String
     let deployment: String
     let origin: String
+    let hasRegistration: Bool
 
     init?(_ fields: [String: Any]) {
       guard let profile = fields["publicProfile"] as? String, profile.utf8.count <= 131072,
@@ -25,6 +26,7 @@ final class AccountLogin {
       self.authority = authority
       self.deployment = deployment
       self.origin = origin
+      hasRegistration = parsed["registration_authority"] != nil && parsed["registration_port"] != nil
     }
 
     var identity: [String: String] { ["authority": authority, "deployment": deployment] }
@@ -64,6 +66,9 @@ final class AccountLogin {
   private var attempt: Attempt?
   private var session: Session?
   private var form: AccountForm?
+  private let registration = AccountRegistration()
+  private var emailFlow: AccountEmailFlow?
+  private var pendingRegistration: (digest: String, mailbox: String)?
   private var retained: [SavedAccount] = []
 
   init(messenger: FlutterBinaryMessenger) {
@@ -81,7 +86,7 @@ final class AccountLogin {
   func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "capabilities":
-      result(AccountChannel.protectInput() ? ["ordinarySignIn"] : [String]())
+      result(AccountChannel.protectInput() ? ["ordinarySignIn", "accountEmail"] : [String]())
     case "signIn", "resume":
       begin(call.arguments, restoring: call.method == "resume", result: result)
     case "cancel":
@@ -138,7 +143,11 @@ final class AccountLogin {
           fields["switchFrom"] as? Int == session?.attempt,
           let labels = Self.labels(fields, keys: [
             "title", "submit", "cancel", "id", "password", "invalidAccount", "invalidPassword", "showInput", "hideInput",
+            "register", "forgotPassword",
           ]) else { result(Self.failure()); return }
+    let email = fields["emailLabels"] as? [String: String]
+    guard fields["emailLabels"] == nil || email.map(AccountRegistration.validLabels) == true
+    else { result(Self.failure()); return }
     let candidate = Attempt(id, selection: selection, result: result)
     attempt = candidate
 
@@ -163,7 +172,9 @@ final class AccountLogin {
 
     let present = {
       self.showLogin(candidate, labels: labels.merging(["origin": selection.origin]) { first, _ in first },
-                     initial: initial, darkAppearance: fields["darkAppearance"] as? Bool)
+                     initial: initial, darkAppearance: fields["darkAppearance"] as? Bool,
+                     email: email, mailConfigured: fields["mailConfigured"] as? Bool,
+                     approvalRequired: fields["approvalRequired"] as? Bool)
     }
     if let saved = retained.first(where: { $0.user == fields["restoreUser"] as? String && $0.digest == selection.digest }) {
       connect(candidate, user: saved.user, credential: ["resume": saved.token], token: saved.token, onFailure: present)
@@ -172,23 +183,41 @@ final class AccountLogin {
     }
   }
 
-  private func showLogin(_ candidate: Attempt, labels: [String: String], initial: String, darkAppearance: Bool?) {
+  private func showLogin(_ candidate: Attempt, labels: [String: String], initial: String, darkAppearance: Bool?,
+                         email: [String: String]?, mailConfigured: Bool?, approvalRequired: Bool?) {
     guard let presenter = presenter(), AccountChannel.protectInput() else {
       finish(candidate, Self.failure())
       return
     }
-    let view = AccountForm(labels: labels, fields: [
-      .init(label: labels["id"]!, initial: initial),
-      .init(label: labels["password"]!, secret: true),
-    ], darkAppearance: darkAppearance) { [weak self, weak candidate] values in
-      guard let self, let candidate, self.attempt === candidate else { return }
-      let user = values[0].trimmingCharacters(in: .whitespacesAndNewlines)
-      guard AccountExchange.validLoginName(user) else { self.form?.showError("invalidAccount", field: 0); return }
-      guard AccountExchange.validUserPassword(values[1]) else { self.form?.showError("invalidPassword", field: 1); return }
-      self.closeForm()
-      self.channel.invokeMethod("accountSubmitted", arguments: ["attempt": candidate.id, "id": user])
-      let token = SavedAccount.token()
-      self.connect(candidate, user: user, credential: ["password": values[1], "remember": token], token: token)
+    let view = AccountForm(labels: labels, darkAppearance: darkAppearance)
+    let setLogin = { [weak self, weak view, weak candidate] (initial: String) in
+      guard let view else { return }
+      view.showPage([
+        .init(label: labels["id"]!, initial: initial, keyboard: .asciiCapable, contentType: .username),
+        .init(label: labels["password"]!, secret: true),
+      ], title: labels["submit"]!) { [weak self, weak candidate] values in
+        guard let self, let candidate, self.attempt === candidate else { return }
+        let user = values[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AccountExchange.validLoginName(user) else { self.form?.showError("invalidAccount", field: 0); return }
+        guard AccountExchange.validUserPassword(values[1]) else { self.form?.showError("invalidPassword", field: 1); return }
+        self.closeForm()
+        self.channel.invokeMethod("accountSubmitted", arguments: ["attempt": candidate.id, "id": user])
+        let token = SavedAccount.token()
+        self.connect(candidate, user: user, credential: ["password": values[1], "remember": token], token: token)
+      }
+      view.setWorking(false)
+    }
+    setLogin(initial)
+    if let email, candidate.selection.hasRegistration {
+      let selection = candidate.selection
+      let pending = pendingRegistration.flatMap { $0.digest == selection.digest ? $0.mailbox : nil }
+      emailFlow = AccountEmailFlow(
+        form: view, labels: labels, email: email, registration: registration, exchange: io,
+        profile: selection.profile, digest: selection.digest, deployment: selection.deployment,
+        mailConfigured: mailConfigured ?? true, approvalRequired: approvalRequired ?? false,
+        initialAccount: initial, pending: pending,
+        savePending: { [weak self] mailbox in self?.pendingRegistration = mailbox.map { (selection.digest, $0) } },
+        showLogin: setLogin)
     }
     view.onCancel = { [weak self, weak candidate] in
       guard let self, let candidate else { return }
@@ -355,8 +384,13 @@ final class AccountLogin {
   private func finish(_ candidate: Attempt, _ response: Any?) {
     guard attempt === candidate else { return }
     attempt = nil
+    let waitForEmail = emailFlow?.busy == true
     closeForm()
-    candidate.result(response)
+    if waitForEmail {
+      io.async { DispatchQueue.main.async { candidate.result(response) } }
+    } else {
+      candidate.result(response)
+    }
   }
 
   private func end(_ active: Session) {
@@ -383,6 +417,8 @@ final class AccountLogin {
   }
 
   private func closeForm() {
+    emailFlow?.cancel()
+    emailFlow = nil
     let closing = form
     form = nil
     closing?.close()

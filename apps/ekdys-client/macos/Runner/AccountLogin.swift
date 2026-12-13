@@ -41,7 +41,7 @@ final class AccountLogin {
   }
   private var previousAccount: PreviousAccount?
   private let io = DispatchQueue(label: "app.ekdys.account")
-  private var registrationRoot: SymmetricKey?
+  private let registration = AccountRegistration()
   private var pendingRegistration: (digest: String, mailbox: String)?
   private var canReattach = false
   var announcementSession: AccountSession? { hasAnnouncementSession ? session : nil }
@@ -262,10 +262,6 @@ final class AccountLogin {
       .map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func validPassword(_ password: String) -> Bool {
-    password.utf8.count == 64 && password.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-  }
-
   private static func takeInitialAccount(_ fields: inout [String: Any]) -> String? {
     guard let value = fields.removeValue(forKey: "initialAccount") as? String,
           value.isEmpty || AccountExchange.validLoginName(value) else { return nil }
@@ -410,7 +406,7 @@ final class AccountLogin {
     let selection = SignInSelection(profile: profile, digest: digest, authority: authority, deployment: deployment, library: library)
     let emailLabels: [String: String]?
     if let email {
-      guard !restoring, let labels = email as? [String: String], SignInSheet.validEmailLabels(labels) else {
+      guard !restoring, let labels = email as? [String: String], AccountRegistration.validLabels(labels) else {
         result(failure()); return
       }
       emailLabels = labels
@@ -458,10 +454,9 @@ final class AccountLogin {
                            initialAccount: initialAccount, pendingMailbox: pending,
                            mailConfigured: mailConfigured, approvalRequired: approvalRequired, standalone: standalone)
     if let selection, let emailLabels {
-      form.requestEmail = { [weak self, weak form] recovery, mailbox, query, apply in
+      form.requestEmail = { [weak self, weak form] action, mailbox in
         guard let self, let form else { return }
-        self.startEmail(attempt, form: form, selection: selection, labels: emailLabels,
-                        mailbox: mailbox, recovery: recovery, query: query, apply: apply)
+        self.startEmail(attempt, form: form, selection: selection, labels: emailLabels, mailbox: mailbox, action: action)
       }
     }
     accountFormWindow = form.panel
@@ -501,22 +496,19 @@ final class AccountLogin {
   }
 
   private func startEmail(_ id: Int, form: SignInSheet, selection: SignInSelection,
-                          labels: [String: String], mailbox: String, recovery: Bool, query: Bool, apply: Bool) {
+                          labels: [String: String], mailbox: String, action: AccountRegistration.Action) {
     guard attempt == id, session == nil, accountFormWindow === form.panel else { return }
+    let recovery = action == .recover
     let failed = labels[recovery ? "recoveryFailed" : "registrationFailed"]!
     do {
       let active = try AccountSession(cli: Self.cli(), publicBinding: selection.digest, operation: .registration)
       session = active
-      let proof = authenticationProof(deployment: selection.deployment, mailbox: mailbox)
-      var request: [String: Any] = ["profile": selection.profile, "connectionSha256": selection.digest,
-                                   "mailbox": mailbox, "proof": proof, "recover": recovery, "query": query]
-      if apply { request["apply"] = true }
-      let fields = request
       io.async {
-        var answer: SignInSheet.CodeAnswer.Value?
         var submitted = false
-        let receipt = try? active.exchange.register(fields, code: { prompt, expires in
-          let awaiting = SignInSheet.CodeAnswer()
+        let receipt = try? self.registration.exchange(
+          active.exchange, profile: selection.profile, digest: selection.digest, deployment: selection.deployment,
+          mailbox: mailbox, action: action, code: { prompt, expires in
+          let awaiting = AccountRegistration.CodeAnswer()
           DispatchQueue.main.async {
             guard self.attempt == id, self.session === active, self.accountFormWindow === form.panel else {
               awaiting.complete(nil)
@@ -524,34 +516,25 @@ final class AccountLogin {
             }
             form.awaitCode(prompt, deadline: expires, reply: awaiting)
           }
-          answer = awaiting.wait(until: expires)
-          return answer?.code
-        }, newPassword: { answer?.password }, confirm: { answer != nil }, submitted: { submitted = true })
-        answer = nil
+          return awaiting.wait(until: expires)
+        }, submitted: { submitted = true })
         if receipt == nil { active.cancel() }
         let closed = active.join()
-        let verified = receipt.map { value in
-          closed && submitted && value.count == (recovery ? 5 : 4)
-            && value["role"] as? String == "user"
-            && (value["id"] as? String).map(AccountExchange.validSubject) == true
-            && (recovery ? (value["password"] as? String).map(Self.validPassword) == true
-                         : value["password"] == nil)
-        } ?? false
         DispatchQueue.main.async {
           guard self.attempt == id, self.session === active, self.accountFormWindow === form.panel else { return }
           self.session = nil
-          if verified {
+          if closed, case .completed = receipt {
             if !recovery { self.pendingRegistration = nil }
             form.emailFinished(mailbox: mailbox, notice: labels[recovery ? "recovered" : "created"]!)
-          } else if closed, receipt?.count == 1, let state = receipt?["state"] as? String {
+          } else if closed, case .status(let state) = receipt {
             if !recovery {
-              if state == "pending-approval" {
+              if state == .pendingApproval {
                 self.pendingRegistration = (selection.digest, mailbox)
-              } else if ["not-submitted", "approved", "rejected"].contains(state) {
+              } else if [.notSubmitted, .approved, .rejected].contains(state) {
                 self.pendingRegistration = nil
               }
             }
-            form.emailStatus(state)
+            form.emailStatus(state.rawValue)
           } else {
             let message = form.verificationExpired
               ? labels[recovery ? "recoveryEnded" : "registrationEnded"]!
@@ -563,37 +546,6 @@ final class AccountLogin {
     } catch {
       form.emailFailed(failed)
     }
-  }
-
-  private func authenticationProof(deployment: String, mailbox: String) -> String {
-    let root = registrationRoot ?? loadRegistrationRoot()
-    registrationRoot = root
-    let input = Data("Ekdys registration applicant\u{0}\(deployment)\u{0}\(mailbox)".utf8)
-    return HMAC<SHA256>.authenticationCode(for: input, using: root)
-      .map { String(format: "%02x", $0) }.joined()
-  }
-
-  private func loadRegistrationRoot() -> SymmetricKey {
-    let selector: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "app.ekdys.registration",
-      kSecAttrAccount as String: "applicant",
-      kSecUseDataProtectionKeychain as String: true,
-    ]
-    var result: CFTypeRef?
-    if SecItemCopyMatching(selector.merging([kSecReturnData as String: true]) { old, _ in old } as CFDictionary,
-                           &result) == errSecSuccess, var bytes = result as? Data, bytes.count == 32 {
-      defer { bytes.resetBytes(in: 0..<bytes.count) }
-      return SymmetricKey(data: bytes)
-    }
-    let root = SymmetricKey(size: .bits256)
-    var bytes = root.withUnsafeBytes { Data($0) }
-    defer { bytes.resetBytes(in: 0..<bytes.count) }
-    var attributes = selector
-    attributes[kSecValueData as String] = bytes
-    attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    SecItemAdd(attributes as CFDictionary, nil)
-    return root
   }
 
   private func manage(_ raw: Any?, _ result: @escaping FlutterResult, signingIn: Bool, restoring: Bool = false,

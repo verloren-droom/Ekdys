@@ -279,6 +279,7 @@ impl Receipt {
         candidate: &Candidate,
         user: Option<&str>,
         includes_password: bool,
+        expected_password: Option<&str>,
     ) -> Result<Self, &'static str> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -301,7 +302,11 @@ impl Receipt {
             || parse_hex::<32>(value.record_hash) != Some(candidate.hash)
             || value.revision != candidate.revision
             || match value.password {
-                Some(password) => !includes_password || !super::password::valid_password(password),
+                Some(password) => {
+                    !includes_password
+                        || !super::password::valid_password(password)
+                        || expected_password.is_some_and(|expected| password != expected)
+                }
                 None => includes_password,
             }
         {
@@ -449,7 +454,7 @@ pub fn execute_with(
     };
     let mut attempts = 0;
     let mut prompt = CodePrompt::Initial(status, remaining);
-    let candidate = loop {
+    let (candidate, expected_password) = loop {
         check()?;
         let value = code(prompt)
             .and_then(|value| {
@@ -472,7 +477,7 @@ pub fn execute_with(
         let mut answer = message(&flow, 2, &[]);
         answer.reserve_exact(value.code.len() + value.password.as_ref().map_or(0, |p| p.len()));
         answer.extend_from_slice(value.code.as_bytes());
-        if let Some(password) = value.password {
+        if let Some(password) = &value.password {
             answer.extend_from_slice(password.as_bytes());
         }
         let response = query(&answer)?;
@@ -495,7 +500,18 @@ pub fn execute_with(
                 continue;
             }
         }
-        break Candidate::parse(&response).inspect_err(|_| abort())?;
+        let candidate = Candidate::parse(&response).inspect_err(|_| abort())?;
+        let expected_password = if request.operation == Operation::Recover {
+            value
+                .password
+                .as_deref()
+                .map(|password| super::password::user_password(password))
+                .transpose()
+                .inspect_err(|_| abort())?
+        } else {
+            None
+        };
+        break (candidate, expected_password);
     };
     let hash = confirm(&candidate)
         .and_then(|hash| {
@@ -513,12 +529,53 @@ pub fn execute_with(
         &candidate,
         request.user,
         request.operation != Operation::Register,
+        expected_password.as_deref().map(String::as_str),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_receipt_matches_the_selected_password() {
+        let candidate = Candidate {
+            hash: [7; 32],
+            revision: 2,
+        };
+        let user = format!("user:{}", "12".repeat(16));
+        let chosen = super::super::password::user_password("一个有效的自定义密码Pa$$1234").unwrap();
+        let receipt = |password: &str| {
+            Zeroizing::new(
+                serde_json::to_vec(&serde_json::json!({
+                    "id": user, "role": "user", "recordHash": "07".repeat(32),
+                    "revision": candidate.revision, "password": password,
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(
+            Receipt::parse(
+                receipt(&chosen),
+                &candidate,
+                Some(&user),
+                true,
+                Some(&chosen)
+            )
+            .is_ok()
+        );
+        assert!(
+            Receipt::parse(
+                receipt(&"00".repeat(32)),
+                &candidate,
+                Some(&user),
+                true,
+                Some(&chosen)
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn protocol_refuses_extra_authority_positional_requests_and_cross_phase_messages() {
         let valid = serde_json::json!({"version":1,"operation":"register","instance":"1".repeat(64),"deployment":"2".repeat(64),"email":"test@example.test","user":null,"password":null});

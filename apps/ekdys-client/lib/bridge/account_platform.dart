@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 enum AccountCapability {
   ordinarySignIn,
+  accountEmail,
   signIn,
   keepSessionWhenHidden,
   traySync,

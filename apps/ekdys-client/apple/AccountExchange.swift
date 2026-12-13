@@ -17,6 +17,22 @@ final class AccountExchange {
     case sent, deliveryUnknown, retry
   }
 
+  enum RegistrationStatus: String {
+    case pendingApproval = "pending-approval"
+    case approved
+    case rejected
+    case notSubmitted = "not-submitted"
+    case emailUnavailable = "email-unavailable"
+    case mailNotConfigured = "mail-not-configured"
+    case mailboxInUse = "mailbox-in-use"
+    case verificationEnded = "verification-ended"
+  }
+
+  enum RegistrationReply {
+    case status(RegistrationStatus)
+    case completed
+  }
+
   static func validSubject(_ id: String) -> Bool {
     id.hasPrefix("user:") && AccountChannel.hex(String(id.dropFirst(5)), length: 16) != nil
   }
@@ -57,6 +73,12 @@ final class AccountExchange {
       (1...63).contains(label.utf8.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
         && label.utf8.allSatisfy { alphanumeric($0) || $0 == 45 }
     }
+  }
+
+  static func registrationMailbox(_ input: String) -> String? {
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard validMailbox(value), let separator = value.lastIndex(of: "@") else { return nil }
+    return String(value[...separator]) + value[value.index(after: separator)...].lowercased()
   }
 
   struct Reply {
@@ -182,12 +204,19 @@ final class AccountExchange {
     return try channel.reply()
   }
 
-  func register(_ fields: [String: Any], code: (RegistrationCodePrompt, DispatchTime) -> String?,
-                newPassword: () -> String? = { nil },
-                confirm: () -> Bool, submitted: () -> Void) throws -> [String: Any]? {
-    try channel.sendJSON(fields)
+  func register(_ fields: [String: Any], recovery: Bool,
+                code: (RegistrationCodePrompt, DispatchTime) -> (code: String, password: String?)?,
+                submitted: () -> Void) throws -> RegistrationReply? {
+    var request = fields
+    request["recover"] = recovery
+    try channel.sendJSON(request)
     let initial = try channel.replyFrame()
-    if initial.tag == 2 { return initial.value }
+    if initial.tag == 2 {
+      let status = try Self.registrationStatus(initial.value)
+      guard !recovery || [.emailUnavailable, .mailNotConfigured, .verificationEnded].contains(status)
+      else { throw AccountSessionError.invalid }
+      return .status(status)
+    }
     guard initial.value.count == 3, initial.value["state"] as? String == "verification-required",
           let remaining = initial.value["remainingMs"] as? Int,
           (1...300_000).contains(remaining),
@@ -198,20 +227,19 @@ final class AccountExchange {
     var prompt: RegistrationCodePrompt = submission == "unknown" ? .deliveryUnknown : .sent
     var prepared: [String: Any]
     while true {
-      guard let value = code(prompt, DispatchTime(uptimeNanoseconds: expires)) else {
+      guard let input = code(prompt, DispatchTime(uptimeNanoseconds: expires)) else {
         if DispatchTime.now().uptimeNanoseconds < expires { try channel.sendJSON([:]) }
         return nil
       }
-      var answer = ["code": value]
-      if let password = newPassword() { answer["newPassword"] = password }
+      var answer = ["code": input.code]
+      if let password = input.password { answer["newPassword"] = password }
       try channel.sendJSON(answer)
       let reply = try channel.replyFrame()
       if reply.tag == 2 {
-        guard reply.value.count == 1, let state = reply.value["state"] as? String,
-              ["verification-ended", "mailbox-in-use"].contains(state),
-              state != "mailbox-in-use" || fields["recover"] as? Bool == false
+        let status = try Self.registrationStatus(reply.value)
+        guard status == .verificationEnded || (status == .mailboxInUse && !recovery)
         else { throw AccountSessionError.invalid }
-        return reply.value
+        return .status(status)
       }
       if reply.value.count == 1, reply.value["state"] as? String == "verification-retry" {
         prompt = .retry
@@ -226,15 +254,22 @@ final class AccountExchange {
       throw AccountSessionError.invalid
     }
     channel.deadline = min(expires, DispatchTime.now().uptimeNanoseconds + AccountChannel.requestTimeout)
-    guard confirm() else {
-      try channel.sendJSON([:])
-      return nil
-    }
     submitted()
     try channel.sendJSON(["record_hash": hash])
     let receipt = try channel.reply()
-    guard receipt["recordHash"] as? String == hash, receipt["revision"] as? Int == revision
+    guard receipt.count == (recovery ? 5 : 4),
+          receipt["recordHash"] as? String == hash, receipt["revision"] as? Int == revision,
+          receipt["role"] as? String == "user",
+          let id = receipt["id"] as? String, Self.validSubject(id),
+          recovery ? (receipt["password"] as? String).flatMap({ AccountChannel.hex($0, length: 32) }) != nil
+                   : receipt["password"] == nil
     else { throw AccountSessionError.invalid }
-    return receipt
+    return .completed
+  }
+
+  private static func registrationStatus(_ value: [String: Any]) throws -> RegistrationStatus {
+    guard value.count == 1, let state = value["state"] as? String, let status = RegistrationStatus(rawValue: state)
+    else { throw AccountSessionError.invalid }
+    return status
   }
 }

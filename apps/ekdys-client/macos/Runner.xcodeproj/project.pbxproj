@@ -47,6 +47,7 @@
 		AD7100010000000000000001 /* ../../apple/KeyboardPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */; };
 		AD7200010000000000000001 /* ../../apple/AccountChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7200020000000000000001 /* ../../apple/AccountChannel.swift */; };
 		AD7300010000000000000001 /* ../../apple/AccountExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7300020000000000000001 /* ../../apple/AccountExchange.swift */; };
+		AD7500010000000000000001 /* ../../apple/AccountRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7500020000000000000001 /* ../../apple/AccountRegistration.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -118,6 +119,7 @@
 		AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/KeyboardPresence.swift; sourceTree = "<group>"; };
 		AD7200020000000000000001 /* ../../apple/AccountChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/AccountChannel.swift; sourceTree = "<group>"; };
 		AD7300020000000000000001 /* ../../apple/AccountExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/AccountExchange.swift; sourceTree = "<group>"; };
+		AD7500020000000000000001 /* ../../apple/AccountRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/AccountRegistration.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -215,6 +217,7 @@
 				AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */,
 				AD7200020000000000000001 /* ../../apple/AccountChannel.swift */,
 				AD7300020000000000000001 /* ../../apple/AccountExchange.swift */,
+				AD7500020000000000000001 /* ../../apple/AccountRegistration.swift */,
 				E1DC00022000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift */,
 				E1DD00022000000000000001 /* ../../apple/DeviceCapture.swift */,
 				E1D100022000000000000002 /* AccountSession.swift */,
@@ -421,6 +424,7 @@
 				AD7100010000000000000001 /* ../../apple/KeyboardPresence.swift in Sources */,
 				AD7200010000000000000001 /* ../../apple/AccountChannel.swift in Sources */,
 				AD7300010000000000000001 /* ../../apple/AccountExchange.swift in Sources */,
+				AD7500010000000000000001 /* ../../apple/AccountRegistration.swift in Sources */,
 				E1DC00012000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift in Sources */,
 				E1DD00012000000000000001 /* ../../apple/DeviceCapture.swift in Sources */,
 				E1D100012000000000000002 /* AccountSession.swift in Sources */,

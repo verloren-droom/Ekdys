@@ -33,12 +33,14 @@ void main() {
       for (final (reported, expected) in [
         (<String>[], <AccountCapability>{}),
         (['traySync'], <AccountCapability>{}),
+        (['accountEmail'], <AccountCapability>{}),
         (['signIn'], {AccountCapability.signIn}),
         (['ordinarySignIn'], {AccountCapability.ordinarySignIn}),
         (
           [
             'signIn',
             'ordinarySignIn',
+            'accountEmail',
             'keepSessionWhenHidden',
             'traySync',
             'keychainUpgrade',
@@ -986,47 +988,56 @@ void main() {
     },
   );
 
-  test('ordinary account adapters receive requests without email or plugin options', () async {
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final runtime = TestServerRuntime(pluginDirectory: '/private/plugins')
-      ..passwordOnly = true
-      ..registration = true;
-    final connection = AccountConnection(
-      capabilities: const {AccountCapability.ordinarySignIn},
-      runtime: runtime,
-      storage: TestServerPreferences(),
+  for (final email in [false, true]) {
+    test(
+      'ordinary sign-in requests email independently of other capabilities ($email)',
+      () async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final runtime = TestServerRuntime(pluginDirectory: '/private/plugins')
+          ..passwordOnly = true
+          ..registration = true;
+        final connection = AccountConnection(
+          capabilities: {
+            AccountCapability.ordinarySignIn,
+            if (email) AccountCapability.accountEmail,
+          },
+          runtime: runtime,
+          storage: TestServerPreferences(),
+        );
+        addTearDown(connection.dispose);
+        await connection.saveServer(runtime.origin, utf8.encode('{}'));
+        expect(connection.canSignIn, isTrue);
+        expect(connection.canRegister, email);
+        messenger.setMockMethodCallHandler(platform, (call) async {
+          if (call.method == 'cancel') return null;
+          expect(call.method, 'signIn');
+          final args = call.arguments as Map;
+          expect(args['connectionSha256'], runtime.digest);
+          expect(args.containsKey('emailLabels'), email);
+          expect(
+            args.keys,
+            isNot(contains(anyOf('management', 'pluginLibrary'))),
+          );
+          return {
+            'id': 'user:${'a' * 32}',
+            'traffic': {'uploaded': 1, 'downloaded': 1, 'elapsedMicros': 1},
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+        final s = ClientStrings.resolve(const Locale('en'));
+        expect(
+          await connection.signIn(
+            s.signInLabels,
+            emailLabels: s.accountEmailLabels,
+          ),
+          isTrue,
+        );
+        expect(connection.hasDeviceSession, isTrue);
+        expect(connection.hasWorkspaceSession, isFalse);
+      },
     );
-    addTearDown(connection.dispose);
-    await connection.saveServer(runtime.origin, utf8.encode('{}'));
-    expect(connection.canSignIn, isTrue);
-    expect(connection.canRegister, isFalse);
-    messenger.setMockMethodCallHandler(platform, (call) async {
-      if (call.method == 'cancel') return null;
-      expect(call.method, 'signIn');
-      final args = call.arguments as Map;
-      expect(args['connectionSha256'], runtime.digest);
-      expect(
-        args.keys,
-        isNot(contains(anyOf('emailLabels', 'management', 'pluginLibrary'))),
-      );
-      return {
-        'id': 'user:${'a' * 32}',
-        'traffic': {'uploaded': 1, 'downloaded': 1, 'elapsedMicros': 1},
-      };
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
-    final s = ClientStrings.resolve(const Locale('en'));
-    expect(
-      await connection.signIn(
-        s.signInLabels,
-        emailLabels: s.accountEmailLabels,
-      ),
-      isTrue,
-    );
-    expect(connection.hasDeviceSession, isTrue);
-    expect(connection.hasWorkspaceSession, isFalse);
-  });
+  }
 
   test(
     'a deployment profile opens password sign-in without device setup',

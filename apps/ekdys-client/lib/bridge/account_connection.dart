@@ -159,6 +159,8 @@ final class AccountConnection extends ChangeNotifier {
   static const _nativeReplyTimeout = Duration(seconds: 18);
   final Set<AccountCapability> capabilities;
   bool get _fullAccount => capabilities.contains(AccountCapability.signIn);
+  bool get _accountEmail =>
+      _fullAccount || capabilities.contains(AccountCapability.accountEmail);
   bool get supported =>
       _fullAccount || capabilities.contains(AccountCapability.ordinarySignIn);
 
@@ -251,7 +253,7 @@ final class AccountConnection extends ChangeNotifier {
   bool isCurrentLogin(RecentLogin login) =>
       id == login.account && _selection?.reference.digest == login.digest;
   bool get canRegister =>
-      _fullAccount && (_selection?.reference.registration ?? false);
+      _accountEmail && (_selection?.reference.registration ?? false);
   String? _mailboxAddress;
   String? get mailbox => id == null ? null : _mailboxAddress;
   String? _nickname;
@@ -1247,7 +1249,7 @@ final class AccountConnection extends ChangeNotifier {
       {
         ...labels,
         'darkAppearance': ?darkAppearance,
-        if (_fullAccount && !administrator && emailLabels != null) ...{
+        if (_accountEmail && !administrator && emailLabels != null) ...{
           'mailConfigured': ?configuration.registrationMailConfigured,
           'approvalRequired': ?configuration.registrationApprovalRequired,
         },
@@ -1260,7 +1262,7 @@ final class AccountConnection extends ChangeNotifier {
       },
       administrator ? _acceptAdministrator : _acceptOrdinaryAccount,
       prefill: account,
-      emailLabels: _fullAccount && !administrator ? emailLabels : null,
+      emailLabels: _accountEmail && !administrator ? emailLabels : null,
       switchTarget: switchTarget,
       administratorSelection: alternate,
     );

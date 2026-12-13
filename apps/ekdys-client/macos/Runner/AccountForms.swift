@@ -78,31 +78,6 @@ private final class SecretEditor: NSObject {
 final class SignInSheet: NSObject, NSTextFieldDelegate {
   private enum Mode: Int { case login, registration, recovery }
 
-  final class CodeAnswer {
-    typealias Value = (code: String, password: String?)
-    private let semaphore = DispatchSemaphore(value: 0)
-    private var value: Value?
-    func complete(_ answer: Value?) {
-      value = answer
-      semaphore.signal()
-    }
-    func wait(until deadline: DispatchTime) -> Value? {
-      guard semaphore.wait(timeout: deadline) == .success else { return nil }
-      return value
-    }
-  }
-
-  static func validEmailLabels(_ labels: [String: String]) -> Bool {
-    let keys = ["mailbox", "registrationCode", "recoveryCode", "send", "sendApplication", "approvalRetry", "codeExpires", "deliveryUnknown",
-      "recoveryDelivery", "verificationRetry", "registrationEnded", "recoveryEnded", "registrationFailed",
-      "recoveryFailed", "registrationUnknown", "recoveryUnknown", "registrationSent", "created", "recovered",
-      "pending-approval", "waitingApproval", "approved", "rejected", "not-submitted", "email-unavailable", "mail-not-configured", "email-route-unavailable", "mailbox-in-use", "invalid", "confirm",
-      "newPassword", "repeatPassword", "invalidPassword", "passwordMismatch"]
-    return labels.count == keys.count && keys.allSatisfy { key in
-      labels[key].map { !$0.isEmpty && $0.utf8.count <= 4096 && !$0.utf8.contains(0) } == true
-    }
-  }
-
   let panel: NSWindow
   let account = NSTextField()
   private lazy var passwordEditor = SecretEditor(labels)
@@ -133,15 +108,15 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
   private var progressMailbox: String?
   private var busy = false
   private var submitting = false
-  private var answer: CodeAnswer?
+  private var answer: AccountRegistration.CodeAnswer?
   private var cooldown: DispatchTime?
   private var cooldownTimer: Timer?
   private var approvalTimer: Timer?
-  private var approvalDelay: TimeInterval = 8
+  private var approvalDelay = AccountRegistration.approvalPollInterval
   private var queryingApproval = false
   private var mailConfigured: Bool
   private let approvalRequired: Bool
-  var requestEmail: ((Bool, String, Bool, Bool) -> Void)?
+  var requestEmail: ((AccountRegistration.Action, String) -> Void)?
   var select: ((NSApplication.ModalResponse) -> Void)?
 
   init(labels: [String: String], emailLabels: [String: String]? = nil, initialAccount: String,
@@ -256,9 +231,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
   }
 
   private var mailboxAddress: String? {
-    let entered = mailbox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard AccountExchange.validMailbox(entered), let separator = entered.lastIndex(of: "@") else { return nil }
-    return String(entered[...separator]) + entered[entered.index(after: separator)...].lowercased()
+    AccountExchange.registrationMailbox(mailbox.stringValue)
   }
 
   private var registrationState: String? {
@@ -284,13 +257,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
   }
 
   private var codeInput: String? {
-    let raw = code.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    if mode == .recovery {
-      let entered = raw.uppercased()
-      return raw.utf8.allSatisfy { $0 < 128 } && entered.utf8.count == 16
-        && entered.utf8.allSatisfy("ABCDEFGHJKLMNPQRSTUVWXYZ23456789".utf8.contains) ? entered : nil
-    }
-    return raw.utf8.count == 8 && raw.utf8.allSatisfy { (48...57).contains($0) } ? raw : nil
+    AccountRegistration.verificationCode(code.stringValue, recovery: mode == .recovery)
   }
 
   private func render() {
@@ -352,7 +319,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
       self.queryingApproval = true
       self.busy = true
       self.render()
-      self.requestEmail?(false, address, true, false)
+      self.requestEmail?(.approvalStatus, address)
     }
   }
 
@@ -389,7 +356,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
     render()
   }
 
-  func awaitCode(_ prompt: AccountExchange.RegistrationCodePrompt, deadline: DispatchTime, reply: CodeAnswer) {
+  func awaitCode(_ prompt: AccountExchange.RegistrationCodePrompt, deadline: DispatchTime, reply: AccountRegistration.CodeAnswer) {
     if mode == .registration, let address = progressMailbox { registration = (address, "approved") }
     answer = reply
     submitting = false
@@ -422,7 +389,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
     if queryingApproval {
       queryingApproval = false
       busy = false
-      approvalDelay = min(approvalDelay * 2, 60)
+      approvalDelay = min(approvalDelay * 2, AccountRegistration.maximumApprovalPollInterval)
       showNotice(email!["approvalRetry"]!)
       return
     }
@@ -441,7 +408,8 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
       emailFailed(email!["approvalRetry"]!)
       return
     }
-    approvalDelay = queryingApproval && state == "pending-approval" ? min(30, approvalDelay * 2) : 8
+    approvalDelay = queryingApproval && state == "pending-approval" ? min(30, approvalDelay * 2)
+      : AccountRegistration.approvalPollInterval
     queryingApproval = false
     let key: String
     switch state {
@@ -538,7 +506,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
     cooldown = nil
     busy = true
     showNotice("")
-    requestEmail(mode == .recovery, address, false, requestingApproval)
+    requestEmail(mode == .recovery ? .recover : requestingApproval ? .apply : .register, address)
   }
 
   @objc private func submit() {

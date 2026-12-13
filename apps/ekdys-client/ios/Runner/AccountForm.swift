@@ -6,20 +6,28 @@ final class AccountForm: UIViewController {
     let label: String
     var secret = false
     var initial = ""
+    var keyboard: UIKeyboardType = .default
+    var contentType: UITextContentType? = nil
   }
 
   private let labels: [String: String]
-  private let fields: [Field]
+  private var fields: [Field]
   private let scroll = UIScrollView()
   private let form = UIStackView()
   private let notice = UILabel()
+  private let editors = UIStackView()
+  private let primary = UIButton(configuration: .filled())
+  private let cancelButton = UIButton(configuration: .plain())
+  private var modes: UISegmentedControl?
+  private var onMode: ((Int) -> Void)?
+  private var onEdit: (([String]) -> Void)?
   private var inputs: [UITextField] = []
   private var visibility: [UIButton] = []
   private var submit: (([String]) -> Void)?
   var onCancel: (() -> Void)?
 
-  init(labels: [String: String], fields: [Field], darkAppearance: Bool?,
-       submit: @escaping ([String]) -> Void) {
+  init(labels: [String: String], fields: [Field] = [], darkAppearance: Bool?,
+       submit: (([String]) -> Void)? = nil) {
     self.labels = labels
     self.fields = fields
     self.submit = submit
@@ -77,6 +85,9 @@ final class AccountForm: UIViewController {
       form.addArrangedSubview(address)
       form.setCustomSpacing(18, after: address)
     }
+    editors.axis = .vertical
+    editors.spacing = form.spacing
+    form.addArrangedSubview(editors)
     fields.forEach(addField)
     notice.numberOfLines = 0
     notice.font = .preferredFont(forTextStyle: .subheadline)
@@ -85,13 +96,15 @@ final class AccountForm: UIViewController {
     notice.isHidden = true
     form.addArrangedSubview(notice)
 
-    var primary = UIButton.Configuration.filled()
-    primary.title = labels["submit"]
-    primary.cornerStyle = .medium
-    addButton(primary, action: #selector(submitForm))
-    var secondary = UIButton.Configuration.plain()
-    secondary.title = labels["cancel"]
-    addButton(secondary, action: #selector(cancel))
+    primary.configuration?.title = labels["submit"]
+    primary.configuration?.cornerStyle = .medium
+    primary.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    primary.addTarget(self, action: #selector(submitForm), for: .touchUpInside)
+    form.addArrangedSubview(primary)
+    cancelButton.configuration?.title = labels["cancel"]
+    cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    cancelButton.addTarget(self, action: #selector(cancel), for: .touchUpInside)
+    form.addArrangedSubview(cancelButton)
 
     NotificationCenter.default.addObserver(
       self, selector: #selector(sceneWillDeactivate(_:)), name: UIScene.willDeactivateNotification, object: nil
@@ -108,13 +121,6 @@ final class AccountForm: UIViewController {
     return label
   }
 
-  private func addButton(_ configuration: UIButton.Configuration, action: Selector) {
-    let button = UIButton(configuration: configuration)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    button.addTarget(self, action: action, for: .touchUpInside)
-    form.addArrangedSubview(button)
-  }
-
   private func addField(_ field: Field) {
     let index = inputs.count
     let input = UITextField()
@@ -126,12 +132,15 @@ final class AccountForm: UIViewController {
     input.accessibilityLabel = field.label
     input.text = field.initial
     input.isSecureTextEntry = field.secret
+    input.keyboardType = field.keyboard
+    input.textContentType = field.contentType
     input.autocapitalizationType = .none
     input.autocorrectionType = .no
     input.spellCheckingType = .no
     input.returnKeyType = index == fields.count - 1 ? .go : .next
     input.addTarget(self, action: #selector(advance(_:)), for: .editingDidEndOnExit)
     input.addTarget(self, action: #selector(scrollToInput(_:)), for: .editingDidBegin)
+    input.addTarget(self, action: #selector(editFields), for: .editingChanged)
     input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     if field.secret {
       let toggle = UIButton(type: .system)
@@ -143,27 +152,74 @@ final class AccountForm: UIViewController {
       visibility.append(toggle)
       setMasked(input, toggle: toggle, masked: true)
       input.addTarget(self, action: #selector(mask), for: .editingDidEnd)
-    } else {
-      input.textContentType = .username
-      input.keyboardType = .asciiCapable
     }
     inputs.append(input)
-    form.addArrangedSubview(input)
+    editors.addArrangedSubview(input)
   }
 
   func showError(_ key: String, field: Int) {
-    notice.text = labels[key]
-    notice.isHidden = false
-    inputs[field].becomeFirstResponder()
-    UIAccessibility.post(notification: .announcement, argument: notice.text)
+    showNotice(labels[key], error: true, field: field)
+  }
+
+  func showNotice(_ text: String?, error: Bool = false, field: Int? = nil) {
+    notice.text = text
+    notice.textColor = error ? .systemRed : .secondaryLabel
+    notice.isHidden = text?.isEmpty != false
+    if let field, inputs.indices.contains(field) { inputs[field].becomeFirstResponder() }
+    if let text, !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) }
+  }
+
+  func addModes(_ names: [String], onMode: @escaping (Int) -> Void) {
+    loadViewIfNeeded()
+    guard let index = form.arrangedSubviews.firstIndex(of: editors) else { return }
+    let control = UISegmentedControl(items: names)
+    control.selectedSegmentIndex = 0
+    control.addTarget(self, action: #selector(changeMode(_:)), for: .valueChanged)
+    form.insertArrangedSubview(control, at: index)
+    modes = control
+    self.onMode = onMode
+  }
+
+  func showPage(_ fields: [Field], title: String, onEdit: (([String]) -> Void)? = nil,
+                submit: @escaping ([String]) -> Void) {
+    loadViewIfNeeded()
+    clearFields()
+    editors.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    inputs.removeAll(keepingCapacity: true)
+    visibility.removeAll(keepingCapacity: true)
+    self.fields = fields
+    fields.forEach(addField)
+    self.submit = submit
+    self.onEdit = onEdit
+    setPrimaryTitle(title)
+    showNotice(nil)
+  }
+
+  func setPrimaryTitle(_ title: String) { primary.configuration?.title = title }
+
+  func setWorking(_ working: Bool, lockMode: Bool = false, canCancel: Bool = true) {
+    primary.isEnabled = !working
+    modes?.isEnabled = !working && !lockMode
+    cancelButton.isEnabled = canCancel
+    inputs.forEach { $0.isEnabled = !working }
+  }
+
+  func selectMode(_ index: Int) { modes?.selectedSegmentIndex = index }
+
+  @objc private func changeMode(_ control: UISegmentedControl) { onMode?(control.selectedSegmentIndex) }
+
+  func clearFields() {
+    mask()
+    inputs.forEach { $0.text = nil }
+    view.endEditing(true)
   }
 
   func close() {
     submit = nil
     onCancel = nil
-    mask()
-    inputs.forEach { $0.text = nil }
-    view.endEditing(true)
+    onMode = nil
+    onEdit = nil
+    clearFields()
     dismiss(animated: true)
   }
 
@@ -201,7 +257,13 @@ final class AccountForm: UIViewController {
   }
 
   @objc private func submitForm() {
+    guard primary.isEnabled else { return }
     submit?(inputs.map { $0.text ?? "" })
+  }
+
+  @objc private func editFields() {
+    guard let onEdit else { return }
+    onEdit(inputs.map { $0.text ?? "" })
   }
 
   @objc private func cancel() { onCancel?() }
