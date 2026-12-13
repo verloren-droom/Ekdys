@@ -21,7 +21,6 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    net::Shutdown,
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
         net::{UnixListener, UnixStream},
@@ -462,7 +461,8 @@ fn protocol_child() {
         .unwrap();
     channel.write_all(&input).unwrap();
     input.fill(0);
-    channel.shutdown(Shutdown::Write).unwrap();
+    // The fixture server reads the declared length, then replies and closes.
+    // It can finish before a redundant shutdown reaches the socket on Darwin.
     let mut response = Zeroizing::new(Vec::new());
     channel.take(65538).read_to_end(&mut response).unwrap();
     assert!(
