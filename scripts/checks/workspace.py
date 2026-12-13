@@ -13,7 +13,6 @@ from scripts.ekdys_tools.rust_toolchain import rust_environment
 
 CHECK_TIMEOUT_SECONDS = 180
 RUST_TEST_BUILD_TIMEOUT_SECONDS = 600
-RUST_TEST_RUN_TIMEOUT_SECONDS = 240
 
 
 def run_command(command, env, timeout=CHECK_TIMEOUT_SECONDS):
@@ -76,8 +75,6 @@ def main():
         for command in commands:
             if command is prepare_rust_tests:
                 run_command(command, env, timeout=RUST_TEST_BUILD_TIMEOUT_SECONDS)
-            elif command is rust_tests:
-                run_command(command, env, timeout=RUST_TEST_RUN_TIMEOUT_SECONDS)
             else:
                 run_command(command, env)
     except (OSError, RuntimeError) as error:
