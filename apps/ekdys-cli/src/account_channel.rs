@@ -1,5 +1,6 @@
 //! Confidential account protocol shared by the CLI and native application adapters.
 
+mod frontend;
 mod login;
 mod management;
 mod registration;
@@ -8,6 +9,7 @@ pub mod server_frames;
 #[cfg(unix)]
 mod unix;
 
+pub use frontend::{FrontendFrames, ReplyKind};
 #[cfg(unix)]
 pub use login::run_registered;
 pub use login::{PluginRuntime, PreparedLogin};

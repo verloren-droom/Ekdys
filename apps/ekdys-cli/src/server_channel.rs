@@ -9,6 +9,7 @@ const DOMAINS: [&[u8]; 3] = [
     b"Ekdys server local configuration\0\x01\x02",
 ];
 pub const MAX_MESSAGE_BYTES: usize = 131072;
+pub(crate) const ENVELOPE_OVERHEAD: usize = 48;
 /// Separate domain from disk. Tags bind request/candidate/result directions.
 pub struct LocalCipher {
     key: ConfidentialKey,
@@ -36,14 +37,16 @@ impl LocalCipher {
         let domain = DOMAINS
             .get(usize::from(tag))
             .ok_or("server_channel_invalid")?;
-        let mut envelope = vec![0; plaintext.len() + 48];
+        let mut envelope = vec![0; plaintext.len() + ENVELOPE_OVERHEAD];
         self.key
             .seal_payload(domain, &self.profile, &mut plaintext, &mut envelope)
             .map_err(|_| "server_channel_invalid")?;
         Ok(envelope)
     }
     pub fn open(&self, tag: u8, envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-        if envelope.len() <= 48 || envelope.len() > MAX_MESSAGE_BYTES + 48 {
+        if !(ENVELOPE_OVERHEAD + 1..=MAX_MESSAGE_BYTES + ENVELOPE_OVERHEAD)
+            .contains(&envelope.len())
+        {
             return Err("server_channel_invalid");
         }
         let domain = DOMAINS

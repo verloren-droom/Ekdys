@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+普通账号、管理员、邮件和账号插件工作区分别声明能力。macOS 与 Android 保持已接入的入口，iOS 单独声明普通账号和邮件。退出回执交付后，三个原生适配器保持私密通道有效直至执行入口结束。Rust 前端编解码复用 CLI 的配置绑定、有界加密帧和结果类型。macOS ARM64 通过 121 项相关 Flutter 回归及后续 20 项账号复验，CLI 单元及公开配置回归 84 项通过、1 项剪贴板专项跳过。Windows x64 GNU 通过 CLI 账号夹具交叉检查。Windows／Linux 仍需原生窗体、系统凭据及恢复接入。 [账号契约](../contracts/host/client-ui.md#服务器配置与登录) · [平台矩阵](../clients/platforms.md#客户端目标矩阵)
+
 iOS 的原生账号界面接入邮箱注册、审批状态和找回。服务端配置和本地化文案来自当前选择。Apple 共用 Keychain 登记证明、验证码等待及回执校验，Rust 核对密码找回回执是否对应选定密码。提交 `427db94` 的五端构建、Ubuntu 与 macOS 产品检查和原生 SQLCipher 均通过。Flutter 账号 19 项、Rust 账号 11 项、服务端自定义密码找回及 iOS 模拟器表单切换和清理通过。iOS 完整安装应用的局域网旅程、管理员及第三方插件运行，Windows／Linux 图形账号和凭据保管仍待验收或接入。 [客户端矩阵](../clients/platforms.md#客户端目标矩阵) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49092435163) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49092435204)
 
 `v0.1.1` 五端公开安装附件按 `931545b` 的构建替换，`latest.json` 同步更新。Android APK 使用经核对的原发行签名身份。Windows 和 Linux 沿既有预览包格式，iOS 仍为未签名归档。替换后重新核对公开附件的名称、大小和 SHA-256，并确认原版本标签提交。 [公开发布](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1) · [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49081367988) · [Android 签名](https://github.com/verloren-droom/Ekdys/actions/runs/49085260594)

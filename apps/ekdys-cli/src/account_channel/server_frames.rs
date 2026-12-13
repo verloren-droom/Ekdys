@@ -1,7 +1,7 @@
 //! Bounded framed messages shared by the CLI's private account commands.
 
 use crate::{
-    server_channel::{LocalCipher, MAX_MESSAGE_BYTES},
+    server_channel::{ENVELOPE_OVERHEAD, LocalCipher, MAX_MESSAGE_BYTES},
     server_profile::ServerProfile,
 };
 use serde::Deserialize;
@@ -80,7 +80,7 @@ pub(super) fn request_body(
     length: [u8; 4],
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let length = u32::from_be_bytes(length) as usize;
-    if length <= 48 || length > MAX_MESSAGE_BYTES + 48 {
+    if !(ENVELOPE_OVERHEAD + 1..=MAX_MESSAGE_BYTES + ENVELOPE_OVERHEAD).contains(&length) {
         return Err("server_channel_invalid");
     }
     let mut envelope = vec![0; length];

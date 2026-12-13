@@ -1,7 +1,10 @@
 //! One real CLI and pinned TLS journey through both platform custody paths.
 
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
-use ekdys_cli::server_channel::LocalCipher;
+use ekdys_cli::{
+    account_channel::{FrontendFrames, ReplyKind},
+    server_channel::LocalCipher,
+};
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{
     email,
@@ -416,10 +419,8 @@ fn exchange_login(
     digest: &str,
     credential: LoginCredential,
 ) -> io::Result<()> {
-    let root = [9; 32];
-    let cipher = LocalCipher::new(Zeroizing::new(root), digest).unwrap();
+    let codec = FrontendFrames::begin(digest, &mut input).map_err(io::Error::other)?;
     let user = format!("user:{}", "07".repeat(16));
-    input.write_all(&root)?;
     let mut request = serde_json::json!({
         "profile": profile, "connectionSha256": digest, "user": user,
     });
@@ -431,13 +432,19 @@ fn exchange_login(
         }
         LoginCredential::Resume => request["resume"] = encode_hex(&RESUME).into(),
     }
-    send_peer_frame(
-        &mut input,
-        &cipher
-            .seal(0, Zeroizing::new(request.to_string().into_bytes()))
-            .unwrap(),
-    )?;
-    let signed_in = read_reply(&mut output, &cipher)?;
+    let send = |target: &mut _, body: Vec<u8>| {
+        codec
+            .send(target, Zeroizing::new(body))
+            .map_err(io::Error::other)
+    };
+    let receive = |source: &mut _| {
+        let (_, body) = codec
+            .receive(source, Some(ReplyKind::Result), 4096)
+            .map_err(io::Error::other)?;
+        serde_json::from_slice::<Value>(&body).map_err(io::Error::other)
+    };
+    send(&mut input, request.to_string().into_bytes())?;
+    let signed_in = receive(&mut output)?;
     assert_eq!(signed_in["state"], "logged-in");
     assert_eq!(signed_in["id"], user);
     assert_eq!(signed_in["sequence"], 0);
@@ -460,28 +467,18 @@ fn exchange_login(
     ] {
         let command =
             serde_json::json!({"operation":"workspace","sequence":sequence,"request":request});
-        send_peer_frame(
-            &mut input,
-            &cipher
-                .seal(0, Zeroizing::new(command.to_string().into_bytes()))
-                .unwrap(),
-        )?;
-        let reply = read_reply(&mut output, &cipher)?;
+        send(&mut input, command.to_string().into_bytes())?;
+        let reply = receive(&mut output)?;
         assert_eq!(reply["state"], "workspace");
         assert_eq!(reply["sequence"], sequence);
         assert_eq!(reply["id"], user);
         assert_eq!(reply["workspace"], expected);
     }
-    send_peer_frame(
+    send(
         &mut input,
-        &cipher
-            .seal(
-                0,
-                Zeroizing::new(br#"{"operation":"logout","sequence":4}"#.to_vec()),
-            )
-            .unwrap(),
+        br#"{"operation":"logout","sequence":4}"#.to_vec(),
     )?;
-    let signed_out = read_reply(&mut output, &cipher)?;
+    let signed_out = receive(&mut output)?;
     assert_eq!(signed_out["state"], "logged-out");
     assert_eq!(signed_out["sequence"], 4);
     assert_eq!(signed_out["id"], user);
@@ -516,14 +513,6 @@ fn authenticate_subject(
     assert_eq!(&*read_peer_frame(session)?, credential);
     send_peer_frame(session, &identity(&selected).unwrap())?;
     Ok(selected)
-}
-
-fn read_reply(input: &mut impl Read, cipher: &LocalCipher) -> io::Result<serde_json::Value> {
-    let mut tag = [0];
-    input.read_exact(&mut tag)?;
-    assert_eq!(tag[0], 2);
-    let bytes = read_peer_frame(input)?;
-    Ok(serde_json::from_slice(&cipher.open(tag[0], &bytes).unwrap()).unwrap())
 }
 
 fn read_peer_frame(input: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
