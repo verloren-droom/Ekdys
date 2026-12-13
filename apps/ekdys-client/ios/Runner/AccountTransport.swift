@@ -10,7 +10,8 @@ final class AccountTransport {
     case registration = 2
   }
 
-  let channel: AccountChannel
+  private let channel: AccountChannel
+  let exchange: AccountExchange
   private let completion: Completion
 
   init(binding: String, operation: Operation) throws {
@@ -23,6 +24,7 @@ final class AccountTransport {
     defer { root.resetBytes(in: 0..<root.count) }
     let (parent, socket) = try AccountChannel.socketPair()
     channel = AccountChannel(handle: parent, profile: profile, root: root)
+    exchange = AccountExchange(channel: channel)
     let completion = Completion()
     self.completion = completion
     DispatchQueue.global(qos: .userInitiated).async {

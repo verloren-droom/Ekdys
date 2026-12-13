@@ -51,8 +51,8 @@ struct SavedAccount: Codable, Equatable {
     }
     defer { bytes.resetBytes(in: 0..<bytes.count) }
     guard bytes.count <= 256, let saved = try? JSONDecoder().decode(Self.self, from: bytes),
-          AccountSession.hex(saved.digest, length: 32) != nil, AccountSession.validSubject(saved.user),
-          AccountSession.hex(saved.token, length: 32) != nil else {
+          AccountChannel.hex(saved.digest, length: 32) != nil, AccountExchange.validSubject(saved.user),
+          AccountChannel.hex(saved.token, length: 32) != nil else {
       throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
     }
     return saved.digest == digest ? saved : nil

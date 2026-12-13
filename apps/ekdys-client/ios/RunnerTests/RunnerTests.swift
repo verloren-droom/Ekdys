@@ -14,7 +14,9 @@ final class RunnerTests: XCTestCase {
     }
 
     let transport = try AccountTransport(binding: binding, operation: .login)
-    try transport.channel.sendJSON(["broken": true])
+    XCTAssertThrowsError(try transport.exchange.accountRequest(
+      ["broken": true], sequence: 0, state: "logged-in", identity: [:]
+    ))
     XCTAssertEqual(transport.wait(), "server_request_invalid")
   }
 

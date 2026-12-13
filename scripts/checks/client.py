@@ -160,6 +160,7 @@ def main():
             raise SystemExit('The native account adapter currently requires macOS')
         probe = EVIDENCE/'account-gui-probe'
         run('account-swift', ['swiftc', '-O', '-o', probe,
+            APP/'apple/AccountChannel.swift', APP/'apple/AccountExchange.swift',
             APP/'macos/Runner/AccountSession.swift', ROOT/'tests/platform/account/macos_session.swift'])
         run('account-cli', [cargo, 'build', '--locked', '-p', 'ekdys-cli'], selected=rust)
         selected = dict(rust, EKDYS_TEST_CLI=str(target_root/'debug/ekdys-cli'),

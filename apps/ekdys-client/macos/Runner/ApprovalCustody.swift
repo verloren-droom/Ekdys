@@ -65,7 +65,7 @@ enum ApprovalCustody {
 
   static func channel(library path: String) throws -> FileHandle? {
     let library = try libraryURL(path)
-    guard AccountSession.protectInput() else { throw Failure.unavailable }
+    guard AccountChannel.protectInput() else { throw Failure.unavailable }
     do {
       try prepare(library)
     } catch Failure.missingEntitlement {

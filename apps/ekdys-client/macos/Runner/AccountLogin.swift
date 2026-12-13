@@ -83,7 +83,7 @@ final class AccountLogin {
       let delivery = result as? [String: Any]
       let notice = delivery?["notice"] as? [String: Any]
       let id = notice?["id"] as? String
-      reply(id.flatMap { AccountSession.hex($0, length: 16) != nil ? $0 : nil })
+      reply(id.flatMap { AccountChannel.hex($0, length: 16) != nil ? $0 : nil })
     }, poll: ["ack": NSNull(), "showing": NSNull()])
   }
 
@@ -181,22 +181,22 @@ final class AccountLogin {
     case "announcement":
       guard let poll = call.arguments as? [String: Any],
             ["ack", "showing"].allSatisfy({ key in
-              poll[key] is NSNull || (poll[key] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil
+              poll[key] is NSNull || (poll[key] as? String).flatMap { AccountChannel.hex($0, length: 16) } != nil
             }) else { result(failure()); return }
       if poll.count != 2 {
         guard poll.count == 3, poll["ack"] is NSNull, poll["showing"] is NSNull,
               let history = poll["history"] as? [String: Any], history.count == 1,
               history["rule"] is NSNull ||
-                (history["rule"] as? String).flatMap({ AccountSession.hex($0, length: 16) }) != nil
+                (history["rule"] as? String).flatMap({ AccountChannel.hex($0, length: 16) }) != nil
         else { result(failure()); return }
       }
       accountCommand(.announcement, result, poll: poll)
     case "withdrawAvatar":
-      guard administrator == nil, let id = call.arguments as? String, AccountSession.hex(id,length:16) != nil else {result(failure());return}
+      guard administrator == nil, let id = call.arguments as? String, AccountChannel.hex(id,length:16) != nil else {result(failure());return}
       accountCommand(.withdrawAvatar,result,submission:id)
     case "setAvatar":
       guard administrator == nil, let data = (call.arguments as? FlutterStandardTypedData)?.data,
-            AccountSession.acceptsAvatar(data.count) else { result(failure()); return }
+            AccountExchange.acceptsAvatar(data.count) else { result(failure()); return }
       accountCommand(.setAvatar, result, pixels: data)
     case "cancel":
       let active = session
@@ -268,7 +268,7 @@ final class AccountLogin {
 
   private static func takeInitialAccount(_ fields: inout [String: Any]) -> String? {
     guard let value = fields.removeValue(forKey: "initialAccount") as? String,
-          value.isEmpty || AccountSession.validLoginName(value) else { return nil }
+          value.isEmpty || AccountExchange.validLoginName(value) else { return nil }
     return value
   }
 
@@ -365,9 +365,9 @@ final class AccountLogin {
       guard !restoring, let values = management as? [String: Any], values.count == 3,
             let selectors = values["selectors"] as? [String], (1...2).contains(selectors.count),
             Set(selectors).count == selectors.count,
-            selectors.allSatisfy({ AccountSession.hex($0, length: 32) != nil }),
+            selectors.allSatisfy({ AccountChannel.hex($0, length: 32) != nil }),
             let profile = values["profile"] as? String, profile.utf8.count <= 131072,
-            let digest = values["digest"] as? String, AccountSession.hex(digest, length: 32) != nil else {
+            let digest = values["digest"] as? String, AccountChannel.hex(digest, length: 32) != nil else {
         result(failure()); return
       }
       alternate = (profile, digest, Set(selectors))
@@ -384,19 +384,19 @@ final class AccountLogin {
           let digest = fields.removeValue(forKey: "connectionSha256") as? String,
           profile.utf8.count <= 131072,
           let (attempt, labels) = arguments(fields, keys: Self.signInKeys),
-          AccountSession.protectInput(),
+          AccountChannel.protectInput(),
           let parsed = (try? JSONSerialization.jsonObject(with: Data(profile.utf8))) as? [String: String],
           let authority = parsed["account_authority"], let deployment = parsed["account_deployment"],
           parsed["origin"] == labels["origin"],
-          AccountSession.hex(authority, length: 32) != nil,
-          AccountSession.hex(deployment, length: 32) != nil,
-          AccountSession.hex(digest, length: 32) != nil else { result(failure()); return }
+          AccountChannel.hex(authority, length: 32) != nil,
+          AccountChannel.hex(deployment, length: 32) != nil,
+          AccountChannel.hex(digest, length: 32) != nil else { result(failure()); return }
     let alternateAuthority: String?
     if let alternate {
       guard let management = (try? JSONSerialization.jsonObject(with: Data(alternate.profile.utf8))) as? [String: String],
             management["account_role"] == "administrator",
             management["account_deployment"] == deployment,
-            let authority = management["account_authority"], AccountSession.hex(authority, length: 32) != nil,
+            let authority = management["account_authority"], AccountChannel.hex(authority, length: 32) != nil,
             let origin = management["origin"],
             let host = URL(string: labels["origin"]!)?.host, URL(string: origin)?.host == host,
             ["address", "certificate", "roots", "crls", "crl_sha256"].allSatisfy({ management[$0] == parsed[$0] })
@@ -515,7 +515,7 @@ final class AccountLogin {
       io.async {
         var answer: SignInSheet.CodeAnswer.Value?
         var submitted = false
-        let receipt = try? active.register(fields, code: { prompt, expires in
+        let receipt = try? active.exchange.register(fields, code: { prompt, expires in
           let awaiting = SignInSheet.CodeAnswer()
           DispatchQueue.main.async {
             guard self.attempt == id, self.session === active, self.accountFormWindow === form.panel else {
@@ -533,7 +533,7 @@ final class AccountLogin {
         let verified = receipt.map { value in
           closed && submitted && value.count == (recovery ? 5 : 4)
             && value["role"] as? String == "user"
-            && (value["id"] as? String).map(AccountSession.validSubject) == true
+            && (value["id"] as? String).map(AccountExchange.validSubject) == true
             && (recovery ? (value["password"] as? String).map(Self.validPassword) == true
                          : value["password"] == nil)
         } ?? false
@@ -600,7 +600,7 @@ final class AccountLogin {
                       savedOverride: SavedAccount? = nil, submittedLogin: (String, String)? = nil) {
     guard var fields = raw as? [String: Any],
           let digest = fields.removeValue(forKey: "connectionSha256") as? String,
-          AccountSession.hex(digest, length: 32) != nil,
+          AccountChannel.hex(digest, length: 32) != nil,
           let profile = fields.removeValue(forKey: "publicProfile") as? String,
           profile.utf8.count <= 131072,
           let publicFields = (try? JSONSerialization.jsonObject(with: Data(profile.utf8))) as? [String: String],
@@ -608,7 +608,7 @@ final class AccountLogin {
           let authority = publicFields["account_authority"],
           let deployment = publicFields["account_deployment"],
           let origin = publicFields["origin"],
-          AccountSession.protectInput() else { result(failure("account_security_required")); return }
+          AccountChannel.protectInput() else { result(failure("account_security_required")); return }
     let library = signingIn ? fields.removeValue(forKey: "pluginLibrary") as? String : nil
     if let library, (try? ApprovalCustody.libraryURL(library)) == nil { result(failure()); return }
     let action: Any = fields.removeValue(forKey: "action") ?? "status"
@@ -636,9 +636,9 @@ final class AccountLogin {
     }
     let authenticate: (String, [String: String], String) -> Void = { user, credential, token in
       let selected = (id: user, authority: authority, deployment: deployment, server: origin)
-      guard AccountSession.validLoginName(selected.id),
-            AccountSession.hex(selected.authority, length: 32) != nil,
-            AccountSession.hex(selected.deployment, length: 32) != nil,
+      guard AccountExchange.validLoginName(selected.id),
+            AccountChannel.hex(selected.authority, length: 32) != nil,
+            AccountChannel.hex(selected.deployment, length: 32) != nil,
             !selected.server.isEmpty, selected.server.utf8.count <= 267 else {
         if signingIn { self.end() }
         result(self.failure()); return
@@ -652,7 +652,7 @@ final class AccountLogin {
         ].merging(credential) { first, _ in first }
         self.io.async {
           var submitted = false
-          let receipt = try? active.management(
+          let receipt = try? active.exchange.management(
             request, authority: authority, deployment: deployment,
             submitting: signingIn ? nil : { submitted = true })
           if receipt == nil { active.cancel() }
@@ -669,9 +669,9 @@ final class AccountLogin {
               guard let state = receipt["state"] as? String, ["ready", "stopped"].contains(state),
                     receipt["generation"] is Int else { self.end(); result(self.failure()); return }
               let account: String
-              if AccountSession.validMailbox(user) {
+              if AccountExchange.validMailbox(user) {
                 guard let subject = receipt.removeValue(forKey: "accountId") as? String,
-                      AccountSession.validSubject(subject) else { self.end(); result(self.failure()); return }
+                      AccountExchange.validSubject(subject) else { self.end(); result(self.failure()); return }
                 account = subject
               } else {
                 account = user
@@ -722,7 +722,7 @@ final class AccountLogin {
       let active = try AccountSession(cli: Self.cli(), publicBinding: administrator.digest, operation: .management)
       session = active
       io.async {
-        let confirmation = try? active.management([
+        let confirmation = try? active.exchange.management([
           "profile": profile, "connectionSha256": administrator.digest,
           "user": administrator.id, "resume": administrator.token,
           "action": "status", "revoke": true,
@@ -770,9 +770,9 @@ final class AccountLogin {
             var login = ["profile":owner.profile,"connectionSha256":owner.digest,
               "user":owner.id,"resume":owner.token]
             login["library"] = owner.library
-            _ = try active.accountRequest(login, sequence:0,state:"logged-in",identity:identity)
+            _ = try active.exchange.accountRequest(login, sequence:0,state:"logged-in",identity:identity)
           }
-          let response = try active.accountRequest(["operation":"workspace","sequence":sequence,"request":request],
+          let response = try active.exchange.accountRequest(["operation":"workspace","sequence":sequence,"request":request],
             sequence:sequence,state:"workspace",identity:identity)
           guard let value = response.workspace else { throw AccountSessionError.invalid }
           let data = try JSONSerialization.data(withJSONObject:value, options:[.withoutEscapingSlashes])
@@ -797,22 +797,22 @@ final class AccountLogin {
     if let selection = envelope["apply-native-update"] {
       guard selection.count == 2, let current = selection["current"] as? String,
             let candidate = selection["candidate"] as? String, current != candidate else { return false }
-      return AccountSession.hex(current, length: 32) != nil && AccountSession.hex(candidate, length: 32) != nil
+      return AccountChannel.hex(current, length: 32) != nil && AccountChannel.hex(candidate, length: 32) != nil
     }
     func pluginTarget(_ target: [String: Any]) -> Bool {
       guard target.count == 3, let role = target["role"] as? String,
             ["application", "extension"].contains(role),
             let generation = target["generation"] as? Int, generation > 0,
             let digest = target["sha256"] as? String else { return false }
-      return AccountSession.hex(digest, length: 32) != nil
+      return AccountChannel.hex(digest, length: 32) != nil
     }
     if let change = envelope["maintenance"], let operation = change["operation"] as? String {
       switch operation {
       case "list": return change.count == 1
-      case "cancel": return change.count == 2 && (change["id"] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil
+      case "cancel": return change.count == 2 && (change["id"] as? String).flatMap { AccountChannel.hex($0, length: 16) } != nil
       case "save":
         guard change.count == 5, let generation = change["generation"] as? Int, generation >= 0,
-              (change["previous"] is NSNull || (change["previous"] as? String).flatMap({ AccountSession.hex($0, length: 16) }) != nil),
+              (change["previous"] is NSNull || (change["previous"] as? String).flatMap({ AccountChannel.hex($0, length: 16) }) != nil),
               let selected = change["action"], let notice = change["notice"] as? [String: Any],
               notice["operation"] as? String == "create", ["immediate", "scheduled"].contains(notice["trigger"] as? String) else { return false }
         let lifecycle = (selected as? String).map { ["restart", "start", "stop"].contains($0) } ?? false
@@ -839,7 +839,7 @@ final class AccountLogin {
     }
     if let change = envelope["configure-plugin"] {
       guard change.count == 3, let target = change["target"] as? [String: Any], pluginTarget(target),
-            let review = change["review"] as? String, AccountSession.hex(review, length: 32) != nil
+            let review = change["review"] as? String, AccountChannel.hex(review, length: 32) != nil
       else { return false }
       if change["permissions"] is NSNull { return true }
       guard let permissions = change["permissions"] as? [String] else { return false }
@@ -847,12 +847,12 @@ final class AccountLogin {
         permissions.allSatisfy { !$0.isEmpty && $0.utf8.count <= 64 }
     }
     if let details = envelope["user-details"] {
-      return details.count == 1 && (details["user"] as? String).map(AccountSession.validSubject) == true
+      return details.count == 1 && (details["user"] as? String).map(AccountExchange.validSubject) == true
     }
     if let change = envelope["network-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
       guard change["operation"] as? String == "set", change.count == 4,
-            let scope = change["scope"] as? String, AccountSession.hex(scope, length: 32) != nil,
+            let scope = change["scope"] as? String, AccountChannel.hex(scope, length: 32) != nil,
             let revision = change["revision"] as? Int, UInt32(exactly: revision) != nil,
             let rules = change["rules"] as? [String: Any], rules.count == 4,
             let perIP = rules["maxPerIp"] as? Int, (1...8).contains(perIP),
@@ -877,16 +877,16 @@ final class AccountLogin {
               change["avatar_review"] is Bool, change["nickname_filter"] is Bool,
               let words = change["words"] as? [String] else { return false }
         return words.count <= 32 && words.allSatisfy { (1...48).contains($0.utf8.count) }
-      case "queue": return change.count == 2 && (change["after"] is NSNull || (change["after"] as? String).map(AccountSession.validSubject) == true)
+      case "queue": return change.count == 2 && (change["after"] is NSNull || (change["after"] as? String).map(AccountExchange.validSubject) == true)
       case "preview", "decide":
-        guard change.count == 4, (change["user"] as? String).map(AccountSession.validSubject) == true,
-              (change["submission"] as? String).flatMap({ AccountSession.hex($0, length: 16) }) != nil else { return false }
-        return change["operation"] as? String == "preview" ? (change["offset"] as? Int).map { $0 >= 0 && $0 < AccountSession.avatarSizes.upperBound } == true : change["approve"] is Bool
+        guard change.count == 4, (change["user"] as? String).map(AccountExchange.validSubject) == true,
+              (change["submission"] as? String).flatMap({ AccountChannel.hex($0, length: 16) }) != nil else { return false }
+        return change["operation"] as? String == "preview" ? (change["offset"] as? Int).map { $0 >= 0 && $0 < AccountExchange.avatarSizes.upperBound } == true : change["approve"] is Bool
       default: return false
       }
     }
     if let users = envelope["users"] {
-      guard users["after"] is NSNull || (users["after"] as? String).map(AccountSession.validSubject) == true else {
+      guard users["after"] is NSNull || (users["after"] as? String).map(AccountExchange.validSubject) == true else {
         return false
       }
       if users.count == 1 { return true }
@@ -897,11 +897,11 @@ final class AccountLogin {
       switch registration["operation"] as? String {
       case "list":
         return registration.count == 2 && (registration["after"] is NSNull ||
-          (registration["after"] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil)
+          (registration["after"] as? String).flatMap { AccountChannel.hex($0, length: 16) } != nil)
       case "require": return registration.count == 2 && registration["required"] is Bool
       case "decide":
         return registration.count == 3 && registration["approved"] is Bool &&
-          (registration["id"] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil
+          (registration["id"] as? String).flatMap { AccountChannel.hex($0, length: 16) } != nil
       case "get-policy", "get-pending-count", "get-mail-template", "get-mail-sender", "get-mail-domains": return registration.count == 1
       case "set-mail-domains":
         guard registration.count == 2, let domains = registration["domains"] as? [String],
@@ -913,7 +913,7 @@ final class AccountLogin {
               revision > 0, UInt32(exactly: revision) != nil,
               let sender = registration["sender"] as? [String: String], sender.count == 2,
               let mailbox = sender["mailbox"], mailbox.contains("@"),
-              AccountSession.validLoginName(mailbox),
+              AccountExchange.validLoginName(mailbox),
               let authorization = sender["authorization"],
               (1...3072).contains(authorization.utf8.count) else { return false }
         return authorization.utf8.allSatisfy { (33...126).contains($0) }
@@ -931,7 +931,7 @@ final class AccountLogin {
       switch notice["operation"] as? String {
       case "list": return notice.count == 1
       case "remove":
-        return notice.count == 2 && (notice["id"] as? String).flatMap { AccountSession.hex($0, length: 16) } != nil
+        return notice.count == 2 && (notice["id"] as? String).flatMap { AccountChannel.hex($0, length: 16) } != nil
       case "create":
         guard notice.count == 7, let text = notice["text"] as? String,
               let title = notice["title"] as? String, (1...64).contains(title.utf8.count),
@@ -941,7 +941,7 @@ final class AccountLogin {
         if !(notice["recipients"] is NSNull) {
           guard let recipients = notice["recipients"] as? [String],
                 (1...12).contains(recipients.count), Set(recipients).count == recipients.count,
-                recipients.allSatisfy(AccountSession.validSubject) else { return false }
+                recipients.allSatisfy(AccountExchange.validSubject) else { return false }
         }
         if ["scheduled", "daily"].contains(trigger) {
           return (notice["at"] as? Int).map { (1...4_102_444_800_000).contains($0) } == true
@@ -970,7 +970,7 @@ final class AccountLogin {
       let login = request
       session = active
       let expected = ["authority": selection.authority, "deployment": selection.deployment]
-        .merging(AccountSession.validSubject(user) ? ["id": user] : [:]) { first, _ in first }
+        .merging(AccountExchange.validSubject(user) ? ["id": user] : [:]) { first, _ in first }
       active.observeExit { [weak self, weak active] in
         DispatchQueue.main.async {
           guard let self, let active, self.session === active, !self.changingPassword else { return }
@@ -978,7 +978,7 @@ final class AccountLogin {
         }
       }
       io.async {
-        let reply = try? active.accountRequest(login, sequence: 0, state: "logged-in", identity: expected)
+        let reply = try? active.exchange.accountRequest(login, sequence: 0, state: "logged-in", identity: expected)
         DispatchQueue.main.async {
           guard self.attempt == id, self.session === active, let reply, active.running else {
             if self.attempt == id { self.end() }
@@ -1039,7 +1039,7 @@ final class AccountLogin {
       if let nickname { fields["nickname"] = nickname }
       if let submission { fields["submission"] = submission }
       if let workspace { fields["request"] = workspace }
-      let response = try? active.accountRequest(
+      let response = try? active.exchange.accountRequest(
         fields,
         sequence: next, state: command.state, identity: selected, pixels: pixels
       )
@@ -1084,7 +1084,7 @@ final class AccountLogin {
     guard let (owner, labels) = arguments(raw, keys: Self.passwordFields + ["currentPassword", "showInput", "hideInput"], authenticated: true),
           administrator == nil, let active = session, active.running,
           let digest = signInDigest, let who = identity["id"], let window,
-          AccountSession.protectInput() else { result(failure()); return }
+          AccountChannel.protectInput() else { result(failure()); return }
     let form = PasswordForm(labels: labels)
     sheet = form.alert.window
     form.alert.window.sharingType = screenPrivacyEnabled ? .none : .readOnly
@@ -1107,7 +1107,7 @@ final class AccountLogin {
       let next = self.sequence
       let selected = self.identity
       self.io.async {
-        let receipt = try? active.replacePassword(old, newPassword: proposed, sequence: next, identity: selected)
+        let receipt = try? active.exchange.replacePassword(old, newPassword: proposed, sequence: next, identity: selected)
         if let receipt, receipt.password == nil {
           DispatchQueue.main.async {
             self.changingPassword = false

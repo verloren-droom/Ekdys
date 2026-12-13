@@ -212,7 +212,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
       if let pendingMailbox {
         registration = (pendingMailbox, "pending-approval")
         mailbox.stringValue = pendingMailbox
-      } else if AccountSession.validMailbox(initialAccount) {
+      } else if AccountExchange.validMailbox(initialAccount) {
         mailbox.stringValue = initialAccount
       }
       mailbox.nextKeyView = code
@@ -257,7 +257,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
 
   private var mailboxAddress: String? {
     let entered = mailbox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard AccountSession.validMailbox(entered), let separator = entered.lastIndex(of: "@") else { return nil }
+    guard AccountExchange.validMailbox(entered), let separator = entered.lastIndex(of: "@") else { return nil }
     return String(entered[...separator]) + entered[entered.index(after: separator)...].lowercased()
   }
 
@@ -301,7 +301,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
       modes.isEnabled = !busy
     }
     let canVerify = answer != nil && coolingDown && codeInput != nil
-      && AccountSession.validUserPassword(newPassword.stringValue)
+      && AccountExchange.validUserPassword(newPassword.stringValue)
       && newPassword.stringValue.utf8.elementsEqual(repeated.stringValue.utf8)
     switch mode {
     case .login:
@@ -389,7 +389,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
     render()
   }
 
-  func awaitCode(_ prompt: AccountSession.RegistrationCodePrompt, deadline: DispatchTime, reply: CodeAnswer) {
+  func awaitCode(_ prompt: AccountExchange.RegistrationCodePrompt, deadline: DispatchTime, reply: CodeAnswer) {
     if mode == .registration, let address = progressMailbox { registration = (address, "approved") }
     answer = reply
     submitting = false
@@ -520,7 +520,7 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
 
   private func chosenPassword() -> String? {
     let chosen = newPassword.stringValue
-    guard AccountSession.validUserPassword(chosen) else {
+    guard AccountExchange.validUserPassword(chosen) else {
       showNotice(email!["invalidPassword"]!, error: true, field: newPassword)
       return nil
     }
@@ -545,10 +545,10 @@ final class SignInSheet: NSObject, NSTextFieldDelegate {
     guard submitButton.isEnabled, panel.makeFirstResponder(nil) else { return }
     if mode == .login {
       let name = account.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard AccountSession.validLoginName(name) else {
+      guard AccountExchange.validLoginName(name) else {
         showNotice(labels["invalidAccount"]!, error: true, field: account); return
       }
-      guard AccountSession.validUserPassword(password.stringValue) else {
+      guard AccountExchange.validUserPassword(password.stringValue) else {
         showNotice(labels["invalidPassword"]!, error: true, field: password); return
       }
       select?(.OK)
@@ -763,7 +763,7 @@ final class PasswordForm: NSObject {
   @objc private func confirm() {
     guard alert.window.makeFirstResponder(nil) else { return }
     let proposed = password.stringValue
-    for field in [account, password] where !AccountSession.validUserPassword(field.stringValue) {
+    for field in [account, password] where !AccountExchange.validUserPassword(field.stringValue) {
       showAccountError(on: alert.window, title: labels["title"]!,
                        message: labels["invalidPassword"]!, dismiss: labels["cancel"]!, focus: field)
       return
