@@ -2,7 +2,7 @@
 
 use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
 use ekdys_cli::{
-    account_channel::{FrontendFrames, ReplyKind},
+    account_channel::{FrontendCredential, FrontendFrames, FrontendLogin, ReplyKind},
     server_channel::LocalCipher,
 };
 use ekdys_core::encoding::encode_hex;
@@ -421,17 +421,27 @@ fn exchange_login(
 ) -> io::Result<()> {
     let codec = FrontendFrames::begin(digest, &mut input).map_err(io::Error::other)?;
     let user = format!("user:{}", "07".repeat(16));
-    let mut request = serde_json::json!({
-        "profile": profile, "connectionSha256": digest, "user": user,
-    });
-    match credential {
-        LoginCredential::Password => request["password"] = PASSWORD.into(),
-        LoginCredential::Remember => {
-            request["password"] = PASSWORD.into();
-            request["remember"] = encode_hex(&RESUME).into();
-        }
-        LoginCredential::Resume => request["resume"] = encode_hex(&RESUME).into(),
-    }
+    let login = FrontendLogin::new(&profile, digest).map_err(io::Error::other)?;
+    let token = Zeroizing::new(encode_hex(&RESUME));
+    let credential = match credential {
+        LoginCredential::Password => FrontendCredential::Password {
+            password: PASSWORD,
+            remember: None,
+        },
+        LoginCredential::Remember => FrontendCredential::Password {
+            password: PASSWORD,
+            remember: Some(&token),
+        },
+        LoginCredential::Resume => FrontendCredential::Resume { resume: &token },
+    };
+    login
+        .send(&codec, &mut input, &user, credential)
+        .map_err(io::Error::other)?;
+    let signed_in = login
+        .receive(&codec, &mut output, &user)
+        .map_err(io::Error::other)?;
+    assert_eq!(signed_in.id, user);
+    assert!(signed_in.traffic.uploaded > 0 && signed_in.traffic.downloaded > 0);
     let send = |target: &mut _, body: Vec<u8>| {
         codec
             .send(target, Zeroizing::new(body))
@@ -443,11 +453,6 @@ fn exchange_login(
             .map_err(io::Error::other)?;
         serde_json::from_slice::<Value>(&body).map_err(io::Error::other)
     };
-    send(&mut input, request.to_string().into_bytes())?;
-    let signed_in = receive(&mut output)?;
-    assert_eq!(signed_in["state"], "logged-in");
-    assert_eq!(signed_in["id"], user);
-    assert_eq!(signed_in["sequence"], 0);
     for (sequence, request, expected) in [
         (
             1,
