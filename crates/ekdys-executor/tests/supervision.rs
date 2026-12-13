@@ -932,7 +932,9 @@ fn nonzero_exit_cannot_be_hidden_by_a_valid_response() {
 
 #[test]
 fn deadline_progress_survives_cleanup_and_new_calls_recover() {
-    let source = "\0".repeat(MAX_SOURCE_BYTES);
+    // Exercise socket backpressure with a large frame. Worst-case JSON escaping
+    // is covered separately so it cannot consume this exchange's deadline.
+    let source = " ".repeat(MAX_SOURCE_BYTES);
     let input = format!("\"{}\"", "x".repeat(65_534));
     let mut reports = Vec::new();
     assert_eq!(run("echo").unwrap(), "null");
@@ -1016,8 +1018,10 @@ fn deadline_progress_survives_cleanup_and_new_calls_recover() {
             !report.worker_exited,
             "cleanup must not replace the exchange observation"
         );
-        if mode != "no-read" {
-            assert_eq!(report.request_written, report.request_frame_bytes);
+        if mode == "no-read" {
+            assert!(report.request_written < report.request_frame_bytes);
+        } else {
+            assert_eq!(report.request_written, report.request_frame_bytes, "{mode}");
         }
         if mode.starts_with("response-") {
             assert_eq!(report.response_frame_bytes, Some(report.response_received));
