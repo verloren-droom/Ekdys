@@ -56,7 +56,7 @@ const value = createPluginApiRequest({
 
 普通worker入口为同步`globalThis.handle(input)`，返回形状由调用入口定义。本地action的`PluginAction`仅允许`host.echo`和`host.status`，示例返回`{ capability, payload }`；事件、持久发布和数据处理器使用各自声明类型，不能混用返回协议。宿主在调用和结果提交时独立检查票据及当前授权。普通同步入口拒绝Promise；显式P2P worker入口另允许一次有界exchange及同VM异步续算，见本文隔离异步说明与[worker契约](../../docs/contracts/host/worker.md#交互式客户端计算)。模块加载、npm包解析和任意宿主对象不在这些接口中；manifest依赖只用于宿主生命周期检查。
 
-插件清单可用 `repository` 声明 HTTPS 仓库主页。通过 GitHub Releases 发布时，在地址末尾加上 `#release=插件标识`，例如 `https://github.com/example/extensions#release=chat`。发布标签使用 `plugin-chat-v1.0.0`，并上传目标归档与校验清单。宿主从已安装的清单和来源收据读取更新系列。仅提供其他 HTTPS 站点主页或省略字段的插件仍可从本地安装。 [来源与更新规则](../../docs/contracts/host/package-sources.md#客户端插件更新)
+插件清单可用 `repository` 声明 HTTPS 源码仓库主页。通过 GitHub Releases 发布时，在仓库地址末尾加上 `#release=插件标识`，例如 `https://github.com/example/extensions#release=chat`。宿主使用稳定的插件标识定位后续版本。首次安装时，把已上传目标归档与校验清单的标签页链接 `https://github.com/example/extensions/releases/tag/plugin-chat-v1.0.0` 提供给用户，由宿主将实际下载来源记入安装收据。省略仓库字段的插件可以从本地或通用 HTTPS 制品地址安装。 [来源与更新规则](../../docs/contracts/host/package-sources.md#客户端插件更新)
 
 ## 媒体记录选择
 

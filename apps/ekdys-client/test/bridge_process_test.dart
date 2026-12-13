@@ -141,23 +141,19 @@ globalThis.handle = (input) => {
     }
     final packageDigest = sha256.convert(fingerprint.takeBytes()).toString();
     final archiveDigest = sha256.convert(bytes).toString();
-    await bridge.library.installArchive(bytes, '0' * 64, packageDigest);
+    await bridge.library.installArchive(bytes, '0' * 64);
     expect(bridge.library.error, 'package_archive_reference_mismatch');
-    await bridge.library.installArchive(bytes, archiveDigest, '0' * 64);
-    expect(bridge.library.error, 'package_reference_mismatch');
     await bridge.library.installArchive(
       buildArchive(
         Uint8List(sourceBytes.length + 1)..setAll(0, sourceBytes),
         resources,
       ),
       null,
-      null,
     );
     expect(bridge.library.error, 'package_archive_too_large');
     final changedResource = Uint8List.fromList(resources)..[0] ^= 1;
     await bridge.library.installArchive(
       buildArchive(sourceBytes, changedResource),
-      null,
       null,
     );
     expect(bridge.library.error, 'package_resource_mismatch');
@@ -174,7 +170,7 @@ globalThis.handle = (input) => {
       PluginStage.installing,
     ];
     final installTime = Stopwatch()..start();
-    await bridge.library.installArchive(bytes, null, null);
+    await bridge.library.installArchive(bytes, archiveDigest);
     installTime.stop();
     expect(stages, installStages);
     expect(bridge.library.progress.value, isNull);

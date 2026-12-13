@@ -31,7 +31,7 @@ pub(super) fn split_tag(tag: &str) -> Option<(&str, &str)> {
     Some((slug, version))
 }
 
-fn parse_release_url(url: &str) -> Result<(&str, &str), &'static str> {
+pub(super) fn parse_release_url(url: &str) -> Result<(&str, &str), &'static str> {
     let (repository, tag) = url
         .split_once("/releases/tag/")
         .ok_or("package_source_invalid")?;
@@ -302,8 +302,9 @@ fn package_digest(
     selected.ok_or(MISSING)
 }
 
-fn acquire_exact(
-    url: &str,
+#[cfg(any(unix, windows))]
+pub(super) fn acquire_exact(
+    (repository, tag): (&str, &str),
     target: &str,
     expected: Option<&str>,
     control: &Control<'_>,
@@ -311,7 +312,6 @@ fn acquire_exact(
     if expected.is_some_and(|digest| parse_hex::<32>(digest).is_none()) {
         return Err("package_reference_invalid");
     }
-    let (repository, tag) = parse_release_url(url)?;
     let mut github = Github::new(repository, control)?;
     let raw = github.metadata(&format!("/tags/{tag}"))?;
     let release: Release = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
@@ -329,12 +329,63 @@ fn acquire_exact(
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) fn acquire_client_release(
-    url: &str,
+pub(super) fn acquire_client_listing(
+    repository: &str,
     expected: Option<&str>,
     control: &Control<'_>,
 ) -> Result<(Origin, Package), &'static str> {
-    acquire_exact(url, "client", expected, control)
+    let mut github = Github::new(repository, control)?;
+    let release =
+        latest_client_release(|page| github.metadata(&format!("?per_page=20&page={page}")))?;
+    acquire(
+        &release,
+        "client",
+        expected,
+        repository,
+        control,
+        |asset, digest, stage| github.download(asset, digest, stage),
+    )
+}
+
+#[cfg(any(unix, windows))]
+fn latest_client_release(
+    mut read_page: impl FnMut(usize) -> Result<Vec<u8>, &'static str>,
+) -> Result<Release, &'static str> {
+    let mut latest: Option<(String, [u32; 3], Release)> = None;
+    for page in 1..=3 {
+        let releases: Vec<Release> =
+            serde_json::from_slice(&read_page(page)?).map_err(|_| INVALID)?;
+        let count = releases.len();
+        if count > 20 {
+            return Err(INVALID);
+        }
+        for release in releases {
+            let Some((slug, version)) = split_tag(&release.tag_name) else {
+                continue;
+            };
+            let archive = format!("{slug}-client-v{version}.tar.gz");
+            if release.draft
+                || release.prerelease
+                || release.assets.len() > 64
+                || release.asset("checksums.json", CHECKSUM_BYTES).is_err()
+                || release.asset(&archive, MAX_ARCHIVE_BYTES).is_err()
+            {
+                continue;
+            }
+            let version = version_parts(version).ok_or(INVALID)?;
+            match &latest {
+                Some((previous, _, _)) if previous != slug => {
+                    return Err("package_release_selection_required");
+                }
+                Some((_, selected, _)) if *selected >= version => {}
+                _ => latest = Some((slug.to_owned(), version, release)),
+            }
+        }
+        if count < 20 {
+            return latest.map(|(_, _, release)| release).ok_or(MISSING);
+        }
+    }
+    Err("package_release_selection_required")
 }
 
 #[cfg(any(unix, windows))]
@@ -348,7 +399,8 @@ pub fn install_release(
     if !matches!(target, "client" | "server") {
         return Err("package_arguments_invalid");
     }
-    let (origin, package) = acquire_exact(url, target, Some(expected), control)?;
+    let (origin, package) =
+        acquire_exact(parse_release_url(url)?, target, Some(expected), control)?;
     package.publish_new(destination, &origin, expected, &|| control.check())
 }
 
@@ -421,6 +473,40 @@ pub(super) fn acquire_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn release_listing_selects_the_latest_client_or_requires_an_exact_tag() {
+        use serde_json::json;
+
+        let release = |slug, version, target| {
+            let asset = |id, name: String| {
+                json!({"id": id, "name": name, "state": "uploaded", "size": 15,
+                    "digest": format!("sha256:{}", "a".repeat(64))})
+            };
+            json!({
+                "tag_name": format!("plugin-{slug}-v{version}"),
+                "draft": false, "prerelease": false,
+                "assets": [asset(1, "checksums.json".into()),
+                    asset(2, format!("{slug}-{target}-v{version}.tar.gz"))]
+            })
+        };
+        let mut page = vec![
+            release("chat", "1.2.9", "client"),
+            release("chat", "1.2.10", "client"),
+            release("backup", "1.0.0", "server"),
+        ];
+        let select = |page: &[serde_json::Value]| {
+            latest_client_release(|number| {
+                assert_eq!(number, 1);
+                Ok(serde_json::to_vec(page).unwrap())
+            })
+            .map(|release| release.tag_name)
+        };
+        assert_eq!(select(&page).as_deref(), Ok("plugin-chat-v1.2.10"));
+        page.push(release("backup", "1.0.0", "client"));
+        assert_eq!(select(&page), Err("package_release_selection_required"));
+    }
 
     #[test]
     fn update_checks_select_the_highest_newer_stable_tag_for_the_plugin() {

@@ -482,7 +482,7 @@ class CliConnection extends ChangeNotifier {
             throw const FormatException('gui_progress_limit');
           })().timeout(
             const {
-                      'plugin_install_github_release',
+                      'plugin_install_network',
                       'plugin_check_update',
                       'server_plugin_check_update',
                     }.contains(operation) ||

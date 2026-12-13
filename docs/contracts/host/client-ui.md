@@ -142,7 +142,7 @@ Linux 插件按钮沿前台设备请求交付宿主生成的通用提示。系�
 
 支持声明式 `view.settings` 的活动插件在自己的操作菜单显示「插件设置」。弹窗绑定当前插件实例，显示宿主标题和该插件已验证快照中的开关。更换、停用或撤销实例后旧弹窗失效。改动沿原动作及修订发送，插件负责状态变更和返回快照。插件管理直接打开授权弹窗，展开一项可查看宿主说明、适用范围与插件申报用途。客户端从统一服务器设置管理公开连接配置。精确准入的客户端包可声明 `ui.server-connection` 参与 CLI 的逐包服务器选择。插件只能提出业务意图，连接选择和信任材料由 CLI 处理。
 
-`plugin.library` 提供 `plugin_list`、`plugin_about`、`plugin_storage`、`plugin_clear_storage`、`plugin_install_local`、`plugin_install_selected`、`plugin_install_archive`、`plugin_install_github_release`、`plugin_check_update`、`plugin_update`、`plugin_enable`、`plugin_revoke` 和 `plugin_uninstall`。「关于」按选中条目的 `sha256` 读取并核对已安装包，回执为 `plugin_about`，包含清单的 `id`、`version`、`publisher`、`description` 和 `repository`。未声明描述或仓库时相应字段为 `null`。「关于」在客户端和服务端插件管理中都提供可点击的 HTTPS 仓库主页，省略清单中的片段，由系统浏览器打开。列表、「关于」和导航复用同一插件图标，插件标志来自所选包已验证的 `logo.png` 资源。清单声明后按包摘要获取；无标志时取本地化标题的首个有效字符。服务端标志经管理员的只读管理通道获取。该操作只读取包元数据，停用的插件也可以查看。`publisher` 是清单中的开发者标识。「插件权限」菜单直接打开与启用共用的授权弹窗。已有授权时弹窗提供「撤销授权」。GitHub 表单接受公开插件 Release 的精确标签链接。CLI 下载客户端目标归档与校验清单，并核查 GitHub 元数据、包内容及来源。图形端填入包摘要时必须匹配，留空须经用户确认，CLI 记录实际摘要并在启用前复核。安装条目按精确摘要索引、同 ID 拒绝重复。卸载先停止对应运行实例，再将安装移出列表并清理固定包文件。失去回执时显式刷新核对。[插件包来源](package-sources.md)
+`plugin.library` 提供 `plugin_list`、`plugin_about`、`plugin_storage`、`plugin_clear_storage`、`plugin_install_local`、`plugin_install_selected`、`plugin_install_archive`、`plugin_install_network`、`plugin_check_update`、`plugin_update`、`plugin_enable`、`plugin_revoke` 和 `plugin_uninstall`。「关于」按选中条目的 `sha256` 读取并核对已安装包，回执为 `plugin_about`，包含清单的 `id`、`version`、`publisher`、`description` 和 `repository`。未声明描述或仓库时相应字段为 `null`。「关于」在客户端和服务端插件管理中都提供可点击的 HTTPS 仓库主页，省略清单中的片段，由系统浏览器打开。列表、「关于」和导航复用同一插件图标，插件标志来自所选包已验证的 `logo.png` 资源。清单声明后按包摘要获取；无标志时取本地化标题的首个有效字符。服务端标志经管理员的只读管理通道获取。该操作只读取包元数据，停用的插件也可以查看。`publisher` 是清单中的开发者标识。「插件权限」菜单直接打开与启用共用的授权弹窗。已有授权时弹窗提供「撤销授权」。安装条目按精确摘要索引、同 ID 拒绝重复。卸载先停止对应运行实例，再将安装移出列表并清理固定包文件。失去回执时显式刷新核对。[插件包来源](package-sources.md)
 
 「存储」按已安装包的 `sha256` 查询。删除数据须单独确认，清空缓存直接执行。两项均发送 `plugin_clear_storage` 和 `kind: data | cache`。查询及清理均返回 `status: plugin_storage`、`packageBytes`、`dataBytes` 和 `cacheBytes`。包大小统计校验过的清单、源码和资源字节。CLI 根据核对过的安装摘要定位私有目录 `storage/<sha256>/`。数据与缓存分别使用固定的 `data.enc` 和 `cache.enc`。不同包摘要使用各自的命名空间，即使清单 ID 相同也不会自动继承文件。当前受限客户端控件尚无写入这些本地业务数据的能力，缺少记录时显示零用量。检查更新后临时保留的当前包更新候选也计入缓存。清理缓存会丢弃该候选，之后需重新检查更新。
 
@@ -152,11 +152,11 @@ CLI 在安装库锁和对应包的变更锁下清理，包的工作区仍在运�
 
 本地插件菜单的「检查更新」向 CLI 提供当前安装摘要。CLI 返回当前、来源不可用或候选版本、仓库、发布标签和包摘要。确认安装时只发送原摘要和已检查的候选摘要。取消不写入安装目录。更新保留原安装顺序，结束对应控件并清理原包决定，新版需重新启用和确认权限。服务端插件沿管理员签名部署计划更新。[GitHub 插件来源与本地切换](package-sources.md#客户端插件更新)
 
-macOS 插件管理区接收单个系统拖入的目录或 `.tar.gz`／`.tgz` 包。原生层读取所选目录的固定构建文件或最多 10 MiB 的压缩字节。GUI 打开同一安装确认弹窗，可提供独立可信的包摘要，归档校验 JSON 同时包含包及压缩文件摘要。未填写时显式确认跳过发布方摘要对照，CLI 记录实际摘要。`plugin_install_archive` 控制帧携带 `archiveBytes`、`archiveSha256`、`sha256`，随后传原始压缩字节。CLI 复用归档边界检查、可选摘要对照和发布流程。安装提交后 GUI 向 CLI 重新读取已安装列表，读取失败时显示「刷新插件列表」。刷新只发起列表读取。启用和运行授权另行确认。
+插件管理提供「本地安装」与「网络下载安装」。本地选择与系统拖放共用确认弹窗，识别目录、目录内的 `plugin.json` 和 `.tar.gz`／`.tgz`。Windows 和 Linux 传递所选路径，macOS 和 Android 原生适配只读取系统授权范围内的固定构建文件或压缩字节。系统只授权读取清单时，从同一流程取得它所在目录的读取权。Android 使用系统文件或目录选择器。桌面拖放按已经接入的原生能力提供，安装控件只在客户端声明插件管理能力时出现。
 
-安装收到 `invalid_manifest` 时，界面提示清单校验失败，并指引核对应用和插件包的构建批次。
+本地归档的控制帧 `plugin_install_archive` 携带 `archiveBytes` 及可选 `sha256`，随后传原始压缩字节。网络请求 `plugin_install_network` 携带 `url` 和可选 `sha256`，CLI 识别来源并按制品类型获取。目录和清单使用包摘要，本地或通用网络归档使用压缩文件摘要，GitHub Release 使用校验清单中的包摘要。省略时界面提示并按流程确认，CLI 记录实际摘要。收到 `invalid_manifest` 时提示核对应用和插件包的构建批次。安装提交后刷新已安装列表，失败时显示「刷新插件列表」。刷新只发起列表读取。
 
-插件管理界面对本地目录、系统选择及拖入的文件、归档和 GitHub 安装共用阶段进度条。CLI 请求可显式携带 `progress:true`。中间帧绑定原请求序号，使用 `status:plugin_progress` 和 `stage`。下载清单、脚本及资源时按各自通过校验的 HTTP 内容长度报告 `received`、`total`，累计达到文件长度的 1/8（向上取整且至少 8 KiB）或到达文件末尾时上报。校验与持久安装显示阶段进度；只有 CLI 返回终态并刷新安装列表后才结束。中间帧沿用原期限，总计至多 32 帧。
+网络安装期间在地址输入框下显示阶段、下载进度和字节数。下载完成后原位置显示校验与安装阶段。本地安装只显示阶段文字。CLI 请求可显式携带 `progress:true`。中间帧绑定原请求序号，使用 `status:plugin_progress` 和 `stage`。清单、脚本、资源及归档按当前文件的 HTTP 内容长度报告 `received`、`total`，累计达到文件长度的 1/8（向上取整且至少 8 KiB）或到达文件末尾时上报。只有 CLI 返回终态并刷新安装列表后才结束。中间帧沿用原期限，总计至多 32 帧。
 
 已安装插件的启用任务在对应行显示阶段。CLI 先报告 `verifying`，复用已有同意且即将启动时再报告 `starting`，两阶段均无字节计数。需要确认权限时显示授权对话框，用户同意后显示启动进度。通过账号连接的插件在单次原生调用内显示校验及打开提示。服务器的插件管理在复核当前权限及等待启停回执时显示进度，使用当前会话和已选包摘要。进度随同意、取消、成功、拒绝及连接失效结束。
 

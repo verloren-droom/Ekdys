@@ -35,24 +35,16 @@ class PluginProgressIndicator extends StatelessWidget {
     final stage = current?.stage ?? initial;
     final label = strings.pluginProgressLabel(stage);
     final received = current?.received, total = current?.total;
-    final localStep = initial == PluginStage.reading
-        ? switch (stage) {
-            PluginStage.reading => 1,
-            PluginStage.verifying => 2,
-            PluginStage.installing => 3,
-            _ => null,
-          }
-        : null;
     final fraction = received != null && total != null
         ? received / total
-        : localStep != null && localStep > 1
-        ? (localStep - 1) / 3
         : null;
-    final amount = localStep != null
-        ? '$localStep / 3'
-        : fraction == null
-        ? null
-        : '${(fraction * 100).floor()}%';
+    final style = Theme.of(context).textTheme.bodySmall;
+    if (initial == PluginStage.reading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Semantics(liveRegion: true, child: Text(label, style: style)),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Semantics(
@@ -64,17 +56,20 @@ class PluginProgressIndicator extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: Theme.of(context).textTheme.bodySmall,
+                Expanded(child: Text(label, style: style)),
+                if (fraction != null)
+                  Text(
+                    '${(fraction * 100).floor()}%',
+                    style: Theme.of(context).textTheme.labelMedium,
                   ),
-                ),
-                if (amount != null)
-                  Text(amount, style: Theme.of(context).textTheme.labelSmall),
               ],
             ),
             LinearProgressIndicator(value: fraction, semanticsLabel: label),
+            if (received != null && total != null)
+              Text(
+                '${strings.storageSize(received)} / ${strings.storageSize(total)}',
+                style: style,
+              ),
           ],
         ),
       ),

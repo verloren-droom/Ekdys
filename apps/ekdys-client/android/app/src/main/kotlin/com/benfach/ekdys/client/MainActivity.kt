@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -22,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private val attachmentExport = AttachmentExport(this)
@@ -51,10 +53,11 @@ class MainActivity : FlutterActivity() {
 
     private var pendingSave: Pair<File, MethodChannel.Result>? = null
     private enum class Document(val request: Int, val mime: String, val limit: Int) {
-        PLUGIN_ARCHIVE(5139, "*/*", 10 * 1024 * 1024),
+        PLUGIN_FILE(5139, "*/*", 10 * 1024 * 1024),
         SERVER_PROFILE(5140, "application/json", 128 * 1024),
         LOCAL_IMAGE(5142, "image/*", 2 * 1024 * 1024),
         ATTACHMENT_FILE(5143, "*/*", LocalMediaPlayback.maximumBytes),
+        PLUGIN_FOLDER(5144, "*/*", 0),
     }
 
     private data class DocumentSelection(
@@ -62,6 +65,7 @@ class MainActivity : FlutterActivity() {
         val result: MethodChannel.Result,
         val maxCount: Int,
         val maxBytes: Int,
+        val selectedManifest: Uri?,
     )
     private var pendingDocument: DocumentSelection? = null
     private var pendingAttachmentPaste: MethodChannel.Result? = null
@@ -131,8 +135,12 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
-                    "selectPluginArchive" -> {
-                        selectDocument(Document.PLUGIN_ARCHIVE, result)
+                    "pluginDirectorySelection" -> {
+                        result.success("folder")
+                        return@setMethodCallHandler
+                    }
+                    "selectLocalPlugin", "selectLocalPluginFolder" -> {
+                        selectDocument(if (call.method == "selectLocalPlugin") Document.PLUGIN_FILE else Document.PLUGIN_FOLDER, result)
                         return@setMethodCallHandler
                     }
                     "selectServerProfile" -> {
@@ -414,16 +422,27 @@ class MainActivity : FlutterActivity() {
         fileTypes: Array<String> = emptyArray(),
         maxCount: Int = 1,
         maxBytes: Int = document.limit,
+        selectedManifest: Uri? = null,
     ) {
         if (pendingDocument != null) {
             result.error("document_picker_busy", null, null)
             return
         }
-        pendingDocument = DocumentSelection(document, result, maxCount, maxBytes)
+        pendingDocument = DocumentSelection(document, result, maxCount, maxBytes, selectedManifest)
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            val intent = if (document == Document.PLUGIN_FOLDER) {
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).also {
+                    if (selectedManifest != null && Build.VERSION.SDK_INT >= 26) {
+                        it.putExtra(DocumentsContract.EXTRA_INITIAL_URI, selectedManifest)
+                    }
+                }
+            } else Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(document.mime)
+            if (document == Document.PLUGIN_FILE) {
+                intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                    arrayOf("application/gzip", "application/x-gzip", "application/json", "application/octet-stream"))
+            }
             if (document == Document.LOCAL_IMAGE) {
                 val types = if (allowAnimation) arrayOf("image/png", "image/jpeg", "image/gif")
                     else arrayOf("image/png", "image/jpeg")
@@ -512,14 +531,34 @@ class MainActivity : FlutterActivity() {
                 return
             }
             Thread {
+                if (document == Document.PLUGIN_FILE || document == Document.PLUGIN_FOLDER) {
+                    val name = if (document == Document.PLUGIN_FILE) displayName(uri) else "plugin.json"
+                    val files = when {
+                        document == Document.PLUGIN_FOLDER -> readPluginFolder(uri, selection.selectedManifest)
+                        name?.endsWith(".tar.gz", ignoreCase = true) == true ||
+                            name?.endsWith(".tgz", ignoreCase = true) == true ->
+                            readDocumentBytes(uri, document.limit)?.let { mapOf("archive" to it) }
+                        else -> null
+                    }
+                    runOnUiThread {
+                        if (pendingDocument === selection) {
+                            pendingDocument = null
+                            when {
+                                document == Document.PLUGIN_FILE && name == "plugin.json" ->
+                                    selectDocument(Document.PLUGIN_FOLDER, pending, selectedManifest = uri)
+                                files != null -> pending.success(mapOf("name" to name, "files" to files))
+                                else -> pending.error("package_unreadable", null, null)
+                            }
+                        }
+                    }
+                    return@Thread
+                }
                 val bytes = readDocumentBytes(uri, document.limit)
                 runOnUiThread {
                     if (pendingDocument === selection) {
                         pendingDocument = null
                         when {
                             bytes != null -> pending.success(bytes)
-                            document == Document.PLUGIN_ARCHIVE ->
-                                pending.error("package_unreadable", null, null)
                             document == Document.LOCAL_IMAGE ->
                                 pending.error("local_image_invalid", null, null)
                             else -> pending.error("server_profile_invalid", null, null)
@@ -559,6 +598,42 @@ class MainActivity : FlutterActivity() {
                 else pending.second.error("update_save_failed", null, null)
             }
         }.start()
+    }
+
+    private fun readPluginFolder(uri: Uri, selectedManifest: Uri?): Map<String, ByteArray>? {
+        return try {
+            val document = DocumentsContract.getTreeDocumentId(uri)
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, document)
+            val names = arrayOf("plugin.json", "plugin.js", "plugin.lua", "resources.bin")
+            val files = mutableMapOf<String, Uri>()
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE)
+            contentResolver.query(children, columns, null, null, null)?.use { rows ->
+                while (rows.moveToNext()) {
+                    val name = rows.getString(0)
+                    if (name !in names) continue
+                    if (rows.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR || files.containsKey(name)) return null
+                    files[name] = DocumentsContract.buildDocumentUriUsingTree(uri, rows.getString(1))
+                }
+            } ?: return null
+            val manifestUri = files["plugin.json"] ?: return null
+            if (selectedManifest != null &&
+                (manifestUri.authority != selectedManifest.authority ||
+                    DocumentsContract.getDocumentId(manifestUri) != DocumentsContract.getDocumentId(selectedManifest))) {
+                return null
+            }
+            val manifest = readDocumentBytes(manifestUri, 16 * 1024) ?: return null
+            val entry = JSONObject(manifest.decodeToString(throwOnInvalidSequence = true)).optString("entry")
+            if (entry != "plugin.js" && entry != "plugin.lua") return null
+            val source = files[entry]?.let { readDocumentBytes(it, 1024 * 1024) } ?: return null
+            buildMap {
+                put("manifest", manifest)
+                put("source", source)
+                files["resources.bin"]?.let { put("resources", readDocumentBytes(it, 8 * 1024 * 1024) ?: return null) }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {

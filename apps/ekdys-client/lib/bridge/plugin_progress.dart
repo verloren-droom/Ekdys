@@ -8,6 +8,8 @@ enum PluginStage {
   checking('pluginProgressChecking'),
   reading('pluginProgressReading'),
   manifest('pluginProgressManifest'),
+  source('pluginProgressSource'),
+  resources('pluginProgressResources'),
   archive('pluginProgressArchive'),
   verifying('pluginProgressVerifying'),
   installing('pluginProgressInstalling'),
@@ -22,7 +24,7 @@ enum PluginStage {
   static PluginStage? initial(String operation) => switch (operation) {
     'server_plugin_check_update' ||
     'plugin_check_update' ||
-    'plugin_install_github_release' => checking,
+    'plugin_install_network' => checking,
     'plugin_install_local' ||
     'plugin_install_selected' ||
     'plugin_install_archive' => reading,
@@ -40,6 +42,8 @@ PluginProgress parsePluginProgress(
 ) {
   final stage = switch (frame['stage']) {
     'manifest' => PluginStage.manifest,
+    'source' => PluginStage.source,
+    'resources' => PluginStage.resources,
     'archive' => PluginStage.archive,
     'verifying' => PluginStage.verifying,
     'installing' => PluginStage.installing,
@@ -49,6 +53,8 @@ PluginProgress parsePluginProgress(
   final downloadLimit = switch (stage) {
     PluginStage.archive => maxPluginArchiveBytes,
     PluginStage.manifest => maxPluginManifestBytes,
+    PluginStage.source => maxPluginSourceBytes,
+    PluginStage.resources => maxPluginResourcesBytes,
     _ => 0,
   };
   final received = frame['received'];
@@ -61,6 +67,8 @@ PluginProgress parsePluginProgress(
           : stage == PluginStage.starting) ||
       (downloadLimit != 0 &&
           PluginStage.initial(operation) != PluginStage.checking) ||
+      ((stage == PluginStage.source || stage == PluginStage.resources) &&
+          operation != 'plugin_install_network') ||
       (stage == PluginStage.installing && operation == 'plugin_check_update') ||
       (hasCounts &&
           (received is! int ||

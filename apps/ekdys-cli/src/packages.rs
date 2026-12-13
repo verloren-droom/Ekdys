@@ -1,5 +1,7 @@
 //! Trusted package acquisition; no hooks, execution, account state or grants.
 
+#[cfg(any(unix, windows))]
+mod download;
 mod https;
 #[cfg(any(unix, windows))]
 mod install;
@@ -28,6 +30,10 @@ pub const ACQUISITION_TIMEOUT: Duration = crate::PACKAGE_OPERATION_TIMEOUT;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
     Manifest,
+    #[cfg(any(unix, windows))]
+    Source,
+    #[cfg(any(unix, windows))]
+    Resources,
     Archive,
     Verifying,
     #[cfg(any(unix, windows))]
@@ -82,7 +88,7 @@ impl<'a> Control<'a> {
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) use releases::acquire_client_release;
+pub(crate) use download::acquire_client;
 
 fn resolve_public(host: &str, control: &Control<'_>) -> Result<Ipv4Addr, &'static str> {
     control.check()?;

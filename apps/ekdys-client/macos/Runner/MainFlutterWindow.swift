@@ -24,7 +24,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       switch self {
       case .plugin:
         let name = url.lastPathComponent.lowercased()
-        return url.hasDirectoryPath || name.hasSuffix(".tar.gz") || name.hasSuffix(".tgz")
+        return url.hasDirectoryPath || url.lastPathComponent == "plugin.json" ||
+          name.hasSuffix(".tar.gz") || name.hasSuffix(".tgz")
       case .theme:
         return !url.hasDirectoryPath &&
           (url.lastPathComponent == "theme.json" || url.pathExtension.lowercased() == "zip")
@@ -300,32 +301,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         result("scoped")
         return
       }
-      let archive = call.method == "selectPluginArchive"
-      guard (archive || call.method == "selectPackage"), call.arguments == nil else {
+      guard call.method == "selectLocalPlugin", call.arguments == nil else {
         result(FlutterMethodNotImplemented)
         return
       }
       guard let window = self else { result(nil); return }
       let panel = NSOpenPanel()
       if window.screenPrivacyEnabled { panel.sharingType = .none }
-      panel.canChooseFiles = archive
-      panel.canChooseDirectories = !archive
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = true
       panel.allowsMultipleSelection = false
-      if archive {
-        panel.allowedContentTypes = ["gz", "tgz"].compactMap { UTType(filenameExtension: $0) }
-      }
+      panel.allowedContentTypes = ["gz", "tgz", "json"].compactMap { UTType(filenameExtension: $0) }
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { result(nil); return }
-        DispatchQueue.global(qos: .userInitiated).async {
-          let package = Self.readDropped(url, kind: .plugin)
-          DispatchQueue.main.async {
-            if archive, let bytes = package?["archive"] {
-              result(FlutterStandardTypedData(bytes: bytes))
-            } else if !archive, let package, package["manifest"] != nil {
-              result(package.mapValues { FlutterStandardTypedData(bytes: $0) })
-            } else {
-              result(FlutterError(code: "package_unreadable", message: nil, details: nil))
-            }
+        window.readPluginSelection(url) { files, cancelled in
+          if let files {
+            result(["name": url.lastPathComponent,
+                    "files": files.mapValues { FlutterStandardTypedData(bytes: $0) }])
+          } else if cancelled {
+            result(nil)
+          } else {
+            result(FlutterError(code: "package_unreadable", message: nil, details: nil))
           }
         }
       }
@@ -468,8 +464,22 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     guard let url = draggedFile(sender), let (id, region) = dropTarget(sender, matching: url)
     else { return false }
     readingDrop = true
+    if region.kind == .plugin {
+      readPluginSelection(url) { [weak self] files, cancelled in
+        guard let self else { return }
+        self.readingDrop = false
+        guard !cancelled, self.dropRegions[id] == region, self.isVisible else { return }
+        var response: [String: Any] = ["id": id]
+        if let files {
+          response["files"] = files.mapValues { FlutterStandardTypedData(bytes: $0) }
+          response["name"] = url.lastPathComponent
+        }
+        self.dropChannel?.invokeMethod("drop", arguments: response)
+      }
+      return true
+    }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let files = Self.readDropped(url, kind: region.kind)
+      let files = Self.readDroppedImport(url, kind: region.kind)
       DispatchQueue.main.async {
         guard let self else { return }
         self.readingDrop = false
@@ -593,13 +603,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     return png as Data
   }
 
-  private static func readDropped(_ url: URL, kind: DropKind) -> [String: Data]? {
+  private static func readDroppedImport(_ url: URL, kind: DropKind) -> [String: Data]? {
     let name = url.lastPathComponent
     switch kind {
     case .plugin:
-      guard kind.accepts(url) else { return nil }
-      if url.hasDirectoryPath { return readSelectedPackage(url) }
-      return readFile(url, limit: 10 * 1024 * 1024).map { ["archive": $0] }
+      return nil
     case .theme:
       if name == "theme.json" {
         return readFile(url, limit: 16 * 1024).map { ["file": $0] }
@@ -613,36 +621,85 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     }
   }
 
+  private func readPluginSelection(_ url: URL, _ complete: @escaping ([String: Data]?, Bool) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let isManifest = !url.hasDirectoryPath && url.lastPathComponent == "plugin.json"
+      let directory = isManifest ? url.deletingLastPathComponent() : url
+      var permissionDenied = false
+      let files: [String: Data]?
+      if isManifest || url.hasDirectoryPath {
+        files = Self.readSelectedPackage(directory, permissionDenied: &permissionDenied)
+      } else if DropKind.plugin.accepts(url) {
+        files = Self.readFile(url, limit: 10 * 1024 * 1024).map { ["archive": $0] }
+      } else {
+        files = nil
+      }
+      let needsDirectory = isManifest && permissionDenied
+      DispatchQueue.main.async {
+        guard let self else { complete(nil, true); return }
+        guard needsDirectory,
+              self.attachedSheet == nil else { complete(files, false); return }
+        // Selecting a single file may grant only that file under App Sandbox.
+        let panel = NSOpenPanel()
+        panel.directoryURL = directory
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        if self.screenPrivacyEnabled { panel.sharingType = .none }
+        panel.beginSheetModal(for: self) { response in
+          guard response == .OK, let chosen = panel.url else { complete(nil, true); return }
+          guard chosen.standardizedFileURL.path == directory.standardizedFileURL.path
+          else { complete(nil, false); return }
+          self.readPluginSelection(chosen, complete)
+        }
+      }
+    }
+  }
+
   // Only bridge the OS-granted read. The CLI parses and admits both byte strings.
-  private static func readSelectedPackage(_ url: URL) -> [String: Data]? {
+  private static func readSelectedPackage(_ url: URL, permissionDenied: inout Bool) -> [String: Data]? {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let directory = url.withUnsafeFileSystemRepresentation { path in
       path.map { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) } ?? -1
     }
-    guard directory >= 0 else { return nil }
+    guard directory >= 0 else {
+      permissionDenied = errno == EACCES || errno == EPERM
+      return nil
+    }
     defer { Darwin.close(directory) }
-    guard let manifest = readRegular(directory, "plugin.json", limit: 16_384),
+    guard let manifest = readRegular(directory, "plugin.json", limit: 16_384, permissionDenied: &permissionDenied),
           let fields = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any],
           let entry = fields["entry"] as? String, entry == "plugin.js" || entry == "plugin.lua",
-          let source = readRegular(directory, entry, limit: 1024 * 1024) else { return nil }
+          let source = readRegular(directory, entry, limit: 1024 * 1024, permissionDenied: &permissionDenied)
+    else { return nil }
     var package = ["manifest": manifest, "source": source]
     var info = stat()
     if fstatat(directory, "resources.bin", &info, AT_SYMLINK_NOFOLLOW) == 0 {
-      guard let resources = readRegular(directory, "resources.bin", limit: 8 * 1024 * 1024)
+      guard let resources = readRegular(directory, "resources.bin", limit: 8 * 1024 * 1024,
+                                        permissionDenied: &permissionDenied)
       else { return nil }
       package["resources"] = resources
     } else if errno != ENOENT {
+      permissionDenied = errno == EACCES || errno == EPERM
       return nil
     }
     return package
   }
 
-  private static func readRegular(_ directory: Int32, _ name: String, limit: Int) -> Data? {
+  private static func readRegular(
+    _ directory: Int32, _ name: String, limit: Int, permissionDenied: inout Bool
+  ) -> Data? {
     var info = stat()
-    guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
-          info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit else { return nil }
+    guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+      permissionDenied = errno == EACCES || errno == EPERM
+      return nil
+    }
+    guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit else { return nil }
     let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else {
+      permissionDenied = errno == EACCES || errno == EPERM
+      return nil
+    }
     return readRegular(fd, limit: limit)
   }
 

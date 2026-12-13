@@ -9,7 +9,7 @@
 
 本契约提供公开插件包准备原语，不决定服务器管理角色。终端的包准备工具只发布到指定新目录。服务端插件管理使用现有管理员认证、授权及受信部署计划，沿[账号角色](../../product/accounts.md#角色与权限)复核开始及提交。部署接口和两种管理入口见[部署说明](../../development/local-servers.md#远程管理与受信部署计划)。用户管理自己客户端的本地插件不强制登录，不要求额外管理员或安装审批权限；服务端部署由管理员管理。复用包处理代码不传递管理权，也不免除包准入、隔离及受保护资源的运行时授权。
 
-支持已构建的本地目录、本地 tar.gz 和公开 GitHub Release。GitHub 输入为精确的 `https://github.com/OWNER/REPO/releases/tag/plugin-SLUG-vX.Y.Z`。从仓库的 Releases 页面打开对应插件版本，再复制该标签页面的地址。请复制标签页的完整链接，无需追加查询参数或片段。插件标识最多 80 个字符，使用小写 ASCII 字母及数字分段，段间以连字符分隔。版本使用规范的三段数字格式。
+客户端提供「本地安装」和「网络下载安装」。本地入口和管理页拖放自动识别构建目录、目录内的 `plugin.json` 及 `.tar.gz`／`.tgz`。网络入口接受公开 HTTPS 下的 `plugin.json`、`.tar.gz`／`.tgz` 和 GitHub Releases 链接。精确标签使用 `https://github.com/OWNER/REPO/releases/tag/plugin-SLUG-vX.Y.Z`。仓库 Releases 列表仅有一个可安装的客户端插件时自动取得该插件最新稳定版。存在多个插件时使用对应的标签链接。插件标识最多 80 个字符，使用小写 ASCII 字母及数字分段，段间以连字符分隔。版本使用规范的三段数字格式。
 
 每个 Release 附带 `checksums.json`，以及按目标分别命名的 `SLUG-client-vX.Y.Z.tar.gz` 和 `SLUG-server-vX.Y.Z.tar.gz`。校验清单包含 `plugin`、`version` 与 `packages`，每个目标条目包含 `target`、`asset`、`packageSha256` 与 `archiveSha256`。发布者可只提供其插件支持的目标。宿主拒绝草稿、预发行、重复附件及身份或版本不匹配的插件包。
 
@@ -19,9 +19,9 @@ CLI 使用内置 Web PKI 根在 `api.github.com:443` 核验 TLS 1.3，并将解�
 
 ## 图形客户端安装
 
-在「添加插件 → GitHub 发布」填入标签页面的地址，CLI 自动选择该 Release 的客户端包。安装收据记录仓库、标签、包摘要及归档摘要。
+CLI 自动为 GitHub Release 选择客户端包。安装收据记录仓库、标签、包摘要及归档摘要。对于公开 HTTPS 的 `plugin.json`，CLI 根据已解析的清单在同一目录请求固定入口文件及必要的 `resources.bin`。请求使用同一已选公共 IPv4 地址和 TLS 身份。通用 HTTPS 下载与 GitHub 下载共用字节上限、取消和绝对期限。通用下载沿用固定长度及禁止重定向的响应规则。通用来源收据记录公开路径及可用的归档摘要，查询参数不写入收据。
 
-图形安装先确认来源。包摘要可选，提供时须与实际字节完全相符。省略时需确认提示，CLI 记录实际摘要并在启用前复核。macOS 和 Linux 通过系统选择器选取构建目录或本地 `.tar.gz`／`.tgz`。macOS 同时支持拖入目录和归档，Android 通过系统选择器选取归档。macOS 的目录读取交付 `plugin.json`、清单所选的单个入口和可选的 `resources.bin`，归档只交付选中的文件，最多 10 MiB。Linux 目录路径交由 CLI 开启并校验。取消选择不提交安装。可选的归档校验 JSON 需要两个字段，`sha256` 填插件包摘要，`archiveSha256` 填整个压缩文件的摘要，提供时分别核对；省略时仍执行固定格式和有界解码。启用时单独确认运行权限。[图形交互](client-ui.md#管理页工作区与外壳贡献)
+图形安装提供一个可选 SHA-256。对本地和通用网络归档，输入整个压缩文件的摘要。对目录、`plugin.json` 和 GitHub Release，输入插件构建包的摘要。提供时须与对应内容完全相符，省略时界面提示，CLI 记录实际摘要并在启用前复核。目录所需的清单、入口与资源由适配层或 CLI 在一次选择后读取。系统按单文件授予访问权时，读取清单的同目录文件可能需要同一次流程的目录授权。取消选择不提交安装。启用时单独确认运行权限。[图形交互](client-ui.md#管理页工作区与外壳贡献)
 
 ## 获取、预算与所有权
 
@@ -51,7 +51,7 @@ tar 接受 `plugin.json`、清单所选的单个入口和可选的 `resources.bi
 
 ## 客户端插件更新
 
-插件清单通过可选字段 `repository` 声明仓库与发布标识，例如 `https://github.com/OWNER/REPO#release=chat`。同一插件的两个目标使用相同标识。初次通过 GitHub 安装时可从收据取得发布标识。其他 GitHub 包缺少可识别的发布标识时返回 `plugin_update_unavailable`。GitLab 和自建站点可保留 HTTPS 仓库主页并本地安装，检查时返回 `plugin_update_unsupported_repository`。
+插件清单通过可选字段 `repository` 声明源码仓库主页，GitHub 地址可附带稳定的发布标识，例如 `https://github.com/OWNER/REPO#release=chat`。同一插件的两个目标使用相同标识。具体的安装标签、归档或清单地址由安装入口接收，宿主将实际来源写入收据。初次通过 GitHub 安装时也可从收据取得发布标识。其他 GitHub 包缺少可识别的发布标识时返回 `plugin_update_unavailable`。GitLab 和自建站点可保留 HTTPS 仓库主页并安装，检查时返回 `plugin_update_unsupported_repository`。
 
 检查由用户触发。CLI 从固定 GitHub API 读取最多三页，每页最多 20 个 Release。筛选同仓库、同发布标识的稳定标签，按各数字段比较版本，选择严格高于当前版本的最大值。没有候选时报告当前版本。候选经安装所用的附件和包校验，复核当前插件 ID、发布者及目标。通用包准备和图形检查均报告候选版本、标签、仓库与包摘要。
 

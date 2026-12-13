@@ -66,7 +66,7 @@ python3 -m scripts.build.plugin plugins/chat-ts/dist/server .cache/chat-package/
 
 </details>
 
-发布制品后，客户端可通过清单的 `repository` 安装并从插件菜单检查更新。客户端包内容变化时，管理员需绑定新摘要。服务端更新通过签名部署计划发布。 [客户端更新](../../docs/contracts/host/package-sources.md#客户端插件更新) · [服务端发布](../../docs/development/local-servers.md#远程管理与受信部署计划)
+发布制品后，客户端可粘贴 GitHub Release 标签页链接安装，并从插件菜单按清单的 `repository` 检查同一发布系列的更新。客户端包内容变化时，管理员需绑定新摘要。服务端更新通过签名部署计划发布。 [客户端更新](../../docs/contracts/host/package-sources.md#客户端插件更新) · [服务端发布](../../docs/development/local-servers.md#远程管理与受信部署计划)
 
 macOS 上可用 `python3 -m scripts.checks.client native --flutter /path/to/flutter/bin/flutter --chat-package plugins/chat-ts/dist/client` 验证已安装包、授权及宽窄屏呈现。将 `native` 换为 `check` 会运行客户端检查和已安装包的授权测试，换为 `account` 会补验同一账号连接内的插件会话。 [本机聊天测试](test/integration/README.md)
 

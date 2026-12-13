@@ -21,6 +21,7 @@ import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/bridge/plugin_attachments.dart';
 import 'package:ekdys_client/local_image.dart';
 import 'package:ekdys_client/local_attachment.dart';
+import 'package:ekdys_client/plugin_file_picker.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
@@ -632,10 +633,10 @@ class _InstallConnection extends CliConnection {
     capabilities = {'plugin.library'};
   }
   final operations = <String>[];
-  Map<String, dynamic>? githubRequest;
+  Map<String, dynamic>? networkRequest;
   Map<String, dynamic>? localInstallRequest;
   List<Uint8List>? archiveBody;
-  String? githubInstallError;
+  String? networkInstallError;
   String? uninstallError;
   bool failList = false;
   Completer<void>? finishInstall;
@@ -671,22 +672,24 @@ class _InstallConnection extends CliConnection {
       await finishEnable!.future;
       throw const CliOperationError('package_reference_mismatch');
     }
-    if (operation == 'plugin_install_github_release') {
-      githubRequest = fields;
+    if (operation == 'plugin_install_network') {
+      networkRequest = fields;
       await finishInstall?.future;
       expect(body, isEmpty);
-      if (githubInstallError case final error?) {
+      if (networkInstallError case final error?) {
         throw CliOperationError(error);
       }
       return {'sequence': 1, 'status': 'plugin_changed'};
     }
     await finishInstall?.future;
-    expect(fields['sha256'], 'a' * 64);
+    expect(
+      fields['sha256'],
+      (operation == 'plugin_install_archive' ? 'b' : 'a') * 64,
+    );
     if (operation == 'plugin_install_local') {
       expect(body, isEmpty);
       localInstallRequest = fields;
     } else if (operation == 'plugin_install_archive') {
-      expect(fields['archiveSha256'], 'b' * 64);
       expect(body, hasLength(1));
       archiveBody = body;
     } else {
@@ -1078,30 +1081,20 @@ void main() {
       await tester.tap(find.byKey(action));
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsOneWidget);
-      expect(find.text(strings.localPlugin), findsOneWidget);
-      expect(find.text(strings.localPluginArchive), findsOneWidget);
+      expect(
+        find.byType(ChoiceChip),
+        inspectOnly ? findsNothing : findsNWidgets(2),
+      );
       expect(
         find.text(strings.pluginExecutionUnavailable),
         inspectOnly ? findsOneWidget : findsNothing,
       );
       expect(
-        find.text(strings.githubPlugin),
+        find.text(strings.networkPlugin),
         inspectOnly ? findsNothing : findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('plugin-input-sha256')), findsOneWidget);
-      await tester.tap(find.text(strings.localPluginArchive));
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('plugin-input-archiveReference')),
-        findsOneWidget,
-      );
       expect(find.byKey(const ValueKey('plugin-input-sha256')), findsNothing);
-      expect(
-        find.text(
-          inspectOnly ? strings.chooseArchive : strings.choosePluginArchive,
-        ),
-        findsOneWidget,
-      );
+      expect(find.text(strings.chooseLocalPlugin), findsOneWidget);
       await tester.tap(find.text(strings.cancel));
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsNothing);
@@ -1147,7 +1140,7 @@ void main() {
             library: library,
             strings: strings,
             inspector: runtime.localPluginInspector,
-            selectedPath: (path: path, archive: false),
+            selection: localPluginPath(path, directory: true),
           ),
         ),
       ),
@@ -1232,69 +1225,36 @@ void main() {
     expect(find.byType(AddPluginDialog), findsOneWidget);
     final strings = ClientStrings.resolve(const Locale('en'));
     final submit = find.byKey(const ValueKey('submit-add-plugin'));
-    final reference = find.byKey(
-      const ValueKey('plugin-input-archiveReference'),
-    );
-    final packageSha256 = 'a' * 64;
-    final archiveSha256 = 'b' * 64;
-    final close = find.text(strings.close);
-    expect(runtime.selected, isNull);
-    await tester.tap(submit);
+    await tester.tap(find.text(strings.pluginPackageDigest));
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true, null, null));
-    expect(find.text('dev.ekdys.fixture'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('check-local-plugin-update')),
-      findsNothing,
-    );
-    expect(find.text(strings.pluginDigestVerified), findsNothing);
-    await tester.tap(close);
-    await tester.pumpAndSettle();
-    runtime.selected = null;
-    await tester.enterText(reference, '{"sha256":"invalid"}');
+    final digest = find.byKey(const ValueKey('plugin-input-sha256'));
+    expect(find.text(strings.pluginArchiveSha256), findsOneWidget);
+    await tester.enterText(digest, 'invalid');
     await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(runtime.selected, isNull);
     expect(find.text(strings.pluginDigestInvalid), findsOneWidget);
-    await tester.tap(close);
-    await tester.pumpAndSettle();
-
-    final wrongArchiveSha256 = 'c' * 64;
-    await tester.enterText(
-      reference,
-      jsonEncode({
-        'sha256': packageSha256,
-        'archiveSha256': wrongArchiveSha256,
-      }),
-    );
+    await tester.enterText(digest, 'c' * 64);
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true, packageSha256, wrongArchiveSha256));
-    expect(
-      find.text(
-        strings.pluginLibraryError('package_archive_reference_mismatch'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('dev.ekdys.fixture'), findsNothing);
-    await tester.tap(close);
+    expect(runtime.selected, (path, true, null, 'c' * 64));
+    expect(find.text(strings.pluginVerificationWarning), findsOneWidget);
+    await tester.tap(find.text(strings.close));
     await tester.pumpAndSettle();
-
-    await tester.enterText(
-      reference,
-      jsonEncode({'sha256': packageSha256, 'archiveSha256': archiveSha256}),
-    );
+    await tester.enterText(digest, 'b' * 64);
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true, packageSha256, archiveSha256));
-    expect(find.text('dev.ekdys.fixture'), findsOneWidget);
+    expect(runtime.selected, (path, true, null, 'b' * 64));
     expect(find.text(strings.pluginDigestVerified), findsOneWidget);
-    await tester.tap(close);
+    expect(
+      find.byKey(const ValueKey('check-local-plugin-update')),
+      findsNothing,
+    );
+    await tester.tap(find.text(strings.close));
     await tester.pumpAndSettle();
     await tester.tap(find.text(strings.cancel));
     await tester.pumpAndSettle();
     await reply;
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final stored in [false, true]) {
@@ -2454,130 +2414,103 @@ void main() {
     expect(find.text('Could not open the source repository.'), findsOneWidget);
   });
 
-  testWidgets('GitHub installs use the same fields and checks at both widths', (
-    tester,
-  ) async {
-    final settings = ClientStrings.resolve(const Locale('en'));
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    tester.view.devicePixelRatio = 1;
-    const url =
-        'https://github.com/verloren-droom/Ekdys/releases/tag/plugin-chat-ts-v0.1.1';
-    for (final width in [390.0, 1024.0]) {
-      tester.view.physicalSize = Size(width, 680);
-      final runtime = _InstallConnection()
-        ..githubInstallError = 'package_reference_mismatch';
-      final library = PluginLibrary(runtime);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) =>
-                      AddPluginDialog(library: library, strings: settings),
+  testWidgets(
+    'network installation shows real download progress at both widths',
+    (tester) async {
+      final capturing = screenshotDirectory.isNotEmpty;
+      final strings = ClientStrings.resolve(Locale(capturing ? 'zh' : 'en'));
+      await loadScreenshotFonts(tester);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      const url = 'https://plugins.example.org/chat-client-v1.0.0.tar.gz';
+      for (final width in [390.0, 1024.0]) {
+        tester.view.physicalSize = Size(width, 640);
+        final runtime = _InstallConnection()..finishInstall = Completer<void>();
+        final library = PluginLibrary(runtime);
+        final frame = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: clientTheme(
+              Brightness.light,
+              ClientThemeConfig(fontFamily: capturing ? 'Preview' : null),
+            ),
+            builder: (context, child) =>
+                RepaintBoundary(key: frame, child: child!),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) =>
+                          AddPluginDialog(library: library, strings: strings),
+                    ),
+                    child: Text(strings.addPlugin),
+                  ),
                 ),
-                child: const Text('Open test form'),
               ),
             ),
           ),
-        ),
-      );
-      await tester.tap(find.text('Open test form'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(settings.githubPlugin));
-      await tester.pumpAndSettle();
-      final repository = find.byKey(const ValueKey('plugin-input-url'));
-      final digest = find.byKey(const ValueKey('plugin-input-sha256'));
-      final submit = find.byKey(const ValueKey('submit-add-plugin'));
-      expect(find.byType(TextFormField), findsNWidgets(2));
-      await tester.enterText(repository, url);
-      await tester.enterText(digest, 'b' * 64);
-      await tester.tap(submit);
-      await tester.pumpAndSettle();
-      expect(runtime.githubRequest, isNull);
-      expect(find.text(settings.pluginInstallNotice), findsOneWidget);
-      await tester.tap(find.text(settings.verifyAndContinue));
-      await tester.pumpAndSettle();
-      expect(runtime.githubRequest, {'url': url, 'sha256': 'b' * 64});
-      expect(find.text(settings.pluginVerificationWarning), findsOneWidget);
-      expect(find.byType(AddPluginDialog), findsOneWidget);
-      await tester.tap(find.text(settings.close));
-      await tester.pumpAndSettle();
-
-      runtime.githubInstallError = 'package_source_invalid';
-      await tester.enterText(digest, '');
-      await tester.tap(submit);
-      await tester.pumpAndSettle();
-      expect(find.textContaining(settings.pluginDigestMissing), findsOneWidget);
-      expect(find.textContaining(settings.pluginInstallNotice), findsOneWidget);
-      await tester.tap(find.text(settings.continueAction));
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog).last,
-          matching: find.text(
-            settings.pluginLibraryError('package_source_invalid'),
-          ),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text(settings.verifyAndContinue), findsNothing);
-      expect(find.byType(AddPluginDialog), findsOneWidget);
-      await tester.tap(find.text(settings.close));
-      await tester.pumpAndSettle();
-
-      runtime.githubInstallError = 'invalid_manifest';
-      await tester.tap(submit);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(settings.continueAction));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(settings.pluginLibraryError('invalid_manifest')),
-        findsOneWidget,
-      );
-      expect(find.byType(AddPluginDialog), findsOneWidget);
-      await tester.tap(find.text(settings.close));
-      await tester.pumpAndSettle();
-
-      runtime.githubInstallError = null;
-      runtime.finishInstall = Completer<void>();
-      await tester.tap(submit);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(settings.continueAction));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      runtime.reportProgress!((
-        stage: PluginStage.archive,
-        received: 8192,
-        total: 16384,
-      ));
-      await tester.pump();
-      expect(
-        find.text(settings.pluginProgressLabel(PluginStage.archive)),
-        findsOneWidget,
-      );
-      expect(find.text('50%'), findsOneWidget);
-      expect(
-        tester
-            .widget<LinearProgressIndicator>(
-              find.byType(LinearProgressIndicator),
-            )
-            .value,
-        .5,
-      );
-      runtime.finishInstall!.complete();
-      await tester.pumpAndSettle();
-      expect(runtime.githubRequest, {'url': url});
-      expect(find.byType(AddPluginDialog), findsNothing);
-      expect(find.widgetWithText(SnackBar, 'Plugin installed'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    }
-  });
+        );
+        await tester.tap(find.text(strings.addPlugin));
+        await tester.pumpAndSettle();
+        expect(find.byType(ChoiceChip), findsNWidgets(2));
+        await tester.tap(find.text(strings.networkPlugin));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('plugin-input-url')),
+          url,
+        );
+        final submit = find.byKey(const ValueKey('submit-add-plugin'));
+        await tester.tap(submit);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(runtime.networkRequest, {'url': url});
+        runtime.reportProgress!((
+          stage: PluginStage.archive,
+          received: 5 * 1024 * 1024,
+          total: 8 * 1024 * 1024,
+        ));
+        await tester.pump();
+        expect(find.text('62%'), findsOneWidget);
+        expect(find.text('5 MiB / 8 MiB'), findsOneWidget);
+        expect(
+          tester
+              .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .value,
+          .625,
+        );
+        await captureWidgetScreenshot(
+          tester,
+          frame,
+          width < 500 ? 'plugin-download-mobile' : 'plugin-download-desktop',
+        );
+        runtime.reportProgress!((
+          stage: PluginStage.verifying,
+          received: null,
+          total: null,
+        ));
+        await tester.pump();
+        expect(find.text('62%'), findsNothing);
+        expect(
+          find.text(strings.pluginProgressLabel(PluginStage.verifying)),
+          findsOneWidget,
+        );
+        runtime.finishInstall!.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(AddPluginDialog), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        library.dispose();
+      }
+    },
+  );
 
   testWidgets(
-    'desktop archive selection sends only the chosen bytes and digest pair',
+    'desktop archive selection sends only the chosen bytes and archive digest',
     (tester) async {
       const platform = MethodChannel('app.ekdys/client');
       final messenger =
@@ -2586,9 +2519,14 @@ void main() {
       var selections = 0;
       messenger.setMockMethodCallHandler(platform, (call) async {
         if (call.method == 'pluginDirectorySelection') return 'scoped';
-        expect(call.method, 'selectPluginArchive');
+        expect(call.method, 'selectLocalPlugin');
         expect(call.arguments, isNull);
-        return ++selections == 1 ? null : archive;
+        return ++selections == 1
+            ? null
+            : {
+                'name': 'fixture.tgz',
+                'files': {'archive': archive},
+              };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
       final runtime = _InstallConnection();
@@ -2614,20 +2552,20 @@ void main() {
       );
       await tester.tap(find.text('Open installation'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(strings.localPluginArchive));
+      final submit = find.byKey(const ValueKey('submit-add-plugin'));
+      await tester.tap(submit);
       await tester.pumpAndSettle();
-      expect(find.byType(TextFormField), findsOneWidget);
+      expect(runtime.operations, isEmpty);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(strings.pluginPackageDigest));
+      await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const ValueKey('plugin-input-archiveReference')),
-        jsonEncode({'archiveSha256': 'b' * 64, 'sha256': 'a' * 64}),
+        find.byKey(const ValueKey('plugin-input-sha256')),
+        'b' * 64,
       );
-      for (var attempt = 0; attempt < 2; attempt++) {
-        await tester.tap(find.text(strings.choosePluginArchive));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(strings.verifyAndContinue));
-        await tester.pumpAndSettle();
-        if (attempt == 0) expect(runtime.operations, isEmpty);
-      }
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
       expect(selections, 2);
       expect(runtime.operations, ['plugin_install_archive', 'plugin_list']);
       expect(runtime.archiveBody, [archive]);
@@ -2701,58 +2639,37 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(regions[destination], isNull);
-        expect(
-          find.text('dev.ekdys.chat-ts'),
-          archive ? findsNothing : findsOneWidget,
-        );
-        final archiveField = find.byKey(
-          const ValueKey('plugin-input-archiveReference'),
-        );
-        final packageField = find.byKey(const ValueKey('plugin-input-sha256'));
-        expect(archiveField, archive ? findsOneWidget : findsNothing);
-        expect(packageField, archive ? findsNothing : findsOneWidget);
-        final submit = find.byKey(const ValueKey('submit-add-plugin'));
-        if (archive) {
-          final before = runtime.operations.length;
-          await tester.enterText(
-            archiveField,
-            jsonEncode({'sha256': 'a' * 64}),
-          );
-          await tester.tap(submit);
-          await tester.pumpAndSettle();
-          expect(runtime.operations.length, before);
-          expect(find.text('Check the expected digests'), findsOneWidget);
-          await tester.tap(find.text('Close'));
-          await tester.pumpAndSettle();
-          await tester.enterText(
-            archiveField,
-            jsonEncode({'sha256': 'a' * 64, 'archiveSha256': 'b' * 64}),
-          );
-        } else {
-          await tester.enterText(packageField, 'a' * 64);
-        }
-        await tester.tap(submit);
+        final strings = ClientStrings.resolve(const Locale('en'));
+        await tester.tap(find.text(strings.pluginPackageDigest));
         await tester.pumpAndSettle();
+        final digest = find.byKey(const ValueKey('plugin-input-sha256'));
+        expect(
+          find.text(
+            archive ? strings.pluginArchiveSha256 : strings.pluginContentSha256,
+          ),
+          findsOneWidget,
+        );
+        await tester.enterText(digest, (archive ? 'b' : 'a') * 64);
         runtime.finishInstall = Completer<void>();
-        await tester.tap(find.text('Verify and continue'));
+        final submit = find.byKey(const ValueKey('submit-add-plugin'));
+        await tester.tap(submit);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
-        expect(find.text('Reading the local package'), findsOneWidget);
-        expect(find.text('1 / 3'), findsOneWidget);
-        expect(find.byType(LinearProgressIndicator), findsOneWidget);
-        for (final (step, stage) in [
-          (2, PluginStage.verifying),
-          (3, PluginStage.installing),
-        ]) {
+        expect(
+          find.text(strings.pluginProgressLabel(PluginStage.reading)),
+          findsOneWidget,
+        );
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        for (final stage in [PluginStage.verifying, PluginStage.installing]) {
           runtime.reportProgress!((stage: stage, received: null, total: null));
           await tester.pump();
-          expect(find.text('$step / 3'), findsOneWidget);
+          expect(find.text(strings.pluginProgressLabel(stage)), findsOneWidget);
+          expect(find.byType(LinearProgressIndicator), findsNothing);
         }
         runtime.finishRefresh = Completer<void>();
         runtime.finishInstall!.complete();
         await tester.pump();
         expect(runtime.operations.last, 'plugin_list');
-        expect(find.text('3 / 3'), findsOneWidget);
         runtime.finishRefresh!.complete();
         await tester.pumpAndSettle();
         await response;
@@ -2818,22 +2735,21 @@ void main() {
         const StandardMethodCodec().encodeMethodCall(
           MethodCall('drop', {
             'id': destination,
-            'path': folder,
-            'directory': true,
+            'path': '$folder${Platform.pathSeparator}plugin.json',
+            'directory': false,
           }),
         ),
         null,
       );
       await tester.pumpAndSettle();
-      expect(find.text('example-plugin'), findsOneWidget);
+      expect(find.text('plugin.json'), findsOneWidget);
+      await tester.tap(find.text(strings.pluginPackageDigest));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('plugin-input-sha256')),
         'a' * 64,
       );
       await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
-      await tester.pumpAndSettle();
-      expect(runtime.operations, isEmpty);
-      await tester.tap(find.text(strings.verifyAndContinue));
       await tester.pumpAndSettle();
       await dropped;
       expect(runtime.localInstallRequest, {
@@ -2937,11 +2853,7 @@ void main() {
     final library = PluginLibrary(runtime);
     addTearDown(runtime.dispose);
     addTearDown(library.dispose);
-    final install = library.installArchive(
-      Uint8List.fromList([1]),
-      'b' * 64,
-      'a' * 64,
-    );
+    final install = library.installArchive(Uint8List.fromList([1]), 'b' * 64);
     expect(library.busy, isTrue);
     expect(runtime.operations, isEmpty);
     runtime.setBusy(false);

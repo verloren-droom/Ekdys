@@ -107,11 +107,9 @@ enum Operation {
     PluginInstallArchive {
         #[serde(rename = "archiveBytes")]
         archive_bytes: usize,
-        #[serde(rename = "archiveSha256")]
-        archive_sha256: Option<String>,
         sha256: Option<String>,
     },
-    PluginInstallGithubRelease {
+    PluginInstallNetwork {
         url: String,
         sha256: Option<String>,
     },
@@ -180,7 +178,7 @@ fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool)
             Operation::PluginCheckUpdate { .. }
                 | Operation::ServerPluginCheckUpdate { .. }
                 | Operation::PluginUpdate { .. }
-                | Operation::PluginInstallGithubRelease { .. }
+                | Operation::PluginInstallNetwork { .. }
                 | Operation::PluginInstallLocal { .. }
                 | Operation::PluginInstallArchive { .. }
                 | Operation::PluginInstallSelected { .. }
@@ -1070,7 +1068,7 @@ fn run_gui(
         let closing = matches!(operation, Operation::Shutdown {});
         let network = matches!(
             operation,
-            Operation::PluginInstallGithubRelease { .. }
+            Operation::PluginInstallNetwork { .. }
                 | Operation::ServerPluginCheckUpdate { .. }
                 | Operation::PluginCheckUpdate { .. }
                 | Operation::ServerProfile {
@@ -1160,7 +1158,6 @@ fn run_gui(
             }
             Operation::PluginInstallArchive {
                 archive_bytes,
-                archive_sha256,
                 sha256,
             } => {
                 if !(1..=MAX_ARCHIVE_BYTES).contains(&archive_bytes) {
@@ -1171,7 +1168,7 @@ fn run_gui(
                 (|| {
                     connection.library()?;
                     let (package, archive_digest) =
-                        Package::load_archive_bytes(archive, archive_sha256.as_deref(), &|| {
+                        Package::load_archive_bytes(archive, sha256.as_deref(), &|| {
                             control.check()
                         })?;
                     connection.install(
@@ -1179,7 +1176,7 @@ fn run_gui(
                         &Origin::Archive {
                             sha256: ekdys_core::encoding::encode_hex(&archive_digest),
                         },
-                        sha256.as_deref(),
+                        None,
                         &control,
                     )
                 })()
@@ -1198,14 +1195,14 @@ fn run_gui(
                 })()
                 .map_err(CallError::from)
             }
-            Operation::PluginInstallGithubRelease { url, sha256 } => {
+            Operation::PluginInstallNetwork { url, sha256 } => {
                 let transport_deadline = started + packages::ACQUISITION_TIMEOUT;
                 let control = package_control(transport_deadline);
                 (|| {
                     connection.library()?;
                     let (origin, package) =
-                        packages::acquire_client_release(&url, sha256.as_deref(), &control)?;
-                    connection.install(package, &origin, sha256.as_deref(), &control)
+                        packages::acquire_client(&url, sha256.as_deref(), &control)?;
+                    connection.install(package, &origin, None, &control)
                 })()
                 .map_err(CallError::from)
             }

@@ -1,15 +1,7 @@
-import '../../bounded_json.dart';
-
-import 'dart:convert';
-
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
-import '../../bridge/plugin_metadata.dart';
-import '../../bridge/plugin_progress.dart';
+import '../../plugin_file_picker.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';
@@ -41,35 +33,23 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       !widget.library.busy &&
       !widget.library.runtime.busy;
 
-  Future<void> _handle(Object? files, String? _) async {
+  Future<void> _handle(Object? files, String? name) async {
     if (!_accepting || !widget.library.available) return;
-    final resourceBytes = files is Map ? files['resources'] : null;
-    final selected = switch (files) {
-      {'archive': final Uint8List archive}
-          when files.length == 1 &&
-              archive.isNotEmpty &&
-              archive.length <= maxPluginArchiveBytes =>
-        {'archive': archive},
-      {'manifest': final Uint8List manifest, 'source': final Uint8List source}
-          when (files.length == 2 ||
-                  (files.length == 3 &&
-                      resourceBytes is Uint8List &&
-                      resourceBytes.isNotEmpty &&
-                      resourceBytes.length <= maxPluginResourcesBytes)) &&
-              manifest.isNotEmpty &&
-              manifest.length <= maxPluginManifestBytes &&
-              source.isNotEmpty &&
-              source.length <= maxPluginSourceBytes =>
-        {
-          'manifest': manifest,
-          'source': source,
-          if (resourceBytes is Uint8List) 'resources': resourceBytes,
-        },
-      _ => null,
-    };
-    final manifest = selected?['manifest'];
-    final pluginId = manifest == null ? null : _manifestId(manifest);
-    if (selected == null || (manifest != null && pluginId == null)) {
+    await _select(
+      () => localPluginFiles(name ?? widget.strings.localPlugin, files),
+    );
+  }
+
+  Future<void> _handlePath(String path, bool directory) async {
+    if (!_accepting) return;
+    await _select(() => localPluginPath(path, directory: directory));
+  }
+
+  Future<void> _select(LocalPluginSelection Function() read) async {
+    final LocalPluginSelection selection;
+    try {
+      selection = read();
+    } on FormatException {
       await showClientError(
         context,
         widget.strings,
@@ -78,36 +58,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       );
       return;
     }
-    await _showDialog(droppedPluginId: pluginId, droppedFiles: selected);
-  }
-
-  String? _manifestId(Uint8List bytes) {
-    try {
-      final manifest = decodeBoundedObject(
-        utf8.decode(bytes),
-        maxBytes: maxPluginManifestBytes,
-      );
-      final id = manifest['id'];
-      return isPluginId(id) ? id as String : null;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  Future<void> _handlePath(String path, bool directory) async {
-    if (!_accepting) return;
-    await _showDialog(
-      inspector: widget.library.localInspector,
-      selectedPath: (path: path, archive: !directory),
-    );
-  }
-
-  Future<void> _showDialog({
-    String? droppedPluginId,
-    Map<String, Uint8List>? droppedFiles,
-    LocalPluginInspector? inspector,
-    ({String path, bool archive})? selectedPath,
-  }) async {
+    if (!mounted) return;
     setState(() => _installing = true);
     try {
       await showDialog<void>(
@@ -116,10 +67,8 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
         builder: (_) => AddPluginDialog(
           library: widget.library,
           strings: widget.strings,
-          droppedPluginId: droppedPluginId,
-          droppedFiles: droppedFiles,
-          inspector: inspector,
-          selectedPath: selectedPath,
+          inspector: widget.library.localInspector,
+          selection: selection,
         ),
       );
     } finally {

@@ -1,6 +1,7 @@
 #ifndef EKDYS_DESKTOP_FILE_DROP_TYPES_H_
 #define EKDYS_DESKTOP_FILE_DROP_TYPES_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -36,8 +37,13 @@ bool Accepts(Kind kind, const std::basic_string<Char>& path, bool directory,
   const auto* chars = path.data();
   const auto length = path.size();
   switch (kind) {
-    case Kind::plugin:
-      return EndsWith(chars, length, ".tar.gz") || EndsWith(chars, length, ".tgz");
+    case Kind::plugin: {
+      constexpr char manifest[] = "plugin.json";
+      constexpr auto name_length = sizeof(manifest) - 1;
+      return EndsWith(chars, length, ".tar.gz") || EndsWith(chars, length, ".tgz") ||
+             (length > name_length && path[length - name_length - 1] == separator &&
+              std::equal(manifest, manifest + name_length, chars + length - name_length));
+    }
     case Kind::theme:
       return EndsWith(chars, length, ".zip") ||
              (length > 10 && path[length - 11] == separator &&
