@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "ekdys_application.cc"
+  "account_transport.cc"
   "attachment_clipboard.cc"
   "client_notifications.cc"
   "desktop_tray.cc"

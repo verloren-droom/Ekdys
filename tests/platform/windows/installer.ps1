@@ -60,6 +60,13 @@ try {
 }
 $cli = Join-Path $installDir 'ekdys-cli.exe'
 $worker = Join-Path $installDir 'ekdys-worker.exe'
+$accountTransport = Join-Path $env:RUNNER_TEMP 'account-transport'
+cmake -S tests/platform/account/desktop -B $accountTransport "-DEKDYS_INSTALLED_CLI=$cli"
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure the Windows account transport test.' }
+cmake --build $accountTransport --config Release --parallel 2
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows account transport test.' }
+ctest --test-dir $accountTransport -C Release --output-on-failure
+if ($LASTEXITCODE -ne 0) { throw 'Windows account transport or installed CLI admission failed.' }
 $installedReceipt = Join-Path $installDir 'data/flutter_assets/assets/build-info.json'
 $package = Get-Content -LiteralPath $installedReceipt -Raw | ConvertFrom-Json
 $info = & $cli update build-info | ConvertFrom-Json
