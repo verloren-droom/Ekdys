@@ -20,6 +20,7 @@
 		AD7100010000000000000001 /* KeyboardPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7100020000000000000001 /* KeyboardPresence.swift */; };
 		AD7200010000000000000001 /* AccountChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7200020000000000000001 /* AccountChannel.swift */; };
 		AD7300010000000000000001 /* AccountExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7300020000000000000001 /* AccountExchange.swift */; };
+		AD7400010000000000000001 /* SavedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7400020000000000000001 /* SavedAccount.swift */; };
 		EF7000010000000000000005 /* DeviceTagReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000005 /* DeviceTagReader.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -68,6 +69,7 @@
 		AD7100020000000000000001 /* KeyboardPresence.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/KeyboardPresence.swift"; sourceTree = "<group>"; };
 		AD7200020000000000000001 /* AccountChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountChannel.swift"; sourceTree = "<group>"; };
 		AD7300020000000000000001 /* AccountExchange.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountExchange.swift"; sourceTree = "<group>"; };
+		AD7400020000000000000001 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/SavedAccount.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000005 /* DeviceTagReader.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "DeviceTagReader.swift"; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
@@ -151,6 +153,7 @@
 				AD7100020000000000000001 /* KeyboardPresence.swift */,
 				AD7200020000000000000001 /* AccountChannel.swift */,
 				AD7300020000000000000001 /* AccountExchange.swift */,
+				AD7400020000000000000001 /* SavedAccount.swift */,
 				EF7000020000000000000005 /* DeviceTagReader.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -333,6 +336,7 @@
 				AD7100010000000000000001 /* KeyboardPresence.swift in Sources */,
 				AD7200010000000000000001 /* AccountChannel.swift in Sources */,
 				AD7300010000000000000001 /* AccountExchange.swift in Sources */,
+				AD7400010000000000000001 /* SavedAccount.swift in Sources */,
 				EF7000010000000000000005 /* DeviceTagReader.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,

@@ -104,7 +104,7 @@
 		E1D100022000000000000002 /* AccountSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSession.swift; sourceTree = "<group>"; };
 		E1D100022000000000000003 /* AccountLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLogin.swift; sourceTree = "<group>"; };
 		B85600050000000000000001 /* AccountForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountForms.swift; sourceTree = "<group>"; };
-		B85600050000000000000002 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedAccount.swift; sourceTree = "<group>"; };
+		B85600050000000000000002 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/SavedAccount.swift"; sourceTree = "<group>"; };
 		E1D100022000000000000004 /* ApprovalCustody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCustody.swift; sourceTree = "<group>"; };
 		E1D100022000000000000005 /* PluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRuntime.swift; sourceTree = "<group>"; };
 		E1D100022000000000000006 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };

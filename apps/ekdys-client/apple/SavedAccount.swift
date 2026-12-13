@@ -9,18 +9,20 @@ struct SavedAccount: Codable, Equatable {
   let digest: String
   let token: String
 
-  private static let item: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: "app.ekdys.account",
-    kSecAttrAccount as String: "remembered-session",
-    kSecUseDataProtectionKeychain as String: true,
-    kSecAttrSynchronizable as String: false,
-  ]
-
   private static var query: [String: Any] {
     let context = LAContext()
     context.interactionNotAllowed = true
-    return item.merging([kSecUseAuthenticationContext as String: context]) { old, _ in old }
+    var attributes: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "app.ekdys.account",
+      kSecAttrAccount as String: "remembered-session",
+      kSecAttrSynchronizable as String: false,
+      kSecUseAuthenticationContext as String: context,
+    ]
+    #if os(macOS)
+    attributes[kSecUseDataProtectionKeychain as String] = true
+    #endif
+    return attributes
   }
 
   static func token() -> String {
@@ -29,6 +31,7 @@ struct SavedAccount: Codable, Equatable {
     }
   }
 
+  #if os(macOS)
   static var hasSignedApplicationIdentity: Bool {
     guard let task = SecTaskCreateFromSelf(nil), let bundleID = Bundle.main.bundleIdentifier,
           let application = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil) as? String,
@@ -40,6 +43,7 @@ struct SavedAccount: Codable, Equatable {
   static func needsSetup() -> Bool {
     SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound
   }
+  #endif
 
   static func read(_ digest: String) throws -> SavedAccount? {
     var result: CFTypeRef?
