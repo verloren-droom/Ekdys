@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+提交 `bb83e84` 的五端客户端构建全部通过。Windows x64 安装作业通过随包 CLI 私有管道准入、Credential Manager 跨进程读写及首次安装、覆盖安装和卸载。Linux x64 客户端作业通过私密传输及 Secret Service 回归。Ubuntu 与 macOS 产品作业通过。独立 SQLCipher 作业首轮在服务端并发夹具初始化时收到 worker 的 `deadline_exceeded`，同一提交按原期限重跑通过。本机服务端库阶段按原并行度复验 620 项通过、28 项专项跳过。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49112629094) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982) · [SQLCipher 复验](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982/job/151084813404)
+
 普通账号前端复用同一 Rust 会话完成连接检查、设备请求及退出。会话持有私密帧密钥和命令序号，拒绝旧回执和失败后的重发。macOS ARM64 的公开配置与 TLS 回归 10 项通过，覆盖记住会话、恢复、在线设备和收到回执后自然退出。桌面原生窗体及平台桥接待接入。 [客户端契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 提交 `7f061f8` 的 Android、iOS、Linux 和 macOS 客户端构建及三项产品检查通过。Windows 的独立传输夹具通过，安装后的随包 CLI 在读取首帧前退出。Windows 管道已改为设置当前用户为所有者并给继承端保留读取 ACL 所需的 `READ_CONTROL`，Windows x64 GNU 已交叉构建并链接，安装复验待运行。 [客户端作业](https://github.com/verloren-droom/Ekdys/actions/runs/49108399865) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49108399904)
