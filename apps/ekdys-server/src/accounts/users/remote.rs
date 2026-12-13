@@ -620,11 +620,16 @@ impl DirectoryAccess<'_> {
                 let raw = conversation.receive()?;
                 use password::Credential;
                 let credential = Credential::parse(&raw, true)?;
-                self.with(&authentication, |owner| {
-                    if let Some(secret) = credential.password() {
-                        let id = format!("user:{}", encode_hex(&received.user));
-                        let name = mailbox.as_ref().map_or(id.as_str(), |login| login.mailbox);
-                        let session = owner.login(name, secret, Instant::now(), &authentication)?;
+                drop(raw);
+                if let Some(secret) = credential.password() {
+                    let id = format!("user:{}", encode_hex(&received.user));
+                    let name = mailbox.as_ref().map_or(id.as_str(), |login| login.mailbox);
+                    let attempt = self.with(&authentication, |owner| {
+                        owner.prepare_password_login(name, Instant::now(), &authentication)
+                    })?;
+                    let verified = attempt.verify(secret);
+                    self.with(&authentication, |owner| {
+                        let session = owner.finish_password_login(verified, &authentication)?;
                         received.user = session.password_user(owner.active()?)?;
                         let remember = if let Credential::Remember(_, key) = credential {
                             owner.remember_login(&session, &key)?;
@@ -633,14 +638,16 @@ impl DirectoryAccess<'_> {
                             None
                         };
                         Ok((session, remember))
-                    } else if let Credential::Resume(key) = credential
-                        && mailbox.is_none()
-                    {
+                    })?
+                } else if let Credential::Resume(key) = credential
+                    && mailbox.is_none()
+                {
+                    self.with(&authentication, |owner| {
                         Ok((owner.resume_login(received.user, &key)?, Some(key)))
-                    } else {
-                        Err("account_unauthorized")
-                    }
-                })?
+                    })?
+                } else {
+                    return Err("account_unauthorized");
+                }
             } else {
                 (
                     self.with(&authentication, |owner| {

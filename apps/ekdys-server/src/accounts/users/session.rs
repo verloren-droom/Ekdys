@@ -9,6 +9,38 @@ pub(super) struct LoginTicket {
     ticket: Ticket,
 }
 
+pub(super) struct PendingPasswordLogin {
+    instance: Arc<()>,
+    expires: Instant,
+    user: Option<[u8; 16]>,
+    material: Zeroizing<[u8; 64]>,
+}
+
+pub(super) struct VerifiedPasswordLogin {
+    expires: Instant,
+    session: Option<UserSession>,
+}
+
+impl PendingPasswordLogin {
+    pub(super) fn verify(self, password: &str) -> VerifiedPasswordLogin {
+        let verified =
+            super::super::password::verify(&self.material[..32], &self.material[32..], password);
+        let session = self.user.filter(|_| verified).map(|user| {
+            let salt = Zeroizing::new(self.material[..32].try_into().expect("fixed password salt"));
+            UserSession::new(
+                self.instance,
+                user,
+                self.expires,
+                Authentication::Password(salt),
+            )
+        });
+        VerifiedPasswordLogin {
+            expires: self.expires,
+            session,
+        }
+    }
+}
+
 /// Fixed ordinary identity for trusted consumers, never a permission proof.
 pub struct UserIdentity {
     id: String,
@@ -185,6 +217,16 @@ impl UserDirectory {
         started: Instant,
         control: &MailControl<'_>,
     ) -> Result<UserSession, &'static str> {
+        let attempt = self.prepare_password_login(id, started, control)?;
+        self.finish_password_login(attempt.verify(password), control)
+    }
+
+    pub(super) fn prepare_password_login(
+        &mut self,
+        id: &str,
+        started: Instant,
+        control: &MailControl<'_>,
+    ) -> Result<PendingPasswordLogin, &'static str> {
         self.require_current(control)?;
         let expires = started
             .checked_add(Duration::from_secs(u64::from(
@@ -202,27 +244,33 @@ impl UserDirectory {
             Some(selected) => u.id == selected,
             None => ekdys_peer::account::email::same_mailbox(u.email.as_str(), id),
         });
-        let dummy = [0; 64];
-        let material = user.map_or(&dummy, |u| &*u.material);
-        let verified = super::super::password::verify(&material[..32], &material[32..], password);
-        let identity = user.filter(|u| u.enabled && verified).map(|u| {
-            (
-                u.id,
-                Zeroizing::new(u.material[..32].try_into().expect("fixed password salt")),
-            )
-        });
-        // KDF work never refreshes the operation or session deadline.
+        Ok(PendingPasswordLogin {
+            instance: active.instance.clone(),
+            expires,
+            user: user.filter(|u| u.enabled).map(|u| u.id),
+            // Unknown and disabled accounts still perform the fixed KDF.
+            material: user.map_or_else(|| Zeroizing::new([0; 64]), |u| u.material.clone()),
+        })
+    }
+
+    pub(super) fn finish_password_login(
+        &mut self,
+        verified: VerifiedPasswordLogin,
+        control: &MailControl<'_>,
+    ) -> Result<UserSession, &'static str> {
         self.require_current(control)?;
-        if Instant::now() >= expires {
+        if Instant::now() >= verified.expires {
             return Err("account_session_expired");
         }
-        let (user, salt) = identity.ok_or("account_unauthorized")?;
-        Ok(UserSession::new(
-            self.active()?.instance.clone(),
-            user,
-            expires,
-            Authentication::Password(salt),
-        ))
+        let session = verified.session.ok_or("account_unauthorized")?;
+        // Other requests can rotate credentials or retire the owner during the KDF.
+        session
+            .validate(self.active()?)
+            .map_err(|error| match error {
+                "account_session_revoked" => "account_unauthorized",
+                other => other,
+            })?;
+        Ok(session)
     }
 
     /// Trusted consumer gate. Call `current` immediately before each sensitive

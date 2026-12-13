@@ -11,6 +11,42 @@ fn login(
 }
 
 #[test]
+fn in_flight_password_login_rejects_rotated_credentials_and_survives_unrelated_changes() {
+    let directory = Directory::new();
+    let cancel = AtomicBool::new(false);
+    let control = control(&cancel);
+    let mut owner = directory.init(&control);
+    let mut mail = Mail::new();
+    let (alice, password) = activate(&mut owner, &mut mail, "alice@example.test", &control);
+    let (bob, other_password) = activate(&mut owner, &mut mail, "bob@example.test", &control);
+    let mut session = login(&mut owner, &alice, &password, &control);
+    let alice_attempt = owner
+        .prepare_password_login(&alice, Instant::now(), &control)
+        .unwrap();
+    let bob_attempt = owner
+        .prepare_password_login(&bob, Instant::now(), &control)
+        .unwrap();
+    let rotation = owner
+        .prepare_password_rotation(&mut session, &password, &control)
+        .unwrap();
+    let hash = rotation.candidate().record_hash().to_owned();
+    let mut receipt = Zeroizing::new(Vec::new());
+    rotation.commit(&hash, &mut *receipt).unwrap();
+
+    assert_eq!(
+        owner
+            .finish_password_login(alice_attempt.verify(&password), &control)
+            .err(),
+        Some("account_unauthorized")
+    );
+    let mut bob_session = owner
+        .finish_password_login(bob_attempt.verify(&other_password), &control)
+        .unwrap();
+    assert_eq!(whoami(&mut owner, &mut bob_session, &control).unwrap(), bob);
+    owner.close().unwrap();
+}
+
+#[test]
 fn password_rotation_revokes_old_sessions_devices_challenges_and_recovers_after_reopen() {
     let directory = Directory::new();
     let cancel = AtomicBool::new(false);
