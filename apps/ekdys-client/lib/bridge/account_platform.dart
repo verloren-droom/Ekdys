@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 enum AccountCapability {
+  ordinarySignIn,
   signIn,
   keepSessionWhenHidden,
   traySync,
@@ -17,7 +18,12 @@ abstract final class AccountPlatform {
   static Future<Set<AccountCapability>> capabilities() async {
     try {
       final values = await channel.invokeListMethod<String>('capabilities');
-      if (values == null || !values.contains(AccountCapability.signIn.name)) {
+      if (values == null ||
+          !values.any(
+            (value) =>
+                value == AccountCapability.signIn.name ||
+                value == AccountCapability.ordinarySignIn.name,
+          )) {
         return const {};
       }
       return Set.unmodifiable(

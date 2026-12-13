@@ -158,7 +158,9 @@ final class AccountConnection extends ChangeNotifier {
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
   final Set<AccountCapability> capabilities;
-  bool get supported => capabilities.contains(AccountCapability.signIn);
+  bool get _fullAccount => capabilities.contains(AccountCapability.signIn);
+  bool get supported =>
+      _fullAccount || capabilities.contains(AccountCapability.ordinarySignIn);
 
   static const _publicProfileKey = 'server.public-profile';
   static const _recentAccountKey = 'account.recent-id';
@@ -244,11 +246,12 @@ final class AccountConnection extends ChangeNotifier {
       : 0;
   bool get administrator => id != null && _serverManagement != null;
   bool get administratorProfile => _selection?.reference.administrator == true;
-  bool get canSignIn => supported && hasAccountProfile;
+  bool get canSignIn =>
+      supported && hasAccountProfile && (!administratorProfile || _fullAccount);
   bool isCurrentLogin(RecentLogin login) =>
       id == login.account && _selection?.reference.digest == login.digest;
   bool get canRegister =>
-      supported && (_selection?.reference.registration ?? false);
+      _fullAccount && (_selection?.reference.registration ?? false);
   String? _mailboxAddress;
   String? get mailbox => id == null ? null : _mailboxAddress;
   String? _nickname;
@@ -1226,10 +1229,14 @@ final class AccountConnection extends ChangeNotifier {
     final selection = fresh
         ? configuration.entries[ServerEntry.account] ?? configuration.selection
         : configuration.selection;
-    if (!selection.reference.passwordOnly) return false;
+    if (!selection.reference.passwordOnly ||
+        (selection.reference.administrator && !_fullAccount)) {
+      return false;
+    }
     final administrator = selection.reference.administrator;
     final alternate =
-        !administrator &&
+        _fullAccount &&
+            !administrator &&
             fresh &&
             configuration.administratorSelectors.isNotEmpty
         ? configuration.entries[ServerEntry.administrator]
@@ -1240,7 +1247,7 @@ final class AccountConnection extends ChangeNotifier {
       {
         ...labels,
         'darkAppearance': ?darkAppearance,
-        if (!administrator && emailLabels != null) ...{
+        if (_fullAccount && !administrator && emailLabels != null) ...{
           'mailConfigured': ?configuration.registrationMailConfigured,
           'approvalRequired': ?configuration.registrationApprovalRequired,
         },
@@ -1253,7 +1260,7 @@ final class AccountConnection extends ChangeNotifier {
       },
       administrator ? _acceptAdministrator : _acceptOrdinaryAccount,
       prefill: account,
-      emailLabels: administrator ? null : emailLabels,
+      emailLabels: _fullAccount && !administrator ? emailLabels : null,
       switchTarget: switchTarget,
       administratorSelection: alternate,
     );
@@ -1273,7 +1280,7 @@ final class AccountConnection extends ChangeNotifier {
     if (selection == null ||
         !hasAccountProfile ||
         id != null ||
-        (administratorProfile && !supported)) {
+        (administratorProfile && !_fullAccount)) {
       return false;
     }
     try {
@@ -1343,7 +1350,7 @@ final class AccountConnection extends ChangeNotifier {
         if (switching) 'switchFrom': previous,
         if (switchTarget?.login case final login?) 'restoreUser': login.account,
         'emailLabels': ?emailLabels,
-        if (runtime.pluginDirectory != null)
+        if (_fullAccount && runtime.pluginDirectory != null)
           'pluginLibrary': runtime.pluginDirectory!,
       });
       if (_attempt != attempt || response == null) return false;
@@ -2401,7 +2408,7 @@ final class AccountConnection extends ChangeNotifier {
   Future<bool> refreshProfile() => _accountCommand('profile');
 
   bool get hasWorkspaceSession =>
-      supported && session != null && runtime.pluginDirectory != null;
+      _fullAccount && session != null && runtime.pluginDirectory != null;
 
   bool get hasDeviceSession => supported && session != null;
 

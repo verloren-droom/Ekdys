@@ -13,6 +13,8 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		B85600010000000000000001 /* ServerProfileChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000001 /* ServerProfileChannel.swift */; };
 		B85600010000000000000002 /* AccountTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000002 /* AccountTransport.swift */; };
+		B85600010000000000000003 /* AccountLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000003 /* AccountLogin.swift */; };
+		B85600010000000000000004 /* AccountForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000004 /* AccountForm.swift */; };
 		EF7000010000000000000001 /* DeviceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000001 /* DeviceAccess.swift */; };
 		EF7000010000000000000002 /* DeviceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000002 /* DeviceCapture.swift */; };
 		EF7000010000000000000003 /* DevicePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000003 /* DevicePlatform.swift */; };
@@ -62,6 +64,8 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		B85600020000000000000001 /* ServerProfileChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfileChannel.swift; sourceTree = "<group>"; };
 		B85600020000000000000002 /* AccountTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountTransport.swift; sourceTree = "<group>"; };
+		B85600020000000000000003 /* AccountLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLogin.swift; sourceTree = "<group>"; };
+		B85600020000000000000004 /* AccountForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountForm.swift; sourceTree = "<group>"; };
 		EF7000020000000000000001 /* DeviceAccess.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceAccess.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000002 /* DeviceCapture.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceCapture.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000003 /* DevicePlatform.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "DevicePlatform.swift"; sourceTree = "<group>"; };
@@ -146,6 +150,8 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				B85600020000000000000001 /* ServerProfileChannel.swift */,
 				B85600020000000000000002 /* AccountTransport.swift */,
+				B85600020000000000000003 /* AccountLogin.swift */,
+				B85600020000000000000004 /* AccountForm.swift */,
 				EF7000020000000000000001 /* DeviceAccess.swift */,
 				EF7000020000000000000002 /* DeviceCapture.swift */,
 				EF7000020000000000000003 /* DevicePlatform.swift */,
@@ -329,6 +335,8 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				B85600010000000000000001 /* ServerProfileChannel.swift in Sources */,
 				B85600010000000000000002 /* AccountTransport.swift in Sources */,
+				B85600010000000000000003 /* AccountLogin.swift in Sources */,
+				B85600010000000000000004 /* AccountForm.swift in Sources */,
 				EF7000010000000000000001 /* DeviceAccess.swift in Sources */,
 				EF7000010000000000000002 /* DeviceCapture.swift in Sources */,
 				EF7000010000000000000003 /* DevicePlatform.swift in Sources */,

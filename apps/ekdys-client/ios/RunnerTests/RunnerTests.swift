@@ -9,8 +9,12 @@ final class RunnerTests: XCTestCase {
     let binding = String(repeating: "a", count: 64)
     for operation in [AccountTransport.Operation.login, .management, .registration] {
       let transport = try AccountTransport(binding: binding, operation: operation)
+      let ended = expectation(description: "Rust releases the endpoint")
+      transport.observeExit { ended.fulfill() }
       transport.cancel()
       XCTAssertEqual(transport.wait(), "server_channel_failed")
+      XCTAssertFalse(transport.running)
+      wait(for: [ended], timeout: 1)
     }
 
     let transport = try AccountTransport(binding: binding, operation: .login)
@@ -18,6 +22,29 @@ final class RunnerTests: XCTestCase {
       ["broken": true], sequence: 0, state: "logged-in", identity: [:]
     ))
     XCTAssertEqual(transport.wait(), "server_request_invalid")
+    var alreadyEnded = false
+    transport.observeExit { alreadyEnded = true }
+    XCTAssertTrue(alreadyEnded)
+  }
+
+  @MainActor
+  func testNativeAccountChannelAdvertisesOnlyConnectedFlows() async throws {
+    let accounts = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.accounts)
+    func call(_ method: String, _ args: Any? = nil) async -> Any? {
+      await withCheckedContinuation { continuation in
+        accounts.handle(FlutterMethodCall(methodName: method, arguments: args)) {
+          continuation.resume(returning: $0)
+        }
+      }
+    }
+    let capabilities = await call("capabilities")
+    XCTAssertEqual(capabilities as? [String], ["ordinarySignIn"])
+    for method in ["signIn", "resume", "changePassword", "checkSession"] {
+      let response = await call(method)
+      XCTAssertEqual((response as? FlutterError)?.code, "account_connection_failed")
+    }
+    let cancelled = await call("cancel")
+    XCTAssertNil(cancelled)
   }
 
   @MainActor

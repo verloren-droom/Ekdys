@@ -46,6 +46,8 @@ final class AccountTransport {
     }
   }
 
+  var running: Bool { completion.running }
+  func observeExit(_ observer: @escaping () -> Void) { completion.observe(observer) }
   func cancel() { channel.cancel() }
   func wait() -> String? { completion.wait() }
   deinit { channel.cancel() }
@@ -55,13 +57,27 @@ private final class Completion: @unchecked Sendable {
   private let condition = NSCondition()
   private var finished = false
   private var error: String?
+  private var observer: (() -> Void)?
+
+  var running: Bool { condition.withLock { !finished } }
+
+  func observe(_ callback: @escaping () -> Void) {
+    let ended = condition.withLock {
+      if !finished { observer = callback }
+      return finished
+    }
+    if ended { callback() }
+  }
 
   func finish(_ code: String?) {
     condition.lock()
     error = code
     finished = true
+    let callback = observer
+    observer = nil
     condition.broadcast()
     condition.unlock()
+    callback?()
   }
 
   func wait() -> String? {

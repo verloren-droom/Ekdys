@@ -6,6 +6,7 @@ import UIKit
   private(set) var devices: DeviceAccess?
   private var keyboard: KeyboardPresence?
   private(set) var serverProfiles: ServerProfileChannel?
+  private(set) var accounts: AccountLogin?
   private(set) var screenPrivacyEnabled = false
   override func application(
     _ application: UIApplication,
@@ -21,6 +22,8 @@ import UIKit
     keyboard?.close()
     keyboard = KeyboardPresence(messenger: messenger, active: UIApplication.didBecomeActiveNotification)
     serverProfiles = ServerProfileChannel(messenger: messenger)
+    accounts?.close()
+    accounts = AccountLogin(messenger: messenger)
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
         if call.method == "screenPrivacyCoverage" {
