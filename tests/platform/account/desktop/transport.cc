@@ -56,12 +56,18 @@ bool ExpireRead(const std::string& cli, const std::string& binding) {
 
 bool CliAdmitsPrivateTransport(const std::string& cli, const std::string& binding) {
   auto channel = AccountTransport::Open(cli, Operation::login, binding);
-  if (!channel) return false;
+  if (!channel) {
+    std::cerr << "Installed CLI launch failed\n";
+    return false;
+  }
   uint8_t byte;
   // With no root frame, the admitted CLI waits. A rejected channel exits
   // without reading input. Send an invalid empty frame once admission is observed.
   auto started = channel->Read(&byte, 1, Clock::now() + 100ms);
-  if (started.status != Status::expired) return false;
+  if (started.status != Status::expired) {
+    std::cerr << "Installed CLI exited or wrote before receiving a root frame\n";
+    return false;
+  }
   const auto deadline = Budget();
   const std::array<uint8_t, 36> input = {1};
   for (size_t offset = 0; offset < input.size();) {

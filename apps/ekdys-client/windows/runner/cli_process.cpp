@@ -37,7 +37,9 @@ Descriptor PrivateDescriptor() {
   const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
   if (!ConvertSidToStringSidW(user->User.Sid, &raw_sid)) return {nullptr, LocalFree};
   const std::unique_ptr<wchar_t, decltype(&LocalFree)> sid(raw_sid, LocalFree);
-  const auto rules = std::wstring(L"D:P(A;;GA;;;") + sid.get() + L")";
+  // Elevated tokens may default to the Administrators group as owner.
+  const auto rules = std::wstring(L"O:") + sid.get() + L"D:P(A;;GA;;;" +
+                     sid.get() + L")";
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
           rules.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
@@ -66,7 +68,7 @@ struct Pipe {
     SECURITY_ATTRIBUTES inherited{sizeof(inherited), nullptr, TRUE};
     auto client = Own(CreateFileW(name.c_str(),
                                   (child_reads ? GENERIC_READ : GENERIC_WRITE) |
-                                      FILE_READ_ATTRIBUTES,
+                                      FILE_READ_ATTRIBUTES | READ_CONTROL,
                                   0, &inherited, OPEN_EXISTING,
                                   FILE_FLAG_OVERLAPPED, nullptr));
     if (!client) return {};
