@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 from scripts import ROOT
 from scripts.ekdys_tools.processes import exit_on_signal, run_process_group
@@ -15,14 +16,19 @@ CHECK_TIMEOUT_SECONDS = 180
 RUST_TEST_BUILD_TIMEOUT_SECONDS = 600
 
 
-def run_command(command, env, timeout=CHECK_TIMEOUT_SECONDS):
+def run_command(command, env, timeout=CHECK_TIMEOUT_SECONDS, *, alongside=None):
     if os.name != "posix":
         raise RuntimeError("Workspace checks require POSIX process-group cleanup")
     print("+ " + " ".join(command), flush=True)
+    deadline = time.monotonic() + timeout
+
+    def wait(process):
+        if alongside:
+            run_command(alongside, env, timeout=max(0, deadline - time.monotonic()))
+        process.wait(timeout=max(0, deadline - time.monotonic()))
+
     try:
-        _, code, outlived = run_process_group(
-            command, lambda process: process.wait(timeout=timeout), cwd=ROOT, env=env,
-        )
+        _, code, outlived = run_process_group(command, wait, cwd=ROOT, env=env)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"check exceeded {timeout} seconds") from None
     if outlived:
@@ -75,6 +81,10 @@ def main():
         for command in commands:
             if command is prepare_rust_tests:
                 run_command(command, env, timeout=RUST_TEST_BUILD_TIMEOUT_SECONDS)
+            elif command is rust_tests:
+                # The compiled suites and rustdoc use independent processes.
+                # Both must finish within the original shared execution budget.
+                run_command([*command, "--tests"], env, alongside=[*command, "--doc"])
             else:
                 run_command(command, env)
     except (OSError, RuntimeError) as error:

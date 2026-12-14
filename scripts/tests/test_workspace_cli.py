@@ -110,12 +110,14 @@ class CheckCliTests(unittest.TestCase):
             "--locked", "--offline", "--", "-D", "warnings",
         ]))
         self.assertLess(build_fixtures, commands.index(["node", "plugins/build.mjs"]))
+        suite = [selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"]
+        run_tests = commands.index([*suite, "--tests"])
         self.assertLess(
             commands.index([selected_environment["CARGO"], "build", "--workspace", "--locked", "--offline"]),
-            commands.index([selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"]),
+            run_tests,
         )
-        run_tests = commands.index([selected_environment["CARGO"], "test", "--workspace", "--locked", "--offline"])
-        self.assertEqual(commands[run_tests - 1], [*commands[run_tests], "--no-run"])
+        self.assertEqual(commands[run_tests - 1], [*suite, "--no-run"])
+        self.assertEqual(initial[1][run_tests].kwargs["alongside"], [*suite, "--doc"])
         self.assertEqual(initial[1][run_tests - 1].kwargs["timeout"], 600)
         self.assertNotIn("timeout", initial[1][run_tests].kwargs)
         self.assertEqual(workspace.CHECK_TIMEOUT_SECONDS, 180)
