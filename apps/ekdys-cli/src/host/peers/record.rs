@@ -1,7 +1,7 @@
 //! One encrypted local pairing, selected independently; never a plugin grant.
 mod codec;
 mod policy;
-use super::{Mode, Selection};
+use super::{Mode, PairingLease, Selection};
 use crate::peers::{
     Control, Pairing,
     device::{DeviceBinding, DeviceDetails},
@@ -89,22 +89,22 @@ impl Drop for Lifetime {
     }
 }
 /// Observation only; owns no root, pairing, grant or file lease.
-pub(crate) struct RecordLease {
+struct RecordLease {
     alive: Arc<AtomicBool>,
     path: PathBuf,
     directory: (u64, u64),
     source: (u64, u64),
     hash: [u8; 32],
 }
-impl RecordLease {
-    pub(crate) fn check(&self) -> Result<(), &'static str> {
+impl PairingLease for RecordLease {
+    fn check(&self) -> Result<(), &'static str> {
         if self.alive.load(Ordering::Acquire) {
             Ok(())
         } else {
             Err("peer_pairing_changed")
         }
     }
-    pub(crate) fn current(&self) -> Result<(), &'static str> {
+    fn current(&self) -> Result<(), &'static str> {
         self.check()?;
         let result = (|| {
             let target = Target::open(&self.path, PairingPolicy)?;
@@ -270,7 +270,7 @@ impl PairingRecord {
             Mode::Connect => Selection::connect(pairing, address, &active.metadata.name)?,
             Mode::Listen => Selection::listen(pairing, address)?,
         };
-        selection.record = Some(lease);
+        selection.record = Some(Box::new(lease));
         selection.device = active.metadata.device.clone();
         Ok(selection)
     }

@@ -10,7 +10,6 @@ mod gui_frames;
 pub mod host;
 pub mod package_release;
 pub mod packages;
-#[cfg(unix)]
 pub mod peers;
 #[cfg(any(unix, windows))]
 mod plugin_library;

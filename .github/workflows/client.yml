@@ -127,20 +127,19 @@ jobs:
           "target=$target" >> $env:GITHUB_OUTPUT
           "CARGO_TARGET_DIR=$env:GITHUB_WORKSPACE/apps/ekdys-client/build/windows/x64/rust" >> $env:GITHUB_ENV
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'windows' || matrix.platform == 'linux'
         with:
           node-version: '24.22.2'
           package-manager-cache: false
-      - name: Generate Windows test fixtures and verify plugin builds
-        if: matrix.platform == 'windows'
-        shell: pwsh
+      - name: Build plugin fixtures for the bundled desktop CLI
+        if: matrix.platform == 'windows' || matrix.platform == 'linux'
+        shell: bash
         run: |
           npm --prefix sdk/ts ci --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix sdk/ts run build:fixtures
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node plugins/build.mjs
-          exit $LASTEXITCODE
+      - name: Verify Windows plugin builds
+        if: matrix.platform == 'windows'
+        run: node plugins/build.mjs
       - name: Verify Windows worker process isolation
         if: matrix.platform == 'windows'
         shell: pwsh

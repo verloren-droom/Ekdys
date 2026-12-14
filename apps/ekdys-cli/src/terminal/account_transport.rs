@@ -19,7 +19,7 @@ pub(super) fn with_channel(
     run: impl FnOnce(&LocalCipher, &mut dyn Transport) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     ekdys_cli::account_channel::validate_binding(expected)?;
-    platform::with_channel(|channel| {
+    super::private_channel::with_channel(false, |channel| {
         let cipher = open_cipher(expected, channel)?;
         run(&cipher, channel)
     })

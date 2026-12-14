@@ -10,14 +10,14 @@ use zeroize::Zeroizing;
 pub struct Selection {
     pairing: Pairing,
     pub(crate) device: Option<crate::peers::device::DeviceBinding>,
-    pub(crate) record: Option<super::record::RecordLease>,
+    pub(super) record: Option<Box<dyn super::PairingLease>>,
     pub(crate) authority: Option<crate::peers::account::AuthorityClient>,
     pub(super) address: SocketAddrV4,
     name: Option<String>,
 }
 pub(super) struct Exchanged {
     pub body: Zeroizing<Vec<u8>>,
-    pub record: Option<super::record::RecordLease>,
+    pub record: Option<Box<dyn super::PairingLease>>,
     pub authority: Option<crate::peers::account::AuthorityClient>,
 }
 impl Selection {

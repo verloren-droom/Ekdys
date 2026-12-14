@@ -6,8 +6,10 @@ mod server_profile;
 mod servers;
 
 mod execution;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod peers;
+#[cfg(any(unix, windows))]
+mod private_channel;
 
 use ekdys_cli::host::widget::WidgetSession;
 use ekdys_cli::host::{CallError, execute_authorized};
@@ -410,7 +412,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
     if args.first().is_some_and(|arg| arg == "server") {
         return server_profile::run(&args[1..]).map_err(CallError::from);
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if args.first().is_some_and(|arg| arg == "p2p") {
         return peers::run(&args[1..]).map_err(CallError::from);
     }

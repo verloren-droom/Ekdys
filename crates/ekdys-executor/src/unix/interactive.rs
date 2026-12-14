@@ -49,18 +49,7 @@ fn run(
     exchange: impl FnOnce(&str) -> Result<String, &'static str>,
 ) -> Result<String, &'static str> {
     let started = Instant::now();
-    let mut report = DeadlineReport {
-        stage: DeadlineStage::BeforePrepare,
-        elapsed_ms: 0,
-        spawn_started_ms: None,
-        spawn_finished_ms: None,
-        request_frame_bytes: 0,
-        request_written: 0,
-        response_received: 0,
-        response_frame_bytes: None,
-        response_eof: false,
-        worker_exited: false,
-    };
+    let mut report = DeadlineReport::before_prepare();
     let phase = deadline.min(started + Duration::from_secs(1));
     check_control(started, phase, cancellation, &report).map_err(ExecutorError::code)?;
     if program.source.len() > protocol::MAX_SOURCE_BYTES {

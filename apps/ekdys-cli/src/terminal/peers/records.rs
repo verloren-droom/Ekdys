@@ -1,64 +1,51 @@
 //! Private terminal assembly. Pairing storage/crypto and grants stay in owners.
-use super::Execution;
 use super::{
     Control, LocalChannel, MAX_PLUGIN_PEER_BYTES, Mode, approve, deliver, input_error, load_plugin,
     plugin_exchange,
+};
+use super::{
+    Execution,
+    material::{self, Material},
+    text,
 };
 use ekdys_cli::{
     host::peers::record::{PairingRecord, RecordKey, RecordMaterial},
     peers,
 };
-use std::{
-    ffi::OsString,
-    io::{self, Read},
-    net::SocketAddrV4,
-    os::fd::AsFd,
-    path::Path,
-};
+use std::{ffi::OsString, io::Read, net::SocketAddrV4, path::Path};
 use zeroize::Zeroizing;
-fn text(value: &OsString) -> Result<&str, &'static str> {
-    value.to_str().ok_or("peer_arguments_invalid")
-}
 fn key(channel: &mut LocalChannel<'_>) -> Result<RecordKey, &'static str> {
     let mut bytes = Zeroizing::new([0; 32]);
     channel.read_exact(bytes.as_mut()).map_err(input_error)?;
     RecordKey::new(bytes)
 }
-fn field(
-    channel: &mut LocalChannel<'_>,
-    length: usize,
-) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let mut bytes = Zeroizing::new(vec![0; length]);
-    channel.read_exact(&mut bytes).map_err(input_error)?;
-    Ok(bytes)
+enum Command<'a> {
+    Write {
+        path: &'a Path,
+        profile: &'a str,
+        expected: Option<&'a str>,
+        device: Option<(&'a str, &'a str)>,
+        peer: &'a str,
+        crl: &'a str,
+        scope: &'a str,
+        name: &'a str,
+    },
+    Revoke {
+        path: &'a Path,
+        profile: &'a str,
+        expected: &'a str,
+    },
+    Exchange {
+        sdk: bool,
+        package: &'a Path,
+        mode: Mode,
+        address: SocketAddrV4,
+        path: &'a Path,
+        profile: &'a str,
+        expected: &'a str,
+    },
 }
 pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
-    enum Command<'a> {
-        Write {
-            path: &'a Path,
-            profile: &'a str,
-            expected: Option<&'a str>,
-            device: Option<(&'a str, &'a str)>,
-            peer: &'a str,
-            crl: &'a str,
-            scope: &'a str,
-            name: &'a str,
-        },
-        Revoke {
-            path: &'a Path,
-            profile: &'a str,
-            expected: &'a str,
-        },
-        Exchange {
-            sdk: bool,
-            package: &'a Path,
-            mode: Mode,
-            address: SocketAddrV4,
-            path: &'a Path,
-            profile: &'a str,
-            expected: &'a str,
-        },
-    }
     let command = match args {
         [op, path, profile, rest @ ..]
             if op == "pair" || op == "update" || op == "pair-device" || op == "update-device" =>
@@ -143,15 +130,12 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if expected.is_some_and(|s| ekdys_core::encoding::parse_hex::<32>(s).is_none()) {
         return Err("peer_pairing_hash_invalid");
     }
-    let input = io::stdin();
-    let output = io::stdout();
-    let mut channel = if matches!(&command, Command::Exchange { sdk: true, .. }) {
-        LocalChannel::with_output(input.as_fd(), output.as_fd())
-    } else {
-        LocalChannel::new(input.as_fd())
-    }
-    .map_err(|_| "peer_channel_required")?;
-    let key = key(&mut channel)?;
+    let separate_output = matches!(&command, Command::Exchange { sdk: true, .. });
+    super::with_channel(separate_output, |channel| execute(channel, command))
+}
+
+fn execute(channel: &mut LocalChannel<'_>, command: Command<'_>) -> Result<(), &'static str> {
+    let key = key(channel)?;
     let idle = channel.idle_observer();
     let cancelled = || !idle();
     let control = Control::new(channel.started, &cancelled);
@@ -173,25 +157,12 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
                     peers::device::DeviceBinding::new(key, revision, peer, &proof)
                 })
                 .transpose()?;
-            let mut header = [0; 16];
-            channel.read_exact(&mut header).map_err(input_error)?;
-            let lengths: [usize; 4] = std::array::from_fn(|i| {
-                u32::from_be_bytes(header[4 * i..4 * i + 4].try_into().unwrap()) as usize
-            });
-            for (n, max) in lengths.into_iter().zip([
-                peers::MAX_ROOTS_BYTES,
-                peers::MAX_REVOCATION_BYTES,
-                peers::MAX_CHAIN_BYTES,
-                peers::MAX_KEY_BYTES,
-            ]) {
-                if n == 0 || n > max {
-                    return Err("peer_material_invalid");
-                }
-            }
-            let roots = field(&mut channel, lengths[0])?;
-            let crls = field(&mut channel, lengths[1])?;
-            let chain = field(&mut channel, lengths[2])?;
-            let private_key = field(&mut channel, lengths[3])?;
+            let Material {
+                roots,
+                crls,
+                chain,
+                private_key,
+            } = Material::read(channel)?;
             let material = RecordMaterial {
                 device,
                 peer_sha256: peer,
@@ -237,13 +208,13 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
             {
                 return Err("peer_payload_too_large");
             }
-            let payload = field(&mut channel, length)?;
+            let payload = material::field(channel, length)?;
             let mut record = PairingRecord::open(path, profile, expected, key, &control)?;
             let details = record.details(&control)?;
             let (peer, scope) = (details.peer_sha256.to_owned(), details.scope.to_owned());
             let selection = record.select(mode, address, &control)?;
             let result = plugin_exchange(
-                &mut channel,
+                channel,
                 plugin,
                 selection,
                 &peer,
@@ -265,7 +236,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     let description =
         serde_json::to_string(&proposed.details()).map_err(|_| "peer_pairing_invalid")?;
     let confirmation = proposed.details().record_sha256;
-    approve(&mut channel, Some((6, &description)))?;
+    approve(channel, Some((6, &description)))?;
     let record = proposed.commit(&confirmation, &control)?;
     let description = serde_json::to_string(
         &record
@@ -273,8 +244,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
             .map_err(|_| "peer_pairing_unknown")?,
     )
     .map_err(|_| "peer_pairing_unknown")?;
-    let result =
-        deliver(&mut channel, 7, description.as_bytes()).map_err(|_| "peer_pairing_unknown");
+    let result = deliver(channel, 7, description.as_bytes()).map_err(|_| "peer_pairing_unknown");
     let closed = record.close();
     match (result, closed) {
         (_, Err(_)) => Err("peer_pairing_unknown_cleanup_failed"),

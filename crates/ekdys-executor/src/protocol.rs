@@ -455,7 +455,7 @@ pub fn read_interaction(mut reader: impl Read) -> Result<JsonText, ExecutorError
     })?;
     JsonText::new(text).map_err(|_| ExecutorError::Protocol)
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn interaction_text(bytes: &[u8]) -> Result<&str, ExecutorError> {
     if bytes.first() != Some(&INTERACTION) || bytes.len() > ekdys_core::MAX_JSON_BYTES + 1 {
         return Err(ExecutorError::Protocol);

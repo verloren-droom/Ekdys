@@ -1,6 +1,10 @@
 //! One real CLI and pinned TLS journey through both platform custody paths.
 
-use super::{DEPLOYMENT, INSTANCE, cli, profile, refused, serve};
+use super::{
+    DEPLOYMENT, INSTANCE, cli,
+    private_channel::{channel, finish},
+    profile, refused, serve,
+};
 use ekdys_cli::{
     account_channel::{FrontendCredential, FrontendFrames, FrontendLogin},
     server_channel::LocalCipher,
@@ -17,9 +21,8 @@ use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener},
-    process::{Child, Output, Stdio},
+    process::Stdio,
     thread,
-    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -426,7 +429,10 @@ fn cli_account_session<'scope, 'env: 'scope>(
 fn native_account_library_reuses_the_authenticated_session_without_a_cli_process() {
     use ekdys_cli::account_channel::{PreparedLogin, open_cipher};
     use ekdys_executor::local_channel::LocalChannel;
-    use std::os::{fd::AsFd, unix::net::UnixStream};
+    use std::{
+        os::{fd::AsFd, unix::net::UnixStream},
+        time::Duration,
+    };
 
     public_password_login(&[PASSWORD.as_bytes()], |threads, digest, profile| {
         let (caller, adapter) = UnixStream::pair().unwrap();
@@ -717,45 +723,4 @@ fn send_peer_frame(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     output.write_all(&(bytes.len() as u32).to_be_bytes())?;
     output.write_all(bytes)?;
     output.flush()
-}
-
-#[cfg(unix)]
-fn channel(
-    command: &mut std::process::Command,
-) -> (impl Write + Send + use<>, impl Read + Send + use<>) {
-    use std::os::{fd::OwnedFd, unix::net::UnixStream};
-    let (caller, child) = UnixStream::pair().unwrap();
-    caller
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    caller
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    command.stdin(OwnedFd::from(child)).stdout(Stdio::piped());
-    (caller.try_clone().unwrap(), caller)
-}
-
-#[cfg(windows)]
-fn channel(
-    command: &mut std::process::Command,
-) -> (impl Write + Send + use<>, impl Read + Send + use<>) {
-    let (input, writer) = ekdys_private::inherited_pipes::input_pipe().unwrap();
-    let (output, reader) = ekdys_private::inherited_pipes::output_pipe().unwrap();
-    command.stdin(input).stdout(output);
-    (writer, reader)
-}
-
-fn finish(mut child: Child) -> Output {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let error = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().unwrap(),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            Ok(None) => break io::Error::from(io::ErrorKind::TimedOut),
-            Err(error) => break error,
-        }
-    };
-    let _ = child.kill();
-    child.wait().unwrap();
-    panic!("account CLI child: {error}");
 }

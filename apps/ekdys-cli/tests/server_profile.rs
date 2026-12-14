@@ -5,6 +5,12 @@ mod pki;
 #[cfg(any(unix, windows))]
 #[path = "server_profile/account_commands.rs"]
 mod account_commands;
+#[cfg(any(unix, windows))]
+#[path = "server_profile/peer_commands.rs"]
+mod peer_commands;
+#[cfg(any(unix, windows))]
+#[path = "server_profile/private_channel.rs"]
+mod private_channel;
 
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{management, password, services};

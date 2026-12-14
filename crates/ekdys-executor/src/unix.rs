@@ -75,18 +75,7 @@ pub(crate) fn execute(
     let deadline = started
         .checked_add(timeout)
         .ok_or(ExecutorError::InvalidLimits)?;
-    let mut report = DeadlineReport {
-        stage: DeadlineStage::BeforePrepare,
-        elapsed_ms: 0,
-        spawn_started_ms: None,
-        spawn_finished_ms: None,
-        request_frame_bytes: 0,
-        request_written: 0,
-        response_received: 0,
-        response_frame_bytes: None,
-        response_eof: false,
-        worker_exited: false,
-    };
+    let mut report = DeadlineReport::before_prepare();
     check_control(started, deadline, cancellation, &report)?;
     // Reject oversized inputs before encoding or creating OS resources.
     if program.source.len() > protocol::MAX_SOURCE_BYTES {

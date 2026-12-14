@@ -1,5 +1,6 @@
 //! Plugin-owned requests, Host-owned one-use approval, CLI-owned peer transport.
 //! Wire data cannot select identity, endpoint, credentials, grant or another app.
+#[cfg(unix)]
 pub mod record;
 mod selection;
 pub use selection::Selection;
@@ -11,6 +12,13 @@ use ekdys_core::{
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddrV4, time::Instant};
 use zeroize::Zeroizing;
+
+/// A stored pairing keeps its original owner's checks through final delivery.
+/// Explicit single-use TLS material has no record to watch.
+pub(super) trait PairingLease: Send + Sync {
+    fn check(&self) -> Result<(), &'static str>;
+    fn current(&self) -> Result<(), &'static str>;
+}
 
 pub const MAX_PLUGIN_PEER_BYTES: usize = 16384;
 #[derive(Clone, Copy, Serialize, PartialEq, Eq)]
@@ -294,7 +302,7 @@ pub(crate) struct Completed<'a> {
     plugin: String,
     ticket: CallTicket,
     capability: Capability,
-    record: Option<record::RecordLease>,
+    record: Option<Box<dyn PairingLease>>,
     started: Instant,
     cancelled: &'a dyn Fn() -> bool,
     authority: Option<crate::peers::account::AuthorityClient>,

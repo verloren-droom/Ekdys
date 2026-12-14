@@ -151,6 +151,24 @@ pub struct DeadlineReport {
     pub worker_exited: bool,
 }
 
+#[cfg(any(unix, windows))]
+impl DeadlineReport {
+    fn before_prepare() -> Self {
+        Self {
+            stage: DeadlineStage::BeforePrepare,
+            elapsed_ms: 0,
+            spawn_started_ms: None,
+            spawn_finished_ms: None,
+            request_frame_bytes: 0,
+            request_written: 0,
+            response_received: 0,
+            response_frame_bytes: None,
+            response_eof: false,
+            worker_exited: false,
+        }
+    }
+}
+
 /// Diagnostics omit source, payloads, environment, paths and exceptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutorError {
@@ -273,7 +291,7 @@ fn milliseconds(duration: Duration) -> u64 {
 
 /// Fresh worker with exactly one parent-owned request/continuation. The Host
 /// callback owns all authorization and network effects; no callback is serialized.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn execute_interactive<'a>(
     command: WorkerCommand,
     program: impl Into<ekdys_core::PluginProgram<'a>>,
@@ -284,7 +302,11 @@ pub fn execute_interactive<'a>(
     exchange: impl FnOnce(&str) -> Result<String, &'static str>,
 ) -> Result<String, &'static str> {
     let started = Instant::now();
-    let result = unix::interactive::execute(
+    #[cfg(unix)]
+    use unix::interactive::execute;
+    #[cfg(windows)]
+    use windows::execute_interactive as execute;
+    let result = execute(
         command,
         program.into(),
         input,

@@ -1,24 +1,24 @@
 //! One local approval, a single peer exchange, and private result delivery.
 mod events;
+#[cfg(unix)]
 mod file;
+mod material;
+#[cfg(unix)]
 mod records;
+use super::private_channel::{self, LocalChannel};
 use ekdys_cli::host::{
     peers::{MAX_PLUGIN_PEER_BYTES, Mode, Selection},
     plugins::{ClientPlugins, PeerCall},
 };
-use ekdys_cli::peers::{
-    self, Control, Listener, MAX_CHAIN_BYTES, MAX_KEY_BYTES, MAX_PAYLOAD_BYTES,
-    MAX_REVOCATION_BYTES, MAX_ROOTS_BYTES, Pairing, Reference, Revocations,
-};
+use ekdys_cli::peers::{self, Control, Listener, MAX_PAYLOAD_BYTES, Pairing, Reference};
 use ekdys_core::{Consent, encoding::encode_hex};
-use ekdys_executor::{ExecutionReport, local_channel::LocalChannel};
+use ekdys_executor::ExecutionReport;
 use ekdys_package::Package;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     ffi::OsString,
     io::{self, Read, Write},
     net::SocketAddrV4,
-    os::fd::AsFd,
     path::Path,
 };
 use zeroize::Zeroizing;
@@ -27,10 +27,22 @@ const USAGE: &str = "ekdys-cli p2p connect IPV4:PORT SERVER_NAME PEER_CERT_SHA25
 ekdys-cli p2p listen IPV4:PORT PEER_CERT_SHA256 CRL_SHA256 SCOPE\n\
 ekdys-cli p2p plugin PACKAGE_DIR connect IPV4:PORT SERVER_NAME PEER_CERT_SHA256 CRL_SHA256 SCOPE\n\
 ekdys-cli p2p plugin PACKAGE_DIR listen IPV4:PORT PEER_CERT_SHA256 CRL_SHA256 SCOPE\n\
-async SDK: replace plugin with sdk; payload is bounded PeerRequest JSON; separate verified stdin/stdout sockets\n\
+async SDK: replace plugin with sdk; payload is bounded PeerRequest JSON; separate verified stdin/stdout endpoints\n\
 isolated async plugin: replace plugin with worker; same private input, approval and result framing\n\
 online account: p2p account-worker PACKAGE_DIR AUTH_IPV4:PORT AUTH_NAME AUTH_CERT_SHA256 INSTANCE DEPLOYMENT USER DEVICE_GENERATION DEVICE_PUBLIC_KEY CERT_REVISION connect|listen ...\n\
 account input: device certificate signature64, then original TLS/input fields; current authority is independently selected\n\
+events: p2p events APP_DIR EXT_DIR_OR_- IPV4:PORT PEER_CERT_SHA256 CRL_SHA256 COUNT\n\
+plugin approval: 4+metadata_len(u32be)+metadata_json+challenge32; verify actual body hash before echo\n\
+plugin result: 5+json_len(u32be)+peer_result_json; client plugin body limit 16384\n\
+fixed 15s total\n\
+input: roots_len,crls_len,chain_len,key_len,payload_len (u32be), then bounded PEM roots/crls/chain/key and payload\n\
+approval: receive 1+challenge32, independently confirm peer and payload, echo challenge32\n\
+ready: receive 2+ipv4(4)+port(u16be); result: 3+length(u32be)+payload\n\
+keep the controller write side open and idle; any extra byte or EOF cancels\n\
+no key/payload files, argv, env or public output; no persistent plugin grants\n";
+
+#[cfg(unix)]
+const PLATFORM_USAGE: &str = "stdin: verified same-UID anonymous AF_UNIX stream socketpair\n\
 bulk transfer: p2p file (send|forward) IPV4:PORT TLS_NAME PEER_CERT_SHA256 | p2p file (receive|resume-receive|repair-receive) IPV4:PORT PEER_CERT_SHA256 [--compress] [--progress]\n\
 pairing: p2p pair RECORD PROFILE PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
 pairing update: p2p update RECORD PROFILE CURRENT_SHA256 PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
@@ -39,31 +51,50 @@ device update: p2p update-device RECORD PROFILE CURRENT_SHA256 DEVICE_PUBLIC_KEY
 device input: record root32, device signature64, then original four lengths and TLS material\n\
 pairing revocation: p2p revoke RECORD PROFILE CURRENT_SHA256\n\
 paired plugin: p2p paired PACKAGE_DIR connect|listen IPV4:PORT RECORD PROFILE CURRENT_SHA256\n\
-paired async SDK: replace paired with paired-sdk; payload is PeerRequest JSON\n\
-plugin approval: 4+metadata_len(u32be)+metadata_json+challenge32; verify actual body hash before echo\n\
-plugin result: 5+json_len(u32be)+peer_result_json; client plugin body limit 16384\n\
-stdin: verified same-UID anonymous AF_UNIX stream socketpair, fixed 15s total\n\
-input: roots_len,crls_len,chain_len,key_len,payload_len (u32be), then bounded PEM roots/crls/chain/key and payload\n\
-approval: receive 1+challenge32, independently confirm peer and payload, echo challenge32\n\
-ready: receive 2+ipv4(4)+port(u16be); result: 3+length(u32be)+payload\n\
-keep the controller write side open and idle; any extra byte or EOF cancels\n\
-no key/payload files, argv, env or public output; no account login or plugin grants\n";
+paired async SDK: replace paired with paired-sdk; payload is PeerRequest JSON\n";
+#[cfg(windows)]
+const PLATFORM_USAGE: &str = "stdin/stdout: private overlapped pipes from the direct parent\n";
+
+fn with_channel<T>(
+    separate_output: bool,
+    run: impl FnOnce(&mut LocalChannel<'_>) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    private_channel::with_channel(separate_output, run).map_err(|code| match code {
+        "local_channel_required" | "local_channel_io" | "local_channel_unsupported" => {
+            "peer_channel_required"
+        }
+        _ => code,
+    })
+}
+
+fn text(value: &OsString) -> Result<&str, &'static str> {
+    value.to_str().ok_or("peer_arguments_invalid")
+}
 
 pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
-    fn text(value: &OsString) -> Result<&str, &'static str> {
-        value.to_str().ok_or("peer_arguments_invalid")
-    }
     if matches!(args, [help] if help == "--help") {
-        return super::write_stdout(format_args!("{USAGE}"));
+        return super::write_stdout(format_args!("{USAGE}{PLATFORM_USAGE}"));
     }
+    #[cfg(unix)]
     if args.first().is_some_and(|value| value == "file") {
         return file::run(args);
     }
-    if matches!(args.first(),Some(value) if value=="events") {
+    if args.first().is_some_and(|value| value == "events") {
         return events::run(args);
     }
-    if matches!(args.first(), Some(value) if value == "pair" || value == "update" || value == "pair-device" || value == "update-device" || value == "revoke" || value == "paired" || value == "paired-sdk")
-    {
+    #[cfg(unix)]
+    if matches!(
+        args.first().and_then(|value| value.to_str()),
+        Some(
+            "pair"
+                | "update"
+                | "pair-device"
+                | "update-device"
+                | "revoke"
+                | "paired"
+                | "paired-sdk"
+        )
+    ) {
         return records::run(args);
     }
     struct Account<'a> {
@@ -74,7 +105,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         key: &'a str,
         certificate_revision: &'a str,
     }
-    let (plugin_path, sdk, interactive, account, args) = match args {
+    let (plugin_path, execution, account, args) = match args {
         [
             first,
             path,
@@ -106,8 +137,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
             }
             (
                 Some(Path::new(path)),
-                false,
-                true,
+                Execution::InteractiveWorker,
                 Some(Account {
                     address,
                     name: text(name)?,
@@ -121,12 +151,17 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         }
         [first, path, rest @ ..] if first == "plugin" || first == "sdk" || first == "worker" => (
             Some(Path::new(path)),
-            first == "sdk",
-            first == "worker",
+            if first == "sdk" {
+                Execution::BoundSdk
+            } else if first == "worker" {
+                Execution::InteractiveWorker
+            } else {
+                Execution::RequestWorker
+            },
             None,
             rest,
         ),
-        _ => (None, false, false, None, args),
+        _ => (None, Execution::RequestWorker, None, args),
     };
     let (listening, address, name, expected, crl_expected, scope) = match args {
         [mode, address, name, expected, crls, scope] if mode == "connect" => {
@@ -141,137 +176,86 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     };
     let address: SocketAddrV4 = text(address)?.parse().map_err(|_| "peer_address_invalid")?;
     peers::validate_address(address, listening)?;
-    let reference = Reference::new(text(expected)?, text(scope)?)?;
+    let expected = text(expected)?;
+    let scope = text(scope)?;
+    let reference = Reference::new(expected, scope)?;
     let crl_expected = text(crl_expected)?;
     if ekdys_core::encoding::parse_hex::<32>(crl_expected).is_none() {
         return Err("peer_revocation_reference_invalid");
     }
     let plugin = plugin_path.map(load_plugin).transpose()?;
-    let input = io::stdin();
-    let output = io::stdout();
-    let mut channel = if sdk {
-        LocalChannel::with_output(input.as_fd(), output.as_fd())
-    } else {
-        LocalChannel::new(input.as_fd())
-    }
-    .map_err(|_| "peer_channel_required")?;
-    let device = if let Some(account) = &account {
-        let mut proof = [0; 64];
-        channel.read_exact(&mut proof).map_err(input_error)?;
-        Some(peers::device::DeviceBinding::new(
-            account.key,
-            account.certificate_revision,
-            text(expected)?,
-            &proof,
-        )?)
-    } else {
-        None
-    };
-    let mut header = [0; 20];
-    channel.read_exact(&mut header).map_err(input_error)?;
-    let lengths: [usize; 5] = std::array::from_fn(|i| {
-        u32::from_be_bytes(
-            header[4 * i..4 * i + 4]
-                .try_into()
-                .expect("four header bytes"),
-        ) as usize
-    });
-    for (i, max) in [
-        MAX_ROOTS_BYTES,
-        MAX_REVOCATION_BYTES,
-        MAX_CHAIN_BYTES,
-        MAX_KEY_BYTES,
-        if sdk {
+    let sdk = execution == Execution::BoundSdk;
+    with_channel(sdk, |channel| {
+        let device = if let Some(account) = &account {
+            let mut proof = [0; 64];
+            channel.read_exact(&mut proof).map_err(input_error)?;
+            Some(peers::device::DeviceBinding::new(
+                account.key,
+                account.certificate_revision,
+                expected,
+                &proof,
+            )?)
+        } else {
+            None
+        };
+        let max_payload = if sdk {
             ekdys_core::MAX_JSON_BYTES
         } else if plugin.is_some() {
             MAX_PLUGIN_PEER_BYTES
         } else {
             MAX_PAYLOAD_BYTES
-        },
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if lengths[i] > max || i < 4 && lengths[i] == 0 {
-            return Err("peer_material_invalid");
-        }
-    }
-    fn read_field(
-        channel: &mut LocalChannel<'_>,
-        length: usize,
-    ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-        let mut bytes = Zeroizing::new(vec![0; length]);
-        channel.read_exact(&mut bytes).map_err(input_error)?;
-        Ok(bytes)
-    }
-    let roots = read_field(&mut channel, lengths[0])?;
-    let crls = read_field(&mut channel, lengths[1])?;
-    let revocations = Revocations::new(crl_expected, &crls)?;
-    drop(crls);
-    let chain = read_field(&mut channel, lengths[2])?;
-    let key = read_field(&mut channel, lengths[3])?;
-    let payload = read_field(&mut channel, lengths[4])?;
-    let pairing = Pairing::new(reference, &roots, &chain, key, revocations)?;
-    let authority = account
-        .map(|account| {
-            peers::account::AuthorityClient::new(
-                &pairing,
-                account.address,
-                account.name,
-                account.pin,
-                account.selection,
-            )
-        })
-        .transpose()?;
-    // Material is consumed before approving or creating any network resource.
-    drop((roots, chain));
-    if let Some(plugin) = plugin {
-        let mut selection = if listening {
-            Selection::listen(pairing, address)?
-        } else {
-            Selection::connect(pairing, address, name)?
         };
-        if let (Some(device), Some(authority)) = (device, authority) {
-            selection = selection.account_device(device, authority)?;
-        }
-        return plugin_exchange(
-            &mut channel,
-            plugin,
-            selection,
-            text(expected)?,
-            text(scope)?,
-            payload,
-            if sdk {
-                Execution::BoundSdk
-            } else if interactive {
-                Execution::InteractiveWorker
+        let (pairing, payload) =
+            material::read_request(channel, reference, crl_expected, max_payload)?;
+        let authority = account
+            .map(|account| {
+                peers::account::AuthorityClient::new(
+                    &pairing,
+                    account.address,
+                    account.name,
+                    account.pin,
+                    account.selection,
+                )
+            })
+            .transpose()?;
+        if let Some(plugin) = plugin {
+            let mut selection = if listening {
+                Selection::listen(pairing, address)?
             } else {
-                Execution::RequestWorker
-            },
-        );
-    }
-    approve(&mut channel, None)?;
-    let listener = if listening {
-        let cancelled = || !channel.peer_is_idle();
-        let control = Control::new(channel.started, &cancelled);
-        Some(Listener::bind(address, &control)?)
-    } else {
-        None
-    };
-    let selected = match &listener {
-        Some(listener) => listener.local_addr()?,
-        None => address,
-    };
-    ready(&mut channel, selected)?;
-    let body = {
-        let cancelled = || !channel.peer_is_idle();
-        let control = Control::new(channel.started, &cancelled);
-        match listener {
-            Some(listener) => listener.exchange(pairing, &payload, &control)?,
-            None => pairing.connect(address, name, &payload, &control)?,
+                Selection::connect(pairing, address, name)?
+            };
+            if let (Some(device), Some(authority)) = (device, authority) {
+                selection = selection.account_device(device, authority)?;
+            }
+            return plugin_exchange(
+                channel, plugin, selection, expected, scope, payload, execution,
+            );
         }
+        raw_exchange(channel, pairing, listening, address, name, &payload)
+    })
+}
+
+fn raw_exchange(
+    channel: &mut LocalChannel<'_>,
+    pairing: Pairing,
+    listening: bool,
+    address: SocketAddrV4,
+    name: &str,
+    payload: &[u8],
+) -> Result<(), &'static str> {
+    approve(channel, None)?;
+    let idle = channel.idle_observer();
+    let cancelled = || !idle();
+    let control = Control::new(channel.started, &cancelled);
+    let body = if listening {
+        let listener = Listener::bind(address, &control)?;
+        ready(channel, listener.local_addr()?)?;
+        listener.exchange(pairing, payload, &control)?
+    } else {
+        ready(channel, address)?;
+        pairing.connect(address, name, payload, &control)?
     };
-    deliver(&mut channel, 3, &body)
+    deliver(channel, 3, &body)
 }
 
 fn load_plugin(path: &Path) -> Result<(ClientPlugins, String, String), &'static str> {

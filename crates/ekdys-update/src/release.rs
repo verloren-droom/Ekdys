@@ -46,10 +46,12 @@ pub struct Artifact {
     pub bytes: usize,
     pub sha256: String,
 }
-/// Authenticated original bytes, retained for installation and later verification.
+/// Only the installation backend retains the authenticated bytes for publication.
 pub struct Release {
     record: Record,
+    #[cfg(unix)]
     raw: Vec<u8>,
+    #[cfg(unix)]
     signature: String,
     hash: String,
     until: Option<Instant>,
@@ -109,7 +111,9 @@ impl Release {
         }
         let mut release = Self {
             record,
+            #[cfg(unix)]
             raw: raw.to_vec(),
+            #[cfg(unix)]
             signature: signature.into(),
             hash: encode_hex(digest(&SHA256, raw).as_ref()),
             until: None,
@@ -154,12 +158,15 @@ impl Release {
             Ok(())
         }
     }
+    #[cfg(unix)]
     pub(crate) fn raw(&self) -> &[u8] {
         &self.raw
     }
+    #[cfg(unix)]
     pub(crate) fn signature(&self) -> &[u8] {
         self.signature.as_bytes()
     }
+    #[cfg(any(unix, test))]
     pub(crate) fn require_newer(&self, current: Option<&Self>) -> Result<bool, &'static str> {
         if let Some(current) = current {
             if self.sequence() < current.sequence()
@@ -180,6 +187,7 @@ fn epoch() -> Result<u64, &'static str> {
         .map(|d| d.as_secs())
         .map_err(|_| "update_clock_invalid")
 }
+#[cfg(any(unix, test))]
 pub(crate) fn matches(bytes: &[u8], file: &Artifact) -> bool {
     bytes.len() == file.bytes && encode_hex(digest(&SHA256, bytes).as_ref()) == file.sha256
 }
