@@ -10,7 +10,10 @@ use ekdys_core::{
     valid_plugin_id,
 };
 use ekdys_package::Package;
-use ekdys_private::{envelope::ConfidentialKey, publication::Target};
+use ekdys_private::{
+    envelope::{ConfidentialKey, OVERHEAD_BYTES, SALT_BYTES},
+    publication::Target,
+};
 pub struct ServerAccess<'a> {
     pub server: &'a str,
     pub chain: &'a [u8],
@@ -29,8 +32,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 const PLAIN_BYTES: usize = 262144;
+const RECORD_BYTES: usize = PLAIN_BYTES + OVERHEAD_BYTES;
 const DOMAIN: &[u8] = b"Ekdys server registry\0\x01";
-pub const RECORD_CHARS: usize = (PLAIN_BYTES + 48) * 2;
+pub const RECORD_CHARS: usize = RECORD_BYTES * 2;
 pub struct RegistryKey(ConfidentialKey);
 impl RegistryKey {
     pub fn new(bytes: Zeroizing<[u8; 32]>) -> Result<Self, &'static str> {
@@ -258,15 +262,15 @@ impl Registry {
             if hash(ciphertext.as_bytes()) != expected {
                 return Err("server_registry_hash_mismatch");
             }
-            let mut envelope = Zeroizing::new(vec![0; PLAIN_BYTES + 48]);
             if ciphertext.len() != RECORD_CHARS {
                 return Err("server_registry_invalid");
             }
+            let mut envelope = Zeroizing::new(vec![0; RECORD_BYTES]);
             decode_hex(&ciphertext, &mut envelope).ok_or("server_registry_invalid")?;
-            let mut plain = Zeroizing::new(vec![0; PLAIN_BYTES + 16]);
+            drop(ciphertext);
             let body = key
                 .0
-                .open_payload(DOMAIN, &profile, &envelope, &mut plain)
+                .open_record(DOMAIN, &profile, &mut envelope)
                 .map_err(|_| "server_registry_authentication")?;
             let length = u32::from_be_bytes(body[..4].try_into().expect("fixed envelope")) as usize;
             if length > PLAIN_BYTES - 4 || body[4 + length..].iter().any(|b| *b != 0) {
@@ -482,20 +486,23 @@ impl Registry {
             .checked_add(1)
             .ok_or("server_revision_exhausted")?;
         configuration.validate()?;
-        let json = Zeroizing::new(
-            serde_json::to_vec(&configuration).map_err(|_| "server_registry_invalid")?,
-        );
-        if json.len() > PLAIN_BYTES - 4 {
-            return Err("server_registry_full");
-        }
-        let mut plain = Zeroizing::new(vec![0; PLAIN_BYTES]);
-        plain[..4].copy_from_slice(&(json.len() as u32).to_be_bytes());
-        plain[4..4 + json.len()].copy_from_slice(&json);
-        let mut envelope = vec![0; PLAIN_BYTES + 48];
+        // Serialize directly into the padded record, including on the overflow path.
+        let mut envelope = Zeroizing::new(vec![0; RECORD_BYTES]);
+        let plain = &mut envelope[SALT_BYTES..SALT_BYTES + PLAIN_BYTES];
+        let mut output = &mut plain[4..];
+        serde_json::to_writer(&mut output, &configuration).map_err(|error| {
+            if error.is_io() {
+                "server_registry_full"
+            } else {
+                "server_registry_invalid"
+            }
+        })?;
+        let length = PLAIN_BYTES - 4 - output.len();
+        plain[..4].copy_from_slice(&(length as u32).to_be_bytes());
         active
             .key
             .0
-            .seal_payload(DOMAIN, &active.profile, &mut plain, &mut envelope)
+            .seal_record(DOMAIN, &active.profile, &mut envelope)
             .map_err(|_| "server_registry_failed")?;
         let ciphertext = encode_hex(&envelope);
         let hash = hash(ciphertext.as_bytes());

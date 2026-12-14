@@ -209,7 +209,7 @@ fn key() -> RegistryKey {
 fn commit(registry: &mut Registry, change: Option<Change<'_>>) -> serde_json::Value {
     let control = control();
     let prepared = registry.prepare(change, &control).unwrap();
-    let expected = prepared.details()["sha256"].as_str().unwrap().to_owned();
+    let expected = prepared.digest();
     prepared.commit(&expected, &control).unwrap()
 }
 fn profile(pki: &Pki, id: &str, origin: &str) -> ServerProfile {
@@ -1035,7 +1035,6 @@ fn actual_cli_replaces_target_and_trust_at_capacity_preserving_references_withou
     let new = Pki::new();
     let directory = Directory::new(&old);
     let path = directory.file();
-    let control = control();
     let package_path = package();
     let package = Package::read(&package_path).unwrap();
     let unused = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1044,7 +1043,7 @@ fn actual_cli_replaces_target_and_trust_at_capacity_preserving_references_withou
         "https://peer.ekdys.test:{}",
         unused.local_addr().unwrap().port()
     );
-    let mut registry = Registry::initialize(&path, PROFILE, key(), &control).unwrap();
+    let mut registry = Registry::initialize(&path, PROFILE, key(), &control()).unwrap();
     // Replacement must work at the eight-profile limit without add/remove or
     // intermediate unbinding. Other profiles remain independently selected.
     for id in ["selected", "other", "c", "d", "e", "f", "g", "h"] {
@@ -1053,13 +1052,13 @@ fn actual_cli_replaces_target_and_trust_at_capacity_preserving_references_withou
             Some(Change::Add(profile(&old, id, &old_origin))),
         );
     }
-    commit(&mut registry, Some(Change::Default(Some("selected"))));
+    let mut before = commit(&mut registry, Some(Change::Default(Some("selected"))));
     for (instance, destination) in [
         ("explicit", "selected"),
         ("follow", "default"),
         ("local", "local"),
     ] {
-        commit(
+        before = commit(
             &mut registry,
             Some(Change::Bind {
                 package: &package,
@@ -1068,7 +1067,7 @@ fn actual_cli_replaces_target_and_trust_at_capacity_preserving_references_withou
             }),
         );
     }
-    let before = registry.details(&control).unwrap();
+    // The last commit returns the verified state of all eight profiles and bindings.
     registry.close().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!(

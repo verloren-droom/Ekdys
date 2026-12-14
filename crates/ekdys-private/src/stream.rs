@@ -66,13 +66,13 @@ impl<'a> Blocks<'a> {
             let binding = self.binding();
             let record = &mut self.record[..encoded];
             source.read_exact(record)?;
-            if self.key.open_record(DOMAIN, &binding, record).is_err() {
+            let Ok(body) = self.key.open_record(DOMAIN, &binding, record) else {
                 if copy_valid_prefix && self.processed > 0 {
                     break;
                 }
                 return Err(io::ErrorKind::InvalidData.into());
-            }
-            authenticated(&record[SALT_BYTES..SALT_BYTES + plaintext])?;
+            };
+            authenticated(body)?;
             self.processed += plaintext as u64;
             stored -= encoded as u64;
         }

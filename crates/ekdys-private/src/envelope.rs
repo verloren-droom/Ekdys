@@ -10,9 +10,9 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Debug)]
 pub struct EnvelopeError;
 
-pub(crate) const SALT_BYTES: usize = 32;
+pub const SALT_BYTES: usize = 32;
 pub(crate) const TAG_BYTES: usize = 16;
-pub(crate) const OVERHEAD_BYTES: usize = SALT_BYTES + TAG_BYTES;
+pub const OVERHEAD_BYTES: usize = SALT_BYTES + TAG_BYTES;
 
 pub struct ConfidentialKey {
     bytes: Zeroizing<[u8; 32]>,
@@ -66,7 +66,7 @@ impl ConfidentialKey {
     }
 
     /// The private staging buffer owns plaintext until encryption completes.
-    pub(crate) fn seal_record(
+    pub fn seal_record(
         &self,
         domain: &[u8],
         binding: &[u8; 32],
@@ -84,16 +84,18 @@ impl ConfidentialKey {
         Ok(())
     }
 
-    pub(crate) fn open_record(
+    /// Authenticate a caller-owned record and expose only its plaintext body.
+    pub fn open_record<'a>(
         &self,
         domain: &[u8],
         binding: &[u8; 32],
-        record: &mut [u8],
-    ) -> Result<(), EnvelopeError> {
+        record: &'a mut [u8],
+    ) -> Result<&'a [u8], EnvelopeError> {
         let (salt, data) = record
             .split_first_chunk_mut::<SALT_BYTES>()
             .ok_or(EnvelopeError)?;
-        self.open_block(domain, binding, salt, data).map(|_| ())
+        let length = self.open_block(domain, binding, salt, data)?;
+        Ok(&data[..length])
     }
 
     fn open_block(
