@@ -1,14 +1,11 @@
 //! The supervisor owns one direct server child and its bounded private streams.
 use crate::process_name::Role as ProcessRole;
 use ekdys_executor::with_launch;
-use nix::{
-    fcntl::{FcntlArg, OFlag, fcntl},
-    poll::{PollFd, PollFlags, PollTimeout, poll},
-};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use std::{
     ffi::OsString,
-    fs::File,
     io::{Read, Write},
+    net::Shutdown,
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream,
     path::Path,
@@ -20,10 +17,17 @@ use zeroize::Zeroizing;
 mod resources;
 use resources::Resources;
 
+// Only the supervisor endpoint is nonblocking. The child owns its standard stream.
+fn child_stream() -> std::io::Result<(UnixStream, Stdio)> {
+    let (parent, child) = UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    Ok((parent, Stdio::from(OwnedFd::from(child))))
+}
+
 pub(super) struct Process {
     pub(super) accounts: Option<ekdys_server::accounts::users::UserInspection>,
     child: Option<Child>,
-    input: Option<File>,
+    input: Option<UnixStream>,
     output: UnixStream,
     diagnostic: UnixStream,
     buffered: Zeroizing<Vec<u8>>,
@@ -63,43 +67,23 @@ impl Process {
         // Network/current checks must stay outside the descriptor launch gate.
         // A new child receives no secret input until the post-launch check.
         let mut owner = with_launch(Some(deadline), live, "management_spawn_failed", || {
-            let (output, writer) = UnixStream::pair().map_err(|_| "management_spawn_failed")?;
-            let (diagnostic, errors) = UnixStream::pair().map_err(|_| "management_spawn_failed")?;
-            output
-                .set_nonblocking(true)
-                .map_err(|_| "management_spawn_failed")?;
-            diagnostic
-                .set_nonblocking(true)
-                .map_err(|_| "management_spawn_failed")?;
+            let (input, reader) = child_stream().map_err(|_| "management_spawn_failed")?;
+            let (output, writer) = child_stream().map_err(|_| "management_spawn_failed")?;
+            let (diagnostic, errors) = child_stream().map_err(|_| "management_spawn_failed")?;
             let mut command = Command::new(executable);
-            let input = if args.first().is_some_and(|arg| {
-                arg == ekdys_server::current::input::FLAG || arg == "--plugin-account"
-            }) {
-                let (writer, reader) = UnixStream::pair().map_err(|_| "management_spawn_failed")?;
-                command.stdin(Stdio::from(OwnedFd::from(reader)));
-                Some(File::from(OwnedFd::from(writer)))
-            } else {
-                command.stdin(Stdio::piped());
-                None
-            };
             ProcessRole::mark_child(&mut command);
             command
                 .args(args)
-                .stdout(Stdio::from(OwnedFd::from(writer)))
-                .stderr(Stdio::from(OwnedFd::from(errors)));
+                .stdin(reader)
+                .stdout(writer)
+                .stderr(errors);
             live()?;
-            let mut child = command.spawn().map_err(|_| "management_spawn_failed")?;
+            let child = command.spawn().map_err(|_| "management_spawn_failed")?;
             drop(command);
-            let input = input.or_else(|| {
-                child
-                    .stdin
-                    .take()
-                    .map(|input| File::from(OwnedFd::from(input)))
-            });
             Ok(Self {
                 accounts: None,
                 child: Some(child),
-                input,
+                input: Some(input),
                 output,
                 diagnostic,
                 buffered: Zeroizing::new(Vec::new()),
@@ -108,17 +92,7 @@ impl Process {
                 registration_instance: None,
             })
         })?;
-        let result = (|| {
-            let input = owner.input.as_ref().ok_or("management_process_io")?;
-            let flags = OFlag::from_bits_retain(
-                fcntl(input, FcntlArg::F_GETFL).map_err(|_| "management_process_io")?,
-            );
-            fcntl(input, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))
-                .map_err(|_| "management_process_io")?;
-            live()?;
-            check()
-        })();
-        if let Err(error) = result {
+        if let Err(error) = live().and_then(|()| check()) {
             owner.cleanup()?;
             return Err(error);
         }
@@ -315,8 +289,14 @@ impl Process {
             poll(&mut [], PollTimeout::from(5u8)).map_err(|_| "management_process_io")?;
         }
     }
-    pub fn end_input(&mut self) {
-        self.input.take();
+    pub fn end_input(&self) -> Result<(), &'static str> {
+        // The child revalidates its peer before each publication input stage.
+        // Deliver EOF without disconnecting the peer before the receipt.
+        self.input
+            .as_ref()
+            .ok_or("management_service_stopped")?
+            .shutdown(Shutdown::Write)
+            .map_err(|_| "management_process_io")
     }
     pub fn cleanup(&mut self) -> Result<(), &'static str> {
         self.input.take();
@@ -355,5 +335,49 @@ fn wait(fd: &impl AsFd, events: PollFlags, deadline: Instant) -> Result<(), &'st
     match poll(&mut [PollFd::new(fd.as_fd(), events)], timeout) {
         Ok(_) | Err(nix::errno::Errno::EINTR) => Ok(()),
         Err(_) => Err("management_process_io"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ekdys_executor::local_channel::LocalChannel;
+
+    #[test]
+    fn publication_eof_keeps_the_peer_verifiable_until_the_receipt() {
+        let (writer, reader) = UnixStream::pair().unwrap();
+        let (output, diagnostic) = UnixStream::pair().unwrap();
+        let mut process = Process {
+            accounts: None,
+            child: None,
+            input: Some(writer),
+            output,
+            diagnostic,
+            buffered: Zeroizing::new(Vec::new()),
+            eof: false,
+            resources: Resources::new(),
+            registration_instance: None,
+        };
+        process
+            .input
+            .as_mut()
+            .unwrap()
+            .write_all(b"record")
+            .unwrap();
+        process.end_input().unwrap();
+
+        // The child can begin either input stage after the supervisor sent EOF.
+        let mut first = [0; 2];
+        LocalChannel::new(reader.as_fd())
+            .unwrap()
+            .read_exact(&mut first)
+            .unwrap();
+        assert_eq!(&first, b"re");
+        let mut remaining = Vec::new();
+        LocalChannel::new(reader.as_fd())
+            .unwrap()
+            .read_to_end(&mut remaining)
+            .unwrap();
+        assert_eq!(remaining, b"cord");
     }
 }

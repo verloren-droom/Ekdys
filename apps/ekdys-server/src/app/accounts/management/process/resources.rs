@@ -39,8 +39,6 @@ fn counters(pid: u32, deadline: Instant) -> Option<(u64, u128)> {
     use nix::poll::{PollTimeout, poll};
     use std::{
         io::Read,
-        os::fd::OwnedFd,
-        os::unix::net::UnixStream,
         process::{Command, Stdio},
         time::Duration,
     };
@@ -51,17 +49,14 @@ fn counters(pid: u32, deadline: Instant) -> Option<(u64, u128)> {
         || Ok(()),
         "management_sample_failed",
         || {
-            let (output, writer) = UnixStream::pair().map_err(|_| "management_sample_failed")?;
-            output
-                .set_nonblocking(true)
-                .map_err(|_| "management_sample_failed")?;
+            let (output, writer) = super::child_stream().map_err(|_| "management_sample_failed")?;
             let child = Command::new("/bin/ps")
                 .args(["-p", &pid.to_string(), "-o", "rss=", "-o", "time="])
                 .env_clear()
                 .env("LC_ALL", "C")
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
-                .stdout(Stdio::from(OwnedFd::from(writer)))
+                .stdout(writer)
                 .spawn()
                 .map_err(|_| "management_sample_failed")?;
             Ok((child, output))

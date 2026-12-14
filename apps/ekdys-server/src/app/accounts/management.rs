@@ -565,7 +565,7 @@ impl Supervisor {
                     reading.set(false);
                     check()?;
                     child.write(&input, deadline, check)?;
-                    child.end_input();
+                    child.end_input()?;
                     let receipt = child
                         .line(deadline, check)?
                         .ok_or("management_service_failed")?;
