@@ -117,7 +117,7 @@ class TestServerBundleRuntime extends TestServerRuntime {
     administrator = profile['account_role'] == 'administrator';
     registration = profile.containsKey('registration_port');
     passwordOnly = true;
-    digest = profile['account_authority'] as String;
+    digest = registration ? '5' * 64 : profile['account_authority'] as String;
     return super.request(operation, fields, body: body);
   }
 }

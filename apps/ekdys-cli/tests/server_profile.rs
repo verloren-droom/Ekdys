@@ -298,8 +298,15 @@ fn account_check_uses_selected_protocol_scope_instance_and_deployment() {
                         assert_eq!(identity[..32], INSTANCE);
                         assert_eq!(identity[32..], DEPLOYMENT);
                         assert!(with_policy);
-                        stream.write_all(&2_u32.to_be_bytes())?;
-                        stream.write_all(b"{}")?;
+                        let routes = json!({
+                            "registration": {"authority":encode_hex(&INSTANCE),"port":2101,
+                                "mailConfigured":true,"approvalRequired":false},
+                            "administrator": {"authority":encode_hex(&[3;32]),"port":2102,
+                                "selectors":[encode_hex(&[4;32])]}
+                        })
+                        .to_string();
+                        stream.write_all(&(routes.len() as u32).to_be_bytes())?;
+                        stream.write_all(routes.as_bytes())?;
                     } else {
                         let verified = password::accept_probe(&body, &INSTANCE, &DEPLOYMENT);
                         if wrong_deployment {
@@ -333,7 +340,40 @@ fn account_check_uses_selected_protocol_scope_instance_and_deployment() {
                 assert_eq!(reply["status"], "server_profile");
                 assert_eq!(reply["origin"], origin);
                 assert_eq!(reply["passwordOnly"], true);
-                assert_eq!(reply["services"], json!({}));
+                assert!(output.stdout.len() <= 4096);
+                let routes = &reply["services"];
+                assert_eq!(routes["registration"]["mailConfigured"], true);
+                assert_eq!(routes["registration"]["approvalRequired"], false);
+                assert_eq!(
+                    routes["administrator"]["selectors"],
+                    json!([encode_hex(&[4; 32])])
+                );
+                for (entry, fields) in [
+                    (
+                        "registration",
+                        json!({"registration_authority":encode_hex(&INSTANCE),
+                        "registration_port":"2101"}),
+                    ),
+                    (
+                        "administrator",
+                        json!({"account_authority":encode_hex(&[3;32]),
+                        "account_role":"administrator","origin":"https://peer.ekdys.test:2102"}),
+                    ),
+                ] {
+                    assert_eq!(routes[entry]["fields"], fields);
+                    let mut merged = selected.clone();
+                    merged
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(fields.as_object().unwrap().clone());
+                    let inspected = gui_profile("inspect", None, merged.to_string().as_bytes());
+                    let actual: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+                    assert_eq!(
+                        routes[entry]["connectionSha256"],
+                        actual["connectionSha256"]
+                    );
+                    assert_ne!(reply["connectionSha256"], actual["connectionSha256"]);
+                }
             } else {
                 ready(output, &origin);
             }

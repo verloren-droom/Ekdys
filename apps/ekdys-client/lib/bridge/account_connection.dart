@@ -24,6 +24,7 @@ part 'account_upgrade.dart';
 part 'server_management.dart';
 part 'server_network.dart';
 part 'server_plugin_management.dart';
+part 'server_profiles.dart';
 part 'server_registration.dart';
 part 'server_users.dart';
 
@@ -97,24 +98,6 @@ class ProfileModeration {
 
 enum SessionStorageIssue { unavailable, signingRequired }
 
-typedef _ServerReference = ({
-  String origin,
-  String digest,
-  bool passwordOnly,
-  bool administrator,
-  bool registration,
-});
-typedef _ServerSelection = ({_ServerReference reference, String profile});
-typedef _ServerConfiguration = ({
-  _ServerSelection selection,
-  Map<ServerEntry, _ServerSelection> entries,
-  List<String> administratorSelectors,
-  bool? registrationMailConfigured,
-  bool? registrationApprovalRequired,
-  ServerEntry? selectedEntry,
-  String stored,
-});
-
 final class AccountSwitchTarget {
   AccountSwitchTarget._(
     this._connection,
@@ -172,6 +155,7 @@ final class AccountConnection extends ChangeNotifier {
   static bool _validProfileSize(Uint8List bytes) =>
       bytes.isNotEmpty && bytes.length <= maxProfileBytes;
   final CliConnection runtime;
+  late final _profiles = _ServerProfiles(runtime);
   late final devices = AccountDevices(this);
   SharedPreferencesAsync? _storage;
   SharedPreferencesAsync get _preferences =>
@@ -193,6 +177,7 @@ final class AccountConnection extends ChangeNotifier {
   SessionStorageIssue? _sessionStorageIssue;
   SessionStorageIssue? get sessionStorageIssue => _sessionStorageIssue;
   bool get busy => _nativeBusy || _profileTask != null || _closing != null;
+  int _profileGeneration = 0;
   _ServerConfiguration? _configuration;
   _ServerSelection? get _selection => _configuration?.selection;
   String? get origin => _selection?.reference.origin;
@@ -252,6 +237,9 @@ final class AccountConnection extends ChangeNotifier {
   ProfileModeration? get moderation => id == null ? null : _moderation;
 
   void _clearSession() {
+    if (_profileStatus == ServerStatus.checking && _profileTask == null) {
+      _profileStatus = ServerStatus.saved;
+    }
     _active = null;
     _id = null;
     _management = null;
@@ -337,50 +325,20 @@ final class AccountConnection extends ChangeNotifier {
     return removed;
   }
 
-  Future<_ServerConfiguration> _recentConfiguration(RecentLogin login) async {
-    final selection = await _readSelection(
-      utf8.encode(login.profile),
-      requireAccount: true,
-    );
-    final reference = selection.reference;
-    if (reference.digest != login.digest ||
-        reference.origin != login.origin ||
-        reference.administrator != login.administrator ||
-        (reference.administrator && !_administratorSignIn)) {
-      throw const FormatException('server_profile_response_invalid');
-    }
-    if (login.sharedProfile case final stored?) {
-      final shared = await _readConfiguration(
-        utf8.encode(stored),
-        requireAccount: true,
-        restoring: true,
-      );
-      if (shared.selectedEntry case final entry?) {
-        final resolved = await _discoverConfiguration(shared);
-        if (resolved.entries[entry]?.reference != reference) {
-          throw const FormatException('server_profile_response_invalid');
-        }
-        return _chooseEntry(resolved, entry);
-      }
-      throw const FormatException('server_profile_response_invalid');
-    }
-    final configuration = _configuration;
-    final entry = configuration?.entries.entries
-        .where((entry) => entry.value.reference == reference)
-        .firstOrNull;
-    return configuration != null && entry != null
-        ? _chooseEntry(configuration, entry.key)
-        : _singleSelection(selection);
-  }
-
   Future<AccountSwitchTarget?> prepareSwitch({RecentLogin? login}) =>
       _prepareSwitch(
         () async {
-          if (login != null) return _recentConfiguration(login);
+          if (login != null) {
+            return _profiles.fromHistory(
+              login,
+              _configuration!,
+              administratorAllowed: _administratorSignIn,
+            );
+          }
           final current = _configuration!;
           if (current.selectedEntry == ServerEntry.administrator &&
               current.entries.containsKey(ServerEntry.account)) {
-            return _chooseEntry(current, ServerEntry.account);
+            return current.choose(ServerEntry.account);
           }
           return current;
         },
@@ -396,12 +354,10 @@ final class AccountConnection extends ChangeNotifier {
       throw const FormatException('server_profile_size');
     }
     final bytes = Uint8List.fromList(profile);
-    return _prepareSwitch(() async {
-      final imported = await _readConfiguration(bytes, requireAccount: true);
-      return imported.selectedEntry == null
-          ? imported
-          : _discoverConfiguration(imported);
-    }, confirm: confirm);
+    return _prepareSwitch(
+      () => _profiles.read(bytes, requireAccount: true),
+      confirm: confirm,
+    );
   }
 
   Future<AccountSwitchTarget?> _prepareSwitch(
@@ -421,7 +377,7 @@ final class AccountConnection extends ChangeNotifier {
           session != owner) {
         return;
       }
-      if (confirm != null && !await confirm(_preview(target))) return;
+      if (confirm != null && !await confirm(target.preview())) return;
       if (session == owner) {
         result = AccountSwitchTarget._(
           this,
@@ -440,32 +396,22 @@ final class AccountConnection extends ChangeNotifier {
     final configuration = target._configuration;
     final selection = configuration.selection;
     final checked = await _runProfile(() async {
+      // A historical login already resolved its shared routes against its saved digest.
       if (configuration.selectedEntry == ServerEntry.account &&
-          identical(configuration.entries, _configuration?.entries)) {
-        final verified = await _discoverConfiguration(configuration);
-        if (verified.selection.reference != selection.reference) {
-          throw const FormatException('server_profile_response_invalid');
-        }
+          target._login == null) {
+        final verified = await _profiles.discover(configuration);
         if (target._current(this)) target._configuration = verified;
         return;
       }
-      if (await _verifyPublicProfile(
-            utf8.encode(selection.profile),
-            selection.reference.origin,
-          ) !=
-          selection.reference) {
-        throw const FormatException('server_profile_response_invalid');
-      }
+      await _profiles.verify(selection);
     }, allowActive: true);
     return checked && target._current(this);
   }
 
-  Future<void> _saveConfiguration(_ServerConfiguration configuration) async {
-    await _writeProfile(
-      () => _preferences.setString(_publicProfileKey, configuration.stored),
-    );
-    _applyConfiguration(configuration);
-  }
+  Future<void> _storeConfiguration(_ServerConfiguration configuration) =>
+      _writeProfile(
+        () => _preferences.setString(_publicProfileKey, configuration.stored),
+      );
 
   Uint8List? exportServerLoginProfile() {
     final configuration = _configuration;
@@ -492,7 +438,7 @@ final class AccountConnection extends ChangeNotifier {
     final bytes = Uint8List.fromList(profile);
     var saved = false;
     await _runProfile(() async {
-      final configuration = await _readConfiguration(
+      final configuration = await _profiles.read(
         bytes,
         requireAccount: requireAccount,
       );
@@ -500,24 +446,19 @@ final class AccountConnection extends ChangeNotifier {
       if (origin != null && selection.reference.origin != origin) {
         throw PlatformException(code: 'server_origin_mismatch');
       }
-      final same = owner != null && _sameServerConfiguration(configuration);
+      final same = owner != null && _configuration!.sameServer(configuration);
       if (confirm != null) {
         final approved = await confirm(
-          _preview(configuration, disconnectsAccount: owner != null && !same),
+          configuration.preview(disconnectsAccount: owner != null && !same),
         );
         if (!approved) return;
       }
       if (_disposed || session != owner) return;
-      if (owner == null) {
-        await _saveConfiguration(configuration);
-      } else if (!same) {
-        // Commit the validated public profile before retiring the old connection.
-        // A failed preference write leaves the authenticated session intact.
-        await _writeProfile(
-          () => _preferences.setString(_publicProfileKey, configuration.stored),
-        );
+      if (!same) {
+        // Only retire the current login once its replacement is durable.
+        await _storeConfiguration(configuration);
         try {
-          await _close();
+          if (owner != null) await _close();
         } on Exception {
           throw PlatformException(code: 'server_profile_replaced_close_failed');
         } finally {
@@ -527,38 +468,6 @@ final class AccountConnection extends ChangeNotifier {
       saved = true;
     }, allowActive: true);
     return saved;
-  }
-
-  bool _sameServerConfiguration(_ServerConfiguration next) {
-    final current = _configuration;
-    if (current == null ||
-        (current.selectedEntry == null) != (next.selectedEntry == null)) {
-      return false;
-    }
-    if (next.selectedEntry == null) {
-      return current.selection.reference == next.selection.reference;
-    }
-    // Discovery adds role-specific routes. Compare the original public trust settings.
-    Map<String, dynamic> publicFields(_ServerConfiguration config) =>
-        (jsonDecode(config.stored) as Map)['account'] as Map<String, dynamic>;
-    return mapEquals(publicFields(current), publicFields(next));
-  }
-
-  ServerImportPreview _preview(
-    _ServerConfiguration configuration, {
-    bool disconnectsAccount = false,
-  }) {
-    final selection =
-        configuration.entries[ServerEntry.account] ?? configuration.selection;
-    final fields = jsonDecode(selection.profile) as Map<String, dynamic>;
-    final certificate = fields['certificate'];
-    return (
-      origin: selection.reference.origin,
-      disconnectsAccount: disconnectsAccount,
-      certificate: certificate is String && isSha256Hex(certificate)
-          ? certificate
-          : null,
-    );
   }
 
   Future<bool> restoreServer() {
@@ -572,7 +481,7 @@ final class AccountConnection extends ChangeNotifier {
         }
         configuration = profile == null
             ? null
-            : await _readConfiguration(utf8.encode(profile), restoring: true);
+            : await _profiles.read(utf8.encode(profile), restoring: true);
       } on Object {
         _profileStatus = ServerStatus.restoreFailed;
         return;
@@ -582,8 +491,7 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<bool> recheckConnection() async {
-    final selection = _selection;
-    if (!canCheck || selection == null) {
+    if (!canCheck || _selection == null) {
       return false;
     }
     if (id != null && !administrator) {
@@ -594,21 +502,11 @@ final class AccountConnection extends ChangeNotifier {
       () async {
         try {
           final original = _configuration!;
-          final discover = original.selectedEntry != null && id == null;
-          final resolved = discover
-              ? await _discoverConfiguration(original)
-              : original;
-          final selected = resolved.selection;
-          if (!discover) {
-            final verified = await _verifyPublicProfile(
-              utf8.encode(selected.profile),
-              selected.reference.origin,
-            );
-            if (verified != selected.reference) {
-              throw const FormatException('server_profile_response_invalid');
-            }
+          if (original.selectedEntry != null && id == null) {
+            _configuration = await _profiles.discover(original);
+          } else {
+            await _profiles.verify(original.selection);
           }
-          _configuration = resolved;
           _profileStatus = ServerStatus.checked;
         } on Object catch (error) {
           _profileStatus =
@@ -626,18 +524,20 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<bool> _recheckActiveAccount() async {
+    final owner = session;
     _profileStatus = ServerStatus.checking;
     try {
       final verified = await checkSession();
+      if (session != owner) return false;
       _profileStatus = verified
           ? ServerStatus.checked
           : ServerStatus.checkFailed;
       return verified;
     } catch (_) {
-      _profileStatus = ServerStatus.checkFailed;
+      if (session == owner) _profileStatus = ServerStatus.checkFailed;
       rethrow;
     } finally {
-      _changed();
+      if (session == owner) _changed();
     }
   }
 
@@ -671,6 +571,7 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   void _applyConfiguration(_ServerConfiguration? configuration) {
+    ++_profileGeneration;
     _configuration = configuration;
     _profileStatus = configuration == null
         ? ServerStatus.unconfigured
@@ -708,282 +609,6 @@ final class AccountConnection extends ChangeNotifier {
     if (checking) _profileStatus = ServerStatus.checking;
     _changed();
     return task;
-  }
-
-  _ServerConfiguration _singleSelection(_ServerSelection selection) => (
-    selection: selection,
-    entries: const {},
-    administratorSelectors: const <String>[],
-    registrationMailConfigured: null,
-    registrationApprovalRequired: null,
-    selectedEntry: null,
-    stored: selection.profile,
-  );
-
-  _ServerConfiguration _chooseEntry(
-    _ServerConfiguration configuration,
-    ServerEntry entry,
-  ) => (
-    selection: configuration.entries[entry]!,
-    entries: configuration.entries,
-    administratorSelectors: configuration.administratorSelectors,
-    registrationMailConfigured: configuration.registrationMailConfigured,
-    registrationApprovalRequired: configuration.registrationApprovalRequired,
-    selectedEntry: entry,
-    stored: jsonEncode({
-      ...jsonDecode(configuration.stored) as Map<String, dynamic>,
-      'selectedEntry': entry.name,
-    }),
-  );
-
-  Future<_ServerConfiguration> _readConfiguration(
-    Uint8List bytes, {
-    bool requireAccount = false,
-    bool restoring = false,
-  }) async {
-    final source = utf8.decode(bytes);
-    final fields = decodeBoundedObject(
-      source,
-      maxBytes: maxProfileBytes + (restoring ? 64 : 0),
-      maxDepth: 3,
-    );
-    if (!fields.containsKey('formatVersion')) {
-      return _singleSelection(
-        await _readSelection(bytes, requireAccount: requireAccount),
-      );
-    }
-    final hasSelected = restoring && fields.containsKey('selectedEntry');
-    if (fields['formatVersion'] is! int ||
-        fields['formatVersion'] != 1 ||
-        !exactFields(fields, {
-          'formatVersion',
-          'account',
-          if (hasSelected) 'selectedEntry',
-        }) ||
-        fields['account'] is! Map<String, dynamic>) {
-      throw const FormatException('server_profile_invalid');
-    }
-    final account = fields['account'] as Map<String, dynamic>;
-    if (account.keys.any(
-      const {
-        'account_role',
-        'registration_authority',
-        'registration_port',
-      }.contains,
-    )) {
-      throw const FormatException('server_profile_invalid');
-    }
-    final primary = await _readSelection(
-      utf8.encode(jsonEncode(account)),
-      requireAccount: true,
-    );
-    if (primary.reference.administrator || primary.reference.registration) {
-      throw const FormatException('server_profile_invalid');
-    }
-    final selected = hasSelected
-        ? ServerEntry.values
-              .where((entry) => entry.name == fields['selectedEntry'])
-              .firstOrNull
-        : ServerEntry.account;
-    if (selected == null) throw const FormatException('server_profile_invalid');
-    return (
-      selection: primary,
-      entries: {ServerEntry.account: primary},
-      administratorSelectors: const <String>[],
-      registrationMailConfigured: null,
-      registrationApprovalRequired: null,
-      selectedEntry: selected,
-      stored: jsonEncode(fields),
-    );
-  }
-
-  Future<_ServerConfiguration> _discoverConfiguration(
-    _ServerConfiguration configuration,
-  ) async {
-    final source = jsonDecode(configuration.stored) as Map<String, dynamic>;
-    final account = source['account'] as Map<String, dynamic>;
-    final origin = account['origin'] as String;
-    final address = Uri.parse(origin);
-    late Map<String, dynamic> services;
-    final base = utf8.encode(jsonEncode(account));
-    final verified = await _verifyPublicProfile(
-      base,
-      origin,
-      onServices: (value) => services = value,
-      requireAccount: true,
-    );
-    if (verified.administrator || verified.registration) {
-      throw const FormatException('server_profile_response_invalid');
-    }
-    final ports = {address.port};
-    Map<String, dynamic>? route(String name) {
-      if (!services.containsKey(name)) return null;
-      final value = services[name];
-      if (value is! Map<String, dynamic> ||
-          !exactFields(value, {
-            'port',
-            'authority',
-            if (name == 'registration') ...{
-              'mailConfigured',
-              if (value.containsKey('approvalRequired')) 'approvalRequired',
-            },
-            if (name == 'administrator') 'selectors',
-          }) ||
-          value['port'] is! int ||
-          value['authority'] is! String ||
-          (name == 'registration' &&
-              (value['mailConfigured'] is! bool ||
-                  (value.containsKey('approvalRequired') &&
-                      value['approvalRequired'] is! bool)))) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      final port = value['port'] as int;
-      if (port < 1 || port > 65535 || !ports.add(port)) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      return value;
-    }
-
-    final registration = route('registration');
-    late final _ServerSelection primary;
-    if (registration != null) {
-      primary = await _readSelection(
-        utf8.encode(
-          jsonEncode({
-            ...account,
-            'registration_authority': registration['authority'],
-            'registration_port': '${registration['port']}',
-          }),
-        ),
-        requireAccount: true,
-      );
-      if (!primary.reference.registration ||
-          primary.reference.origin != origin) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-    } else {
-      primary = (reference: verified, profile: utf8.decode(base));
-    }
-    final entries = {ServerEntry.account: primary};
-    var selectors = const <String>[];
-    if (route('administrator') case final service?) {
-      final raw = service['selectors'];
-      if (raw is! List ||
-          raw.isEmpty ||
-          raw.length > 2 ||
-          raw.toSet().length != raw.length ||
-          !raw.every((item) => item is String && isSha256Hex(item))) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      selectors = List<String>.unmodifiable(raw);
-      final profile = {
-        ...account,
-        'origin': 'https://${address.host}:${service['port']}',
-        'account_authority': service['authority'],
-        'account_role': 'administrator',
-      };
-      final selection = await _readSelection(
-        utf8.encode(jsonEncode(profile)),
-        requireAccount: true,
-      );
-      if (!selection.reference.administrator ||
-          selection.reference.registration ||
-          selection.reference.origin != profile['origin']) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      entries[ServerEntry.administrator] = selection;
-    }
-    final selected = entries.containsKey(configuration.selectedEntry)
-        ? configuration.selectedEntry!
-        : ServerEntry.account;
-    return (
-      selection: entries[selected]!,
-      entries: entries,
-      administratorSelectors: selectors,
-      registrationMailConfigured: registration?['mailConfigured'] as bool?,
-      registrationApprovalRequired: registration?['approvalRequired'] as bool?,
-      selectedEntry: selected,
-      stored: configuration.stored,
-    );
-  }
-
-  Future<_ServerSelection> _readSelection(
-    Uint8List bytes, {
-    bool requireAccount = false,
-  }) async => (
-    reference: await _verifyPublicProfile(
-      bytes,
-      null,
-      requireAccount: requireAccount,
-    ),
-    profile: utf8.decode(bytes),
-  );
-
-  Future<_ServerReference> _verifyPublicProfile(
-    Uint8List profile,
-    String? expectedOrigin, {
-    bool requireAccount = false,
-    void Function(Map<String, dynamic>)? onServices,
-  }) async {
-    if (!_validProfileSize(profile)) {
-      throw const FormatException('server_profile_size');
-    }
-    final response = await runtime.requestServerProfile(
-      profile,
-      expectedOrigin: expectedOrigin,
-      discoverServices: onServices != null,
-    );
-    final address = response['origin'];
-    final digest = response['connectionSha256'];
-    final password = response.containsKey('passwordOnly');
-    final administrator = response.containsKey('administrator');
-    final registration = response.containsKey('registration');
-    if (!exactFields(response, {
-          'status',
-          'origin',
-          'connectionSha256',
-          if (password) 'passwordOnly',
-          if (administrator) 'administrator',
-          if (registration) 'registration',
-          if (onServices != null) 'services',
-        }) ||
-        response['status'] != 'server_profile' ||
-        address is! String ||
-        address.length > maxOriginLength ||
-        !address.startsWith('https://') ||
-        (expectedOrigin != null && address != expectedOrigin) ||
-        (password && response['passwordOnly'] != true) ||
-        (administrator && (!password || response['administrator'] != true)) ||
-        (registration &&
-            (!password || administrator || response['registration'] != true)) ||
-        digest is! String ||
-        !isSha256Hex(digest)) {
-      throw const FormatException('server_profile_response_invalid');
-    }
-    if (requireAccount && !password) {
-      throw PlatformException(code: 'account_profile_required');
-    }
-    if (onServices != null) {
-      final services = response['services'];
-      if (services is! Map<String, dynamic> ||
-          services.keys.any(
-            (key) => !const {
-              'registration',
-              'application',
-              'administrator',
-            }.contains(key),
-          )) {
-        throw const FormatException('server_profile_response_invalid');
-      }
-      onServices(services);
-    }
-    return (
-      origin: address,
-      digest: digest,
-      passwordOnly: password,
-      administrator: administrator,
-      registration: registration,
-    );
   }
 
   Future<bool> signIn(
@@ -1088,7 +713,6 @@ final class AccountConnection extends ChangeNotifier {
     _ServerSelection? administratorSelection,
   }) async {
     final previous = session;
-    final previousConfiguration = _configuration;
     final switching = switchTarget != null;
     if (!supported || _disposed || busy || switching != (previous != null)) {
       return false;
@@ -1136,39 +760,8 @@ final class AccountConnection extends ChangeNotifier {
         accept(response);
       }
       _active = attempt;
-      var configuration = switchTarget?._configuration ?? _configuration!;
-      if (!identical(configuration.selection, accepted)) {
-        final entry = promoted
-            ? ServerEntry.administrator
-            : ServerEntry.account;
-        configuration = _chooseEntry(configuration, entry);
-      }
-      if (switchTarget != null || !identical(_configuration, configuration)) {
-        _applyConfiguration(configuration);
-        final stored = configuration.stored;
-        if (stored != previousConfiguration?.stored) {
-          try {
-            await _writeProfile(
-              () => _preferences.setString(_publicProfileKey, stored),
-            );
-          } on PlatformException {
-            if (session == attempt) {
-              _sessionStorageIssue ??= SessionStorageIssue.unavailable;
-            }
-          }
-        }
-        if (session == attempt) _profileStatus = ServerStatus.checked;
-      }
-      if (session != attempt) return false;
-      if (id case final authenticated?) {
-        await _history.remember(
-          configuration,
-          authenticated,
-          _submittedLoginName,
-          current: () => session == attempt,
-        );
-      }
-      return _active == attempt;
+      final configuration = switchTarget?._configuration ?? _configuration!;
+      return await _commitLogin(attempt, configuration, accepted);
     } on FormatException {
       if (_attempt == attempt) await close();
       rethrow;
@@ -1183,6 +776,42 @@ final class AccountConnection extends ChangeNotifier {
         _changed();
       }
     }
+  }
+
+  Future<bool> _commitLogin(
+    int attempt,
+    _ServerConfiguration target,
+    _ServerSelection accepted,
+  ) async {
+    final configuration = target.selection == accepted
+        ? target
+        : target.choose(
+            accepted.reference.administrator
+                ? ServerEntry.administrator
+                : ServerEntry.account,
+          );
+    final previous = _configuration;
+    if (configuration != previous) {
+      _configuration = configuration;
+      _profileStatus = ServerStatus.checked;
+      if (configuration.stored != previous?.stored) {
+        try {
+          await _storeConfiguration(configuration);
+        } on PlatformException {
+          if (session == attempt) {
+            _sessionStorageIssue ??= SessionStorageIssue.unavailable;
+          }
+        }
+      }
+    }
+    if (session != attempt) return false;
+    await _history.remember(
+      configuration,
+      id!,
+      _submittedLoginName,
+      current: () => session == attempt,
+    );
+    return session == attempt;
   }
 
   void _acceptAdministrator(Object response) {

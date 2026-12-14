@@ -1411,7 +1411,6 @@ void main() {
     testWidgets(
       '${administrator ? 'Administrator' : 'Ordinary'} sign-in checks the selected account server',
       (tester) async {
-        if (!Platform.isMacOS) return;
         final s = ClientStrings.resolve(const Locale('en'));
         final runtime = TestServerRuntime()
           ..passwordOnly = true
@@ -1533,18 +1532,24 @@ void main() {
   testWidgets(
     'the pinned server opens a single form with a same-host administrator route',
     (tester) async {
-      if (!Platform.isMacOS) return;
       final runtime = TestServerBundleRuntime()
         ..services = {
           'registration': {
-            'authority': '1' * 64,
-            'port': 59721,
+            'fields': {
+              'registration_authority': '1' * 64,
+              'registration_port': '59721',
+            },
+            'connectionSha256': '5' * 64,
             'mailConfigured': true,
             'approvalRequired': true,
           },
           'administrator': {
-            'authority': '3' * 64,
-            'port': 59723,
+            'fields': {
+              'origin': 'https://localhost:59723',
+              'account_authority': '3' * 64,
+              'account_role': 'administrator',
+            },
+            'connectionSha256': '3' * 64,
             'selectors': ['4' * 64],
           },
         };
@@ -1607,7 +1612,7 @@ void main() {
       );
       expect(requests.single.method, 'signIn');
       final arguments = requests.single.arguments as Map;
-      expect(arguments['connectionSha256'], '1' * 64);
+      expect(arguments['connectionSha256'], '5' * 64);
       expect(arguments['emailLabels'], isA<Map>());
       expect(arguments['mailConfigured'], isTrue);
       expect(arguments['approvalRequired'], isTrue);
@@ -1622,8 +1627,11 @@ void main() {
       runtime.services = {
         ...runtime.services,
         'registration': {
-          'authority': '1' * 64,
-          'port': 59721,
+          'fields': {
+            'registration_authority': '1' * 64,
+            'registration_port': '59721',
+          },
+          'connectionSha256': '5' * 64,
           'mailConfigured': false,
           'approvalRequired': false,
         },
@@ -1722,39 +1730,34 @@ void main() {
       );
       await tester.pumpAndSettle();
       final strings = ClientStrings.resolve(const Locale('en'));
-      if (Platform.isMacOS) {
-        Future<void> signOutFromTray(String user) async {
-          unawaited(
-            messenger.handlePlatformMessage(
-              desktop.name,
-              const StandardMethodCodec().encodeMethodCall(
-                MethodCall('restoreAction', [
-                  'signOut',
-                  [user, runtime.digest],
-                ]),
-              ),
-              (_) {},
+      Future<void> signOutFromTray(String user) async {
+        unawaited(
+          messenger.handlePlatformMessage(
+            desktop.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('restoreAction', [
+                'signOut',
+                [user, runtime.digest],
+              ]),
             ),
-          );
-          await tester.pumpAndSettle();
-        }
-
-        final dialog = find.byType(AlertDialog);
-        await signOutFromTray('user:${'b' * 32}');
-        expect(dialog, findsNothing);
-        restoring.complete();
-        await tester.pumpAndSettle();
-        expect(dialog, findsNothing);
-        await signOutFromTray('user:${'a' * 32}');
-        expect(dialog, findsOneWidget);
-        await tester.tap(
-          find.descendant(of: dialog, matching: find.text(strings.cancel)),
+            (_) {},
+          ),
         );
         await tester.pumpAndSettle();
-      } else {
-        restoring.complete();
-        await tester.pumpAndSettle();
       }
+
+      final dialog = find.byType(AlertDialog);
+      await signOutFromTray('user:${'b' * 32}');
+      expect(dialog, findsNothing);
+      restoring.complete();
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      await signOutFromTray('user:${'a' * 32}');
+      expect(dialog, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: dialog, matching: find.text(strings.cancel)),
+      );
+      await tester.pumpAndSettle();
       expect(bridge.account?.administrator, isTrue);
       await tester.pump();
       await tester.pumpAndSettle();
@@ -2121,7 +2124,6 @@ void main() {
   testWidgets(
     'switching accounts keeps the prior login and checks the saved target',
     (tester) async {
-      if (!Platform.isMacOS) return;
       const ordinary = 'user:11111111111111111111111111111111';
       const admin = 'user:22222222222222222222222222222222';
       const ordinaryOrigin = 'https://localhost:59720';
@@ -7042,7 +7044,6 @@ void main() {
   testWidgets('macOS tray close preserves an account plugin until it stops', (
     tester,
   ) async {
-    if (!Platform.isMacOS) return;
     final bridge = _WorkspaceBridge(usesAccount: true)
       ..view = const PluginView(
         1,

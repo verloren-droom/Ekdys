@@ -2,17 +2,26 @@ part of 'account_connection.dart';
 
 /// One prompt is bound to the server and role shown before sign-in.
 final class AccountUpgrade {
-  AccountUpgrade._(this._account, this._reference, this.deferred);
+  AccountUpgrade._(
+    this._account,
+    this._reference,
+    this._generation,
+    this.deferred,
+  );
 
   final AccountConnection _account;
   final _ServerReference _reference;
+  final int _generation;
   final bool deferred;
 
   String get origin => _reference.origin;
-  bool get _matches => _account._selection?.reference == _reference;
+  bool get _matches =>
+      _account._profileGeneration == _generation &&
+      _account._selection?.reference == _reference;
   bool get canContinue => _matches && _account.canConnect;
 
   static Future<AccountUpgrade?> find(AccountConnection account) async {
+    final generation = account._profileGeneration;
     final reference = account._selection?.reference;
     if (!account.capabilities.contains(AccountCapability.sessionUpgrade) ||
         !account.canConnect ||
@@ -38,7 +47,12 @@ final class AccountUpgrade {
       final deferred =
           await preferences.getString(AccountChannel.upgradeDeferredKey) ==
           reference.digest;
-      final upgrade = AccountUpgrade._(account, reference, deferred);
+      final upgrade = AccountUpgrade._(
+        account,
+        reference,
+        generation,
+        deferred,
+      );
       if (await account._platform.canSetUpSession() && upgrade.canContinue) {
         return upgrade;
       }

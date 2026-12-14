@@ -115,8 +115,7 @@ pub fn public_profile_response(
         response["registration"] = true.into();
     }
     if discover_services {
-        response["services"] = serde_json::to_value(selection.discover_account_services(control)?)
-            .map_err(|_| "account_services_invalid")?;
+        response["services"] = selection.public_services(control)?;
     } else if expected_origin.is_some() {
         selection.check_public_connection(control)?;
     }
@@ -342,6 +341,47 @@ impl ServerProfile {
         })
     }
 
+    // Consume the already validated profile. Only route fields can change, so
+    // both digests use the original trust material without reparsing the PKI.
+    fn public_services(mut self, control: &Control<'_>) -> Result<serde_json::Value, &'static str> {
+        use serde_json::json;
+        let services = self.discover_account_services(control)?;
+        let mut result = json!({});
+        if let Some(route) = services.registration {
+            self.registration_authority = Some(route.authority);
+            self.registration_port = Some(route.port.to_string());
+            let reference = self.connection_reference();
+            let mut entry = json!({
+                "connectionSha256": reference["connectionSha256"],
+                "fields": {
+                    "registration_authority": self.registration_authority.take(),
+                    "registration_port": self.registration_port.take(),
+                },
+                "mailConfigured": route.mail_configured,
+            });
+            if let Some(required) = route.approval_required {
+                entry["approvalRequired"] = required.into();
+            }
+            result["registration"] = entry;
+        }
+        if let Some(route) = services.administrator {
+            self.origin = format!("https://{}:{}", self.endpoint()?.0, route.port);
+            self.account_authority = Some(route.authority);
+            self.account_role = Some("administrator".into());
+            self.validate_address()?;
+            result["administrator"] = json!({
+                "fields": {
+                    "origin": self.origin,
+                    "account_authority": self.account_authority,
+                    "account_role": self.account_role,
+                },
+                "connectionSha256": self.connection_reference()["connectionSha256"],
+                "selectors": route.selectors,
+            });
+        }
+        Ok(result)
+    }
+
     pub fn password_selection(&self) -> Result<Option<(&str, &str)>, &'static str> {
         if self
             .account_role
@@ -447,13 +487,7 @@ impl ServerProfile {
         self.address.ok_or("server_address_invalid")
     }
 
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        self.password_selection()?;
-        self.registration_selection()?;
-        if !identifier(&self.id) || matches!(self.id.as_str(), "default" | "local") {
-            return Err("server_id_invalid");
-        }
-        self.endpoint()?;
+    fn validate_address(&self) -> Result<(), &'static str> {
         let address = self.address()?;
         if address.is_unspecified() || address.is_multicast() || address.is_broadcast() {
             return Err("server_address_invalid");
@@ -461,6 +495,17 @@ impl ServerProfile {
         if self.administrator_profile() && !address.is_loopback() && !address.is_private() {
             return Err("server_address_invalid");
         }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        self.password_selection()?;
+        self.registration_selection()?;
+        if !identifier(&self.id) || matches!(self.id.as_str(), "default" | "local") {
+            return Err("server_id_invalid");
+        }
+        self.endpoint()?;
+        self.validate_address()?;
         if parse_hex::<32>(&self.certificate).is_none_or(|p| p == [0; 32])
             || parse_hex::<32>(&self.crl_sha256).is_none()
         {

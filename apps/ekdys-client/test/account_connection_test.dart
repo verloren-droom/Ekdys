@@ -211,13 +211,20 @@ void main() {
       final runtime = TestServerBundleRuntime()
         ..services = {
           'registration': {
-            'authority': '1' * 64,
-            'port': 59721,
+            'fields': {
+              'registration_authority': '1' * 64,
+              'registration_port': '59721',
+            },
+            'connectionSha256': '5' * 64,
             'mailConfigured': false,
           },
           'administrator': {
-            'authority': '3' * 64,
-            'port': 59723,
+            'fields': {
+              'origin': 'https://localhost:59723',
+              'account_authority': '3' * 64,
+              'account_role': 'administrator',
+            },
+            'connectionSha256': '3' * 64,
             'selectors': ['f' * 64],
           },
         };
@@ -252,6 +259,8 @@ void main() {
       expect(connection.selectedEntry, ServerEntry.account);
       expect(await connection.recheckConnection(), isTrue);
       expect(connection.canRegister, isTrue);
+      expect(runtime.checks, [null, 'https://localhost:59720']);
+      expect(connection.publicServerFields['registration_port'], '59721');
       expect(connection.publicServerFields['certificate'], 'a' * 64);
       expect(connection.publicServerFields['account_deployment'], 'd' * 64);
       expect(connection.publicServerFields['account_authority'], '1' * 64);
@@ -304,8 +313,13 @@ void main() {
       }
       runtime.services = {
         'administrator': {
-          'authority': '3' * 64,
-          'port': 59720,
+          'fields': {
+            'origin': 'https://localhost:59723',
+            'account_authority': '3' * 64,
+            'account_role': 'administrator',
+            'certificate': 'b' * 64,
+          },
+          'connectionSha256': '3' * 64,
           'selectors': ['f' * 64],
         },
       };
@@ -713,6 +727,7 @@ void main() {
     expect(await connection.signIn(labels), isTrue);
     final active = connection.session;
     final original = storage.profile;
+    runtime.checks.clear();
     final target = (await connection.prepareServerSwitch(
       utf8.encode(
         jsonEncode({
@@ -724,9 +739,14 @@ void main() {
           },
         }),
       ),
-      confirm: (_) async => true,
+      confirm: (preview) async {
+        expect(runtime.checks, [null]);
+        expect(preview.origin, 'https://localhost:59722');
+        return true;
+      },
     ))!;
     expect(await connection.checkSwitchTarget(target), isTrue);
+    expect(runtime.checks, [null, 'https://localhost:59722']);
     expect(await connection.signIn(labels, switchTarget: target), isFalse);
     expect(connection.session, active);
     expect(connection.id, id);
@@ -761,6 +781,40 @@ void main() {
     expect(connection.id, id);
     expect(connection.selectedEntry, ServerEntry.account);
     expect(invoked, 5);
+  });
+
+  test('a late connection check cannot update a replacement session', () async {
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final account = AccountConnection(
+      capabilities: testAccountCapabilities,
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() {
+      account.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    final started = Completer<void>();
+    final response = Completer<Object>();
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'signIn') return identity;
+      if (call.method == 'cancel') return null;
+      expect(call.method, 'checkSession');
+      started.complete();
+      return response.future;
+    });
+    await account.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await account.signIn({}), isTrue);
+    final check = account.recheckConnection();
+    await started.future;
+    await account.close();
+    expect(account.profileStatus, ServerStatus.saved);
+    expect(await account.signIn({}), isTrue);
+    response.complete(sample);
+    expect(await check, isFalse);
+    expect(account.profileStatus, ServerStatus.saved);
   });
 
   test('sibling workspace releases share one channel and stay bound to their session', () async {
@@ -1481,6 +1535,9 @@ void main() {
       });
       await connection.saveServer(runtime.origin, utf8.encode('{}'));
       await storage.setString('account.recent-id', '${runtime.digest}:$id');
+      final replaced = (await AccountUpgrade.find(connection))!;
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(replaced.canContinue, isFalse);
       final setup = (await AccountUpgrade.find(connection))!;
       runtime.digest = 'b' * 64;
       await connection.saveServer(runtime.origin, utf8.encode('{}'));
