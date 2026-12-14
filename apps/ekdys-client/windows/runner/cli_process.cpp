@@ -206,10 +206,19 @@ CliProcess::LaunchError CliProcess::Launch(const std::filesystem::path& cli,
   startup.StartupInfo.hStdError = stdio[2];
   startup.lpAttributeList = attributes.get();
   PROCESS_INFORMATION process{};
-  wchar_t environment[] = L"LANG=en_US.UTF-8\0";
+  // Winsock providers resolve their DLLs through SystemRoot. Build the
+  // child's environment from the OS directory, independent of the launcher.
+  wchar_t windows[MAX_PATH];
+  const UINT length = GetSystemWindowsDirectoryW(windows, MAX_PATH);
+  if (!length) return fail("read system directory");
+  if (length >= MAX_PATH) return {"read system directory", ERROR_INSUFFICIENT_BUFFER};
+  std::wstring environment = L"LANG=en_US.UTF-8";
+  environment.push_back(L'\0');
+  environment.append(L"SystemRoot=").append(windows, length);
+  environment.push_back(L'\0');  // The string's terminator completes the block.
   if (!CreateProcessW(cli.c_str(), command.data(), nullptr, nullptr, TRUE,
                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                      environment, cli.parent_path().c_str(), &startup.StartupInfo,
+                      environment.data(), cli.parent_path().c_str(), &startup.StartupInfo,
                       &process)) return fail("create bundled CLI process");
   const Handle thread(process.hThread);
   job_ = std::move(job);

@@ -1,6 +1,7 @@
 #include <cstdio>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <windows.h>
 #else
 #include <cerrno>
@@ -11,6 +12,13 @@
 int main() {
   unsigned char byte;
 #ifdef _WIN32
+  // Exercise provider loading in the actual minimal child environment.
+  WSADATA data{};
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 2;
+  const SOCKET probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (probe != INVALID_SOCKET) closesocket(probe);
+  WSACleanup();
+  if (probe == INVALID_SOCKET) return 3;
   const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
