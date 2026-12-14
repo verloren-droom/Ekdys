@@ -1,8 +1,17 @@
 import Flutter
 import UIKit
+import UserNotifications
+
+private final class PluginNotifications: NSObject, UNUserNotificationCenterDelegate {
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                              withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    completionHandler(notification.request.identifier == pluginNotificationIdentifier ? [.banner, .list] : [])
+  }
+}
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let notifications = PluginNotifications()
   private(set) var devices: DeviceAccess?
   private var keyboard: KeyboardPresence?
   private(set) var serverProfiles: ServerProfileChannel?
@@ -18,7 +27,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
-    devices = DeviceAccess(messenger: messenger)
+    devices = DeviceAccess(messenger: messenger, notificationAction: notifications.deliverPluginNotification)
     keyboard?.close()
     keyboard = KeyboardPresence(messenger: messenger, active: UIApplication.didBecomeActiveNotification)
     serverProfiles = ServerProfileChannel(messenger: messenger)

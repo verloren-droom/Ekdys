@@ -146,9 +146,16 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     return;
   }
   const bool authorizing = !strcmp(method, "authorize");
+  auto* passive = fl_value_lookup_string(args, "passive");
+  if (passive && (strcmp(op, kNotificationOperation) ||
+                  fl_value_get_type(passive) != FL_VALUE_TYPE_BOOL ||
+                  !fl_value_get_bool(passive))) {
+    respond(call, "failed");
+    return;
+  }
   if (!strcmp(op, kNotificationOperation)) {
     if (strlen(id) != 32 || strspn(id, "0123456789abcdef") != 32 ||
-        fl_value_get_length(args) != (authorizing ? 3u : 4u)) {
+        fl_value_get_length(args) != (authorizing ? 3u : 4u) + (passive ? 1u : 0u)) {
       respond(call, "failed");
     } else if (authorizing) {
       respond(call, plugin_notification_available(app) ? "authorized" : "unavailable");

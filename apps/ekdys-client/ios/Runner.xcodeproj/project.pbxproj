@@ -17,6 +17,7 @@
 		B85600010000000000000004 /* AccountForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000004 /* AccountForm.swift */; };
 		AD7600010000000000000001 /* AccountEmailFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7600020000000000000001 /* AccountEmailFlow.swift */; };
 		EF7000010000000000000001 /* DeviceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000001 /* DeviceAccess.swift */; };
+		EF7000110000000000000001 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000120000000000000001 /* Notifications.swift */; };
 		EF7000010000000000000002 /* DeviceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000002 /* DeviceCapture.swift */; };
 		EF7000010000000000000003 /* DevicePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000003 /* DevicePlatform.swift */; };
 		EF7000010000000000000004 /* DevicePCM.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000004 /* DevicePCM.swift */; };
@@ -70,6 +71,7 @@
 		B85600020000000000000004 /* AccountForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountForm.swift; sourceTree = "<group>"; };
 		AD7600020000000000000001 /* AccountEmailFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountEmailFlow.swift; sourceTree = "<group>"; };
 		EF7000020000000000000001 /* DeviceAccess.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceAccess.swift"; sourceTree = "<group>"; };
+		EF7000120000000000000001 /* Notifications.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/Notifications.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000002 /* DeviceCapture.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DeviceCapture.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000003 /* DevicePlatform.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "DevicePlatform.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000004 /* DevicePCM.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/DevicePCM.swift"; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 				B85600020000000000000004 /* AccountForm.swift */,
 				AD7600020000000000000001 /* AccountEmailFlow.swift */,
 				EF7000020000000000000001 /* DeviceAccess.swift */,
+				EF7000120000000000000001 /* Notifications.swift */,
 				EF7000020000000000000002 /* DeviceCapture.swift */,
 				EF7000020000000000000003 /* DevicePlatform.swift */,
 				EF7000020000000000000004 /* DevicePCM.swift */,
@@ -345,6 +348,7 @@
 				B85600010000000000000004 /* AccountForm.swift in Sources */,
 				AD7600010000000000000001 /* AccountEmailFlow.swift in Sources */,
 				EF7000010000000000000001 /* DeviceAccess.swift in Sources */,
+				EF7000110000000000000001 /* Notifications.swift in Sources */,
 				EF7000010000000000000002 /* DeviceCapture.swift in Sources */,
 				EF7000010000000000000003 /* DevicePlatform.swift in Sources */,
 				EF7000010000000000000004 /* DevicePCM.swift in Sources */,

@@ -42,6 +42,7 @@
 		E1DC00012000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DC00022000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift */; };
 		E1DD00012000000000000001 /* ../../apple/DeviceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DD00022000000000000001 /* ../../apple/DeviceCapture.swift */; };
 		E1DF00012000000000000001 /* ../../apple/DeviceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DF00022000000000000001 /* ../../apple/DeviceAccess.swift */; };
+		E1DF00112000000000000001 /* ../../apple/Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DF00122000000000000001 /* ../../apple/Notifications.swift */; };
 		EF7000010000000000000001 /* DevicePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000001 /* DevicePlatform.swift */; };
 		EF7000010000000000000002 /* ../../apple/DevicePCM.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000002 /* ../../apple/DevicePCM.swift */; };
 		AD7100010000000000000001 /* ../../apple/KeyboardPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */; };
@@ -114,6 +115,7 @@
 		E1DC00022000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../../ekdys-cli/platform/macos/Clipboard.swift"; sourceTree = "<group>"; };
 		E1DD00022000000000000001 /* ../../apple/DeviceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/DeviceCapture.swift; sourceTree = "<group>"; };
 		E1DF00022000000000000001 /* ../../apple/DeviceAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/DeviceAccess.swift; sourceTree = "<group>"; };
+		E1DF00122000000000000001 /* ../../apple/Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/Notifications.swift; sourceTree = "<group>"; };
 		EF7000020000000000000001 /* DevicePlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePlatform.swift; sourceTree = "<group>"; };
 		EF7000020000000000000002 /* ../../apple/DevicePCM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/DevicePCM.swift; sourceTree = "<group>"; };
 		AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/KeyboardPresence.swift; sourceTree = "<group>"; };
@@ -212,6 +214,7 @@
 				E1D100022000000000000001 /* DesktopTray.swift */,
 				E1D100022000000000000006 /* LaunchAtLogin.swift */,
 				E1DF00022000000000000001 /* ../../apple/DeviceAccess.swift */,
+				E1DF00122000000000000001 /* ../../apple/Notifications.swift */,
 				EF7000020000000000000001 /* DevicePlatform.swift */,
 				EF7000020000000000000002 /* ../../apple/DevicePCM.swift */,
 				AD7100020000000000000001 /* ../../apple/KeyboardPresence.swift */,
@@ -419,6 +422,7 @@
 				E1D100012000000000000001 /* DesktopTray.swift in Sources */,
 				E1D100012000000000000006 /* LaunchAtLogin.swift in Sources */,
 				E1DF00012000000000000001 /* ../../apple/DeviceAccess.swift in Sources */,
+				E1DF00112000000000000001 /* ../../apple/Notifications.swift in Sources */,
 				EF7000010000000000000001 /* DevicePlatform.swift in Sources */,
 				EF7000010000000000000002 /* ../../apple/DevicePCM.swift in Sources */,
 				AD7100010000000000000001 /* ../../apple/KeyboardPresence.swift in Sources */,

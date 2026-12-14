@@ -1,4 +1,7 @@
-#include "attachment_clipboard.h"
+#include "clipboard.h"
+#include "utf8.h"
+
+#include <algorithm>
 
 #include <memory>
 #include <string>
@@ -38,7 +41,13 @@ class ClipboardAccess {
 };
 
 struct ClipboardMemoryDeleter {
-  void operator()(HGLOBAL value) const { GlobalFree(value); }
+  void operator()(HGLOBAL value) const {
+    if (auto* bytes = GlobalLock(value)) {
+      SecureZeroMemory(bytes, GlobalSize(value));
+      GlobalUnlock(value);
+    }
+    GlobalFree(value);
+  }
 };
 using ClipboardMemory = std::unique_ptr<void, ClipboardMemoryDeleter>;
 
@@ -73,6 +82,23 @@ bool Publish(UINT format, ClipboardMemory& memory) {
   return true;
 }
 
+const char* WritePrivate(HWND window, const Formats& formats, UINT format,
+                         ClipboardMemory& data) {
+  ClipboardMemory history(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
+  ClipboardMemory cloud(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
+  ClipboardMemory monitor(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
+  if (!history || !cloud || !monitor) return "failed";
+  ClipboardAccess clipboard(window);
+  if (!clipboard) return "unavailable";
+  if (!EmptyClipboard()) return "failed";
+  // Once emptied, a later failure can still have changed the clipboard.
+  if (!Publish(formats.history, history) || !Publish(formats.cloud, cloud) ||
+      !Publish(formats.monitor, monitor) || !Publish(format, data)) {
+    return "unknown";
+  }
+  return "ok";
+}
+
 bool Copy(HWND window, const Formats& formats,
           const flutter::EncodableValue* arguments) {
   const auto* fields =
@@ -91,29 +117,15 @@ bool Copy(HWND window, const Formats& formats,
                            label ? label->size() : 0};
   const size_t length = EncodedSize(payload);
   ClipboardMemory data(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, length));
-  ClipboardMemory history(
-      GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
-  ClipboardMemory cloud(
-      GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
-  ClipboardMemory monitor(
-      GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)));
-  if (!data || !history || !cloud || !monitor) return false;
-  ClipboardAccess clipboard(window);
-  if (!clipboard || !EmptyClipboard() || !Publish(formats.history, history) ||
-      !Publish(formats.cloud, cloud) || !Publish(formats.monitor, monitor))
-    return false;
+  if (!data) return false;
   {
     LockedMemory locked(data.get());
     if (!locked.bytes()) return false;
     Encode(locked.bytes(), payload);
     // Win32 requires the movable block to be unlocked at SetClipboardData.
   }
-  if (Publish(formats.attachment, data)) return true;
-  {
-    LockedMemory locked(data.get());
-    if (locked.bytes()) SecureZeroMemory(locked.bytes(), length);
-  }
-  return false;
+  WritePrivate(window, formats, formats.attachment, data);
+  return !data;
 }
 
 bool ReadClipboard(HWND window, const Formats& formats,
@@ -153,7 +165,44 @@ bool ReadClipboard(HWND window, const Formats& formats,
   return true;
 }
 
+constexpr size_t kTextLimit = 512;
+const Formats formats;
 }  // namespace
+
+const char* WriteClipboardText(HWND window, const std::string& text) {
+  if (!formats.Available()) return "unavailable";
+  if (text.size() > kTextLimit || text.find('\0') != std::string::npos) return "failed";
+  const size_t capacity = text.size() + 1;
+  ClipboardMemory data(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, capacity * sizeof(wchar_t)));
+  if (!data) return "failed";
+  {
+    LockedMemory locked(data.get());
+    if (!locked.bytes() ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1,
+                             reinterpret_cast<wchar_t*>(locked.bytes()),
+                             static_cast<int>(capacity))) return "failed";
+  }
+  return WritePrivate(window, formats, CF_UNICODETEXT, data);
+}
+
+const char* ReadClipboardText(HWND window, flutter::EncodableValue& value) {
+  ClipboardAccess clipboard(window);
+  if (!clipboard) return "unavailable";
+  if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+    return CountClipboardFormats() == 0 ? "ok" : "unavailable";
+  }
+  const auto memory = GetClipboardData(CF_UNICODETEXT);
+  const size_t bytes = memory ? GlobalSize(memory) : 0;
+  if (bytes < sizeof(wchar_t)) return "unavailable";
+  LockedMemory locked(memory);
+  const auto* text = reinterpret_cast<const wchar_t*>(locked.bytes());
+  const size_t limit = std::min(bytes / sizeof(wchar_t), kTextLimit + 1);
+  if (!text || wcsnlen(text, limit) == limit) return "unavailable";
+  auto result = Utf8FromUtf16(text);
+  if ((result.empty() && *text) || result.size() > kTextLimit) return "unavailable";
+  value = flutter::EncodableValue(std::move(result));
+  return "ok";
+}
 
 bool HandleAttachmentClipboard(
     HWND window, const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -162,7 +211,6 @@ bool HandleAttachmentClipboard(
   if (method != "attachmentClipboardLimit" && method != "copyLocalAttachment" &&
       method != "pasteLocalAttachment")
     return false;
-  static const Formats formats;
   const auto* arguments = call.arguments();
   if (method == "copyLocalAttachment") {
     result.Success(flutter::EncodableValue(Copy(window, formats, arguments)));

@@ -150,6 +150,19 @@ impl FrontendSession {
         input: &mut impl Read,
         request: &Value,
     ) -> Result<Value, &'static str> {
+        // Reject malformed controls locally before consuming a session sequence.
+        // The login binds the installed library. A widget cannot supply a path.
+        use crate::gui::account::Request;
+        if matches!(
+            Request::deserialize(request),
+            Err(_)
+                | Ok(Request::Open {
+                    package: Some(_),
+                    ..
+                })
+        ) {
+            return Err("account_workspace_unavailable");
+        }
         let receipt =
             self.exchange::<WorkspaceResult>(output, input, Command::Workspace { request }, None)?;
         if receipt.result.workspace.0["sequence"] != receipt.sequence {

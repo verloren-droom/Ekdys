@@ -31,7 +31,7 @@ struct AccountChannel {
 };
 
 struct Credentials {
-  Bytes profile, binding, origin, account, password, resume;
+  Bytes profile, binding, origin, account, password, resume, library;
 };
 
 struct FrontendSession;

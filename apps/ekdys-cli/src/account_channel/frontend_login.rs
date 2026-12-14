@@ -41,6 +41,8 @@ pub struct FrontendLogin<'a> {
 struct Request<'a> {
     profile: &'a str,
     connection_sha256: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library: Option<&'a str>,
     user: &'a str,
     #[serde(flatten)]
     credential: FrontendCredential<'a>,
@@ -106,6 +108,7 @@ impl<'a> FrontendLogin<'a> {
         output: &mut impl Write,
         user: &str,
         credential: FrontendCredential<'_>,
+        library: Option<&str>,
     ) -> Result<(), &'static str> {
         let subject = self.subject(user);
         match &credential {
@@ -120,6 +123,7 @@ impl<'a> FrontendLogin<'a> {
         let request = Request {
             profile: self.profile,
             connection_sha256: self.binding,
+            library,
             user,
             credential,
         };
@@ -201,6 +205,23 @@ mod tests {
         )
         .unwrap();
         let id = format!("user:{}", "04".repeat(16));
+        let token = "0a".repeat(32);
+        for library in [None, Some("synthetic plugin library")] {
+            let mut request = Vec::new();
+            login
+                .send(
+                    &frontend,
+                    &mut request,
+                    &id,
+                    FrontendCredential::Resume { resume: &token },
+                    library,
+                )
+                .unwrap();
+            let body = server_frames::request(&mut request.as_slice(), &cli).unwrap();
+            let decoded: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(decoded.get("library").is_some(), library.is_some());
+            assert_eq!(decoded["library"].as_str(), library);
+        }
         let receipt = json!({
             "id": id, "traffic": {"uploaded": 20, "downloaded": 40, "elapsedMicros": 500},
             "sequence": 0, "state": "logged-in", "role": "user", "authentication": "password",

@@ -22,8 +22,9 @@ bool CheckForms() {
                   {"showInput", "Show"}, {"hideInput", "Hide"}, {"invalidPassword", "Invalid"},
                   {"id", "Account"}, {"password", "Password"}, {"invalidAccount", "Invalid"},
                   {"origin", std::string(267, 'a')}, {"publicProfile", "{}"},
-                  {"connectionSha256", std::string(64, 'a')}};
-  if (!login.Prepare() || login.origin.size() != 267) return false;
+                  {"connectionSha256", std::string(64, 'a')}, {"pluginLibrary", "test library"}};
+  if (!login.Prepare() || login.origin.size() != 267 || login.library != "test library" ||
+      login.labels.count("pluginLibrary")) return false;
   const auto fields = login.Form();
   if (!fields.login || fields.size() != 2 || fields.focus != 0 ||
       fields.secret(0) || !fields.secret(1)) return false;

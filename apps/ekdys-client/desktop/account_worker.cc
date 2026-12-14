@@ -74,6 +74,7 @@ bool AccountRequest::Prepare() {
     profile = take("publicProfile");
     digest = take("connectionSha256");
     origin = take("origin");
+    library = take("pluginLibrary");
     account = take("initialAccount");
     if (method == "signIn" && switch_from > 0) restore_user = take("restoreUser");
     if (attempt <= 0 || origin.empty() || origin.size() > 267 ||
@@ -325,7 +326,7 @@ std::unique_ptr<AccountWorker::Session> AccountWorker::Login(
   const auto channel = exchange.Channel();
   const Credentials fields{View(request.profile), View(request.digest), View(request.origin),
                            resume ? View(record.user()) : View(request.account), View(request.password),
-                           resume ? View(record.token()) : Bytes{}};
+                           resume ? View(record.token()) : Bytes{}, View(request.library)};
   {
     std::lock_guard lock(mutex_);
     if (cancel_ || stop_) return {};

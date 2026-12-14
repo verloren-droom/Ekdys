@@ -171,10 +171,9 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     await open(allowRequests: false);
     expect(bridge.pendingConsent, isNull);
     expect(bridge.status, BridgeStatus.active);
-    await click('settings');
-    expect(bridge.view!.actions.any((a) => a.id == 'custom'), isTrue);
-    await click('openai');
-    expect(bridge.view!.page!.notice, isNotNull);
+    expect(bridge.view!.actions, isEmpty);
+    expect(bridge.view!.input, isNull);
+    expect(bridge.view!.text, contains('HTTPS'));
     expect(adapter.executables, isEmpty);
     await bridge.stop();
     await open(allowRequests: true, review: true);
@@ -934,6 +933,30 @@ void main() {
       expect(actionsMenu.hitTestable(), findsOneWidget);
       tester.view.resetViewInsets();
       if (Platform.isMacOS) {
+        const channel = MethodChannel('app.ekdys/client');
+        const base = 'const compact = 600;\n\n// Layout\nconst gap = 8;\n';
+        var disk = base, revision = 1;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'supportsReviewedDocument') return true;
+          if (call.method == 'chooseReviewedDocument')
+            return {
+              'token': 'test',
+              'name': 'layout.dart',
+              'revision': '$revision',
+              'data': Uint8List.fromList(utf8.encode(disk)),
+            };
+          if (call.method == 'saveReviewedDocument') {
+            final args = call.arguments as Map;
+            expect(args['token'], 'test');
+            if (args['revision'] != '$revision')
+              throw PlatformException(code: 'document_changed');
+            disk = utf8.decode(args['data'] as Uint8List);
+            return '${++revision}';
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await render(pages.review, const Size(760, 620), 'proposal');
         expect(find.byTooltip('上次输入：2040 token'), findsOneWidget);
         expect(meter, findsNothing);
@@ -953,29 +976,6 @@ void main() {
         await tester.tap(find.text(chinese.reviewChanges));
         await tester.pumpAndSettle();
         expect(find.text(chinese.reviewApply), findsNWidgets(2));
-        const channel = MethodChannel('app.ekdys/client');
-        const base = 'const compact = 600;\n\n// Layout\nconst gap = 8;\n';
-        var disk = base, revision = 1;
-        final messenger = tester.binding.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'chooseReviewedDocument')
-            return {
-              'token': 'test',
-              'name': 'layout.dart',
-              'revision': '$revision',
-              'data': Uint8List.fromList(utf8.encode(disk)),
-            };
-          if (call.method == 'saveReviewedDocument') {
-            final args = call.arguments as Map;
-            expect(args['token'], 'test');
-            if (args['revision'] != '$revision')
-              throw PlatformException(code: 'document_changed');
-            disk = utf8.decode(args['data'] as Uint8List);
-            return '${++revision}';
-          }
-          return null;
-        });
-        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await tester.tap(find.byKey(const ValueKey('review-open-file')));
         await tester.pumpAndSettle();
         await tester.tap(find.text(chinese.reviewApply).first);

@@ -38,6 +38,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<AccountWindow> account_;
   std::unique_ptr<DesktopTray> tray_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
   std::unique_ptr<KeyboardPresence> keyboard_;
   std::unique_ptr<PluginRuntime> plugin_runtime_;
   FileDrop* file_drop_ = nullptr;

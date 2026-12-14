@@ -39,9 +39,9 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
 
   private var current: Request?
   private let channel: FlutterMethodChannel
-  private let notificationAction: NotificationAction?
+  private let notificationAction: NotificationAction
 
-  init(messenger: FlutterBinaryMessenger, notificationAction: NotificationAction? = nil) {
+  init(messenger: FlutterBinaryMessenger, notificationAction: @escaping NotificationAction) {
     self.notificationAction = notificationAction
     channel = FlutterMethodChannel(name: "app.ekdys/device", binaryMessenger: messenger)
     super.init()
@@ -58,7 +58,7 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
   }
 
   private func available(_ capability: String) -> Bool {
-    capability == Self.notificationOperation ? notificationAction != nil : DevicePlatform.available(capability)
+    capability == Self.notificationOperation || DevicePlatform.available(capability)
   }
 
   func handle(_ call: FlutterMethodCall, reply: @escaping FlutterResult) {
@@ -140,7 +140,7 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
         return
       }
       request.notificationStarted = !request.authorizing
-      notificationAction?(request.authorizing, request.passive, labels) { [weak self, weak request] status in
+      notificationAction(request.authorizing, request.passive, labels) { [weak self, weak request] status in
         if let request { self?.finish(request, status) }
       }
     case "client.haptics.pulse":

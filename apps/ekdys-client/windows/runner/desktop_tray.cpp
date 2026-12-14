@@ -19,6 +19,14 @@ constexpr size_t kActionCount = std::size(kActions);
 constexpr UINT kSwitchAccountCommand = kActionCount + 1;
 constexpr UINT kFirstPluginCommand = kSwitchAccountCommand + 1;
 
+template <size_t N>
+bool CopyPrompt(const std::string& value, wchar_t (&target)[N]) {
+  return !value.empty() && value.size() <= 512 &&
+         value.find('\0') == std::string::npos &&
+         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1,
+                             target, static_cast<int>(N)) != 0;
+}
+
 std::wstring WideLabel(const std::string& text) {
   if (text.empty() || text.size() > 512) return {};
   const int size =
@@ -196,6 +204,25 @@ bool DesktopTray::AddIcon() {
   return visible_;
 }
 
+bool DesktopTray::CanNotify() const {
+  QUERY_USER_NOTIFICATION_STATE state{};
+  return visible_ && !quit_requested_ &&
+         SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+         state == QUNS_ACCEPTS_NOTIFICATIONS;
+}
+
+const char* DesktopTray::Notify(const std::string& title, const std::string& body) const {
+  NOTIFYICONDATAW icon{};
+  if (!CopyPrompt(title, icon.szInfoTitle) || !CopyPrompt(body, icon.szInfo)) return "failed";
+  if (!CanNotify()) return "unavailable";
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = window_;
+  icon.uID = kTrayId;
+  icon.uFlags = NIF_INFO | NIF_REALTIME;
+  icon.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+  return Shell_NotifyIconW(NIM_MODIFY, &icon) ? "ok" : "unknown";
+}
+
 void DesktopTray::RemoveIcon() {
   if (!visible_) return;
   NOTIFYICONDATAW icon{};
@@ -284,6 +311,7 @@ bool DesktopTray::HandleMessage(UINT message, LPARAM lparam) {
   switch (LOWORD(lparam)) {
     case NIN_SELECT:
     case NIN_KEYSELECT:
+    case NIN_BALLOONUSERCLICK:
     case WM_LBUTTONUP:
       Action("show");
       break;

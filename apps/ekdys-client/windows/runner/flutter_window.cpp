@@ -5,7 +5,8 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
-#include "attachment_clipboard.h"
+#include "clipboard.h"
+#include "device_access.h"
 #include "launch_at_login.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -32,6 +33,7 @@ bool FlutterWindow::OnCreate() {
   account_ = std::make_unique<AccountWindow>(GetHandle(), flutter_controller_->engine()->messenger());
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
+  devices_ = RegisterDeviceAccess(GetHandle(), *tray_, flutter_controller_->engine()->messenger());
   plugin_runtime_ = std::make_unique<PluginRuntime>(
       GetHandle(), flutter_controller_->engine()->messenger());
   client_channel_ =
@@ -119,6 +121,8 @@ void FlutterWindow::OnDestroy() {
   }
   if (client_channel_) client_channel_->SetMethodCallHandler(nullptr);
   client_channel_.reset();
+  if (devices_) devices_->SetMethodCallHandler(nullptr);
+  devices_.reset();
   tray_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

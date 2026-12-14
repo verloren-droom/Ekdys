@@ -72,13 +72,18 @@ export function checkWorkspace(script) {
   const context = vm.createContext(Object.create(null), {codeGeneration: { strings: false, wasm: false }});
   new vm.Script(script).runInContext(context, { timeout: 100 });
   const invoke = new vm.Script("JSON.stringify(handle(input))");
-  function dispatch(state, event) {
-    context.input = {widgetVersion: 1, state, event, granted: ["client.https.request"]};
+  function dispatch(state, event, granted = ["client.https.request"]) {
+    context.input = {widgetVersion: 1, state, event, granted};
     const output = JSON.parse(invoke.runInContext(context, { timeout: 100 }));
     assert.equal(output.capability, "host.echo");
     if (output.payload.actionRejected) return output.payload;
     return parseWidgetSnapshot(JSON.stringify(output.payload));
   }
+  const offline = dispatch(null, null, []);
+  assert.deepEqual(offline.view.actions, []);
+  assert.equal(offline.view.input, undefined);
+  assert.match(offline.view.text, /HTTPS/);
+  assert.match(offline.view.localizations.zh.text, /权限/);
   for (const [provider, [origin, listPath, binding, authentication]] of Object.entries(routes)) {
     let snap = dispatch(null,null);
     const act=(action,fields={})=>{snap=dispatch(snap.state,{action,...fields});};

@@ -14,6 +14,8 @@ class DesktopTray {
   DesktopTray(HWND window, flutter::BinaryMessenger* messenger);
   ~DesktopTray();
   bool HandleMessage(UINT message, LPARAM lparam);
+  bool CanNotify() const;
+  const char* Notify(const std::string& title, const std::string& body) const;
 
  private:
   void RemoveIcon();

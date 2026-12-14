@@ -54,7 +54,6 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     "registration": "app.ekdys.registration-applications",
     "avatarReview": "app.ekdys.avatar-review",
   ]
-  private let pluginNotification = "app.ekdys.plugin-notification"
   private var trayTimer: Timer?
   private var trayGeneration = 0
   private var interfaceGeneration = 0
@@ -125,44 +124,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   }
 
   private func ownsNotification(_ identifier: String) -> Bool {
-    identifier == pluginNotification || clientNotifications.values.contains(identifier)
-  }
-
-  private func allowsNotifications(_ request: Bool, _ reply: @escaping (Bool) -> Void) {
-    let center = UNUserNotificationCenter.current()
-    center.delegate = self
-    func allowed(_ settings: UNNotificationSettings) -> Bool {
-      settings.authorizationStatus == .authorized &&
-        (settings.alertSetting == .enabled || settings.notificationCenterSetting == .enabled)
-    }
-    center.getNotificationSettings { settings in
-      if request && settings.authorizationStatus == .notDetermined {
-        center.requestAuthorization(options: [.alert]) { granted, _ in
-          center.getNotificationSettings { updated in
-            DispatchQueue.main.async { reply(granted && allowed(updated)) }
-          }
-        }
-      } else {
-        DispatchQueue.main.async { reply(allowed(settings)) }
-      }
-    }
-  }
-
-  private func postNotification(_ identifier: String, _ labels: [String], _ reply: @escaping (Bool) -> Void) {
-    let center = UNUserNotificationCenter.current()
-    center.delegate = self
-    let content = UNMutableNotificationContent()
-    content.title = labels[0]
-    content.body = labels[1]
-    center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
-      DispatchQueue.main.async { reply(error == nil) }
-    }
-  }
-
-  func deliverPluginNotification(_ authorize: Bool, _ passive: Bool, _ labels: [String]?, _ reply: @escaping (String) -> Void) {
-    if authorize { allowsNotifications(!passive) { reply($0 ? "authorized" : "denied") } }
-    else if let labels { postNotification(pluginNotification, labels) { reply($0 ? "ok" : "failed") } }
-    else { reply("failed") }
+    identifier == pluginNotificationIdentifier || clientNotifications.values.contains(identifier)
   }
 
   func handleClientNotification(_ call: FlutterMethodCall, result: @escaping FlutterResult) -> Bool {

@@ -124,6 +124,14 @@ final class RunnerTests: XCTestCase {
         access.handle(FlutterMethodCall(methodName: method, arguments: args)) { continuation.resume(returning: $0) }
       }
     }
+    let notifications = await call("available", "client.notification.show")
+    XCTAssertEqual(notifications as? Bool, true)
+    let malformed = await call("perform", [
+      "request": String(repeating: "a", count: 32),
+      "capability": "client.notification.show", "timeoutMs": 1000,
+      "notification": ["missing body"],
+    ] as [String: Any]) as? [String: String]
+    XCTAssertEqual(malformed, ["status": "failed"])
     for op in ["bluetooth.scan", "camera.capture", "microphone.record", "nfc.read", "haptics.pulse"] {
       let available = await call("available", "client." + op)
       XCTAssertEqual(available as? Bool, false)

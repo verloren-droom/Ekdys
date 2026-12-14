@@ -38,7 +38,7 @@ struct AccountRequest {
   AccountRequest& operator=(const AccountRequest&) = delete;
   ~AccountRequest();
 
-  std::string method, argument, profile, digest, origin, account, restore_user;
+  std::string method, argument, profile, digest, origin, library, account, restore_user;
   std::string password, replacement;
   std::vector<uint8_t> pixels;
   int64_t attempt = 0;

@@ -10,7 +10,7 @@ import {
 type Messages = (typeof import("./languages/en.json"))["messages"];
 declare const EKDYS_LANGUAGES: LanguageTable<Messages>;
 type Notice = keyof Messages;
-type Stage = "workspace" | "history" | "record" | "settings" | "endpoint" | "credential" | "models";
+type Stage = "offline" | "workspace" | "history" | "record" | "settings" | "endpoint" | "credential" | "models";
 type Turn = {question: string; answer: string; model: Model};
 type State = {
   stage: Stage;
@@ -94,6 +94,7 @@ function questionLabel(question: string, index: number, text: Messages): string 
 }
 
 function renderView(state: State, text: Messages, notice?: Notice): WidgetView {
+  if (state.stage === "offline") return {page: {type: "compose", title: text.title}, text: text.denied, actions: []};
   const {stage, connection, model} = state;
   const profile = connection && model ? {...connection, model} : null;
   const back = {id: "back", label: text.backToWorkspace};
@@ -268,6 +269,7 @@ const handle: WidgetHandler = input => {
   const respond = (state: State, notice?: Notice) => ({capability: "host.echo" as const, payload: snapshot(state, notice)});
   const reject = () => ({capability: "host.echo" as const, payload: {actionRejected: true as const}});
   if (input.widgetVersion !== 1) throw new Error("invalid_widget_input");
+  if (!input.granted.includes("client.https.request")) return respond({...initial, stage: "offline"});
   if (input.event === null && input.state === null) return respond(initial);
   const old = input.state as State, event = input.event;
   if (!old || !event) throw new Error("invalid_agent_event");

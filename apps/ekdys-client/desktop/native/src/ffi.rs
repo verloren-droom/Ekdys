@@ -114,6 +114,7 @@ pub struct Credentials {
     account: Bytes,
     password: Bytes,
     resume: Bytes,
+    library: Bytes,
 }
 
 #[unsafe(no_mangle)]
@@ -130,6 +131,7 @@ pub extern "C" fn ekdys_account_login(
                 account: fields.account.text(254)?,
                 password: fields.password.text(password::MAX_USER_PASSWORD_BYTES)?,
                 resume: fields.resume.text(64)?,
+                library: fields.library.text(4096)?,
             };
             let (session, token) = login.authenticate(&mut &*channel, &mut &*channel)?;
             let value = json!({"id": session.id(), "traffic": session.traffic()}).to_string();

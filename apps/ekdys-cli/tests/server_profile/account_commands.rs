@@ -586,7 +586,7 @@ fn exchange_login(
         LoginCredential::Resume => FrontendCredential::Resume { resume: &token },
     };
     login
-        .send(&codec, &mut input, &user, credential)
+        .send(&codec, &mut input, &user, credential, None)
         .map_err(io::Error::other)?;
     let administrator = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
         .map_err(io::Error::other)?
@@ -599,6 +599,16 @@ fn exchange_login(
     session
         .check(&mut input, &mut output)
         .map_err(io::Error::other)?;
+    for invalid in [
+        json!({"operation":"open"}),
+        json!({"operation":"open","sha256":"01".repeat(32),"package":"other"}),
+        json!({"operation":"presence","library":"other"}),
+    ] {
+        assert_eq!(
+            session.workspace(&mut input, &mut output, &invalid),
+            Err("account_workspace_unavailable")
+        );
+    }
     for (request, expected) in [
         (
             serde_json::json!({"operation":"presence","platform":null}),

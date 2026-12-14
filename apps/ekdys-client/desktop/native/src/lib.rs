@@ -30,6 +30,7 @@ struct Login<'a> {
     account: &'a str,
     password: &'a str,
     resume: &'a str,
+    library: &'a str,
 }
 
 impl Login<'_> {
@@ -59,17 +60,10 @@ impl Login<'_> {
             }
         };
         let frames = FrontendFrames::begin(self.binding, output)?;
-        selection.send(&frames, output, self.account, credential)?;
+        let library = (!self.library.is_empty()).then_some(self.library);
+        selection.send(&frames, output, self.account, credential, library)?;
         let session = selection.receive(frames, input, self.account)?;
         Ok((session, token))
-    }
-}
-
-fn device_request(text: &str) -> Result<Value> {
-    let request: Value = parse_request(text.as_bytes())?;
-    match request["operation"].as_str() {
-        Some("presence" | "connection") => Ok(request),
-        _ => Err("account_workspace_unavailable"),
     }
 }
 
@@ -111,7 +105,11 @@ fn command(
             let published = session.set_avatar(output, input, Zeroizing::new(pixels.to_vec()))?;
             json!({"published": published, "traffic": session.traffic()})
         }
-        "workspace" => session.workspace(output, input, &device_request(argument)?)?,
+        "workspace" => {
+            let request =
+                parse_request(argument.as_bytes()).map_err(|_| "account_workspace_unavailable")?;
+            session.workspace(output, input, &request)?
+        }
         "announcement" => {
             session.announcement(output, input, &parse_request(argument.as_bytes())?)?
         }
