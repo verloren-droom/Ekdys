@@ -29,6 +29,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  account_ = std::make_unique<AccountWindow>(GetHandle(), flutter_controller_->engine()->messenger());
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
   plugin_runtime_ = std::make_unique<PluginRuntime>(
@@ -109,6 +110,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  account_.reset();
   plugin_runtime_.reset();
   keyboard_.reset();
   if (file_drop_) {
@@ -145,6 +147,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                     (message == WM_ACTIVATEAPP && wparam))) {
     keyboard_->Refresh();
   }
+  if (account_ && account_->HandleMessage(message)) return 0;
   if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.

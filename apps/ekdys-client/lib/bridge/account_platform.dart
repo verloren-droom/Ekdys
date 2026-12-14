@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../bounded_json.dart';
+
 enum AccountCapability {
+  jsonPayloads,
   ordinarySignIn,
   accountEmail,
   administratorSignIn,
@@ -34,5 +38,46 @@ abstract final class AccountPlatform {
     } on TypeError {
       return const {};
     }
+  }
+}
+
+/// Desktop Rust adapters return public JSON and a separate binary avatar.
+/// Keep the account model independent of the runner's representation.
+class AccountChannel {
+  const AccountChannel(this.capabilities, this.owner);
+  final Set<AccountCapability> capabilities;
+  final int? Function() owner;
+
+  void setMethodCallHandler(Future<void> Function(MethodCall)? handler) =>
+      AccountPlatform.channel.setMethodCallHandler(handler);
+
+  Future<T?> invokeMethod<T>(String method, [Object? argument]) async {
+    const channel = AccountPlatform.channel;
+    if (!capabilities.contains(AccountCapability.jsonPayloads)) {
+      return channel.invokeMethod<T>(method, argument);
+    }
+    final fields = switch (method) {
+      'workspace' => {
+        'attempt': (argument as Map)['attempt'],
+        'argument': jsonEncode(argument['request']),
+      },
+      'announcement' => {'attempt': owner(), 'argument': jsonEncode(argument)},
+      'setAvatar' => {'attempt': owner(), 'pixels': argument},
+      'setNickname' ||
+      'withdrawAvatar' => {'attempt': owner(), 'argument': argument},
+      'profile' || 'signOut' || 'checkSession' => {'attempt': owner()},
+      _ => argument,
+    };
+    final reply = await channel.invokeMethod<Object>(method, fields);
+    if (reply == null || method == 'workspace') return reply as T?;
+    if (method == 'changePassword' && reply == 'true') return true as T;
+    if (method == 'announcement' && reply == 'null') return null;
+    if (reply case [final String json, final Uint8List? pixels]
+        when method == 'profile') {
+      return (decodeBoundedObject(json, maxBytes: 4096)..['pixels'] = pixels)
+          as T;
+    }
+    if (reply is String) return decodeBoundedObject(reply, maxBytes: 4096) as T;
+    throw const FormatException('account_response_invalid');
   }
 }

@@ -61,7 +61,8 @@ try {
 $cli = Join-Path $installDir 'ekdys-cli.exe'
 $worker = Join-Path $installDir 'ekdys-worker.exe'
 $accountTransport = Join-Path $env:RUNNER_TEMP 'account-transport'
-cmake -S tests/platform/account/desktop -B $accountTransport "-DEKDYS_INSTALLED_CLI=$cli"
+$accountBridge = Join-Path $env:CARGO_TARGET_DIR "$env:RUST_TARGET/release/ekdys_desktop_bridge.lib"
+cmake -S tests/platform/account/desktop -B $accountTransport "-DEKDYS_INSTALLED_CLI=$cli" "-DEKDYS_ACCOUNT_BRIDGE=$accountBridge"
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure the Windows account transport test.' }
 cmake --build $accountTransport --config Release --parallel 2
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows account transport test.' }
@@ -86,6 +87,7 @@ if (!$openssl) {
 }
 $env:EKDYS_TEST_INSTALLED_CLI = $cli
 $env:EKDYS_TEST_OPENSSL = $openssl.Source
+$env:EKDYS_TEST_ACCOUNT_WORKER = Join-Path $accountTransport 'installed/account-worker-test.exe'
 try {
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --test server_profile --test package_release --test package_updates
   if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
@@ -98,7 +100,7 @@ try {
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
   if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
 } finally {
-  Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL
+  Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL, Env:EKDYS_TEST_ACCOUNT_WORKER
 }
 $flutter = Join-Path $env:GITHUB_WORKSPACE '.cache/client-ci/flutter/bin/flutter.bat'
 $testReceipt = Join-Path $env:GITHUB_WORKSPACE 'apps/ekdys-client/assets/build-info.json'

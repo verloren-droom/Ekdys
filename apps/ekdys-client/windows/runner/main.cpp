@@ -1,3 +1,4 @@
+#include "../../desktop/account_ffi.h"
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter_windows.h>
@@ -97,6 +98,7 @@ bool AdoptPreviousSettings() {
 }
 
 int RunClient() {
+  ekdys::AccountInputProtected();
   AttachDiagnosticConsole();
 
   // Initialize COM, so that it is available for use in the library and/or
@@ -127,6 +129,7 @@ int RunClient() {
   ::MSG msg;
   BOOL message_status;
   while ((message_status = ::GetMessage(&msg, nullptr, 0, 0)) > 0) {
+    if (window.HandleDialog(&msg)) continue;
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }

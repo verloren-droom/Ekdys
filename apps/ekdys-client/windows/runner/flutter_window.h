@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "account_window.h"
 #include "desktop_tray.h"
 #include "file_drop.h"
 #include "keyboard_presence.h"
@@ -20,6 +21,7 @@ class FlutterWindow : public Win32Window {
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
+  bool HandleDialog(MSG* message) const { return account_ && account_->HandleDialog(message); }
 
  protected:
   // Win32Window:
@@ -34,6 +36,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<AccountWindow> account_;
   std::unique_ptr<DesktopTray> tray_;
   std::unique_ptr<KeyboardPresence> keyboard_;
   std::unique_ptr<PluginRuntime> plugin_runtime_;

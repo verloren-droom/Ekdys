@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the CLI and worker for the Flutter Linux or Windows bundle."""
+"""Build the native account bridge, CLI and worker for the Flutter Linux or Windows bundle."""
 import argparse
 import os
 from pathlib import Path
@@ -32,7 +32,8 @@ def main():
         cargo = [env['CARGO']]
     directory = args.target_dir.resolve()
     subprocess.run([*cargo, 'build', '--release', '--locked', '--target', args.target,
-                    '--target-dir', directory, '--bins', *[arg for name in RUNTIME_PROGRAMS for arg in ('-p', name)]],
+                    '--target-dir', directory, '-p', 'ekdys-desktop-bridge',
+                    *[arg for name in RUNTIME_PROGRAMS for arg in ('-p', name)]],
                    cwd=ROOT, env=env, check=True)
     output = directory / args.target / 'release'
     suffix = '.exe' if windows else ''

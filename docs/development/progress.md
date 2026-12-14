@@ -1,10 +1,12 @@
 # 实施进度与证据台账
 
-更新于 2026-12-13。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-14。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
+
+提交 `814d7c9` 的五端构建和三项产品检查通过。Windows 和 Linux 现已接入普通账号表单和共享会话。macOS ARM64 使用 GLib 传输、桌面静态库、合成凭据存储及真实 CLI 跑通固定证书 TLS 回归，覆盖恢复、切换失败保留原会话、资料、头像、设备、公告、改密拒绝和退出。两端实际窗口、系统存储与重启联动待实机验证，邮箱注册／找回、管理员与账号插件工作区待接入。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49210259355) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49210259218) · [账号契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 提交 `bb83e84` 的五端客户端构建全部通过。Windows x64 安装作业通过随包 CLI 私有管道准入、Credential Manager 跨进程读写及首次安装、覆盖安装和卸载。Linux x64 客户端作业通过私密传输及 Secret Service 回归。Ubuntu 与 macOS 产品作业通过。独立 SQLCipher 作业首轮在服务端并发夹具初始化时收到 worker 的 `deadline_exceeded`，同一提交按原期限重跑通过。本机服务端库阶段按原并行度复验 620 项通过、28 项专项跳过。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49112629094) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982) · [SQLCipher 复验](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982/job/151084813404)
 

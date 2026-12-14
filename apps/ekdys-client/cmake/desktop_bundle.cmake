@@ -16,13 +16,16 @@ set(runtime_programs
   "${runtime_output}/ekdys-cli${CMAKE_EXECUTABLE_SUFFIX}"
   "${runtime_output}/ekdys-worker${CMAKE_EXECUTABLE_SUFFIX}")
 set(runtime_build_info "${runtime_output}/build-info.json")
+set(account_bridge "${runtime_output}/${CMAKE_STATIC_LIBRARY_PREFIX}ekdys_desktop_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
 add_custom_target(ekdys_client_runtime
   COMMAND "${Python3_EXECUTABLE}" -m scripts.build.desktop_client_runtime
           --target "${rust_target}" --target-dir "${runtime_target_dir}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../../.."
-  BYPRODUCTS ${runtime_programs} "${runtime_build_info}"
+  BYPRODUCTS "${account_bridge}" ${runtime_programs} "${runtime_build_info}"
   VERBATIM)
 add_dependencies(${BINARY_NAME} ekdys_client_runtime)
+include("${CMAKE_CURRENT_LIST_DIR}/account_bridge.cmake")
+link_account_bridge(${BINARY_NAME} "${account_bridge}")
 
 # Replace the generated Flutter assets and install the metadata for this runtime.
 set(flutter_asset_dir "flutter_assets")

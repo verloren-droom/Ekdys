@@ -68,6 +68,7 @@ class AccountTransport::State {
   }
 
   CliProcess process;
+  CliProcess::Handle wake{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
   CliProcess::Handle cancelled{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
   CliProcess::Handle io{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
 };
@@ -99,7 +100,7 @@ std::unique_ptr<AccountTransport> AccountTransport::Open(
   arguments.append(command, command + std::strlen(command));
   arguments += L" ";
   arguments.append(digest.begin(), digest.end());
-  if (!state->cancelled || !state->io || state->process.Launch(path, arguments)) return nullptr;
+  if (!state->wake || !state->cancelled || !state->io || state->process.Launch(path, arguments)) return nullptr;
   return std::unique_ptr<AccountTransport>(new AccountTransport(std::move(state)));
 }
 
@@ -111,7 +112,17 @@ Transfer AccountTransport::Write(const uint8_t* bytes, size_t size, Deadline dea
   return size ? state_->Run(nullptr, bytes, size, deadline) : Transfer{Status::ready, 0};
 }
 
+bool AccountTransport::WaitForWork() {
+  const HANDLE events[] = {state_->process.exit_signal(), state_->wake.get()};
+  return WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+}
+
+void AccountTransport::Wake() {
+  SetEvent(state_->wake.get());
+}
+
 void AccountTransport::Cancel() {
+  Wake();
   SetEvent(state_->cancelled.get());
 }
 

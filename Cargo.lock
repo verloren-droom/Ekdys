@@ -240,6 +240,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ekdys-desktop-bridge"
+version = "0.1.1"
+dependencies = [
+ "ekdys-cli",
+ "ekdys-core",
+ "ekdys-executor",
+ "ekdys-peer",
+ "ekdys-update",
+ "ring",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "ekdys-executor"
 version = "0.1.1"
 dependencies = [

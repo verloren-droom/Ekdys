@@ -49,6 +49,7 @@ class AccountTransport::State {
     Stop();
     g_clear_object(&socket);
     g_object_unref(cancelled);
+    g_object_unref(wake);
   }
 
   void Stop() {
@@ -81,6 +82,7 @@ class AccountTransport::State {
 
   GSubprocess* child = nullptr;
   GSocket* socket = nullptr;
+  GCancellable* const wake = g_cancellable_new();
   GCancellable* const cancelled = g_cancellable_new();
 };
 
@@ -125,7 +127,22 @@ Transfer AccountTransport::Write(const uint8_t* bytes, size_t size, Deadline dea
   return size ? state_->Run(nullptr, bytes, size, deadline) : Transfer{Status::ready, 0};
 }
 
+bool AccountTransport::WaitForWork() {
+  // No unsolicited data is valid between authenticated commands. A readable
+  // socket also signals EOF, including a child that exited while we were idle.
+  g_autoptr(GError) error = nullptr;
+  g_socket_condition_wait(state_->socket, G_IO_IN, state_->wake, &error);
+  const bool work = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_cancellable_reset(state_->wake);
+  return work;
+}
+
+void AccountTransport::Wake() {
+  g_cancellable_cancel(state_->wake);
+}
+
 void AccountTransport::Cancel() {
+  Wake();
   g_cancellable_cancel(state_->cancelled);
   // Closing or recycling the descriptor while the worker is using it would race.
   // Shutdown wakes the CLI and leaves ownership with the worker.

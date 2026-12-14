@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "account_window.h"
 #include "attachment_clipboard.h"
 #include "client_notifications.h"
 #include "flutter/generated_plugin_registrant.h"
@@ -124,6 +125,7 @@ static void ekdys_application_activate(GApplication* application) {
       fl_method_call_respond_not_implemented(call, nullptr);
     }
   });
+  register_account_window(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   register_keyboard_presence(view);
   register_file_drop(view);
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));

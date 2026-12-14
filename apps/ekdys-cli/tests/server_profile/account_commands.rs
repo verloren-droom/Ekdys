@@ -241,6 +241,27 @@ fn public_account_remember_and_resume_use_the_same_protected_entry() {
     });
 }
 
+#[test]
+fn installed_desktop_worker_drives_the_private_account_session() {
+    let Some(program) = std::env::var_os("EKDYS_TEST_ACCOUNT_WORKER") else {
+        return;
+    };
+    public_password_login(&[&RESUME], |_, digest, profile| {
+        let mut child = std::process::Command::new(program)
+            .arg(digest)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let fields: Value = serde_json::from_str(&profile).unwrap();
+        writeln!(input, "{}", fields["origin"].as_str().unwrap()).unwrap();
+        input.write_all(profile.as_bytes()).unwrap();
+        drop(input);
+        let output = finish(child);
+        assert!(output.status.success(), "desktop worker: {}", output.status);
+    });
+}
+
 #[derive(Clone, Copy)]
 enum LoginCredential {
     Password,

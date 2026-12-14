@@ -45,6 +45,7 @@ void main() {
             'keepSessionWhenHidden',
             'traySync',
             'keychainUpgrade',
+            'jsonPayloads',
             'futureCapability',
           ],
           AccountCapability.values.toSet(),
@@ -56,6 +57,69 @@ void main() {
         });
         expect(await AccountPlatform.capabilities(), expected);
       }
+    },
+  );
+
+  test(
+    'desktop payloads bind commands to the session and keep avatars binary',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final channel = AccountChannel(const {
+        AccountCapability.jsonPayloads,
+      }, () => 9);
+      final pixels = Uint8List.fromList([0, 40, 1, 2]);
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        final args = call.arguments as Map;
+        expect(args['attempt'], 9);
+        switch (call.method) {
+          case 'profile':
+            return [
+              jsonEncode({'nickname': 'Member', 'traffic': sample}),
+              pixels,
+            ];
+          case 'setAvatar':
+            expect(args['pixels'], pixels);
+            return jsonEncode({'published': false, 'traffic': sample});
+          case 'workspace':
+            expect(jsonDecode(args['argument']), {'operation': 'presence'});
+            return '{"sequence":2}';
+          case 'announcement':
+            expect(jsonDecode(args['argument']), {
+              'ack': null,
+              'showing': null,
+            });
+            return 'null';
+          case 'changePassword':
+            return 'true';
+          default:
+            throw MissingPluginException();
+        }
+      });
+      final profile = await channel.invokeMethod<Map>('profile');
+      expect(profile?['pixels'], isA<Uint8List>());
+      expect(profile?['pixels'], pixels);
+      final submitted = await channel.invokeMethod<Map>('setAvatar', pixels);
+      expect(submitted?['published'], isFalse);
+      expect(
+        await channel.invokeMethod<String>('workspace', {
+          'attempt': 9,
+          'request': {'operation': 'presence'},
+        }),
+        '{"sequence":2}',
+      );
+      expect(
+        await channel.invokeMethod<Map>('announcement', {
+          'ack': null,
+          'showing': null,
+        }),
+        isNull,
+      );
+      expect(
+        await channel.invokeMethod<bool>('changePassword', {'attempt': 9}),
+        isTrue,
+      );
     },
   );
 

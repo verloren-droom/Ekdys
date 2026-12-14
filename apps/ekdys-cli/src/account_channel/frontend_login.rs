@@ -30,6 +30,7 @@ pub enum FrontendCredential<'a> {
 pub struct FrontendLogin<'a> {
     profile: &'a str,
     binding: &'a str,
+    origin: String,
     authority: String,
     deployment: String,
     administrator: bool,
@@ -88,10 +89,15 @@ impl<'a> FrontendLogin<'a> {
         Ok(Self {
             profile,
             binding,
+            origin: server.origin().to_owned(),
             authority: authority.to_owned(),
             deployment: deployment.to_owned(),
             administrator: server.administrator_profile(),
         })
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
     }
 
     pub fn send(
@@ -181,6 +187,7 @@ mod tests {
         let binding = "01".repeat(32);
         let login = FrontendLogin {
             profile: "",
+            origin: String::new(),
             binding: &binding,
             authority: "02".repeat(32),
             deployment: "03".repeat(32),

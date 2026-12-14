@@ -32,6 +32,18 @@ bool RoundTrip(const std::string& cli, const std::string& binding) {
          response == request && channel->Finish(deadline);
 }
 
+bool IdleWait(const std::string& cli, const std::string& binding) {
+  auto channel = AccountTransport::Open(cli, Operation::login, binding);
+  if (!channel) return false;
+  channel->Wake();
+  if (!channel->WaitForWork()) return false;
+  const uint8_t request = 42;
+  uint8_t reply = 0;
+  return channel->Write(&request, 1, Budget()).count == 1 &&
+         channel->Read(&reply, 1, Budget()).count == 1 && reply == request &&
+         !channel->WaitForWork() && channel->Finish(Budget());
+}
+
 bool CancelRead(const std::string& cli, const std::string& binding) {
   auto channel = AccountTransport::Open(cli, Operation::login, binding);
   if (!channel) return false;
@@ -100,6 +112,7 @@ int main(int argc, char** argv) {
   if (std::string(argv[1]) == "transport") {
     for (const auto& [name, check] : {
         std::pair{"transfer", &RoundTrip},
+        std::pair{"idle", &IdleWait},
         std::pair{"cancel", &CancelRead},
         std::pair{"expire", &ExpireRead},
         std::pair{"reuse", &RoundTrip},

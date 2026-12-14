@@ -10,7 +10,7 @@
 namespace ekdys {
 
 // A serial worker owns reads, writes and process reaping. A caller on another
-// thread may only cancel while the worker retains the object.
+// thread may only wake or cancel while the worker retains the object.
 class AccountTransport {
  public:
   using Deadline = std::chrono::steady_clock::time_point;
@@ -32,6 +32,10 @@ class AccountTransport {
   Transfer Read(uint8_t* bytes, size_t size, Deadline deadline);
   Transfer Write(const uint8_t* bytes, size_t size, Deadline deadline);
 
+  // While idle the worker waits for a new command or an unexpected CLI exit.
+  // Wake is sticky so a submission just before the wait cannot get lost.
+  bool WaitForWork();
+  void Wake();
   void Cancel();
   // Terminal operation. Keeps the channel open while the child finishes.
   bool Finish(Deadline deadline);

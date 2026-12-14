@@ -236,12 +236,23 @@ jobs:
           print(f"file={PREVIEW_ASSETS[platform]}")
           print(f"artifact={preview_artifact_name(platform)}")
           PY
+      - name: Verify the native Linux account transport and credential storage
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          cmake -S tests/platform/account/desktop -B "$RUNNER_TEMP/account-transport" \
+            -DEKDYS_ACCOUNT_BRIDGE="$GITHUB_WORKSPACE/apps/ekdys-client/build/linux/x64/release/rust/x86_64-unknown-linux-gnu/release/libekdys_desktop_bridge.a" \
+            -DEKDYS_TEST_SECRET_SERVICE=ON \
+            -DEKDYS_INSTALLED_CLI="$GITHUB_WORKSPACE/apps/ekdys-client/build/linux/x64/release/bundle/ekdys-cli"
+          cmake --build "$RUNNER_TEMP/account-transport" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/account-transport" --output-on-failure
       - name: Verify the bundled Linux CLI, worker, and server transport
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
           linux_build="$GITHUB_WORKSPACE/apps/ekdys-client/build/linux/x64/release"
+          export EKDYS_TEST_ACCOUNT_WORKER="$RUNNER_TEMP/account-transport/installed/account-worker-test"
           export EKDYS_TEST_INSTALLED_CLI="$linux_build/bundle/ekdys-cli"
           export EKDYS_TEST_OPENSSL
           EKDYS_TEST_OPENSSL=$(command -v openssl)
@@ -261,19 +272,11 @@ jobs:
           "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
             --concurrency=1 "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
             test/bridge_process_test.dart
-      - name: Verify the native Linux account transport and credential storage
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          cmake -S tests/platform/account/desktop -B "$RUNNER_TEMP/account-transport" \
-            -DEKDYS_TEST_SECRET_SERVICE=ON \
-            -DEKDYS_INSTALLED_CLI="$GITHUB_WORKSPACE/apps/ekdys-client/build/linux/x64/release/bundle/ekdys-cli"
-          cmake --build "$RUNNER_TEMP/account-transport" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/account-transport" --output-on-failure
       - name: Verify Windows install, launch, and uninstall
         if: matrix.platform == 'windows'
         env:
           INSTALLER_FILE: ${{ steps.bundle.outputs.file }}
+          RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
           RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
         shell: pwsh
         run: ./tests/platform/windows/installer.ps1

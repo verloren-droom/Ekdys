@@ -153,7 +153,7 @@ final class AccountConnection extends ChangeNotifier {
     if (supported) _platform.setMethodCallHandler(_handle);
   }
 
-  static const _platform = AccountPlatform.channel;
+  late final _platform = AccountChannel(capabilities, () => session);
   // Native account exchanges have a 15-second I/O deadline. Bound the
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
