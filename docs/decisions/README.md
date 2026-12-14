@@ -32,6 +32,7 @@ ADR 记录当前有效且有长期影响的决定、约束与依据，不为每�
 | [0027](0027-installed-clients-only.md) | 安装客户端与受信认证入口 | Accepted，仅产品范围与职责 | server本地CLI管理认证、ekdys-cli客户端运行时及GUI本地桥接；完整安装端准入待验；Flutter共享界面与首批控件桥接已接入 |
 | [0028](0028-linux-worker-isolation.md) | Linux计算worker的固定系统调用边界与地址空间上限 | Accepted，仅Linux私有适配 | 请求读取前安装、失败拒绝及逐调用回收；实际内核与其他平台资格分别取证 |
 | [0029](0029-optional-peer-connections.md) | M4原生GUI之前的可选客户端P2P | Accepted，范围／顺序与受限直连方案 | 插件SDK为主要入口，CLI持有TLS1.3双向认证、独立对端选择及逐次Host批准；后续标准QUIC方向、iroh为待核验集成候选；完整安装端、身份与平台资格分别待验 |
+| [0030](0030-plugin-development-preview.md) | 发行版客户端的插件开发预览 | Proposed | SDK 持续构建，随包宿主接管预览会话，复用正式控件 |
 
 ## 历史决策
 
