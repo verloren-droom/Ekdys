@@ -108,7 +108,13 @@ final class AccountExchange {
       try channel.send(pixels)
     }
 
-    let value = try channel.reply(maxPlainBytes: state == "workspace" ? 16384 + 1024 : 4096)
+    let limit: Int
+    switch state {
+    case "workspace": limit = 16384 + 1024
+    case "announcement": limit = 4094 + 1024
+    default: limit = 4096
+    }
+    let value = try channel.reply(maxPlainBytes: limit)
     var keys = Set(["sequence", "state", "id", "role", "authority", "deployment", "authentication", "traffic"])
     let actual = value["state"] as? String
     let matchesState = actual == state || (state == "password-replaced" && actual == "password-rejected")

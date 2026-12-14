@@ -141,7 +141,11 @@ internal class AndroidAccountSession(cli: String, digest: String, operation: Acc
             require(acceptsAvatar(pixels.size))
             send(pixels)
         }
-        val maxPlainBytes = if (fields.optString("operation") == "workspace") 16384 + 1024 else 4096
+        val maxPlainBytes = when (fields.optString("operation")) {
+            "workspace" -> 16384 + 1024
+            "announcement" -> 4094 + 1024
+            else -> 4096
+        }
         return reply(2, maxPlainBytes).second
     }
 

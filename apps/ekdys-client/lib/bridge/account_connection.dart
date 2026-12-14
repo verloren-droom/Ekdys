@@ -2363,17 +2363,21 @@ final class AccountConnection extends ChangeNotifier {
   Future<bool> changePassword(Map<String, String> labels) async {
     final owner = session;
     if (owner == null || administrator || busy) return false;
+    final attempt = _attempt;
     _nativeBusy = true;
     _changed();
     try {
-      return await _platform.invokeMethod<bool>('changePassword', {
-            ...labels,
-            'attempt': owner,
-          }) ==
-          true;
+      final changed = await _platform.invokeMethod<bool>('changePassword', {
+        ...labels,
+        'attempt': owner,
+      });
+      // A confirmed rotation can end its own session before the method returns.
+      return _attempt == attempt && changed == true;
     } finally {
-      _nativeBusy = false;
-      _changed();
+      if (_attempt == attempt) {
+        _nativeBusy = false;
+        _changed();
+      }
     }
   }
 

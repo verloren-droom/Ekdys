@@ -7,10 +7,11 @@ use ekdys_cli::{
 };
 use ekdys_core::encoding::encode_hex;
 use ekdys_peer::account::{
-    avatar, email,
+    announcement, avatar, email,
     management::{self, Participant},
     password, presence, profile as account_profile_wire,
     registration::Status,
+    rotation,
 };
 use serde_json::{Value, json};
 use std::{
@@ -398,8 +399,31 @@ fn public_password_login(
                         for chunk in pixels.chunks(4096) {
                             send_peer_frame(session, chunk)?;
                         }
-                        assert_eq!(&*read_peer_frame(session)?, &[5, 2]);
-                        send_peer_frame(session, &[5, 2])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[5, account_profile_wire::WRITE_NICKNAME]);
+                        assert_eq!(&*read_peer_frame(session)?, b"\x03New");
+                        send_peer_frame(session, &[5, account_profile_wire::WRITE_NICKNAME, 1])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[6, avatar::WRITE]);
+                        assert_eq!(&*read_peer_frame(session)?, &(pixels.len() as u32).to_be_bytes());
+                        for chunk in pixels.chunks(4096) {
+                            assert_eq!(&*read_peer_frame(session)?, chunk);
+                        }
+                        send_peer_frame(session, &[6, avatar::WRITE, 2])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[7, account_profile_wire::WITHDRAW_AVATAR]);
+                        assert_eq!(&*read_peer_frame(session)?, &[8; 16]);
+                        send_peer_frame(session, &[7, account_profile_wire::WITHDRAW_AVATAR, 1])?;
+                        let poll = [8, announcement::READ];
+                        assert_eq!(&*read_peer_frame(session)?, &poll);
+                        assert_eq!(&*read_peer_frame(session)?, br#"{"ack":null,"showing":null}"#);
+                        let mut notice = poll.to_vec();
+                        notice.extend_from_slice(&announcement_fixture().to_string().into_bytes());
+                        send_peer_frame(session, &notice)?;
+                        assert_eq!(&*read_peer_frame(session)?, &[9, rotation::REPLACE]);
+                        let mut replacement = PASSWORD.as_bytes().to_vec();
+                        replacement.extend_from_slice(b"\x01new-Passphrase");
+                        assert_eq!(&*read_peer_frame(session)?, &replacement);
+                        send_peer_frame(session, &[0])?;
+                        assert_eq!(&*read_peer_frame(session)?, &[10, 2]);
+                        send_peer_frame(session, &[10, 2])?;
                         session.conn.send_close_notify();
                         session.flush()?;
                         assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -413,6 +437,13 @@ fn public_password_login(
         connect(threads, digest, profile);
         server.join().unwrap().unwrap();
     });
+}
+
+fn announcement_fixture() -> Value {
+    json!({"active": false, "notice": {
+        "id": "03".repeat(16), "style": "dialog", "publishedAt": 1,
+        "title": "Update", "text": "\"".repeat(announcement::MAX_TEXT_BYTES),
+    }})
 }
 
 fn account_profile(
@@ -500,6 +531,31 @@ fn exchange_login(
         let pixels = profile.pixels.unwrap();
         assert_eq!(pixels.len(), avatar::FRAME_BYTES);
         assert_eq!(&pixels[..2], &[0, 40]);
+        assert!(
+            session
+                .set_nickname(&mut input, &mut output, "New")
+                .unwrap()
+        );
+        assert_eq!(
+            session.set_avatar(&mut input, &mut output, pixels).unwrap(),
+            Some(false)
+        );
+        assert!(
+            session
+                .withdraw_avatar(&mut input, &mut output, &"08".repeat(16))
+                .unwrap()
+        );
+        assert_eq!(
+            session
+                .announcement(&mut input, &mut output, &announcement::Poll::default())
+                .unwrap(),
+            announcement_fixture()
+        );
+        assert!(
+            !session
+                .replace_password(&mut input, &mut output, PASSWORD, "new-Passphrase")
+                .unwrap()
+        );
     }
     session
         .logout(&mut input, &mut output)

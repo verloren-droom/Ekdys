@@ -45,7 +45,7 @@ struct Request<'a> {
     credential: FrontendCredential<'a>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LoginTraffic {
     pub uploaded: u64,
@@ -65,6 +65,15 @@ pub(super) struct LoginReceipt {
     pub(super) authority: String,
     pub(super) deployment: String,
     authentication: String,
+}
+
+impl LoginTraffic {
+    pub(super) fn valid(&self) -> bool {
+        const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
+        self.uploaded <= MAX_EXACT_INTEGER
+            && self.downloaded <= MAX_EXACT_INTEGER
+            && (1..=16_000_000).contains(&self.elapsed_micros)
+    }
 }
 
 impl<'a> FrontendLogin<'a> {
@@ -108,8 +117,9 @@ impl<'a> FrontendLogin<'a> {
             user,
             credential,
         };
-        let bytes = serde_json::to_vec(&request).map_err(|_| "server_request_invalid")?;
-        frames.send(output, Zeroizing::new(bytes))
+        let mut bytes = Zeroizing::new(Vec::with_capacity(self.profile.len() + 1024));
+        serde_json::to_writer(&mut *bytes, &request).map_err(|_| "server_request_invalid")?;
+        frames.send(output, bytes)
     }
 
     pub fn receive(
@@ -139,7 +149,7 @@ impl<'a> FrontendLogin<'a> {
             || reply.deployment != self.deployment
             || !self.subject(&reply.id)
             || (self.subject(user) && reply.id != user)
-            || reply.traffic.elapsed_micros == 0
+            || !reply.traffic.valid()
         {
             return Err(invalid);
         }
@@ -224,6 +234,47 @@ mod tests {
                     .err(),
                 Some("account_connection_failed")
             );
+        }
+
+        for complete in [true, false] {
+            let mut root = Vec::new();
+            let frames = FrontendFrames::begin(&binding, &mut root).unwrap();
+            let cipher = LocalCipher::new(
+                server_frames::read_root(&mut root.as_slice()).unwrap(),
+                &binding,
+            )
+            .unwrap();
+            let mut input = Vec::new();
+            let mut terminal = receipt.clone();
+            terminal["state"] = "password-replaced".into();
+            terminal["sequence"] = 1.into();
+            for frame in [&receipt, &terminal] {
+                server_frames::deliver(&mut input, &cipher, 2, frame).unwrap();
+            }
+            if complete {
+                let committed = json!({
+                    "state": "committed", "role": "user", "id": id,
+                    "revision": 4, "recordHash": "03".repeat(32),
+                    "revokesAllDevices": true, "password": "0a".repeat(32),
+                });
+                server_frames::deliver(&mut input, &cipher, 2, &committed).unwrap();
+            }
+            let mut input = input.as_slice();
+            let mut session = login.receive(frames, &mut input, &id).unwrap();
+            let mut output = Vec::new();
+            let result =
+                session.replace_password(&mut output, &mut input, "old-password", "new-password");
+            assert_eq!(
+                result,
+                if complete {
+                    Ok(true)
+                } else {
+                    Err("account_password_change_unknown")
+                }
+            );
+            let sent = output.len();
+            assert!(session.check(&mut output, &mut input).is_err());
+            assert_eq!(output.len(), sent);
         }
 
         let mut session = login

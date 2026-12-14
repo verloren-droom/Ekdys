@@ -1177,6 +1177,47 @@ void main() {
     },
   );
 
+  test('a late password receipt cannot release a newer login', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final connection = AccountConnection(
+      capabilities: testAccountCapabilities,
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    addTearDown(connection.dispose);
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    final replacement = Completer<bool>();
+    final nextLogin = Completer<Object>();
+    final started = Completer<void>();
+    var first = true;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'changePassword') {
+        started.complete();
+        return replacement.future;
+      }
+      if (call.method == 'signIn') {
+        if (!first) return nextLogin.future;
+        first = false;
+        return identity;
+      }
+      return null;
+    });
+    await connection.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await connection.signIn({}), isTrue);
+    final changing = connection.changePassword({});
+    await started.future;
+    await connection.close();
+    final signingIn = connection.signIn({});
+    replacement.complete(true);
+    expect(await changing, isFalse);
+    expect(connection.busy, isTrue);
+    nextLogin.complete(identity);
+    expect(await signingIn, isTrue);
+    expect(connection.busy, isFalse);
+  });
+
   test(
     'delayed result cannot restore a cancelled or ended account session',
     () async {
