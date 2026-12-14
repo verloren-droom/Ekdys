@@ -4,7 +4,7 @@
 
 use super::{FAILED, Login, Result, bundle, command};
 use ekdys_cli::{account_channel::FrontendSession, server_profile::MAX_PROFILE_BYTES};
-use ekdys_core::encoding::parse_hex;
+use ekdys_core::encoding::parse_user_id;
 use ekdys_peer::account::{avatar, email, password};
 use serde_json::json;
 use std::{ffi::c_void, io, panic::AssertUnwindSafe, ptr, slice, str};
@@ -101,13 +101,9 @@ pub extern "C" fn ekdys_account_valid(value: Bytes, secret: bool) -> bool {
             .text(password::MAX_USER_PASSWORD_BYTES)
             .is_ok_and(password::valid_user_password);
     }
-    value.text(254).is_ok_and(|name| {
-        email::valid_mailbox(name)
-            || name
-                .strip_prefix("user:")
-                .and_then(parse_hex::<16>)
-                .is_some_and(|id| id != [0; 16])
-    })
+    value
+        .text(254)
+        .is_ok_and(|name| email::valid_mailbox(name) || parse_user_id(name).is_some())
 }
 
 #[repr(C)]

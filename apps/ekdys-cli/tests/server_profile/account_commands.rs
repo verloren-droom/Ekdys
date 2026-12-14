@@ -180,7 +180,7 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
                 let selected = authenticate_subject(
                     session,
                     management::PASSWORD_SCOPE,
-                    PASSWORD.as_bytes(),
+                    |bytes| assert_eq!(bytes, PASSWORD.as_bytes()),
                     management::identity,
                 )?;
                 let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
@@ -262,6 +262,84 @@ fn installed_desktop_worker_drives_the_private_account_session() {
     });
 }
 
+#[test]
+fn installed_desktop_worker_switches_profiles_and_cancels_before_delivery() {
+    let Some(program) = std::env::var_os("EKDYS_TEST_ACCOUNT_WORKER") else {
+        return;
+    };
+    let pki = super::Pki::new();
+    let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let second = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut command = std::process::Command::new(program);
+    let mut selections = String::new();
+    for listener in [&first, &second] {
+        let (profile, reference) = account_profile(listener, &pki, false);
+        command.arg(reference["connectionSha256"].as_str().unwrap());
+        selections.push_str(reference["origin"].as_str().unwrap());
+        selections.push('\n');
+        selections.push_str(&profile);
+        selections.push('\n');
+    }
+    // Two live servers with the same account ID. Only the first profile can
+    // authenticate with the original recovery credential.
+    thread::scope(|threads| {
+        for (listener, resume) in [(&first, true), (&second, false)] {
+            let pki = &pki;
+            threads.spawn(move || {
+                for _ in 0..2 {
+                    serve(
+                        listener.try_clone().unwrap(),
+                        pki,
+                        b"ekdys-account-devices/2",
+                        |session| {
+                            authenticate_subject(
+                                session,
+                                "dev.ekdys.account-live-password-only",
+                                |bytes| {
+                                    if resume {
+                                        assert_eq!(bytes, RESUME);
+                                    } else {
+                                        assert_eq!(bytes.len(), PASSWORD.len() + RESUME.len());
+                                        assert!(bytes.starts_with(PASSWORD.as_bytes()));
+                                    }
+                                },
+                                password::identity,
+                            )?;
+                            // The worker closes the old CLI on handover or cancellation.
+                            match session.read(&mut [0]) {
+                                Ok(0) => Ok(()),
+                                Err(error)
+                                    if matches!(
+                                        error.kind(),
+                                        io::ErrorKind::UnexpectedEof
+                                            | io::ErrorKind::ConnectionReset
+                                            | io::ErrorKind::ConnectionAborted
+                                    ) =>
+                                {
+                                    Ok(())
+                                }
+                                _ => panic!(
+                                    "retired session remained active or received another command"
+                                ),
+                            }
+                        },
+                    )
+                    .unwrap();
+                }
+            });
+        }
+        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(selections.as_bytes())
+            .unwrap();
+        let output = finish(child);
+        assert!(output.status.success(), "desktop switch: {}", output.status);
+    });
+}
+
 #[derive(Clone, Copy)]
 enum LoginCredential {
     Password,
@@ -298,7 +376,7 @@ fn administrator_devices_work_without_a_plugin_library() {
                     let selected = authenticate_subject(
                         session,
                         management::PASSWORD_SCOPE,
-                        &*credential,
+                        |bytes| assert_eq!(bytes, &*credential),
                         management::identity,
                     )?;
                     let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
@@ -390,7 +468,7 @@ fn public_password_login(
                         let selected = authenticate_subject(
                             session,
                             "dev.ekdys.account-live-password-only",
-                            credential,
+                            |bytes| assert_eq!(bytes, *credential),
                             password::identity,
                         )?;
                         assert_eq!(&*read_peer_frame(session)?, &[1, 1]);
@@ -590,7 +668,7 @@ fn exchange_login(
 fn authenticate_subject(
     session: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
     scope: &str,
-    credential: &[u8],
+    verify: impl FnOnce(&[u8]),
     identity: impl FnOnce(&password::UserSelection) -> Result<Vec<u8>, &'static str>,
 ) -> io::Result<password::UserSelection> {
     let mut preface = b"EkdysPeer\x01".to_vec();
@@ -610,7 +688,7 @@ fn authenticate_subject(
         .export_keying_material([0; 32], b"EXPORTER-Ekdys-account-session-v1", None)
         .unwrap();
     send_peer_frame(session, &password::challenge(&selected, &binding).unwrap())?;
-    assert_eq!(&*read_peer_frame(session)?, credential);
+    verify(&read_peer_frame(session)?);
     send_peer_frame(session, &identity(&selected).unwrap())?;
     Ok(selected)
 }

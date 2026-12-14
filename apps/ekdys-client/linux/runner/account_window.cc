@@ -106,7 +106,7 @@ class AccountWindow {
           fl_value_set_string_take(value, "id", fl_value_new_string(id.c_str()));
         }
         fl_method_channel_invoke_method(channel_, name, value, nullptr, nullptr, nullptr);
-      });
+      }, [this] { ShowForm(); });
       *target = controller_;
     }
     if (method == "cancel") {
@@ -117,7 +117,7 @@ class AccountWindow {
     auto request = std::make_unique<AccountRequest>();
     request->method = method;
     ReadFields(fl_method_call_get_args(call), *request);
-    if (controller_->Begin(std::move(request), Response(call))) ShowForm();
+    controller_->Begin(std::move(request), Response(call));
   }
 
   void Mask(GtkEntry* field, bool hidden) {

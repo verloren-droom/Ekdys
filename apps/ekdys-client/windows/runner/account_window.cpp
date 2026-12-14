@@ -108,7 +108,7 @@ class AccountWindow::State {
                   {Value("attempt"), Value(attempt)}, {Value("id"), Value(id)}});
             }
             channel_.InvokeMethod(name, std::move(fields));
-          });
+          }, [this] { ShowForm(); });
     }
     auto respond = [result, profile = method == "profile"](const AccountReply& reply) {
       if (!reply.error.empty()) result->Error(reply.error);
@@ -126,7 +126,10 @@ class AccountWindow::State {
     auto request = std::make_unique<AccountRequest>();
     request->method = method;
     ReadFields(call.arguments(), *request);
-    if (!controller_->Begin(std::move(request), respond)) return;
+    controller_->Begin(std::move(request), respond);
+  }
+
+  void ShowForm() {
     if (!CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_ACCOUNT),
                             window_, DialogProc, reinterpret_cast<LPARAM>(this))) {
       controller_->Dismiss();

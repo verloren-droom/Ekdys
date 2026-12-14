@@ -12,21 +12,30 @@ namespace {
 using namespace ekdys;
 constexpr char kUser[] = "user:07070707070707070707070707070707";
 bool removed = false;
+std::vector<std::string> writes;
 
 class Driver {
  public:
-  AccountReply Call(std::unique_ptr<AccountRequest> request) {
+  AccountReply Call(std::unique_ptr<AccountRequest> request, bool cancel = false) {
     auto method = request->method;
     if (!worker_.Submit(std::move(request))) std::abort();
+    Wait(method);
+    if (cancel) {
+      worker_.Cancel();
+      Wait("cancel");
+    }
+    auto reply = worker_.Take();
+    if (cancel ? !reply.cancelled : !reply.completed) std::abort();
+    return reply;
+  }
+
+  void Wait(const std::string& method) {
     std::unique_lock lock(mutex_);
     if (!ready_.wait_for(lock, std::chrono::seconds(5), [this] { return notified_; })) {
       std::cerr << method << " timed out\n";
       std::abort();
     }
     notified_ = false;
-    auto reply = worker_.Take();
-    if (!reply.completed) std::abort();
-    return reply;
   }
 
   AccountReply Command(std::string method, std::string argument = {},
@@ -53,6 +62,48 @@ class Driver {
     ready_.notify_one();
   }};
 };
+
+struct Selection {
+  std::string digest, origin, profile;
+
+  explicit Selection(const char* binding) : digest(binding) {
+    std::getline(std::cin, origin);
+    std::getline(std::cin, profile);
+  }
+
+  std::unique_ptr<AccountRequest> Login(int attempt, int previous) const {
+    auto request = std::make_unique<AccountRequest>();
+    request->method = previous ? "signIn" : "resume";
+    request->attempt = attempt;
+    request->switch_from = previous;
+    request->digest = digest;
+    request->origin = origin;
+    request->profile = profile;
+    request->account = kUser;
+    if (previous) request->restore_user = kUser;
+    return request;
+  }
+};
+
+int Switch(const Selection& first, const Selection& second) {
+  Driver driver;
+  if (driver.Call(first.Login(1, 0)).json.empty()) return 20;
+  auto enter = driver.Call(second.Login(2, 1));
+  if (!enter.form || !enter.form->restore_user.empty()) return 21;
+  enter.form->password.assign(64, 'a');
+  if (driver.Call(std::move(enter.form)).json.empty()) return 22;
+  if (driver.Call(first.Login(3, 2)).json.empty()) return 23;
+  auto forget = std::make_unique<AccountRequest>();
+  forget->method = "forgetRecentLogin";
+  forget->digest = second.digest;
+  forget->account = kUser;
+  if (!driver.Call(std::move(forget)).error.empty()) return 24;
+  auto again = driver.Call(second.Login(4, 3));
+  if (!again.form || again.form->account != kUser) return 25;
+  again.form->password.assign(64, 'a');
+  driver.Call(std::move(again.form), true);
+  return writes == std::vector<std::string>{second.digest, first.digest} ? 0 : 26;
+}
 }  // namespace
 
 namespace ekdys {
@@ -60,20 +111,19 @@ SavedAccount::Status SavedAccount::Read(std::string_view digest, SavedAccount& r
   return record.Assign(digest, kUser, "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")
       ? Status::ready : Status::unavailable;
 }
-bool SavedAccount::Write(const SavedAccount&) { return false; }
+bool SavedAccount::Write(const SavedAccount& record) {
+  writes.emplace_back(record.digest());
+  return true;
+}
 bool SavedAccount::Remove() { return removed = true; }
 }  // namespace ekdys
 
 int main(int argc, char** argv) {
-  if (argc != 2 || !AccountInputProtected()) return 1;
-  auto login = std::make_unique<AccountRequest>();
-  login->method = "resume";
-  login->attempt = 1;
-  login->digest = argv[1];
-  std::getline(std::cin, login->origin);
-  login->profile.assign(std::istreambuf_iterator<char>(std::cin), {});
+  if ((argc != 2 && argc != 3) || !AccountInputProtected()) return 1;
+  const Selection first(argv[1]);
+  if (argc == 3) return Switch(first, Selection(argv[2]));
   Driver driver;
-  auto result = driver.Call(std::move(login));
+  auto result = driver.Call(first.Login(1, 0));
   if (result.json.find(kUser) == std::string::npos) {
     std::cerr << "resume failed: " << result.error << "\n";
     return 2;

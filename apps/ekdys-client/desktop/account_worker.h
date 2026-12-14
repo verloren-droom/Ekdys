@@ -16,13 +16,15 @@
 
 namespace ekdys {
 
+class SavedAccount;
+
 struct AccountRequest {
   AccountRequest() = default;
   AccountRequest(const AccountRequest&) = delete;
   AccountRequest& operator=(const AccountRequest&) = delete;
   ~AccountRequest();
 
-  std::string method, argument, profile, digest, origin, account;
+  std::string method, argument, profile, digest, origin, account, restore_user;
   std::string password, replacement;
   std::vector<uint8_t> pixels;
   int64_t attempt = 0;
@@ -36,6 +38,7 @@ struct AccountRequest {
 };
 
 struct AccountReply {
+  std::unique_ptr<AccountRequest> form;
   std::string json, error;
   std::vector<uint8_t> pixels;
   int64_t storage_unavailable = 0;
@@ -57,8 +60,11 @@ class AccountWorker {
  private:
   struct Session;
   void Run();
+  void Process(std::unique_ptr<AccountRequest> request);
   void Execute(AccountRequest& request, AccountReply& reply);
-  void Login(AccountRequest& request, AccountReply& reply);
+  std::unique_ptr<Session> Login(AccountRequest& request, AccountReply& reply);
+  std::unique_ptr<SavedAccount> TakeRecent(std::string_view digest, std::string_view user);
+  void Activate(std::unique_ptr<Session> next);
   bool Cancelled();
   void Interrupt();
 
@@ -70,6 +76,7 @@ class AccountWorker {
   AccountReply reply_;
   AccountTransport* interruptible_ = nullptr;
   std::unique_ptr<Session> active_;
+  std::vector<std::unique_ptr<SavedAccount>> recent_;
   std::thread worker_;
 };
 

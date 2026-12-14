@@ -3,6 +3,7 @@
 #include "account_ffi.h"
 #include "saved_account.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace ekdys {
@@ -10,6 +11,7 @@ namespace {
 constexpr char kFailed[] = "account_connection_failed";
 constexpr char kStorageFailed[] = "account_storage_failed";
 constexpr char kRotationUnknown[] = "account_password_change_unknown";
+constexpr size_t kRecentLimit = 8;
 
 void Erase(std::string& secret) {
   volatile char* data = secret.data();
@@ -73,6 +75,7 @@ bool AccountRequest::Prepare() {
     digest = take("connectionSha256");
     origin = take("origin");
     account = take("initialAccount");
+    if (method == "signIn" && switch_from > 0) restore_user = take("restoreUser");
     if (attempt <= 0 || origin.empty() || origin.size() > 267 ||
         profile.empty() || profile.size() > 131072 || !AccountBinding(digest)) return false;
   } else if (method == "forgetRecentLogin") {
@@ -119,7 +122,7 @@ const char* AccountRequest::Validate(std::string_view repeated) const {
 
 struct AccountWorker::Session {
   int64_t attempt = 0;
-  std::string digest, user;
+  std::unique_ptr<SavedAccount> recovery;
   std::unique_ptr<AccountTransport> transport;
   std::unique_ptr<FrontendSession, decltype(&ekdys_account_release)> frontend{
       nullptr, ekdys_account_release};
@@ -167,6 +170,7 @@ AccountReply AccountWorker::Take() {
   std::lock_guard lock(mutex_);
   // A completion already posted to the UI must not overtake a later cancel.
   if (cancel_) return {};
+  ready_.notify_one();
   return std::exchange(reply_, {});
 }
 
@@ -184,15 +188,9 @@ void AccountWorker::Run() {
     } else if (pending_) {
       auto request = std::move(pending_);
       lock.unlock();
-      AccountReply result;
-      Execute(*request, result);
-      request.reset();
+      Process(std::move(request));
       lock.lock();
-      if (cancel_ || stop_) continue;
-      busy_ = false;
-      result.completed = true;
-      if (!result.ended) result.ended = reply_.ended;
-      reply_ = std::move(result);
+      continue;
     } else if (active_) {
       interruptible_ = active_->transport.get();
       lock.unlock();
@@ -217,19 +215,87 @@ void AccountWorker::Run() {
   active_.reset();
 }
 
-void AccountWorker::Login(AccountRequest& request, AccountReply& reply) {
-  if (request.attempt <= 0 || !AccountBinding(request.digest) ||
-      request.switch_from != (active_ ? active_->attempt : 0)) {
-    reply.error = kFailed;
-    return;
+void AccountWorker::Process(std::unique_ptr<AccountRequest> request) {
+  AccountReply result;
+  std::unique_ptr<Session> next;
+  const bool sign_in = request->method == "signIn";
+  if (sign_in || request->method == "resume") {
+    if (request->switch_from != (active_ ? active_->attempt : 0)) {
+      result.error = kFailed;
+    } else {
+      next = Login(*request, result);
+      if (!next && !request->restore_user.empty()) {
+        // A missing or expired in-memory login returns the original prefilled form.
+        request->restore_user.clear();
+        result = {};
+        result.form = std::move(request);
+      }
+    }
+  } else {
+    Execute(*request, result);
   }
-  SavedAccount record;
-  const bool resume = request.method == "resume";
-  if (resume) {
+  request.reset();
+  std::unique_lock lock(mutex_);
+  if (cancel_ || stop_) return;
+  busy_ = false;
+  result.completed = true;
+  if (!result.ended) result.ended = reply_.ended;
+  if (!result.storage_unavailable) result.storage_unavailable = reply_.storage_unavailable;
+  reply_ = std::move(result);
+  lock.unlock();
+  notify_();
+  if (!next) return;
+
+  // Take and Cancel serialize on the same mutex. Only a delivered login may
+  // replace the persistent selection. OS storage never runs under the UI lock.
+  lock.lock();
+  ready_.wait(lock, [this] { return !reply_.completed || cancel_ || stop_; });
+  if (reply_.completed) return;
+  lock.unlock();
+  Activate(std::move(next));
+  if (sign_in && !SavedAccount::Write(*active_->recovery)) {
+    lock.lock();
+    reply_.storage_unavailable = active_->attempt;
+    lock.unlock();
+    notify_();
+  }
+}
+
+std::unique_ptr<SavedAccount> AccountWorker::TakeRecent(
+    std::string_view digest, std::string_view user) {
+  auto match = std::find_if(recent_.begin(), recent_.end(), [&](const auto& saved) {
+    return saved->digest() == digest && saved->user() == user;
+  });
+  if (match == recent_.end()) return {};
+  auto record = std::move(*match);
+  recent_.erase(match);
+  return record;
+}
+
+void AccountWorker::Activate(std::unique_ptr<Session> next) {
+  const auto& selected = *next->recovery;
+  TakeRecent(selected.digest(), selected.user());
+  if (active_ && (active_->recovery->digest() != selected.digest() ||
+                  active_->recovery->user() != selected.user())) {
+    recent_.push_back(std::move(active_->recovery));
+    if (recent_.size() > kRecentLimit) recent_.erase(recent_.begin());
+  }
+  active_ = std::move(next);
+}
+
+std::unique_ptr<AccountWorker::Session> AccountWorker::Login(
+    AccountRequest& request, AccountReply& reply) {
+  auto next = std::make_unique<Session>();
+  next->attempt = request.attempt;
+  const bool resume = request.method == "resume" || !request.restore_user.empty();
+  next->recovery = request.restore_user.empty() ? std::make_unique<SavedAccount>()
+      : TakeRecent(request.digest, request.restore_user);
+  if (!next->recovery) return {};
+  auto& record = *next->recovery;
+  if (request.method == "resume") {
     const auto status = SavedAccount::Read(request.digest, record);
     if (status == SavedAccount::Status::unavailable) reply.storage_unavailable = request.attempt;
-    if (status != SavedAccount::Status::ready) return;
-    request.account.assign(record.user());
+    if (status != SavedAccount::Status::ready) return {};
   }
   std::string path;
   ekdys_account_cli(&path, [](void* destination, Bytes value) {
@@ -237,24 +303,21 @@ void AccountWorker::Login(AccountRequest& request, AccountReply& reply) {
   });
   if (path.empty() || Cancelled()) {
     reply.error = kFailed;
-    return;
+    return {};
   }
-  auto next = std::make_unique<Session>();
-  next->attempt = request.attempt;
-  next->digest = request.digest;
   next->transport = AccountTransport::Open(path, AccountTransport::Operation::login, request.digest);
   if (!next->transport) {
     reply.error = kFailed;
-    return;
+    return {};
   }
   Exchange exchange{*next->transport, reply, &record, request.digest};
   const auto channel = exchange.Channel();
   const Credentials fields{View(request.profile), View(request.digest), View(request.origin),
-                           View(request.account), View(request.password),
+                           resume ? View(record.user()) : View(request.account), View(request.password),
                            resume ? View(record.token()) : Bytes{}};
   {
     std::lock_guard lock(mutex_);
-    if (cancel_ || stop_) return;
+    if (cancel_ || stop_) return {};
     interruptible_ = next->transport.get();
   }
   next->frontend.reset(ekdys_account_login(&channel, &fields));
@@ -262,19 +325,15 @@ void AccountWorker::Login(AccountRequest& request, AccountReply& reply) {
   {
     std::lock_guard lock(mutex_);
     interruptible_ = nullptr;
-    if (cancel_ || stop_ || !next->frontend || !reply.error.empty()) return;
+    if (cancel_ || stop_ || !next->frontend || !reply.error.empty()) return {};
   }
-  next->user.assign(record.user());
-  if (!resume && !SavedAccount::Write(record)) {
-    reply.storage_unavailable = request.attempt;
-  }
-  active_ = std::move(next);
+  return next;
 }
 
 void AccountWorker::Execute(AccountRequest& request, AccountReply& reply) {
   const auto& method = request.method;
-  if (method == "signIn" || method == "resume") return Login(request, reply);
   if (method == "forgetLogin" || method == "forgetRecentLogin") {
+    if (method == "forgetRecentLogin") TakeRecent(request.digest, request.account);
     const bool removed = method == "forgetLogin" ? SavedAccount::Remove()
                                                  : Forget(request.digest, request.account);
     if (!removed) reply.error = kStorageFailed;
@@ -308,7 +367,8 @@ void AccountWorker::Execute(AccountRequest& request, AccountReply& reply) {
       reply.error == "account_workspace_unavailable") return;
   if (terminal || !reply.error.empty()) {
     reply.ended = active_->attempt;
-    if (terminal && !Forget(active_->digest, active_->user) && reply.error.empty()) {
+    const auto& record = *active_->recovery;
+    if (terminal && !Forget(record.digest(), record.user()) && reply.error.empty()) {
       reply.error = kStorageFailed;
     }
     active_.reset();

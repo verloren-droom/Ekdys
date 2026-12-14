@@ -14,27 +14,29 @@ class AccountController {
   using Respond = std::function<void(const AccountReply&)>;
   using Event = std::function<void(const char*, int64_t, const std::string&)>;
 
-  AccountController(std::function<void()> notify, Event event)
-      : event_(std::move(event)), worker_(std::move(notify)) {}
+  AccountController(std::function<void()> notify, Event event, std::function<void()> show_form)
+      : event_(std::move(event)), show_form_(std::move(show_form)), worker_(std::move(notify)) {}
 
-  bool Begin(std::unique_ptr<AccountRequest> request, Respond respond) {
+  void Begin(std::unique_ptr<AccountRequest> request, Respond respond) {
     if (pending_ || cancelling_ || !request->Prepare()) {
       AccountReply failure;
       failure.error = "account_connection_failed";
       respond(failure);
-      return false;
+      return;
     }
     pending_ = std::move(respond);
     form_ = std::move(request);
-    if (form_->method == "signIn" || form_->method == "changePassword") return true;
+    if ((form_->method == "signIn" && form_->restore_user.empty()) ||
+        form_->method == "changePassword") return show_form_();
     Submit();
-    return false;
   }
 
   AccountRequest& form() const { return *form_; }
 
   void Submit() {
-    if (form_->method == "signIn") event_("accountSubmitted", form_->attempt, form_->account);
+    if (form_->method == "signIn" && form_->restore_user.empty()) {
+      event_("accountSubmitted", form_->attempt, form_->account);
+    }
     if (!worker_.Submit(std::move(form_))) {
       AccountReply failure;
       failure.error = "account_connection_failed";
@@ -60,7 +62,7 @@ class AccountController {
   }
 
   void Receive() {
-    const auto reply = worker_.Take();
+    auto reply = worker_.Take();
     if (reply.cancelled) {
       Complete({});
       if (cancelling_) std::exchange(cancelling_, {})({});
@@ -68,6 +70,10 @@ class AccountController {
     }
     if (reply.storage_unavailable) event_("sessionStorageUnavailable", reply.storage_unavailable, {});
     if (reply.ended) event_("ended", reply.ended, {});
+    if (reply.form) {
+      form_ = std::move(reply.form);
+      return show_form_();
+    }
     if (reply.completed) Complete(reply);
   }
 
@@ -77,6 +83,7 @@ class AccountController {
   }
 
   Event event_;
+  std::function<void()> show_form_;
   Respond pending_, cancelling_;
   std::unique_ptr<AccountRequest> form_;
   AccountWorker worker_;

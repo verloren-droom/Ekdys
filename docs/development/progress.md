@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+提交 `7dddf5e` 的 Windows 安装测试在恢复账号时返回 `server_channel_failed`，Ubuntu 产品检查在八配置替换夹具复用旧期限时失败。Windows 启动器现从系统目录构造受限环境，传输夹具验证套接字创建。注册表读写使用原地加解密，替换测试使用最后一次提交的已验证回执。原期限下 Ubuntu 和原生存储作业已通过。Windows 与 Linux 的会话现按配置与账号切回，交接前取消会丢弃候选。macOS ARM64 的 GLib 与真实 CLI 联调 12 项通过，含双配置切换、移除历史及取消时的存储检查。 [首次安装失败](https://github.com/verloren-droom/Ekdys/actions/runs/49214561486/job/151401851761) · [首次产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49214561404) · [产品复验](https://github.com/verloren-droom/Ekdys/actions/runs/49217574159)
+
 提交 `814d7c9` 的五端构建和三项产品检查通过。Windows 和 Linux 现已接入普通账号表单和共享会话。macOS ARM64 使用 GLib 传输、桌面静态库、合成凭据存储及真实 CLI 跑通固定证书 TLS 回归，覆盖恢复、切换失败保留原会话、资料、头像、设备、公告、改密拒绝和退出。两端实际窗口、系统存储与重启联动待实机验证，邮箱注册／找回、管理员与账号插件工作区待接入。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49210259355) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49210259218) · [账号契约](../contracts/host/client-ui.md#服务器配置与登录)
 
 提交 `bb83e84` 的五端客户端构建全部通过。Windows x64 安装作业通过随包 CLI 私有管道准入、Credential Manager 跨进程读写及首次安装、覆盖安装和卸载。Linux x64 客户端作业通过私密传输及 Secret Service 回归。Ubuntu 与 macOS 产品作业通过。独立 SQLCipher 作业首轮在服务端并发夹具初始化时收到 worker 的 `deadline_exceeded`，同一提交按原期限重跑通过。本机服务端库阶段按原并行度复验 620 项通过、28 项专项跳过。 [客户端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49112629094) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982) · [SQLCipher 复验](https://github.com/verloren-droom/Ekdys/actions/runs/49112628982/job/151084813404)
