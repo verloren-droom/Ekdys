@@ -939,12 +939,6 @@ void main() {
                   'lifetimeSeconds': 1800,
                   'permissions': [
                     {
-                      'capability': 'host.echo',
-                      'scope': 'self',
-                      'purpose': 'Show view',
-                      'required': true,
-                    },
-                    {
                       'capability': 'client.account.invoke',
                       'scope': 'self',
                       'purpose': 'Use account',
@@ -978,10 +972,7 @@ void main() {
       });
       expect(await account.signIn({}), isTrue);
       await bridge.enable(plugin);
-      expect(
-        await bridge.consent(1, ['host.echo', 'client.account.invoke']),
-        isTrue,
-      );
+      expect(await bridge.consent(1, ['client.account.invoke']), isTrue);
       expect(bridge.isActive(plugin), isTrue);
       expect(bridge.pluginConnected, isTrue);
       expect(bridge.pluginTraffic?.downloaded, 460);

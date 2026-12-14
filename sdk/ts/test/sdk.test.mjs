@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { parseJsonValue, parseManifest, resources, utf8Bytes, validUnicode, ValidationError } from "../dist/ekdys-sdk.js";
+import { CAPABILITIES, parseJsonValue, parseManifest, resources, utf8Bytes, validUnicode, ValidationError } from "../dist/ekdys-sdk.js";
 
 test("UTF-8 byte counting and strict Unicode checks are independent", () => {
   for (const value of ["", "abc", "é", "中文", "🧩", "中文 🧩 \\ \""]) {
@@ -51,7 +51,9 @@ test("package resources retain exact declarations and the SDK calls the current 
 
 test("shared manifest fixtures agree with the SDK validator", async () => {
   const cases = JSON.parse(await read("tests/fixtures/plugin-manifests.json"));
-  assert.ok(cases.length > 0);
+  const covered = new Set(cases.filter(item => item.valid)
+    .flatMap(item => item.manifest.permissions.map(p => p.capability)));
+  assert.deepEqual([...covered].sort(), [...CAPABILITIES].sort());
   for (const fixture of cases) {
     const run = () => parseManifest(JSON.stringify(fixture.manifest));
     if (fixture.valid) {

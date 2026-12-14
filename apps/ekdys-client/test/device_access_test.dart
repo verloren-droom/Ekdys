@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/device_access.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
 const cli = String.fromEnvironment('EKDYS_TEST_CLI');
@@ -16,7 +17,7 @@ void main() {
   final skip = cli.isEmpty ? 'Requires the CLI and worker binaries.' : false;
 
   // Use separate permissions for each fixture to preserve the real package budget.
-  for (final operation in deviceOperations) {
+  for (final operation in nativeDeviceOperations) {
     test('real CLI and worker deliver one scoped $operation result', () async {
       final bridge = ClientBridge();
       addTearDown(() async {
@@ -86,19 +87,23 @@ void main() {
         'version': '0.1.1',
         'target': 'client',
         'entry': 'plugin.js',
+        'contributions': [
+          {'type': 'ui.navigation', 'label': 'Devices'},
+        ],
         'permissions': [
-          for (final id in ['host.echo', operation])
-            {
-              'capability': id,
-              'scope': 'self',
-              'required': id == 'host.echo',
-              'purpose': 'Synthetic test',
-            },
+          {
+            'capability': operation,
+            'scope': 'self',
+            'required': false,
+            'purpose': 'Synthetic test',
+          },
         ],
       };
       final source =
           '''
-globalThis.handle = ({event}) => {
+globalThis.handle = ({event, granted}) => {
+  if (granted.length > 1 || granted.some(id => id !== "$operation") ||
+      (event && !granted.includes("$operation"))) throw new Error("unexpected grant");
   const result = event?.deviceResult;
   const valid = result && Object.entries(${jsonEncode(expected)}).every(([key, value]) => result[key] === value);
   return {capability:"host.echo",payload:{widgetVersion:1,state:null,
@@ -111,17 +116,18 @@ globalThis.handle = ({event}) => {
           Uint8List.fromList(utf8.encode(jsonEncode(manifest))),
           Uint8List.fromList(utf8.encode(source)),
         );
+        expect(bridge.pendingConsent, isNotNull, reason: bridge.error);
         expect(await bridge.consent(bridge.pendingConsent!, grants), isTrue);
       }
 
       await bridge.start(cli);
-      await open(['host.echo']);
+      await open([]);
       await bridge.dispatch(bridge.view!.actions.single);
       expect(bridge.error, 'device_permission_denied');
       expect(systemRequests, 0);
       expect(calls, 0);
       await bridge.stop();
-      await open(['host.echo', operation]);
+      await open([operation]);
       await bridge.dispatch(bridge.view!.actions.single);
       expect(bridge.view?.text, 'delivered', reason: bridge.error);
       expect(systemRequests, 1);
@@ -164,6 +170,157 @@ globalThis.handle = ({event}) => {
       }
     }, skip: skip);
   }
+
+  const picker = MethodChannel('app.ekdys/client');
+  test(
+    'the current grant exposes one selected text file to its worker',
+    () async {
+      final bridge = ClientBridge();
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(picker, null);
+        await bridge.close();
+        bridge.dispose();
+      });
+      final manifest = {
+        'formatVersion': 1,
+        'apiVersion': 1,
+        'id': 'dev.test.import',
+        'publisher': 'dev.test',
+        'version': '0.1.1',
+        'target': 'client',
+        'entry': 'plugin.js',
+        'contributions': [
+          {'type': 'ui.navigation', 'label': 'Text'},
+        ],
+        'permissions': [
+          {
+            'capability': readTextFileOperation,
+            'scope': 'self',
+            'required': false,
+            'purpose': 'Import text',
+          },
+        ],
+      };
+      const source =
+          '''
+globalThis.handle = ({event, granted}) => {
+  const allowed = granted.includes("$readTextFileOperation");
+  const result = event?.deviceResult;
+  return {capability:"host.echo",payload:{widgetVersion:1,state:null,view:{
+    text:result ? JSON.stringify(result) : allowed ? "ready" : "disabled",
+    actions:allowed ? [{id:"import", label:"Import", device:"$readTextFileOperation"}] : []
+  }}};
+};
+''';
+      Future<void> open(List<String> grants) async {
+        await bridge.openSelected(
+          utf8.encode(jsonEncode(manifest)),
+          utf8.encode(source),
+        );
+        expect(bridge.pendingConsent, isNotNull, reason: bridge.error);
+        expect(await bridge.consent(bridge.pendingConsent!, grants), isTrue);
+      }
+
+      var allow = false;
+      var picks = 0;
+      bridge.confirmDevice = (_, capability, text, remaining) async {
+        expect(capability, readTextFileOperation);
+        expect(text, isNull);
+        return allow;
+      };
+      final choices = <Object?>[
+        [
+          {'name': 'sample.csv', 'bytes': utf8.encode('甲,乙\r\n1,2')},
+        ],
+        null,
+        [
+          {'name': 'sample.txt', 'bytes': Uint8List(1025)},
+        ],
+        [
+          {
+            'name': 'sample.txt',
+            'bytes': Uint8List.fromList([255]),
+          },
+        ],
+        [
+          {'name': 'sample.pdf', 'bytes': utf8.encode('unexpected')},
+        ],
+        [
+          {'name': 'sample.json', 'bytes': utf8.encode('{')},
+        ],
+      ];
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        expect(call.method, 'selectAttachmentFiles');
+        expect(call.arguments['maxCount'], 1);
+        expect(call.arguments['maxBytes'], 1024);
+        return choices[picks++];
+      });
+      await bridge.start(cli);
+      await open([]);
+      expect(bridge.view!.text, 'disabled');
+      expect(bridge.view!.actions, isEmpty);
+      await bridge.stop();
+      await open([readTextFileOperation]);
+      expect(bridge.view!.text, 'ready');
+      Future<void> check(Map<String, String> expected) async {
+        await bridge.dispatch(bridge.view!.actions.single);
+        expect(jsonDecode(bridge.view!.text), expected, reason: bridge.error);
+      }
+
+      await check({'status': 'cancelled'});
+      expect(picks, 0);
+      allow = true;
+      await check({'status': 'ok', 'text': '甲,乙\r\n1,2'});
+      await check({'status': 'cancelled'});
+      for (var i = 2; i < choices.length; i++) {
+        await check({'status': 'failed'});
+      }
+      expect(picks, choices.length);
+    },
+    skip: skip,
+  );
+
+  testWidgets(
+    'the picker drops cancelled and expired results and waits for resume',
+    (tester) async {
+      final access = DeviceAccess();
+      final binding = tester.binding;
+      final choice = [
+        {'name': 'ok.txt', 'bytes': utf8.encode('selected')},
+      ];
+      var reply = Completer<Object?>();
+      messenger.setMockMethodCallHandler(picker, (_) async => reply.future);
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      final cancelled = access.perform('a', readTextFileOperation, 1000);
+      await tester.pump();
+      expect(await access.cancel('a'), isTrue);
+      expect(await cancelled, {'status': 'cancelled'});
+      reply.complete(choice);
+      await tester.pump();
+      reply = Completer<Object?>();
+      final expired = access.perform('b', readTextFileOperation, 1000);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await expired, {'status': 'timeout'});
+      expect(access.selectingFile, isNull);
+      reply.complete(choice);
+      await tester.pump();
+      reply = Completer<Object?>();
+      final pending = access.perform('c', readTextFileOperation, 1000);
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      reply.complete(choice);
+      await tester.pump();
+      expect(access.selectingFile, isNotNull);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(await pending, {'status': 'ok', 'text': 'selected'});
+      expect(access.selectingFile, isNull);
+    },
+  );
 
   test('missing platform adapter reports unavailable', () async {
     expect(await DeviceAccess().perform('sample', 'client.nfc.read', 1000), {

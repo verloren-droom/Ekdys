@@ -7,9 +7,12 @@ export const MANIFEST_VERSION = 1 as const;
 export const API_VERSION = 1 as const;
 export const MAX_MANIFEST_BYTES = 16_384;
 
-export const DEVICE_OPERATIONS = [
+const clipboard = [
   "client.clipboard.read",
   "client.clipboard.write",
+] as const;
+const optionalDevices = [
+  "client.file.read",
   "client.camera.capture",
   "client.microphone.record",
   "client.bluetooth.scan",
@@ -19,12 +22,14 @@ export const DEVICE_OPERATIONS = [
   "client.notification.show",
   "client.https.request",
 ] as const;
+const peer = ["client.peer.connect", "client.peer.listen"] as const;
+export const DEVICE_OPERATIONS = Object.freeze([...clipboard, ...optionalDevices] as const);
 export type DeviceOperation = typeof DEVICE_OPERATIONS[number];
 export function isDeviceOperation(value: unknown): value is DeviceOperation {
   return DEVICE_OPERATIONS.some(operation => operation === value);
 }
 
-const CAPABILITIES = [
+export const CAPABILITIES = Object.freeze([
   ...DEVICE_OPERATIONS,
   "host.echo",
   "host.media.decode",
@@ -37,10 +42,10 @@ const CAPABILITIES = [
   "host.record.write",
   "host.storage.read",
   "host.storage.write",
-  "client.peer.connect",
-  "client.peer.listen",
+  ...peer,
   "client.account.invoke",
-] as const;
+] as const);
+const optionalOnly = new Set<Capability>([...optionalDevices, ...peer]);
 
 export type Capability = typeof CAPABILITIES[number];
 
@@ -174,9 +179,8 @@ export function parseManifest(text: string): PluginManifest {
     if (!isCapability(capability)) {
       invalid(`${path}.capability`, "unsupported capability");
     }
-    const peerCapability = capability === "client.peer.connect" || capability === "client.peer.listen";
     const clientCapability = capability.startsWith("client.");
-    if (capability !== "host.echo" && clientCapability !== (manifest.target === "client")) invalid(`${path}.capability`, "capability target mismatch");
+    if (clientCapability !== (manifest.target === "client")) invalid(`${path}.capability`, "capability target mismatch");
     if (seen.has(capability)) invalid(`${path}.capability`, "duplicate capability");
     seen.add(capability);
     const crossApp = capability === "host.event.subscribe" || capability === "host.event.read" || capability === "host.app.invoke";
@@ -191,8 +195,7 @@ export function parseManifest(text: string): PluginManifest {
       invalid(`${path}.purpose`, "expected nonempty text of at most 256 UTF-8 bytes without controls");
     }
     if (typeof permission.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
-    if (isDeviceOperation(capability) && !capability.startsWith("client.clipboard.") && permission.required) invalid(`${path}.required`, "device access is optional");
-    if (peerCapability && permission.required) invalid(`${path}.required`, "peer exchanges require on-use consent");
+    if (permission.required && optionalOnly.has(capability)) invalid(`${path}.required`, "capability requires optional access");
     permissions.push({ capability, scope: permission.scope as PermissionRequest["scope"], purpose: permission.purpose, required: permission.required });
   }
   const result: PluginManifest = {

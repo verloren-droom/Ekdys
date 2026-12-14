@@ -8,20 +8,20 @@
 
 本页的计数器示例在本地 `server` 目标下使用 `host.echo` 载入合成输入。宿主在读取快照和提交动作时复核授权。账号连接和设备操作分别遵循各自的契约。 [示例与验证记录](../../development/m1/widgets.md#快照读取授权)
 
-客户端包声明 `ui.navigation` 后可以使用空权限列表。导航入口由宿主显示。用户在插件管理中启用后，宿主才为该控件的界面呈现建立内部 `host.echo` 票据。应用内账号、HTTPS 请求和系统能力仍须逐项声明并由用户授予。
+客户端控件统一以 `ui.navigation` 声明入口，清单只申请业务所需的客户端权限，可以为空。导航入口由宿主显示。用户在插件管理中启用后，宿主才为该控件的界面呈现建立内部 `host.echo` 票据。应用内账号、HTTPS 请求和系统能力仍须逐项声明并由用户授予。
 
 ## 数据与限制
 
-输入顶层精确包含 `widgetVersion`、`state`、`event` 三字段；初始化的 state/event 均为 null：
+基础输入包含 `widgetVersion`、`state`、`event` 和 `granted`。初始化时 state 和 event 均为 null。宿主每次挂载和处理动作时按清单顺序列出本插件已获准且未过期的 `client.*` 能力。插件可据此调整界面。系统可用性、逐次同意和实际授权由执行入口独立复核。账号工作区另附账号上下文或回执。
 
 ```json
-{"widgetVersion":1,"state":null,"event":null}
+{"widgetVersion":1,"state":null,"event":null,"granted":[]}
 ```
 
-后续 state 来自上次已接受快照，event 是精确包含 `action` 一字段的对象，其值为当前视图已显示的动作 ID，例如：
+后续 state 来自上次已接受快照，event 的 `action` 对应当前视图中的动作 ID。普通按钮的输入示例见下方。
 
 ```json
-{"widgetVersion":1,"state":{"count":0},"event":{"action":"increment"}}
+{"widgetVersion":1,"state":{"count":0},"event":{"action":"increment"},"granted":[]}
 ```
 
 处理器沿用当前同步插件接口，返回 `host.echo` action，其 payload 精确为：
@@ -114,6 +114,7 @@ worker 从原按钮的 `event.deviceResult` 读取结果。成功时 `status` �
 
 | 能力 | 成功结果及边界 |
 | --- | --- |
+| `client.file.read` | 每次由用户选择一个 TXT、CSV 或 JSON 文件。只交付 `text`，为最多 1024 字节的非空 UTF-8 正文，控制符仅允许换行、回车和制表。文件名、路径和访问凭据留在客户端。取消、超时或退出时丢弃结果。 |
 | `client.bluetooth.scan` | `nearby` 是布尔值。最多扫描 4 秒，发现首个 BLE 广播即停止；无设备名称或地址。 |
 | `client.nfc.read` | `text` 为本次贴近标签中首个 NDEF UTF-8 文本记录，最多 256 字节。 |
 | `client.haptics.pulse` | 系统接受一次短触感请求，实际效果取决于硬件和系统设置。 |

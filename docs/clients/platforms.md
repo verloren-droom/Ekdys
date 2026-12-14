@@ -185,4 +185,6 @@ Linux aarch64-musl的Release计算worker／executor已在无网络、无宿主�
 | iOS | CoreLocation 前台粗略位置、UIKit 本机纯文本剪贴板、CoreBluetooth、Core NFC、触感、AVFoundation 相机与短时音频。模拟器通过合成定位、取消／拒绝、私有剪贴板和格式测试；相机、麦克风、BLE、NFC 及触感在模拟器报告不可用。真机待验。产品缺少可安全运行本地第三方插件的 CLI 宿主，当前只提供受限界面。 |
 | Windows | 尚缺与受信 CLI 对接的设备执行宿主。 |
 
+文本导入共用 Flutter 选择与校验逻辑。Android 通过系统文档选择器读取用户指定的单个文件，其他平台复用已注册的文件选择器。入口仍需可运行插件的本地宿主。
+
 平台适配器只检查能力可用性、处理系统许可及执行指定的单次操作。GUI 加载和安装插件都不会主动扫描、定位、拍照或录音。插件侧接口和数据预算见[前台设备按钮](../contracts/host/widgets.md#前台设备按钮)。

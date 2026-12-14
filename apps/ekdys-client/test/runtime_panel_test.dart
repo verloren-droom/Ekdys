@@ -33,6 +33,66 @@ void main() {
   setUpAll(loadClientLanguages);
   final serverEntry = find.byKey(const ValueKey('server-settings'));
 
+  test('all supported permissions have localized names and scope details', () {
+    final fixtures = jsonDecode(
+      File('../../tests/fixtures/plugin-manifests.json').readAsStringSync(),
+    ) as List;
+    final names = <String>{
+      for (final example in fixtures)
+        if (example['valid'] == true)
+          for (final permission in example['manifest']['permissions'])
+            permission['capability'] as String,
+    };
+    for (final language in clientLanguages) {
+      final strings = ClientStrings(language);
+      final unknown = strings.permissionText('client.unknown');
+      for (final capability in names) {
+        final text = strings.permissionText(capability);
+        expect(
+          text.description,
+          isNot(unknown.description),
+          reason: capability,
+        );
+        expect(
+          language.messages.values,
+          containsAll([text.name, text.description]),
+        );
+      }
+      expect(
+        strings.permissionText('client.cameraCapture').description,
+        unknown.description,
+      );
+      final provider = 'a.${'b' * 94}';
+      final api = 'a' * 32;
+      final op = 'b' * 32;
+      final scope = 'api:$provider/$api/1/$op';
+      final raw = {
+        'capability': 'host.app.invoke',
+        'required': true,
+        'scope': scope,
+        'purpose': '字' * 85,
+      };
+      final permission = parsePluginPermissions([raw]).single;
+      final description = strings.permissionScope(permission.scope);
+      expect(description, contains(provider));
+      expect(description, contains(api));
+      expect(description, contains(op));
+      expect(description, isNot(contains('api:')));
+      expect(
+        () => parsePluginPermissions([
+          {...raw, 'scope': '${scope}a'},
+        ]),
+        throwsFormatException,
+      );
+      expect(
+        () => parsePluginPermissions([
+          {...raw, 'purpose': '字' * 86},
+        ]),
+        throwsFormatException,
+      );
+    }
+  });
+
   test(
     'native server profiles cancel, drain and recover without a CLI',
     () async {
@@ -1126,7 +1186,7 @@ void main() {
       expect(find.text('2 KiB'), findsOneWidget);
       expect(find.text('4 KiB'), findsOneWidget);
       expect(find.text('3 KiB'), findsOneWidget);
-      expect(find.text('Run the plugin interface'), findsNothing);
+      expect(find.text('Use your signed-in account'), findsNothing);
       final confirm = find.byKey(
         const ValueKey('confirm-plugin-storage-clear'),
       );
@@ -1159,15 +1219,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(runtime.storageReads, 1);
       await showDetails();
-      expect(find.text('Run the plugin interface'), findsOneWidget);
+      expect(find.text('Use your signed-in account'), findsOneWidget);
       expect(dialogIcon(Icons.shield_outlined), findsOneWidget);
       expect(find.byType(PluginConsentDialog), findsOneWidget);
       expect(runtime.reviewedDigest, plugin.sha256);
-      final required = find.byKey(const ValueKey('permission-host.echo'));
+      final required = find.byKey(
+        const ValueKey('permission-client.account.invoke'),
+      );
       expect(tester.widget<CheckboxListTile>(required).value, isTrue);
       final scope = find.textContaining('Applies to:');
       expect(scope, findsNothing);
-      final expand = find.byKey(const ValueKey('permission-details-host.echo'));
+      final expand = find.byKey(
+        const ValueKey('permission-details-client.account.invoke'),
+      );
       await tester.ensureVisible(expand);
       await tester.tap(expand);
       await tester.pumpAndSettle();
@@ -1247,9 +1311,8 @@ void main() {
             find.byKey(ValueKey('permission-$capability')),
           )
           .value!;
-      expect(checked('host.echo'), isTrue);
       expect(checked('client.account.invoke'), isTrue);
-      expect(checked('device.camera'), isFalse);
+      expect(checked('client.camera.capture'), isFalse);
       await tester.tap(find.byKey(const ValueKey('allow-session')));
       await tester.pumpAndSettle();
       expect(runtime.status, RuntimeStatus.ready);
@@ -1472,19 +1535,13 @@ class _PermissionDetailsConnection extends CliConnection {
           'plugin': 'dev.test.example',
           'permissions': [
             {
-              'capability': 'host.echo',
-              'scope': 'self',
-              'purpose': 'Display the workspace',
-              'required': true,
-            },
-            {
               'capability': 'client.account.invoke',
               'scope': 'self',
               'purpose': 'Use the signed-in account',
-              'required': false,
+              'required': true,
             },
             {
-              'capability': 'device.camera',
+              'capability': 'client.camera.capture',
               'scope': 'self',
               'purpose': 'Use the camera',
               'required': false,
@@ -1494,14 +1551,11 @@ class _PermissionDetailsConnection extends CliConnection {
           'lifetimeSeconds': 1800,
           if (canRemember) 'canRemember': true,
           if (canRemember && revokedDigest == null) 'remembered': true,
-          'granted': [
-            if (revokedDigest == null) 'host.echo',
-            if (canRemember && revokedDigest == null) 'client.account.invoke',
-          ],
+          'granted': [if (revokedDigest == null) 'client.account.invoke'],
         };
       case 'consent':
         if (fields['remember'] == true) {
-          expect(fields['selected'], ['host.echo', 'client.account.invoke']);
+          expect(fields['selected'], ['client.account.invoke']);
           throw const CliOperationError('gui_permission_state_unconfirmed');
         }
         expect(fields['selected'], isNull);

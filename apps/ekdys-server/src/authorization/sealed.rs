@@ -248,22 +248,7 @@ fn encode_capability(capability: Capability) -> Result<u8, &'static str> {
         Capability::RecordWrite => 7,
         Capability::StorageRead => 8,
         Capability::StorageWrite => 9,
-        Capability::MediaDecode
-        | Capability::ClipboardRead
-        | Capability::ClipboardWrite
-        | Capability::PeerConnect
-        | Capability::PeerListen
-        | Capability::CameraCapture
-        | Capability::MicrophoneRecord
-        | Capability::BluetoothScan
-        | Capability::NfcRead
-        | Capability::HapticsPulse
-        | Capability::LocationApproximate
-        | Capability::HttpsRequest
-        | Capability::NotificationShow
-        | Capability::AccountInvoke => {
-            return Err("invalid_authorization_policy");
-        }
+        _ => return Err("invalid_authorization_policy"),
     })
 }
 

@@ -13,7 +13,6 @@ import 'bridge/client_bridge.dart';
 import 'bridge/account_connection.dart';
 import 'bridge/account_platform.dart';
 import 'bridge/cli_connection.dart';
-import 'bridge/device_access.dart' show notificationOperation;
 import 'bridge/plugin_library.dart';
 import 'account/account_action.dart';
 import 'account/account_avatar.dart';
@@ -969,7 +968,7 @@ class _EkdysClientState extends State<EkdysClient> {
     bridge.notificationLabels = () {
       final strings = _strings;
       return [
-        strings.permissionText(notificationOperation).name,
+        strings.pluginNotificationTitle,
         strings.pluginNotificationPrompt,
       ];
     };
@@ -1103,7 +1102,7 @@ class _EkdysClientState extends State<EkdysClient> {
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached;
-    if (_windowHidden == hidden) return;
+    if (_windowHidden == hidden && state != AppLifecycleState.detached) return;
     setState(() => _windowHidden = hidden);
     _scheduleRegistrationPoll(resumed: !hidden);
     if (!hidden) {
@@ -1114,7 +1113,7 @@ class _EkdysClientState extends State<EkdysClient> {
     // Release unused decoded frames. Live images retain their owners so the
     // restored window can redraw without reloading its active images.
     PaintingBinding.instance.imageCache.clear();
-    _hideWindow();
+    _hideWindow(detached: state == AppLifecycleState.detached);
   }
 
   void _scheduleWorkspaceSync({bool resuming = false}) {
@@ -1145,10 +1144,20 @@ class _EkdysClientState extends State<EkdysClient> {
     );
   }
 
-  void _hideWindow() {
+  void _hideWindow({bool detached = false}) {
     if (_suspending) return;
+    bool awaitingSelection(ClientBridge owner) =>
+        !detached && owner.selectingFile != null;
     for (final owner in _owners) {
-      owner.cancelDevice();
+      if (awaitingSelection(owner)) {
+        unawaited(
+          owner.selectingFile!.then((_) {
+            if (mounted && _windowHidden && !_endingSession) _hideWindow();
+          }),
+        );
+      } else {
+        owner.cancelDevice();
+      }
     }
     final check = _signInCheck;
     if (check != null && check.isActive) check.navigator?.removeRoute(check);
@@ -1157,10 +1166,13 @@ class _EkdysClientState extends State<EkdysClient> {
       AccountCapability.keepSessionWhenHidden,
     );
     if (runsInTray && _retainingTrayInterface) return;
-    for (final owner in _owners) {
+    for (final owner in _owners.where((owner) => !awaitingSelection(owner))) {
       if (!runsInTray || owner.usesAccount) unawaited(owner.stop());
     }
     if (!_accountPickerOpen &&
+        !_owners.any(
+          (owner) => awaitingSelection(owner) && owner.usesAccount,
+        ) &&
         ((!runsInTray && !keepsSession) || _accountConnection.id == null)) {
       unawaited(_accountConnection.close());
     }

@@ -19,7 +19,7 @@ probe-js/ts 的 manifest 使用不同插件 ID，并声明必需的 `host.echo` 
 
 处理器接收 JSON 并返回 `{ capability: "host.echo", payload: input }`。TS 通过类型表达式引用 SDK，无运行时 import/export；构建产物是可由嵌入式 JS 引擎加载的单文件 script。
 
-widget-js/ts 是同一个合成计数器的两种实现，manifest ID 同为 `dev.ekdys.widget`，只声明必需的 `host.echo/self`，用于分别装载比较，不能同时安装为两个实例。输入 `{"widgetVersion":1,"state":null,"event":null}` 初始化计数为 0，后续以宿主提供的状态及 `increment`/`reset` 动作产生下一状态和纯文本视图。状态与视图仍通过 `host.echo` payload 返回，授权、修订、过期动作及实例失效由宿主复核，不把探针中的 counter 模型加入核心。
+widget-js/ts 是同一个合成计数器的两种实现，manifest ID 同为 `dev.ekdys.widget`，只声明必需的 `host.echo/self`，用于分别装载比较，不能同时安装为两个实例。输入 `{"widgetVersion":1,"state":null,"event":null,"granted":[]}` 初始化计数为 0，后续以宿主提供的状态及 `increment`/`reset` 动作产生下一状态和纯文本视图。状态与视图仍通过 `host.echo` payload 返回，授权、修订、过期动作及实例失效由宿主复核，不把探针中的 counter 模型加入核心。
 
 组件契约与拒绝边界见 [声明式组件](../../../docs/contracts/host/widgets.md)。这只验证领域状态与渲染数据的分离，没有实际原生/Web UI、DOM、网络、持久化或客户端分发能力。
 

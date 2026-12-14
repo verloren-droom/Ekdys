@@ -1,5 +1,10 @@
 [
   {
+    "name": "device action client.file.read",
+    "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.file.read\"}]}}",
+    "valid": true
+  },
+  {
     "name": "device action client.camera.capture",
     "text": "{\"widgetVersion\":1,\"state\":null,\"view\":{\"text\":\"\",\"actions\":[{\"id\":\"use\",\"label\":\"Use\",\"device\":\"client.camera.capture\"}]}}",
     "valid": true

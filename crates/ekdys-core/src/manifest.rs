@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize, de};
 use std::{collections::HashSet, fmt};
 
+mod capability;
 mod contributions;
 mod entry;
 pub use entry::PluginEntry;
 mod plugin_api;
 mod repository;
 mod resources;
+pub use capability::Capability;
 pub use contributions::{
     Contribution, MAX_CONTRIBUTIONS, MAX_PRESENTATION_LANGUAGES, NavigationBadgeType,
     valid_display_text, valid_display_title, valid_presentation_language,
@@ -32,146 +34,6 @@ impl fmt::Display for ManifestError {
     }
 }
 impl std::error::Error for ManifestError {}
-
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Serialize)]
-pub enum Capability {
-    #[serde(rename = "host.echo")]
-    Echo,
-    #[serde(rename = "host.media.decode")]
-    MediaDecode,
-    #[serde(rename = "host.status")]
-    Status,
-    #[serde(rename = "host.app.handle")]
-    AppHandle,
-    #[serde(rename = "host.event.subscribe")]
-    EventSubscribe,
-    #[serde(rename = "host.event.read")]
-    EventRead,
-    #[serde(rename = "host.app.invoke")]
-    AppInvoke,
-    #[serde(rename = "host.record.read")]
-    RecordRead,
-    #[serde(rename = "host.record.write")]
-    RecordWrite,
-    #[serde(rename = "host.storage.read")]
-    StorageRead,
-    #[serde(rename = "host.storage.write")]
-    StorageWrite,
-    #[serde(rename = "client.clipboard.read")]
-    ClipboardRead,
-    #[serde(rename = "client.clipboard.write")]
-    ClipboardWrite,
-    #[serde(rename = "client.peer.connect")]
-    PeerConnect,
-    #[serde(rename = "client.peer.listen")]
-    PeerListen,
-    #[serde(rename = "client.account.invoke")]
-    AccountInvoke,
-    #[serde(rename = "client.camera.capture")]
-    CameraCapture,
-    #[serde(rename = "client.microphone.record")]
-    MicrophoneRecord,
-    #[serde(rename = "client.bluetooth.scan")]
-    BluetoothScan,
-    #[serde(rename = "client.nfc.read")]
-    NfcRead,
-    #[serde(rename = "client.haptics.pulse")]
-    HapticsPulse,
-    #[serde(rename = "client.location.approximate")]
-    LocationApproximate,
-    #[serde(rename = "client.notification.show")]
-    NotificationShow,
-    #[serde(rename = "client.https.request")]
-    HttpsRequest,
-}
-impl Capability {
-    pub fn device_operation(self) -> bool {
-        matches!(
-            self,
-            Self::ClipboardRead
-                | Self::ClipboardWrite
-                | Self::CameraCapture
-                | Self::MicrophoneRecord
-                | Self::BluetoothScan
-                | Self::NfcRead
-                | Self::HapticsPulse
-                | Self::LocationApproximate
-                | Self::HttpsRequest
-                | Self::NotificationShow
-        )
-    }
-
-    /// Client device authority cannot be carried by a server policy or target.
-    pub fn client_only(self) -> bool {
-        self.device_operation()
-            || matches!(
-                self,
-                Self::PeerConnect | Self::PeerListen | Self::AccountInvoke
-            )
-    }
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Echo => "host.echo",
-            Self::MediaDecode => "host.media.decode",
-            Self::Status => "host.status",
-            Self::AppHandle => "host.app.handle",
-            Self::EventSubscribe => "host.event.subscribe",
-            Self::EventRead => "host.event.read",
-            Self::AppInvoke => "host.app.invoke",
-            Self::RecordRead => "host.record.read",
-            Self::RecordWrite => "host.record.write",
-            Self::StorageRead => "host.storage.read",
-            Self::StorageWrite => "host.storage.write",
-            Self::ClipboardRead => "client.clipboard.read",
-            Self::ClipboardWrite => "client.clipboard.write",
-            Self::PeerConnect => "client.peer.connect",
-            Self::PeerListen => "client.peer.listen",
-            Self::CameraCapture => "client.camera.capture",
-            Self::MicrophoneRecord => "client.microphone.record",
-            Self::BluetoothScan => "client.bluetooth.scan",
-            Self::NfcRead => "client.nfc.read",
-            Self::HapticsPulse => "client.haptics.pulse",
-            Self::LocationApproximate => "client.location.approximate",
-            Self::HttpsRequest => "client.https.request",
-            Self::NotificationShow => "client.notification.show",
-            Self::AccountInvoke => "client.account.invoke",
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Capability {
-    fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        // A derived unit enum also accepts {"host.echo": null}. The contract
-        // requires a string in both manifests and returned actions.
-        match String::deserialize(d)?.as_str() {
-            "host.echo" => Ok(Self::Echo),
-            "host.media.decode" => Ok(Self::MediaDecode),
-            "host.status" => Ok(Self::Status),
-            "host.app.handle" => Ok(Self::AppHandle),
-            "host.event.subscribe" => Ok(Self::EventSubscribe),
-            "host.event.read" => Ok(Self::EventRead),
-            "host.app.invoke" => Ok(Self::AppInvoke),
-            "host.record.read" => Ok(Self::RecordRead),
-            "host.record.write" => Ok(Self::RecordWrite),
-            "host.storage.read" => Ok(Self::StorageRead),
-            "host.storage.write" => Ok(Self::StorageWrite),
-            "client.clipboard.read" => Ok(Self::ClipboardRead),
-            "client.clipboard.write" => Ok(Self::ClipboardWrite),
-            "client.peer.connect" => Ok(Self::PeerConnect),
-            "client.peer.listen" => Ok(Self::PeerListen),
-            "client.camera.capture" => Ok(Self::CameraCapture),
-            "client.microphone.record" => Ok(Self::MicrophoneRecord),
-            "client.bluetooth.scan" => Ok(Self::BluetoothScan),
-            "client.nfc.read" => Ok(Self::NfcRead),
-            "client.haptics.pulse" => Ok(Self::HapticsPulse),
-            "client.location.approximate" => Ok(Self::LocationApproximate),
-            "client.https.request" => Ok(Self::HttpsRequest),
-            "client.notification.show" => Ok(Self::NotificationShow),
-            "client.account.invoke" => Ok(Self::AccountInvoke),
-            _ => Err(de::Error::custom("unsupported capability")),
-        }
-    }
-}
 
 fn version_one<'de, D: de::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     let n = f64::deserialize(d)?;
@@ -292,18 +154,7 @@ impl Manifest {
         }
         let mut seen = HashSet::new();
         for p in &self.permissions {
-            let client = p.capability.client_only();
-            if p.capability != Capability::Echo && client != (self.target == "client")
-                || (p.capability.device_operation()
-                    && !matches!(
-                        p.capability,
-                        Capability::ClipboardRead | Capability::ClipboardWrite
-                    )
-                    || matches!(
-                        p.capability,
-                        Capability::PeerConnect | Capability::PeerListen
-                    ))
-                    && p.required
+            if !p.capability.allows_declaration(&self.target, p.required)
                 || !seen.insert(p.capability)
                 || !valid_scope(p.capability, &p.scope)
                 || p.purpose.len() > 256
@@ -362,38 +213,37 @@ impl Manifest {
 
 fn valid_scope(capability: Capability, scope: &str) -> bool {
     match capability {
-        Capability::Echo
-        | Capability::Status
-        | Capability::MediaDecode
-        | Capability::AppHandle
-        | Capability::RecordRead
-        | Capability::RecordWrite
-        | Capability::StorageRead
-        | Capability::StorageWrite
-        | Capability::ClipboardRead
-        | Capability::ClipboardWrite
-        | Capability::PeerConnect
-        | Capability::PeerListen
-        | Capability::CameraCapture
-        | Capability::MicrophoneRecord
-        | Capability::BluetoothScan
-        | Capability::NfcRead
-        | Capability::HapticsPulse
-        | Capability::LocationApproximate
-        | Capability::HttpsRequest
-        | Capability::NotificationShow
-        | Capability::AccountInvoke => scope == "self",
         Capability::AppInvoke if ApiScope::parse(scope).is_some() => true,
         Capability::EventSubscribe | Capability::EventRead | Capability::AppInvoke => scope
             .strip_prefix("app:")
             .and_then(|s| s.strip_suffix("/main"))
             .is_some_and(valid_plugin_id),
+        _ => scope == "self",
     }
 }
 
 #[cfg(test)]
 mod capability_tests {
     use super::*;
+
+    #[test]
+    fn shared_examples_cover_every_permission() {
+        let examples: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/plugin-manifests.json"
+        ))
+        .unwrap();
+        let mut covered = HashSet::new();
+        for case in examples
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["valid"] == true)
+        {
+            let manifest = Manifest::parse(&case["manifest"].to_string()).unwrap();
+            covered.extend(manifest.permissions.iter().map(|p| p.capability));
+        }
+        assert_eq!(covered, Capability::ALL.iter().copied().collect());
+    }
 
     #[test]
     fn notification_permission_is_optional_and_client_only() {
@@ -436,40 +286,16 @@ mod capability_tests {
                 assert!(!valid_scope(capability, scope));
             }
         }
-        for capability in [
-            Capability::Echo,
-            Capability::Status,
-            Capability::AppHandle,
-            Capability::RecordRead,
-            Capability::RecordWrite,
-            Capability::StorageRead,
-            Capability::StorageWrite,
-            Capability::ClipboardRead,
-            Capability::ClipboardWrite,
-            Capability::PeerConnect,
-            Capability::PeerListen,
-        ] {
-            assert!(valid_scope(capability, "self"));
-            for scope in ["all", "*", "app:dev.example.application/main", "self/"] {
-                assert!(!valid_scope(capability, scope));
+        for &capability in Capability::ALL {
+            if !matches!(
+                capability,
+                Capability::EventSubscribe | Capability::EventRead | Capability::AppInvoke
+            ) {
+                assert!(valid_scope(capability, "self"));
+                for scope in ["all", "*", "app:dev.example.application/main", "self/"] {
+                    assert!(!valid_scope(capability, scope));
+                }
             }
-        }
-        for capability in [
-            Capability::Echo,
-            Capability::Status,
-            Capability::AppHandle,
-            Capability::EventSubscribe,
-            Capability::EventRead,
-            Capability::AppInvoke,
-            Capability::RecordRead,
-            Capability::RecordWrite,
-            Capability::StorageRead,
-            Capability::StorageWrite,
-            Capability::ClipboardRead,
-            Capability::ClipboardWrite,
-            Capability::PeerConnect,
-            Capability::PeerListen,
-        ] {
             let text = serde_json::to_string(&capability).unwrap();
             assert_eq!(text, format!("\"{}\"", capability.as_str()));
             assert_eq!(

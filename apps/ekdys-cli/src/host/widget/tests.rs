@@ -202,7 +202,7 @@ fn mounted(host: &Host, id: &str) -> WidgetSession {
     WidgetSession::mount(host, id, |input| {
         assert_eq!(
             parse_json(input).unwrap(),
-            json!({"widgetVersion":1,"state":null,"event":null})
+            json!({"widgetVersion":1,"state":null,"event":null,"granted":[]})
         );
         Ok(snapshot(0))
     })
@@ -455,7 +455,7 @@ fn state_transitions_consume_view_revisions_and_reject_unknown_actions() {
         .dispatch(&host, first, |input| {
             assert_eq!(
                 parse_json(input).unwrap(),
-                json!({"widgetVersion":1,"state":{"count":0},"event":{"action":"increment"}})
+                json!({"widgetVersion":1,"state":{"count":0},"event":{"action":"increment"},"granted":[]})
             );
             Ok(snapshot(1))
         })

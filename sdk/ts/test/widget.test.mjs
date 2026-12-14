@@ -97,7 +97,7 @@ test("JS and compiled TS widgets produce the same mount and action transitions",
     const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
     new vm.Script(source).runInContext(context, { timeout: 100 });
     const invoke = (state, event) => {
-      context.input = { widgetVersion: 1, state, event };
+      context.input = { widgetVersion: 1, state, event, granted: [] };
       const action = JSON.parse(new vm.Script("JSON.stringify(globalThis.handle(input))").runInContext(context, { timeout: 100 }));
       assert.equal(action.capability, "host.echo");
       return parse(action.payload);

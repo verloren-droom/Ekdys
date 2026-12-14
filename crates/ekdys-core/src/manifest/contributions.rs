@@ -231,13 +231,8 @@ impl Manifest {
         Ok(())
     }
 
-    pub fn implicit_presentation(&self) -> bool {
-        self.target == "client"
-            && self.navigation_label().is_some()
-            && !self
-                .permissions
-                .iter()
-                .any(|permission| permission.capability == Capability::Echo)
+    pub fn has_client_widget(&self) -> bool {
+        self.target == "client" && self.navigation_label().is_some()
     }
 
     pub fn navigation_label(&self) -> Option<&str> {

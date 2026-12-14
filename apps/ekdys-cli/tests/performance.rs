@@ -23,7 +23,7 @@ const PROBE: &str = include_str!("../../../tests/fixtures/plugins/probe-js/plugi
 const IDENTITY: &str = "globalThis.handle = x => x;";
 const WIDGET_MANIFEST: &str = include_str!("../../../tests/fixtures/plugins/widget-js/plugin.json");
 const WIDGET_SOURCE: &str = include_str!("../../../tests/fixtures/plugins/widget-js/plugin.js");
-const WIDGET_INPUT: &str = r#"{"widgetVersion":1,"state":null,"event":null}"#;
+const WIDGET_INPUT: &str = r#"{"widgetVersion":1,"state":null,"event":null,"granted":[]}"#;
 
 struct Work {
     source: String,

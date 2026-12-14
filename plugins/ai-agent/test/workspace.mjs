@@ -73,7 +73,7 @@ export function checkWorkspace(script) {
   new vm.Script(script).runInContext(context, { timeout: 100 });
   const invoke = new vm.Script("JSON.stringify(handle(input))");
   function dispatch(state, event) {
-    context.input = {widgetVersion: 1, state, event};
+    context.input = {widgetVersion: 1, state, event, granted: ["client.https.request"]};
     const output = JSON.parse(invoke.runInContext(context, { timeout: 100 }));
     assert.equal(output.capability, "host.echo");
     if (output.payload.actionRejected) return output.payload;

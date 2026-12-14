@@ -1,4 +1,5 @@
 import 'bridge/plugin_progress.dart';
+import 'bridge/plugin_metadata.dart' show isPluginId;
 
 import 'package:flutter/widgets.dart';
 
@@ -154,14 +155,24 @@ final class ClientStrings {
   String get pluginKeychainSigningRequired =>
       _text('pluginKeychainSigningRequired');
   String get permissionRemember => _text('permissionRemember');
+  static final _operationName = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
+
   String permissionScope(String scope) {
-    final target = switch (scope) {
-      'self' => _text('permissionScopeSelf'),
-      _ when scope.startsWith('app:') && scope.endsWith('/main') =>
-        _text('permissionScopeApp').replaceFirst(
-          '{app}',
-          scope.substring('app:'.length, scope.length - '/main'.length),
-        ),
+    final target = switch (scope.split('/')) {
+      ['self'] => _text('permissionScopeSelf'),
+      [final app, 'main']
+          when app.startsWith('app:') && isPluginId(app.substring(4)) =>
+        _text('permissionScopeApp').replaceFirst('{app}', app.substring(4)),
+      [final app, final api, '1', final operation]
+          when app.startsWith('api:') &&
+              isPluginId(app.substring(4)) &&
+              _operationName.hasMatch(api) &&
+              _operationName.hasMatch(operation) =>
+        _text('permissionScopeApi')
+            .replaceFirst('{app}', app.substring(4))
+            .replaceFirst('{api}', api)
+            .replaceFirst('{version}', '1')
+            .replaceFirst('{operation}', operation),
       _ => scope,
     };
     return _text('permissionScope').replaceFirst('{scope}', target);
@@ -170,40 +181,26 @@ final class ClientStrings {
   String permissionPurpose(String purpose) =>
       _text('permissionPurpose').replaceFirst('{purpose}', purpose);
 
+  static final _capabilityName = RegExp(r'^(host|client)(\.[a-z]+)+$');
+
   ({String name, String description}) permissionText(String capability) {
-    final key = switch (capability) {
-      'host.echo' => 'permissionShowInterface',
-      'client.camera.capture' => 'permissionCamera',
-      'client.microphone.record' => 'permissionMicrophone',
-      'client.bluetooth.scan' => 'permissionScanBluetooth',
-      'client.nfc.read' => 'permissionReadNfc',
-      'client.haptics.pulse' => 'permissionPulseHaptics',
-      'client.location.approximate' => 'permissionLocateDevice',
-      'client.https.request' => 'permissionHttpsRequest',
-      'client.notification.show' => 'permissionShowNotification',
-      'client.account.invoke' => 'permissionInvokeAccount',
-      'host.media.decode' => 'permissionDecodeMedia',
-      'host.status' => 'permissionReadStatus',
-      'host.app.handle' => 'permissionHandleRequests',
-      'host.event.subscribe' => 'permissionSubscribeEvents',
-      'host.event.read' => 'permissionReadEvents',
-      'host.app.invoke' => 'permissionInvokeApp',
-      'host.record.read' => 'permissionReadMemory',
-      'host.record.write' => 'permissionWriteMemory',
-      'host.storage.read' => 'permissionReadStorage',
-      'host.storage.write' => 'permissionWriteStorage',
-      'client.clipboard.read' => 'permissionReadClipboard',
-      'client.clipboard.write' => 'permissionWriteClipboard',
-      'client.peer.connect' => 'permissionConnectPeer',
-      'client.peer.listen' => 'permissionListenPeer',
-      _ => 'permissionUnknown',
-    };
+    if (_capabilityName.hasMatch(capability)) {
+      final suffix = capability
+          .split('.')
+          .map((part) => part[0].toUpperCase() + part.substring(1))
+          .join();
+      final key = 'permission$suffix';
+      if (fallbackLanguage.messages.containsKey('${key}Description')) {
+        return (name: _text(key), description: _text('${key}Description'));
+      }
+    }
     return (
-      name: _text(key).replaceFirst('{capability}', capability),
-      description: _text('${key}Description'),
+      name: _text('permissionUnknown').replaceFirst('{capability}', capability),
+      description: _text('permissionUnknownDescription'),
     );
   }
 
+  String get pluginNotificationTitle => _text('pluginNotificationTitle');
   String get pluginContent => _text('pluginContent');
   String pluginActionError(String code) => switch (code) {
     'account_workspace_unknown' ||

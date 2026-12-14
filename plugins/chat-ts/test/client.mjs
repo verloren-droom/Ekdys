@@ -3,7 +3,9 @@ import { parseWidgetSnapshot } from "../../../sdk/ts/dist/ekdys-sdk.js";
 import { loadHandler } from "./bundle.mjs";
 
 export function checkClient(source) {
-  const handle = loadHandler(source);
+  const run = loadHandler(source);
+  const granted = ["client.account.invoke", "client.notification.show"];
+  const handle = input => run({ granted, ...input });
   function invoke(state, event) {
     return parseWidgetSnapshot(JSON.stringify(JSON.parse(handle({ widgetVersion: 1, state, event })).payload));
   }
@@ -41,6 +43,12 @@ export function checkClient(source) {
   assert.equal(baseline.view.notificationAction, undefined);
   const freshPeer = {...firstPeer, lastMessageAt: 101, lastMessageSequence: 5, unreadCount: 2};
   const syncEvent = {action: "sync-active-view"};
+  const withoutNotifications = checked(JSON.parse(handle({
+    widgetVersion: 1, state: baseline.state, event: syncEvent, account, granted: ["client.account.invoke"],
+    accountResult: { status: "read", value: JSON.stringify(notificationDirectory([freshPeer])) },
+  })).payload);
+  assert.equal(withoutNotifications.view.notificationAction, undefined);
+  assert.equal(withoutNotifications.view.actions.some(action => action.device === "client.notification.show"), false);
   const notificationView = render(baseline.state, syncEvent, notificationDirectory([freshPeer]));
   assert.equal(notificationView.view.notificationAction, "notify-new-messages");
   assert.equal(notificationView.view.actions.find(action => action.id === notificationView.view.notificationAction).device,

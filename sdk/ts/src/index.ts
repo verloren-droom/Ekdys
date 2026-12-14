@@ -44,6 +44,7 @@ export {
   API_VERSION,
   MANIFEST_VERSION,
   MAX_MANIFEST_BYTES,
+  CAPABILITIES,
   DEVICE_OPERATIONS,
   type DeviceOperation,
   parseManifest,

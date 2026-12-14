@@ -21,18 +21,21 @@ JSON文本最大16,384 UTF-8字节，manifest根、权限项、依赖项及贡�
 | `id` / `publisher` | 1–96 ASCII 字节、至少两段，以点分隔；每段 `[a-z][a-z0-9-]*` |
 | `version` | 规范三段数字包版本，各段最多五位，无前导零；格式和 Host API 兼容性仍分别核验 |
 | `description` | 可省略。填写时须为含可见内容的单行纯文本，最多 512 UTF-8 字节，沿用显示标题的隐藏控制字符检查 |
-| `target` / `entry` | `server`或`client` / 清单选择固定文件名 `plugin.js` 或 `plugin.lua`，当前仅 JS 有执行后端；两个目标均可声明 `host.echo`。client 支持[前台设备按钮](widgets.md#前台设备按钮)、[文字剪贴板](clipboard.md)、账号调用与[可选P2P连接／监听](peer-connections.md)，不搜索模块、加载原生包或运行安装脚本 |
+| `target` / `entry` | `server`或`client` / 清单选择固定文件名 `plugin.js` 或 `plugin.lua`，当前仅 JS 有执行后端；`host.echo` 只供服务端清单声明。client 支持[前台设备按钮](widgets.md#前台设备按钮)、[文字剪贴板](clipboard.md)、账号调用与[可选P2P连接／监听](peer-connections.md)，不搜索模块、加载原生包或运行安装脚本 |
 | `resources` | 可选。声明当前插件包的只读资源，格式、限额和摘要见[包准入](package-admission.md#受控来源的单次解析) |
 | `permissions` | 最多 8 项，每种 capability 仅一次，可为空 |
 | 权限项 | 精确包含 `capability`、`scope`、`purpose`、`required` 四字段 |
 | `dependencies` | 可省略，省略等同空数组；至多8项，不接受`null`或其他类型 |
 | 依赖项 | 精确包含`id`、`version`、`required`三字段；`id`遵守上述插件标识规则，不得为自身ID或在同一manifest重复；`version`为规范三段数字版本，并要求实际提供方版本精确相等，`required`为布尔值 |
 | `contributions` | 可省略，最多 8 项。每项必须用 `type` 标明类型：`ui.navigation`（导航入口）、`ui.server-connection`（客户端服务器连接）、`ui.administration`（服务端插件管理入口）、`api.export`（导出接口）或 `event.subscription`（事件订阅）。导航入口与启停行为见[客户端契约](client-ui.md#管理页工作区与外壳贡献)，连接约束见[服务器连接契约](server-connections.md)。 |
-| `capability` / `scope` | 此本地 action 入口仅执行 `host.echo` 或 `host.status`，范围为 `self`；client接受[剪贴板读写](clipboard.md)及可选`client.peer.connect/listen`（仅`self`、`required:false`），共用manifest接受`host.media.decode`（仅self，供[可选Rust媒体预览](media.md)；SDK仅提供声明式精确记录选择，沿原Engine受信Rust入口预览，不提供action解码旁路），server还接受 [事件能力](events.md)、[内存记录读写能力](data-protection.md)及[加密存储读写能力](encrypted-storage.md)，本入口在求值前拒绝这些请求 |
+| `capability` / `scope` | 默认范围为 `self`。事件订阅、读取和应用调用使用 `app:<应用ID>/main`。应用调用还可以限定到 `api:<提供方ID>/<接口>/1/<操作>`，最长 168 字节。 |
 | `purpose` | 非空白、最多 256 UTF-8 字节，无 C0/DEL/C1 控制字符；空白按 ECMAScript 语义 |
 | `required` | 布尔值，必需与可选分别处理 |
 
-设备权限只在客户端插件生效。各项声明、系统确认、结果和大小约束见[前台设备按钮](widgets.md#前台设备按钮)。
+按实际操作独立授权。客户端控件以 `ui.navigation` 声明入口，启用后由宿主签发内部界面票据。本地 action 入口只执行 echo 和 status。其余权限由对应入口检查。
+
+- 客户端可分别申请[剪贴板读写](clipboard.md)、账号调用、[设备直连与监听](peer-connections.md)及[前台设备按钮](widgets.md#前台设备按钮)。直连、监听和剪贴板以外的设备操作只允许可选声明。读取用户选择的文本文件和发起 HTTPS 请求分别授权。
+- 服务端分别授权状态查询、请求处理、[订阅与读取事件、调用应用](events.md)、[内存记录读写](data-protection.md)、[加密记录读写](encrypted-storage.md)及[媒体预览](media.md)。
 
 Manifest 与 JSON 行为样例在 `tests/fixtures/` 单一维护，Rust 与 TS 分别验证。共用ekdys-package负责插件包文件边界、SHA-256准入和不可变快照；CLI的run/inspect及各fixture没有单独绕过。包读取拒绝目录及manifest/entry符号链接、非普通文件和超限；不把此检查视作抵御恶意本地文件系统竞争的完整安全安装器。纯Host::install仍只是受信低层manifest/能力状态接口，不把它称为完整来源验证。
 

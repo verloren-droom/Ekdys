@@ -203,7 +203,7 @@ impl Host {
         manifest
             .validate()
             .map_err(|_| HostError::InvalidManifest)?;
-        if manifest.implicit_presentation() {
+        if manifest.has_client_widget() {
             manifest.permissions.push(crate::Permission {
                 capability: Capability::Echo,
                 scope: "self".into(),

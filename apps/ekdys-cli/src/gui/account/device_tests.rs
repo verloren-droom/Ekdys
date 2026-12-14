@@ -37,7 +37,8 @@ impl PluginConnection for NoNetwork {
 fn account_must_still_be_current_when_the_system_answers() {
     let manifest = json!({"formatVersion":1,"apiVersion":1,"id":"dev.example.camera",
             "publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js",
-            "permissions":[{"capability":"host.echo","required":true,"scope":"self","purpose":"Show controls"},
+            "contributions":[{"type":"ui.navigation","label":"Test"}],
+            "permissions":[
                 {"capability":"client.camera.capture","required":false,"scope":"self","purpose":"Take one photo"}]});
     let worker = Path::new("unused");
     let mut runtime = Runtime::new(
@@ -49,7 +50,7 @@ fn account_must_still_be_current_when_the_system_answers() {
     .unwrap();
     runtime
         .grant(
-            &[Capability::Echo, Capability::CameraCapture],
+            &[Capability::CameraCapture],
             Instant::now() + WIDGET_LIFETIME,
         )
         .unwrap();

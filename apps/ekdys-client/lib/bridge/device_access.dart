@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
+import '../local_attachment.dart';
+
+const readTextFileOperation = 'client.file.read';
 const notificationOperation = 'client.notification.show';
 
 bool mayCommitDeviceOperation(String capability) =>
     capability == 'client.clipboard.write' ||
     capability == notificationOperation;
 
-const deviceOperations = {
+const nativeDeviceOperations = {
   'client.clipboard.read',
   'client.clipboard.write',
   'client.camera.capture',
@@ -20,10 +24,17 @@ const deviceOperations = {
   notificationOperation,
 };
 
+const deviceOperations = {...nativeDeviceOperations, readTextFileOperation};
+
 class DeviceAccess {
   static const _channel = MethodChannel('app.ekdys/device');
 
+  _FileSelection? _selection;
+
+  Future<void>? get selectingFile => _selection?.finished;
+
   Future<bool> available(String capability) async {
+    if (capability == readTextFileOperation) return _selection == null;
     try {
       return await _channel
               .invokeMethod<bool>('available', capability)
@@ -45,6 +56,18 @@ class DeviceAccess {
     String? text,
     List<String>? notification,
   }) async {
+    if (capability == readTextFileOperation) {
+      if (passive || _selection != null) return {'status': 'unavailable'};
+      if (authorize) return {'status': 'authorized'};
+      final selection = _FileSelection(request);
+      _selection = selection;
+      try {
+        return await selection.read(Duration(milliseconds: timeoutMs));
+      } finally {
+        _selection = null;
+        selection.close();
+      }
+    }
     try {
       final result = await _channel
           .invokeMapMethod<String, dynamic>(
@@ -82,6 +105,11 @@ class DeviceAccess {
   }
 
   Future<bool> cancel(String request) async {
+    final selection = _selection;
+    if (selection != null && selection.request == request) {
+      selection.cancel();
+      return true;
+    }
     try {
       await _channel
           .invokeMethod<void>('cancel', request)
@@ -94,5 +122,92 @@ class DeviceAccess {
       // No native request could have started on this platform.
     }
     return true;
+  }
+}
+
+/// The system picker may temporarily hide the application. Keep only the
+/// selected bytes until the owning foreground request can receive them.
+final class _FileSelection {
+  _FileSelection(this.request);
+
+  static const _maxBytes = 1024;
+  final String request;
+  final _result = Completer<Map<String, dynamic>>();
+  final _finished = Completer<void>();
+  Future<void> get finished => _finished.future;
+  AppLifecycleListener? _lifecycle;
+  LocalAttachment? _file;
+
+  void cancel() => _finish({'status': 'cancelled'});
+
+  void _finish(Map<String, dynamic> result) {
+    if (!_result.isCompleted) _result.complete(result);
+  }
+
+  void close() {
+    _lifecycle?.dispose();
+    _file?.clear();
+    _finished.complete();
+  }
+
+  Future<Map<String, dynamic>> read(Duration remaining) async {
+    final timer = Timer(remaining, () => _finish({'status': 'timeout'}));
+    try {
+      unawaited(_pick());
+      return await _result.future;
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  Future<void> _pick() async {
+    try {
+      final files = await selectAttachmentFiles(
+        maxBytes: _maxBytes,
+        maxCount: 1,
+        formats: textFileFormats,
+      );
+      if (files.isEmpty) return cancel();
+      final file = files.single;
+      if (_result.isCompleted) return file.clear();
+      _file = file;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        _deliver(file);
+      } else if (state == AppLifecycleState.detached) {
+        cancel();
+      } else {
+        _lifecycle = AppLifecycleListener(
+          onResume: () => _deliver(file),
+          onDetach: cancel,
+        );
+      }
+    } on MissingPluginException {
+      _finish({'status': 'unavailable'});
+    } on TimeoutException {
+      _finish({'status': 'timeout'});
+    } on Exception {
+      _finish({'status': 'failed'});
+    }
+  }
+
+  void _deliver(LocalAttachment file) {
+    if (_result.isCompleted) return;
+    final name = file.name;
+    final bytes = file.bytes;
+    if (name == null ||
+        bytes == null ||
+        bytes.length > _maxBytes ||
+        !textFileFormats.contains(attachmentExtension(name))) {
+      _finish({'status': 'failed'});
+      return;
+    }
+    try {
+      final text = fileAttachmentPreview(name, bytes);
+      if (text == null || text.isEmpty) throw const FormatException();
+      _finish({'status': 'ok', 'text': text});
+    } on FormatException {
+      _finish({'status': 'failed'});
+    }
   }
 }

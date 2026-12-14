@@ -182,6 +182,16 @@ fn valid_result(capability: Capability, value: &Value) -> bool {
                                     .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
                         }))
             }
+            Capability::FileRead => {
+                fields.len() == 2
+                    && value["text"].as_str().is_some_and(|text| {
+                        !text.is_empty()
+                            && text.len() <= 1024
+                            && !text
+                                .chars()
+                                .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+                    })
+            }
             Capability::ClipboardRead => {
                 fields.len() == 2
                     && fields.get("text").is_some_and(|text| {
@@ -249,7 +259,8 @@ mod tests {
     fn mounted(selected: &[Capability]) -> Runtime<'static> {
         let manifest = json!({"formatVersion":1,"apiVersion":1,"id":"dev.example.device",
             "publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js",
-            "permissions":[{"capability":"host.echo","required":true,"scope":"self","purpose":"Show UI"},
+            "contributions":[{"type":"ui.navigation","label":"Test"}],
+            "permissions":[
                 {"capability":OP,"required":false,"scope":"self","purpose":"Synthetic test"}]});
         let package = Package::from_parts(&manifest.to_string(), "void 0".into()).unwrap();
         let mut runtime = Runtime::new(package, Path::new("unused"), 1, false).unwrap();
@@ -285,9 +296,9 @@ mod tests {
 
     #[test]
     fn device_delivery_is_bound_to_the_current_optional_grant_and_original_request() {
-        let mut denied = mounted(&[Capability::Echo]);
+        let mut denied = mounted(&[]);
         assert_eq!(begin(&mut denied, 1)["code"], "device_permission_denied");
-        let mut runtime = mounted(&[Capability::Echo, OP]);
+        let mut runtime = mounted(&[OP]);
         let start = begin(&mut runtime, 1);
         let first = begin(&mut runtime, 1);
         assert_ne!(first["request"], start["request"]);
@@ -328,7 +339,7 @@ mod tests {
             .unwrap();
         assert_eq!(ready["status"], "device_ready");
         assert_eq!(complete(&mut runtime, &start, ok.clone())["revision"], 2);
-        let mut runtime = mounted(&[Capability::Echo, OP]);
+        let mut runtime = mounted(&[OP]);
         let start = begin(&mut runtime, 1);
         runtime
             .host
@@ -356,6 +367,10 @@ mod tests {
                 Capability::NfcRead,
                 json!({"status":"ok","text":"字".repeat(85)}),
             ),
+            (
+                Capability::FileRead,
+                json!({"status":"ok","text":format!("{}\r\n\t!", "字".repeat(340))}),
+            ),
             (Capability::HapticsPulse, json!({"status":"ok"})),
             (
                 OP,
@@ -378,6 +393,12 @@ mod tests {
             OP,
             &json!({"status":"ok","latitudeTenths":901,"longitudeTenths":0})
         ));
+        for text in ["", "a\0b", "a\u{85}b", &"字".repeat(342)] {
+            assert!(!valid_result(
+                Capability::FileRead,
+                &json!({"status":"ok","text":text})
+            ));
+        }
         assert!(!valid_result(
             Capability::NfcRead,
             &json!({"status":"ok","text":"字".repeat(86)})

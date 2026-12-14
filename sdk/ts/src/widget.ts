@@ -1,6 +1,6 @@
 /** Declarative plugin widgets. The SDK validates snapshots, the CLI authorizes
  * actions, and the graphical client renders accepted views. */
-import { isDeviceOperation, type DeviceOperation } from "./manifest.js";
+import { isDeviceOperation, type Capability, type DeviceOperation } from "./manifest.js";
 import { MAX_WIDGET_ATTACHMENT_BYTES, MAX_WIDGET_ATTACHMENT_COUNT } from "./attachment.js";
 import { parseJsonValue, type JsonValue } from "./json.js";
 import { MAX_HTTPS_ARGUMENT_BYTES, MAX_LOCALIZED_LANGUAGES, MAX_PLUGIN_INPUT_BYTES, boundedText, displayTitle, hasExactFields, isLanguageCode, shortIdentifier, utf8Bytes } from "./validation.js";
@@ -96,6 +96,8 @@ export type DeviceResult =
   | { status: "ok"; latitudeTenths: number; longitudeTenths: number }
   | { status: "ok" };
 export type WidgetInput = {
+  /** This plugin's current client grants for rendering. The host checks each operation. */
+  readonly granted: readonly Extract<Capability, `client.${string}`>[];
   widgetVersion: 1;
   state: JsonValue;
   account?: { id: string; requestId: string; matchStagingReceipt?: true; readAttachmentPart?: true };

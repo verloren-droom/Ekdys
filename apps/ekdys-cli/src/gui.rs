@@ -451,7 +451,7 @@ impl<'a> Runtime<'a> {
         for capability in selected
             .iter()
             .copied()
-            .chain(manifest.implicit_presentation().then_some(Capability::Echo))
+            .chain(manifest.has_client_widget().then_some(Capability::Echo))
         {
             self.host
                 .decide(
@@ -771,7 +771,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
         };
         let reusable = reusable.or_else(|| {
             (installed
-                && runtime.package.manifest().implicit_presentation()
+                && runtime.package.manifest().has_client_widget()
                 && runtime.package.manifest().permissions.is_empty())
             .then(|| (vec![], Instant::now() + WIDGET_LIFETIME))
         });

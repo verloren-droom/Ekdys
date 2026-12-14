@@ -1959,12 +1959,6 @@ void main() {
                 'lifetimeSeconds': 1800,
                 'permissions': [
                   {
-                    'capability': 'host.echo',
-                    'scope': 'self',
-                    'purpose': 'Display',
-                    'required': true,
-                  },
-                  {
                     'capability': 'client.account.invoke',
                     'scope': 'self',
                     'purpose': 'Connect',
@@ -1981,7 +1975,6 @@ void main() {
             }
             if (operation == 'consent') {
               expect(requested['selected'], [
-                'host.echo',
                 'client.account.invoke',
                 notification,
               ]);

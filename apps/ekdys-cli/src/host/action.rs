@@ -51,28 +51,7 @@ pub fn execute_authorized(
             let status = host.status(plugin_id).map_err(|error| error.code())?;
             Ok(serde_json::json!({"id": status.id, "state": status.state}))
         }
-        Capability::AppHandle
-        | Capability::EventSubscribe
-        | Capability::EventRead
-        | Capability::AppInvoke
-        | Capability::RecordRead
-        | Capability::RecordWrite
-        | Capability::StorageRead
-        | Capability::StorageWrite
-        | Capability::MediaDecode
-        | Capability::ClipboardRead
-        | Capability::ClipboardWrite
-        | Capability::PeerConnect
-        | Capability::PeerListen
-        | Capability::CameraCapture
-        | Capability::MicrophoneRecord
-        | Capability::BluetoothScan
-        | Capability::NfcRead
-        | Capability::HapticsPulse
-        | Capability::LocationApproximate
-        | Capability::HttpsRequest
-        | Capability::NotificationShow
-        | Capability::AccountInvoke => Err("unsupported_action".into()),
+        _ => Err("unsupported_action".into()),
     }
 }
 

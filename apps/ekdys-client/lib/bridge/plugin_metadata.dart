@@ -55,8 +55,9 @@ List<PluginPermission> parsePluginPermissions(Object? values) {
         when raw.length == 4 && capabilities.add(capability)) {
       permissions.add((
         capability: boundedText(capability, 64),
-        scope: boundedText(scope, 128),
-        purpose: boundedText(purpose, 512),
+        // api:<provider>/<api>/1/<operation>
+        scope: boundedText(scope, 4 + 96 + 1 + 32 + 3 + 32),
+        purpose: boundedText(purpose, 256),
         required: required,
       ));
     } else {

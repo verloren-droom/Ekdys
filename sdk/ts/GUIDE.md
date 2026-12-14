@@ -30,7 +30,7 @@ python3 -m scripts.build.plugin_sdk --output .cache/plugin-sdk
 
 公开入口包括 `PluginManifest`、`PluginDependency`、`PermissionRequest`、`PluginHandler`、`PluginAction`、`JsonValue`、`parseManifest(text)` 和 `parseJsonValue(text)`。JSON 校验从有字节上限的文本开始，拒绝重复对象键（包括转义后相同的键）、非有限数、超出 JavaScript 安全整数范围的整数、深度大于 32 或无效 Unicode 标量；manifest 另拒绝未知字段与重复能力。原始 JSON 文本样例在 `tests/fixtures/json-text.json` 与 Rust 共用，避免测试重序列化时掩盖重复键或改变数值字面量。
 
-manifest接受API 1、规范三段数字包版本、`server`／`client`目标和固定入口 `plugin.js` 或 `plugin.lua`。Lua 包可打包、安装与校验，当前 worker 有执行实现的是 JS。client接受独立`client.clipboard.read/write`及可选`client.peer.connect/listen`，scope为`self`，不能混入server能力；server不能声明这些客户端能力。P2P声明必须`required:false`，每次交换由Host再次批准所选对端和数据释放。client声明不代表任意脚本执行或图形客户端资格；当前第一方同步请求生成及受控异步worker接入范围见下方P2P说明。`host.echo`、`host.status`、`host.app.handle`、独立的 `host.record.read` / `host.record.write` 和 `host.storage.read` / `host.storage.write` 使用 `self` 范围；`host.event.subscribe`、`host.event.read`、`host.app.invoke` 使用精确的 `app:<应用ID>/main` 范围。每份权限声明仍最多8项，必须说明用途并区分必需/可选，批准由受信宿主处理；本地 action 入口只执行 echo/status，事件能力仅在事件服务中处理。该受限版本不是后续全部平台和插件包格式的承诺。
+清单使用 API 1、规范三段数字版本和 `server` 或 `client` 目标。入口为 `plugin.js` 或 `plugin.lua`，当前 worker 执行 JS。客户端控件通过 `ui.navigation` 注册界面，返回视图时使用的 `host.echo` 由宿主内部授权。每份清单最多申请 8 种能力，逐项填写用途、范围和是否必需。SDK 导出 `CAPABILITIES` 和可用于设备操作的 `DEVICE_OPERATIONS`。直连、监听和剪贴板以外的设备操作必须设为可选。事件订阅和正文读取分别授权。跨应用请求限定到具体应用或其导出的单个操作。 [权限声明和范围](../../docs/contracts/host/plugin-host.md)
 
 可选字段 `dependencies` 为至多8项的 `PluginDependency[]`，每项精确包含 `{id,version:string,required:boolean}`；ID使用与插件相同的命名规则，拒绝自依赖、重复ID、未知或缺失字段及非规范版本。字段缺省表示没有依赖，`parseManifest`的结果也省略该字段；显式空数组保持空数组。SDK只校验单份声明；依赖是否存在、就绪、版本相容及循环由Rust Host检查，声明不安装或启用提供者，也不授予能力。只读插件 API 使用 `host.app.invoke` 的精确 `api:<提供方ID>/<API名称>/1/<操作>` 范围。
 
@@ -71,6 +71,18 @@ server插件可用`MediaHandler`接收原`DataInput`，通过`createMediaPreview
 控件处理器接收当前状态和用户动作，返回供客户端渲染的视图。输入与快照均使用 `widgetVersion: 1`。 [控件协议](../../docs/contracts/host/widgets.md)
 
 `@ekdys/plugin-sdk` 提供 `WidgetHandler`、`WidgetInput`、`WidgetSnapshot` 和 `WidgetView`。视图可声明一个 `WidgetTextInput`、有界 `WidgetListItem` 列表和 `WidgetAction` 按钮。文本提交在事件中包含 `action` 和 `value`。`parseWidgetSnapshot` 校验精确字段和预算，失败统一抛出静态 `WidgetValidationError`。原始样例在 `tests/fixtures/widgets.json`，由 Rust、TS 和 Flutter 共用。
+
+用 `input.granted.includes("client.file.read")` 判断是否显示导入按钮。该列表反映本次输入时的插件授权，系统仍可能拒绝或取消操作。以下声明让用户选择一个最多 1024 字节的 TXT、CSV 或 JSON 文件。
+
+```json
+{"capability":"client.file.read","scope":"self","purpose":"导入用户选择的文本","required":false}
+```
+
+```ts
+const action = { id: "import", label: "导入文本", device: "client.file.read" } as const;
+```
+
+在 `event.action === "import"` 时检查 `event.deviceResult`。成功时从 `text` 读取正文。取消或失败时保留当前内容。 [设备操作和结果](../../docs/contracts/host/widgets.md#前台设备按钮)
 
 前台发起的 HTTPS 操作可通过按钮或输入框的 `https` 字段声明，清单需声明可选的 `client.https.request` 权限。请求描述随当前视图一起校验。受信客户端负责接收用户凭据，CLI 复核授权和接收目标。脚本只从事件取得有界结果。 [请求格式与限额](../../docs/contracts/host/widgets.md#受信-https-请求)
 

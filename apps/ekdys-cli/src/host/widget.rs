@@ -11,7 +11,7 @@ use super::CallError;
 
 #[cfg(any(unix, windows))]
 pub(crate) fn supports_widget(manifest: &ekdys_core::Manifest) -> bool {
-    (manifest.implicit_presentation()
+    (manifest.has_client_widget()
         || manifest
             .permissions
             .iter()
@@ -33,7 +33,6 @@ const MAX_ATTACHMENT_BYTES: usize = 512 * 1024;
 const MAX_ATTACHMENT_COUNT: usize = 4;
 const MAX_QUOTE_BYTES: usize = 96;
 const MAX_LIST_VIEW_BYTES: usize = 15 * 1024;
-const INITIAL_INPUT: &str = r#"{"widgetVersion":1,"state":null,"event":null}"#;
 const INVALID: &str = "invalid_widget_snapshot";
 const STALE: &str = "stale_widget_action";
 
@@ -1493,6 +1492,51 @@ impl fmt::Debug for WidgetActionTicket {
     }
 }
 
+#[derive(Serialize)]
+struct Event<'a> {
+    #[serde(rename = "deviceResult", skip_serializing_if = "Option::is_none")]
+    device_result: Option<&'a Value>,
+    action: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<&'a QuoteSelection>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WidgetInput<'a> {
+    widget_version: u8,
+    state: &'a Value,
+    event: Option<Event<'a>>,
+    granted: Vec<Capability>,
+}
+
+fn widget_input(
+    host: &Host,
+    plugin: &str,
+    state: &Value,
+    action: Option<&WidgetActionTicket>,
+) -> Result<String, CallError> {
+    let mut granted = host.granted_capabilities(plugin).map_err(|e| e.code())?;
+    granted.retain(|capability| capability.client_only());
+    let input = serde_json::to_string(&WidgetInput {
+        widget_version: 1,
+        state,
+        event: action.map(|action| Event {
+            device_result: action.device_result.as_ref(),
+            action: &action.action,
+            value: action.value.as_deref(),
+            quote: action.quote.as_ref(),
+        }),
+        granted,
+    })
+    .map_err(|_| "widget_input_invalid")?;
+    if input.len() > MAX_JSON_BYTES {
+        return Err("widget_input_too_large".into());
+    }
+    Ok(input)
+}
+
 impl WidgetSession {
     /// `evaluate` executes and authorizes the existing echo action, returning its payload JSON.
     pub fn mount(
@@ -1503,7 +1547,8 @@ impl WidgetSession {
         let mount_ticket = host
             .begin_call(plugin_id, Capability::Echo)
             .map_err(|e| e.code())?;
-        let snapshot = WidgetSnapshot::parse(&evaluate(INITIAL_INPUT)?)?;
+        let input = widget_input(host, plugin_id, &Value::Null, None)?;
+        let snapshot = WidgetSnapshot::parse(&evaluate(&input)?)?;
         host.validate_call(plugin_id, &mount_ticket, Capability::Echo)
             .map_err(|e| e.code())?;
         Ok(Self {
@@ -1696,39 +1741,7 @@ impl WidgetSession {
             .checked_add(1)
             .filter(|n| *n <= MAX_REVISION)
             .ok_or("widget_revision_exhausted")?;
-        #[derive(Serialize)]
-        struct Event<'a> {
-            #[serde(rename = "deviceResult", skip_serializing_if = "Option::is_none")]
-            device_result: Option<&'a Value>,
-            action: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            value: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            quote: Option<&'a QuoteSelection>,
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct WidgetInput<'a> {
-            widget_version: u8,
-            state: &'a Value,
-            event: Event<'a>,
-        }
-        let input = serde_json::to_string(&WidgetInput {
-            widget_version: 1,
-            state: &self.snapshot.state,
-            event: Event {
-                device_result: action.device_result.as_ref(),
-                action: &action.action,
-                value: action.value.as_deref(),
-                quote: action.quote.as_ref(),
-            },
-        })
-        .map_err(|_| "widget_input_invalid")?;
-        // Validated state stays at the same nesting depth in this fixed envelope;
-        // the bounded event cannot add duplicate fields, unsafe numbers or Unicode.
-        if input.len() > MAX_JSON_BYTES {
-            return Err("widget_input_too_large".into());
-        }
+        let input = widget_input(host, &self.plugin, &self.snapshot.state, Some(&action))?;
         let output = evaluate(&input)?;
         let view = &self.snapshot.view;
         let attachment_read = view

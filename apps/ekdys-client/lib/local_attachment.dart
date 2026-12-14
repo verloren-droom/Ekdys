@@ -54,8 +54,10 @@ LocalImageFormat? attachmentImageFormat(String? name) => name == null
 bool allowsImageAttachments(List<String> formats) =>
     formats.contains('png') || formats.contains('jpeg');
 
+const textFileFormats = ['txt', 'csv', 'json'];
+
 bool supportsFileAttachmentPreview(String name) =>
-    const {'txt', 'csv', 'json'}.contains(attachmentExtension(name)) ||
+    textFileFormats.contains(attachmentExtension(name)) ||
     attachmentMediaFormat(name) != null;
 
 String? fileAttachmentPreview(String name, Uint8List bytes) {
@@ -214,19 +216,20 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   } on MissingPluginException {
     // The registered file_selector reads the selected files below.
   }
-  final selected = await openFiles(
-    acceptedTypeGroups: [
-      XTypeGroup(
-        label: supported.keys.map((format) => format.toUpperCase()).join(' / '),
-        extensions: supported.keys.toList(),
-        mimeTypes: mimeTypes,
-        uniformTypeIdentifiers: supported.values
-            .map((type) => type.$2)
-            .toSet()
-            .toList(),
-      ),
-    ],
-  );
+  final groups = [
+    XTypeGroup(
+      label: supported.keys.map((format) => format.toUpperCase()).join(' / '),
+      extensions: supported.keys.toList(),
+      mimeTypes: mimeTypes,
+      uniformTypeIdentifiers: supported.values
+          .map((type) => type.$2)
+          .toSet()
+          .toList(),
+    ),
+  ];
+  final selected = maxCount == 1
+      ? <XFile>[?await openFile(acceptedTypeGroups: groups)]
+      : await openFiles(acceptedTypeGroups: groups);
   if (selected.length > maxCount) {
     throw const FormatException('attachment_count_exceeded');
   }

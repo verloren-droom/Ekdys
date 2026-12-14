@@ -46,6 +46,7 @@ class ClientBridge extends ChangeNotifier {
   final PluginLibrary? _sharedLibrary;
   final CliConnection runtime;
   final _devices = DeviceAccess();
+  Future<void>? get selectingFile => _devices.selectingFile;
   final HttpsRequestSession _httpsSession;
   HttpsCredentialPrompt? httpsCredential;
   ExcerptDestination? get excerptRecipient => _httpsSession.excerptRecipient;
@@ -443,10 +444,6 @@ class ClientBridge extends ChangeNotifier {
         throw const FormatException('gui_widget_invalid');
       }
       final declared = parsePluginPermissions(response['permissions']);
-      if (declared.isEmpty ||
-          (!installed && !declared.any((permission) => permission.required))) {
-        throw const FormatException('gui_widget_invalid');
-      }
       if (review) {
         final granted = response['granted'];
         final allowed = declared

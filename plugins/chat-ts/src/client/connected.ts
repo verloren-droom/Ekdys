@@ -133,7 +133,8 @@ function unreadForBadge(entry: Entry): number {
   return entry.muted ? 0 : entry.unreadCount ?? 0;
 }
 
-function hasNewUnread(before: State, entries: Entry[]): boolean {
+function shouldNotify(input: WidgetInput, before: State, entries: Entry[]): boolean {
+  if (!input.granted.includes("client.notification.show")) return false;
   const newestKnownTime = Math.max(0, ...before.entries.map(entry => entry.lastMessageAt ?? 0));
   return entries.some(entry => {
     if (unreadForBadge(entry) === 0 || !entry.lastMessageSequence) return false;
@@ -482,11 +483,11 @@ export function connected(
         !update.entries.some(entry => entry.key === current.selected)) {
       const entries = current.entries.map(entry => update.entries.find(fresh => fresh.key === entry.key) ?? entry);
       return conversationView({ ...current, incoming: update.incoming, entries },
-        fallback, catalogs, undefined, hasNewUnread(state, entries));
+        fallback, catalogs, undefined, shouldNotify(input, state, entries));
     }
     return conversationView({ ...current, entries: update.entries,
       incoming: update.incoming, nextAfter: update.nextAfter,
-    }, fallback, catalogs, undefined, hasNewUnread(state, update.entries));
+    }, fallback, catalogs, undefined, shouldNotify(input, state, update.entries));
   }
   if (syncing && state && target && projection) {
     const updated = window(state, target, projection, caller, false, catalogs[fallback]!.deletedAccount);
@@ -502,7 +503,7 @@ export function connected(
       }
     }
     return conversationView({ ...updated, syncDirectory: true }, fallback, catalogs, undefined,
-      hasNewUnread(state, updated.entries));
+      shouldNotify(input, state, updated.entries));
   }
   if (action === send && projection?.status !== "sent") return { actionRejected: true };
   if (change && state && target) {

@@ -495,7 +495,7 @@ class MainActivity : FlutterActivity() {
                         val image = name.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in
                             listOf("png", "jpg", "jpeg")
                         val bytes = readDocumentBytes(uri,
-                            if (image) Document.LOCAL_IMAGE.limit else selection.maxBytes)
+                            if (image) minOf(Document.LOCAL_IMAGE.limit, selection.maxBytes) else selection.maxBytes)
                         if (bytes != null) {
                             files.add(mapOf("bytes" to bytes, "name" to name))
                         } else {
@@ -514,10 +514,11 @@ class MainActivity : FlutterActivity() {
                         if (pendingDocument !== selection) clear()
                         else {
                             pendingDocument = null
-                            if (files.size == uris.size) pending.success(files)
-                            else {
+                            try {
+                                if (files.size == uris.size) pending.success(files)
+                                else pending.error("local_attachment_invalid", null, null)
+                            } finally {
                                 clear()
-                                pending.error("local_attachment_invalid", null, null)
                             }
                         }
                     }
