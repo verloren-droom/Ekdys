@@ -1821,7 +1821,11 @@ void main() {
       avatars = [];
       await tester.pump(const Duration(seconds: 30));
       await tester.pumpAndSettle();
-      expect(bridge.account!.pendingAvatarSubmissions, isEmpty);
+      expect(
+        (bridge.account!.management?.pendingAvatarSubmissions ??
+            const <String>{}),
+        isEmpty,
+      );
       expect(notifications.last.method, 'clearClientNotification');
       expect(notifications.last.arguments, 'avatarReview');
       await tester.pumpWidget(const SizedBox.shrink());

@@ -747,7 +747,8 @@ class _AccountPanelState extends State<AccountPanel>
                       title: Text(s.serverManagement),
                       trailing: NavigationBadgeIcon(
                         badge: NavigationBadge(
-                          count: widget.connection.pendingServerManagementCount,
+                          count:
+                              (widget.connection.management?.pendingCount ?? 0),
                         ),
                         child: const Icon(Icons.chevron_right),
                       ),

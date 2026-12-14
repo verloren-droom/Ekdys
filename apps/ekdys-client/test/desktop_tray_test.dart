@@ -126,14 +126,27 @@ void main() {
   testWidgets('ordinary account details show only personal controls', (
     tester,
   ) async {
+    final runtime = TestServerRuntime()..passwordOnly = true;
     final account = AccountConnection(
       capabilities: testAccountCapabilities,
-      runtime: TestServerRuntime(),
+      runtime: runtime,
       storage: TestServerPreferences(),
     );
     addTearDown(account.dispose);
     const id = 'user:1234567890abcdef1234567890abcdef';
-    account.id = id;
+    const channel = MethodChannel('app.ekdys/account');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'signIn');
+      return {
+        'id': id,
+        'traffic': {'uploaded': 1, 'downloaded': 1, 'elapsedMicros': 1},
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await account.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await account.signIn({}), isTrue);
     final strings = ClientStrings.resolve(const Locale('en'));
     var signedOut = false;
     var openedAnnouncements = false;
@@ -202,7 +215,11 @@ void main() {
     expect(find.text('Restart server'), findsNothing);
     expect(find.text(strings.applicationServiceRunning), findsNothing);
     expect(find.text(strings.createAnnouncementRule), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('account-announcements')));
+    final announcements = find.byKey(const ValueKey('account-announcements'));
+    await tester.ensureVisible(announcements);
+    await tester.pumpAndSettle();
+    expect(announcements.hitTestable(), findsOneWidget);
+    await tester.tap(announcements);
     expect(openedAnnouncements, isTrue);
     final logout = find.byKey(const ValueKey('account-details-sign-out'));
     expect(tester.getSize(logout).width, 328);

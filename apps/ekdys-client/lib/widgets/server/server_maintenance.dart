@@ -45,7 +45,7 @@ Future<OperationDecision?> confirmServerOperation(
   bool destructive = false,
 }) {
   Map<String, Object?>? draft;
-  final enabled = account.serverManagement?['maintenancePending'] is bool;
+  final enabled = account.management?.status['maintenancePending'] is bool;
   return showDialog<OperationDecision>(
     context: context,
     builder: (dialog) => StatefulBuilder(
@@ -165,8 +165,8 @@ class _ServerMaintenancePanelState extends State<ServerMaintenancePanel> {
   Future<void> _run(Map<String, Object?> command) async {
     final session = widget.account.session;
     try {
-      final response = await widget.account.manageAdministrator(
-        maintenance: command,
+      final response = await widget.account.management?.manageMaintenance(
+        command,
       );
       if (mounted && session == widget.account.session) {
         setState(() => _report = response);

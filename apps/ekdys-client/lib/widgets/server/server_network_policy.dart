@@ -14,9 +14,7 @@ Future<void> editServerNetworkPolicy(
 ) async {
   final session = connection.session;
   try {
-    final settings = await connection.manageAdministrator(
-      networkPolicy: {'operation': 'read'},
-    );
+    final settings = await connection.management?.networkPolicy();
     if (!context.mounted ||
         settings == null ||
         session == null ||
@@ -32,25 +30,14 @@ Future<void> editServerNetworkPolicy(
         settings: settings,
         onSave: (rules) async {
           if (connection.session != session) return false;
-          final receipt = await connection.manageAdministrator(
-            networkPolicy: {
-              'operation': 'set',
-              'scope': settings['scope'],
-              'revision': settings['revision'],
-              'rules': rules,
-            },
+          final receipt = await connection.management?.networkPolicy(
+            update: (
+              scope: settings['scope'] as String,
+              revision: settings['revision'] as int,
+              rules: rules,
+            ),
           );
-          if (receipt == null || connection.session != session) return false;
-          final actual = receipt['rules'] as Map;
-          if (receipt['scope'] != settings['scope'] ||
-              receipt['revision'] != (settings['revision'] as int) + 1 ||
-              actual['maxConnections'] != rules['maxConnections'] ||
-              actual['maxPerIp'] != rules['maxPerIp'] ||
-              !listEquals(actual['allow'] as List, rules['allow'] as List) ||
-              !listEquals(actual['deny'] as List, rules['deny'] as List)) {
-            throw PlatformException(code: 'account_management_unknown');
-          }
-          return true;
+          return receipt != null && connection.session == session;
         },
       ),
     );

@@ -43,7 +43,6 @@ enum _PluginAction {
   uninstall,
 }
 
-/// The server plugin describes its operations. This widget only renders them.
 class ServerManagementPanel extends StatefulWidget {
   const ServerManagementPanel({
     super.key,
@@ -80,7 +79,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         widget.page == ClientPage.serverPlugins ||
         widget.page == ClientPage.serverLogs) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _run();
+        if (mounted) _service();
       });
     }
   }
@@ -107,34 +106,160 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       if (!mounted ||
           widget.page != ClientPage.serverPlugins ||
           connection.session != session ||
-          connection.serverManagement?['generation'] != generation) {
+          connection.management?.status['generation'] != generation) {
         return;
       }
       if (_logos.containsKey(package.sha256)) continue;
-      final bytes = await connection.serverPluginLogo(
+      final bytes = await connection.management?.pluginLogo(
         role,
         package,
         generation,
       );
       if (!mounted ||
           connection.session != session ||
-          connection.serverManagement?['generation'] != generation) {
+          connection.management?.status['generation'] != generation) {
         return;
       }
       setState(() => _logos[package.sha256] = bytes);
     }
   }
 
-  Future<void> _run({
-    ServerManagementAction action = ServerManagementAction.status,
-    Map<String, Object?>? announcement,
+  Future<void> _run(
+    Future<void> Function(ServerManagement) work, {
+    bool refresh = false,
+  }) async {
+    final management = widget.connection.management;
+    if (management == null || widget.connection.busy) return;
+    setState(() => _notice = null);
+    try {
+      await work(management);
+    } catch (error) {
+      if (!mounted || widget.connection.management != management) return;
+      final s = widget.strings;
+      final message = switch (error) {
+        PlatformException(code: 'account_connection_failed') =>
+          s.registrationMailConnectionFailed,
+        PlatformException(code: 'account_management_timeout') =>
+          s.accountManagementTimeout,
+        PlatformException(code: 'account_management_unknown') =>
+          s.accountManagementUnknown,
+        PlatformException(code: 'announcement_schedule_elapsed') =>
+          s.announcementFuture,
+        PlatformException(code: 'announcement_capacity') =>
+          s.announcementRuleLimit,
+        PlatformException(code: 'announcement_busy') => s.announcementRuleBusy,
+        PlatformException(code: 'announcement_missing') =>
+          s.announcementRuleMissing,
+        PlatformException(
+          code: 'maintenance_changed' || 'maintenance_rule_in_use',
+        ) =>
+          s.operationChanged,
+        PlatformException(code: 'announcement_recipient_unavailable') =>
+          s.announcementRecipientUnavailable,
+        PlatformException(
+          code: 'management_plan_unavailable' ||
+              'management_plan_mismatch' ||
+              'management_stop_required',
+        ) =>
+          s.serverPluginPlanChanged,
+        _ => s.accountManagementFailed,
+      };
+      await showClientError(
+        context,
+        s,
+        message,
+        presentation: refresh
+            ? ErrorPresentation.timedToast
+            : ErrorPresentation.dialog,
+      );
+    }
+  }
+
+  Future<void> _announcement(Map<String, Object?> command) =>
+      _run((management) async {
+        final result = await management.manageAnnouncements(command);
+        if (!mounted ||
+            widget.connection.management != management ||
+            result == null) {
+          return;
+        }
+        final listed = result['state'] == 'listed';
+        final rules = listed ? parseAnnouncementRules(result['rules']) : null;
+        setState(() {
+          if (listed) {
+            _rules = rules;
+          } else if (result['state'] == 'created') {
+            _editing = false;
+            _rules = null;
+            _notice = widget.strings.announcementRuleCreated;
+          } else {
+            _rules = _rules?.where((rule) => rule.id != result['id']).toList();
+            _notice = widget.strings.announcementRuleRemoved;
+          }
+        });
+      });
+
+  Future<bool> _confirm(
+    ServerManagement management,
+    String title,
+    String description,
+    Object action, {
     String? publication,
-    String? publicationTitle,
-    Widget? publicationDetails,
+    Widget? details,
     bool destructive = false,
   }) async {
     final connection = widget.connection;
-    if (!connection.administrator || connection.busy) return;
+    final s = widget.strings;
+    final status = management.status;
+    final accepted = await confirmServerOperation(
+      context,
+      connection,
+      s,
+      title,
+      description,
+      details: details,
+      destructive: destructive,
+    );
+    if (!mounted ||
+        accepted == null ||
+        connection.management != management ||
+        connection.busy ||
+        status['generation'] != management.status['generation'] ||
+        (publication != null &&
+            publication != management.status['packagePublication'])) {
+      return false;
+    }
+    final draft = accepted.notice;
+    if (draft == null) return true;
+    try {
+      final receipt = await management.manageMaintenance({
+        'operation': 'save',
+        'previous': null,
+        'generation': status['generation'],
+        'action': action,
+        'notice': draft,
+      });
+      if (mounted && connection.management == management) {
+        if (receipt == null) {
+          await showClientError(context, s, s.operationChanged);
+        } else {
+          setState(() {
+            _notice = s.operationSaved;
+            if (publication != null) _publicationDigest = '';
+          });
+        }
+      }
+    } catch (error) {
+      if (mounted && connection.management == management) {
+        await showClientError(context, s, maintenanceError(s, error));
+      }
+    }
+    return false;
+  }
+
+  Future<void> _service([
+    ServerManagementAction action = ServerManagementAction.status,
+  ]) => _run((management) async {
     final s = widget.strings;
     final confirmation = switch (action) {
       ServerManagementAction.restart => (
@@ -145,12 +270,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         s.stopApplicationService,
         s.serverServiceInterruptsConnections,
       ),
-      ServerManagementAction.publishPackages => (
-        publicationTitle ?? s.publishServerPlugin,
-        connection.serverManagement?['state'] == 'ready'
-            ? s.serverPluginStopRequired
-            : s.serverPluginConfirmPublication,
-      ),
       ServerManagementAction.start => (
         s.startApplicationService,
         s.applicationServiceStopped,
@@ -158,148 +277,63 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       ServerManagementAction.status => null,
     };
     if (confirmation case (final title, final description)) {
-      final session = connection.session;
-      final generation = connection.serverManagement?['generation'];
-      final accepted = await confirmServerOperation(
-        context,
-        connection,
-        s,
-        title,
-        description,
-        details: publicationDetails,
-        destructive: destructive,
-      );
-      if (!mounted ||
-          accepted == null ||
-          connection.session != session ||
-          !connection.administrator ||
-          connection.busy ||
-          generation != connection.serverManagement?['generation'] ||
-          (publication != null &&
-              publication !=
-                  connection.serverManagement?['packagePublication'])) {
-        return;
-      }
-      if (accepted.notice case final draft?) {
-        final selected = publication == null
-            ? action.name
-            : <String, Object>{
-                'publish-packages': packagePublicationBytes(publication),
-              };
-        try {
-          final receipt = await connection.manageAdministrator(
-            maintenance: {
-              'operation': 'save',
-              'previous': null,
-              'generation': generation,
-              'action': selected,
-              'notice': draft,
-            },
-          );
-          if (mounted && connection.session == session) {
-            setState(() {
-              _notice = receipt == null ? null : s.operationSaved;
-              if (receipt != null && publication != null) {
-                _publicationDigest = '';
-              }
-            });
-            if (receipt == null) {
-              await showClientError(context, s, s.operationChanged);
-            }
-          }
-        } catch (error) {
-          if (mounted && connection.session == session) {
-            setState(() => _notice = null);
-            await showClientError(context, s, maintenanceError(s, error));
-          }
-        }
-        return;
-      }
+      if (!await _confirm(management, title, description, action.name)) return;
     }
-    setState(() => _notice = null);
-    try {
-      final result = await connection.manageAdministrator(
-        action: action,
-        announcement: announcement,
-        publication: publication,
-      );
-      if (!mounted || !connection.administrator || result == null) return;
-      setState(() {
-        if (announcement != null) {
-          if (result['state'] == 'listed') {
-            _rules = parseAnnouncementRules(result['rules']);
-          } else {
-            if (result['state'] == 'created') _editing = false;
-            if (_rules != null && result['state'] == 'removed') {
-              _rules = _rules!
-                  .where((rule) => rule.id != result['id'])
-                  .toList();
-            } else {
-              _rules = null;
-            }
-            _notice = result['state'] == 'created'
-                ? widget.strings.announcementRuleCreated
-                : widget.strings.announcementRuleRemoved;
-          }
-        } else {
-          _notice = switch (action) {
-            ServerManagementAction.status => null,
-            ServerManagementAction.restart => s.applicationServiceRestarted,
-            ServerManagementAction.start => s.applicationServiceRunning,
-            ServerManagementAction.stop => s.applicationServiceStopped,
-            ServerManagementAction.publishPackages => s.serverPluginPublished,
-          };
-          if (action == ServerManagementAction.publishPackages) {
-            _publicationDigest = '';
-          }
-        }
-      });
-      if (announcement == null && widget.page == ClientPage.serverPlugins) {
-        await _loadLogos(connection, result);
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        final message = switch (error) {
-          PlatformException(code: 'account_connection_failed') =>
-            s.registrationMailConnectionFailed,
-          PlatformException(code: 'account_management_timeout') =>
-            s.accountManagementTimeout,
-          PlatformException(code: 'account_management_unknown') =>
-            widget.strings.accountManagementUnknown,
-          PlatformException(code: 'announcement_schedule_elapsed') =>
-            widget.strings.announcementFuture,
-          PlatformException(code: 'announcement_capacity') =>
-            widget.strings.announcementRuleLimit,
-          PlatformException(code: 'announcement_busy') =>
-            widget.strings.announcementRuleBusy,
-          PlatformException(code: 'announcement_missing') =>
-            widget.strings.announcementRuleMissing,
-          PlatformException(
-            code: 'maintenance_changed' || 'maintenance_rule_in_use',
-          ) =>
-            s.operationChanged,
-          PlatformException(code: 'announcement_recipient_unavailable') =>
-            widget.strings.announcementRecipientUnavailable,
-          PlatformException(
-            code: 'management_plan_unavailable' ||
-                'management_plan_mismatch' ||
-                'management_stop_required',
-          ) =>
-            s.serverPluginPlanChanged,
-          _ => widget.strings.accountManagementFailed,
-        };
-        await showClientError(
-          context,
-          s,
-          message,
-          presentation:
-              action == ServerManagementAction.status && announcement == null
-              ? ErrorPresentation.timedToast
-              : ErrorPresentation.dialog,
-        );
-      }
+    final result = await management.service(action);
+    if (!mounted ||
+        widget.connection.management != management ||
+        result == null) {
+      return;
     }
-  }
+    setState(() {
+      _notice = switch (action) {
+        ServerManagementAction.status => null,
+        ServerManagementAction.restart => s.applicationServiceRestarted,
+        ServerManagementAction.start => s.applicationServiceRunning,
+        ServerManagementAction.stop => s.applicationServiceStopped,
+      };
+    });
+    if (widget.page == ClientPage.serverPlugins) {
+      await _loadLogos(widget.connection, result);
+    }
+  }, refresh: action == ServerManagementAction.status);
+
+  Future<void> _publish({
+    required String publication,
+    required String? publicationTitle,
+    required Widget publicationDetails,
+    required bool destructive,
+  }) => _run((management) async {
+    final s = widget.strings;
+    final description = management.status['state'] == 'ready'
+        ? s.serverPluginStopRequired
+        : s.serverPluginConfirmPublication;
+    if (publication != management.status['packagePublication'] ||
+        !await _confirm(
+          management,
+          publicationTitle ?? s.publishServerPlugin,
+          description,
+          packagePublication(publication),
+          publication: publication,
+          details: publicationDetails,
+          destructive: destructive,
+        )) {
+      return;
+    }
+    final result = await management.publishPackages(publication);
+    if (!mounted ||
+        widget.connection.management != management ||
+        result == null) {
+      return;
+    }
+    setState(() {
+      _notice = s.serverPluginPublished;
+      _publicationDigest = '';
+    });
+    if (widget.page == ClientPage.serverPlugins) {
+      await _loadLogos(widget.connection, result);
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +342,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     return ListenableBuilder(
       listenable: connection,
       builder: (context, _) {
-        final management = connection.serverManagement;
+        final management = connection.management?.status;
         if (!connection.administrator || management == null) {
           return Center(child: Text(s.signedOut));
         }
@@ -483,9 +517,15 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               page == ClientPage.serverRegistration
           ? NavigationBadge(
               count:
-                  widget.connection.pendingRegistrationCount +
+                  (widget.connection.management?.pendingRegistrationCount ??
+                      0) +
                   (page == ClientPage.serverUsers
-                      ? widget.connection.pendingAvatarSubmissions.length
+                      ? (widget
+                                    .connection
+                                    .management
+                                    ?.pendingAvatarSubmissions ??
+                                const <String>{})
+                            .length
                       : 0),
             )
           : null,
@@ -619,7 +659,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
             runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
-                onPressed: busy ? null : () => _run(),
+                onPressed: busy ? null : () => _service(),
                 icon: const Icon(Icons.refresh),
                 label: Text(s.refreshServerStatus),
               ),
@@ -634,18 +674,22 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               if (running)
                 OutlinedButton.icon(
                   onPressed:
-                      busy || !widget.connection.serverApplicationConfigured
+                      busy ||
+                          widget.connection.management?.applicationConfigured !=
+                              true
                       ? null
-                      : () => _run(action: ServerManagementAction.restart),
+                      : () => _service(ServerManagementAction.restart),
                   icon: const Icon(Icons.restart_alt),
                   label: Text(s.restartApplicationService),
                 )
               else
                 OutlinedButton.icon(
                   onPressed:
-                      busy || !widget.connection.serverApplicationConfigured
+                      busy ||
+                          widget.connection.management?.applicationConfigured !=
+                              true
                       ? null
-                      : () => _run(action: ServerManagementAction.start),
+                      : () => _service(ServerManagementAction.start),
                   icon: const Icon(Icons.play_arrow),
                   label: Text(s.startApplicationService),
                 ),
@@ -674,7 +718,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               ),
               IconButton(
                 tooltip: s.refreshServerStatus,
-                onPressed: busy ? null : () => _run(),
+                onPressed: busy ? null : () => _service(),
                 icon: const Icon(Icons.refresh),
               ),
             ],
@@ -801,7 +845,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                   ),
                 IconButton(
                   tooltip: s.refreshServerStatus,
-                  onPressed: busy ? null : () => _run(),
+                  onPressed: busy ? null : () => _service(),
                   icon: const Icon(Icons.refresh),
                 ),
               ],
@@ -876,11 +920,11 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       _pluginPermissionStage = PluginStage.reviewing;
     });
     try {
-      final review = await connection.reviewServerPlugin(role, package);
+      final review = await connection.management?.reviewPlugin(role, package);
       if (!mounted || !current() || review == null) return;
       setState(() => _pluginPermissionStage = null);
       if (enable != null && enable == review.enabled) {
-        await _run();
+        await _service();
         return;
       }
       List<String>? selection;
@@ -913,7 +957,12 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
             ? PluginStage.stopping
             : PluginStage.starting;
       });
-      await connection.configureServerPlugin(role, package, review, selection);
+      await connection.management?.configurePlugin(
+        role,
+        package,
+        review,
+        selection,
+      );
       if (mounted && current()) {
         setState(() => _notice = null);
       }
@@ -936,7 +985,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         message: '$message\n$code',
         dismissLabel: s.close,
       );
-      if (mounted && current()) await _run();
+      if (mounted && current()) await _service();
     } finally {
       if (mounted) {
         setState(() {
@@ -1153,7 +1202,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
   ) async {
     final connection = widget.connection;
     final session = connection.session;
-    final status = connection.serverManagement;
+    final status = connection.management?.status;
     final s = widget.strings;
     final generation = status?['generation'];
     if (session == null || generation is! int) return;
@@ -1177,7 +1226,11 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               canClearCache: false,
             );
           }
-          return connection.serverPluginStorage(
+          final management = connection.management;
+          if (management == null) {
+            throw PlatformException(code: 'management_plugin_changed');
+          }
+          return management.pluginStorage(
             role,
             package,
             generation: generation,
@@ -1380,8 +1433,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                             );
                             return;
                           }
-                          await _run(
-                            action: ServerManagementAction.publishPackages,
+                          await _publish(
                             publication: digest,
                             publicationTitle: single != null
                                 ? _changeLabel(single.before, single.after)
@@ -1398,7 +1450,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                   child: Text(s.publishServerPlugin),
                 ),
               OutlinedButton.icon(
-                onPressed: busy ? null : () => _run(),
+                onPressed: busy ? null : () => _service(),
                 icon: const Icon(Icons.refresh),
                 label: Text(s.refreshServerStatus),
               ),
@@ -1469,7 +1521,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               strings: s,
               busy: busy,
               onCancel: () => setState(() => _editing = false),
-              onSubmit: (draft) => _run(announcement: draft),
+              onSubmit: _announcement,
             )
           else ...[
             Text(s.announcementRules, style: theme.textTheme.titleLarge),
@@ -1487,7 +1539,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                 OutlinedButton.icon(
                   onPressed: busy
                       ? null
-                      : () => _run(announcement: {'operation': 'list'}),
+                      : () => _announcement({'operation': 'list'}),
                   icon: const Icon(Icons.list_alt_outlined),
                   label: Text(s.listAnnouncementRules),
                 ),
@@ -1527,12 +1579,10 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                       tooltip: s.removeAnnouncementRule,
                       onPressed: busy
                           ? null
-                          : () => _run(
-                              announcement: {
-                                'operation': 'remove',
-                                'id': rule.id,
-                              },
-                            ),
+                          : () => _announcement({
+                              'operation': 'remove',
+                              'id': rule.id,
+                            }),
                       icon: const Icon(Icons.delete_outline),
                     ),
                   ),

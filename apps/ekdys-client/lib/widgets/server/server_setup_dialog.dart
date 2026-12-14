@@ -475,7 +475,9 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
                     ),
                   ),
                 if (widget.onRegistrationApplications case final open?
-                    when connection.pendingRegistrationCount > 0)
+                    when (connection.management?.pendingRegistrationCount ??
+                            0) >
+                        0)
                   ListTile(
                     key: const ValueKey('server-settings-registrations'),
                     contentPadding: EdgeInsets.zero,
@@ -483,7 +485,9 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
                     title: Text(s.registrationApplications),
                     trailing: NavigationBadgeLabel(
                       badge: NavigationBadge(
-                        count: connection.pendingRegistrationCount,
+                        count:
+                            (connection.management?.pendingRegistrationCount ??
+                            0),
                       ),
                     ),
                     onTap: busy

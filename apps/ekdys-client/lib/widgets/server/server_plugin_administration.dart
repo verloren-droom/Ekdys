@@ -14,7 +14,7 @@ typedef AdministrationTarget = ({ServerPluginPackage package, int generation});
 
 AdministrationTarget? administrationTarget(AccountConnection connection) {
   if (!connection.administrator) return null;
-  final status = connection.serverManagement;
+  final status = connection.management?.status;
   if (status case {
     'state': 'ready',
     'generation': final int generation,
@@ -345,7 +345,7 @@ class _ServerPluginAdministrationState
     String? query,
   }) async {
     if (!_current) throw StateError('management_plugin_changed');
-    final result = await widget.connection.manageAdministrator(
+    final result = await widget.connection.management?.pluginCommand(
       plugin: widget.target.package.id,
       command: {
         'operation': id,

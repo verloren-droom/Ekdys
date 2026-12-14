@@ -33,7 +33,7 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
       _status = null;
     });
     try {
-      final result = await widget.account.serverNativeUpdate();
+      final result = await widget.account.management?.nativeUpdate();
       if (!mounted || result == null) return;
       if (result
           case {
@@ -98,7 +98,7 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
       _status = s.serverUpdateInstalling;
     });
     try {
-      final receipt = await account.serverNativeUpdate(
+      final receipt = await account.management?.nativeUpdate(
         selection: (current: candidate.current, candidate: candidate.candidate),
       );
       if (mounted) {
@@ -123,7 +123,7 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final account = widget.account;
-    final running = account.serverManagement?['state'] != 'stopped';
+    final running = account.management?.status['state'] != 'stopped';
     return PageSection(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

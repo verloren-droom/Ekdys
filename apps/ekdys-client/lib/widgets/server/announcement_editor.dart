@@ -103,7 +103,7 @@ class _AnnouncementEditorState extends State<AnnouncementEditor> {
     final at = _at;
     final past = _trigger.timed && at != null && !at.isAfter(DateTime.now());
     final canTarget =
-        widget.connection.serverManagement?['userDirectory'] == true;
+        widget.connection.management?.status['userDirectory'] == true;
     final ready =
         !widget.busy &&
         _title.isNotEmpty &&

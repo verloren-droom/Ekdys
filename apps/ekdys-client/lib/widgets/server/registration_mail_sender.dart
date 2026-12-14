@@ -65,7 +65,9 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
       _reveal = false;
     });
     try {
-      final state = await connection.registrationMailSender(
+      final management = connection.management;
+      if (management == null) return;
+      final state = await management.registrationMailSender(
         update: save
             ? (
                 revision: _state!.revision,

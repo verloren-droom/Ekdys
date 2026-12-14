@@ -56,9 +56,10 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     if (!mounted || !widget.connection.administrator) {
       throw StateError('session');
     }
-    final reply = await widget.connection.manageAdministrator(
-      moderation: {'operation': op, ...fields},
-    );
+    final reply = await widget.connection.management?.manageModeration({
+      'operation': op,
+      ...fields,
+    });
     if (reply == null || !mounted) throw StateError('session');
     return reply;
   }
@@ -160,7 +161,9 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
   }
 
   Future<void> _queue({String? after}) async {
-    final page = await widget.connection.avatarReviewPage(after: after);
+    final page = await widget.connection.management?.avatarReviewPage(
+      after: after,
+    );
     if (!mounted || page == null) return;
     setState(() {
       if (after == null) {
@@ -317,15 +320,11 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
         return;
       }
       for (final row in rows) {
-        final receipt = await _request('decide', {
+        await _request('decide', {
           'user': row.user,
           'submission': row.id,
           'approve': decision,
         });
-        if (receipt['submission'] != row.id ||
-            receipt['approved'] != decision) {
-          throw const FormatException('profile_decision');
-        }
         completed++;
         _selected.remove(row.id);
       }
@@ -415,7 +414,10 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
                       if (_queueOpen) _run(_queue);
                     },
             ),
-            count: widget.connection.pendingAvatarSubmissions.length,
+            count:
+                (widget.connection.management?.pendingAvatarSubmissions ??
+                        const <String>{})
+                    .length,
           ),
           if (_queueOpen) ...[
             if (_previewPercent != null && _previewPercent! < 100)

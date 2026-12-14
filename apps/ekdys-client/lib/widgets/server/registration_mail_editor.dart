@@ -78,7 +78,9 @@ class _RegistrationMailEditorState extends State<RegistrationMailEditor> {
       _savedNotice = false;
     });
     try {
-      final receipt = await connection.registrationMailTemplate(update: update);
+      final receipt = await connection.management?.registrationMailTemplate(
+        update: update,
+      );
       if (!mounted || connection.session != session) return;
       if (receipt == null) {
         throw PlatformException(code: 'registration_approval_busy');

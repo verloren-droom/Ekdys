@@ -58,7 +58,7 @@ class _ServerUserListState extends State<ServerUserList> {
       return;
     }
     try {
-      final page = await connection.listServerUsers(
+      final page = await connection.management?.listUsers(
         after: after,
         query: query?.isNotEmpty == true ? query : null,
       );
@@ -98,7 +98,7 @@ class _ServerUserListState extends State<ServerUserList> {
     final s = widget.strings;
     if (session == null) return;
     try {
-      final details = await owner.manageAdministrator(userDetails: user.id);
+      final details = await owner.management?.userDetails(user.id);
       if (!mounted || owner.session != session || details == null) return;
       await showServerAdminDialog<void>(
         context,

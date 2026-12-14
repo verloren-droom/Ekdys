@@ -71,7 +71,7 @@ class ServerSettingsRow extends StatelessWidget {
               Flexible(
                 child: NavigationBadgeIcon(
                   badge: NavigationBadge(
-                    count: account.pendingRegistrationCount,
+                    count: (account.management?.pendingRegistrationCount ?? 0),
                   ),
                   child: OutlinedButton(
                     key: const ValueKey('server-settings'),

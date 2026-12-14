@@ -19,7 +19,11 @@ import 'server_announcement.dart';
 import 'server_plugin_selection.dart';
 
 part 'account_devices.dart';
+part 'server_management.dart';
 part 'server_network.dart';
+part 'server_plugin_management.dart';
+part 'server_registration.dart';
+part 'server_users.dart';
 
 enum ServerStatus {
   unconfigured,
@@ -38,13 +42,6 @@ typedef ServerImportPreview = ({
   bool disconnectsAccount,
 });
 typedef MacOSAccountUpgrade = ({String origin, String digest, bool deferred});
-
-List<int> packagePublicationBytes(String digest) => [
-  for (var i = 0; i < digest.length; i += 2)
-    int.parse(digest.substring(i, i + 2), radix: 16),
-];
-
-typedef AvatarReviewEntry = ({String user, String name, String id, int bytes});
 
 enum AvatarSubmission { published, pending, declined }
 
@@ -99,15 +96,6 @@ class ProfileModeration {
 
 enum SessionStorageIssue { unavailable, signingRequired }
 
-enum ServerManagementAction { status, restart, stop, start, publishPackages }
-
-typedef ServerUser = ({String id, bool enabled, String? deletionStatus});
-bool validServerUserQuery(String value) =>
-    value.isNotEmpty &&
-    value.length <= 254 &&
-    value.codeUnits.every((unit) => unit >= 33 && unit <= 126);
-
-typedef ServerUserPage = ({List<ServerUser> users, String? next});
 typedef RecentLogin = ({
   String account,
   String? loginName,
@@ -177,7 +165,6 @@ final class AccountConnection extends ChangeNotifier {
   static const maxProfileBytes = 131072;
   static const maxOriginLength = 267;
   static final _accountId = RegExp(r'^user:[0-9a-f]{32}$');
-  static final _mailDomainCharacters = RegExp(r'[^a-z0-9.-]');
   static final _mailbox = RegExp(r'^[!-?A-~]+@[!-?A-~]+$');
   static bool validAccountMailbox(String value) =>
       value.length <= 254 && _mailbox.hasMatch(value);
@@ -230,27 +217,11 @@ final class AccountConnection extends ChangeNotifier {
       _selection != null || _profileStatus == ServerStatus.restoreFailed;
   ServerStatus _profileStatus = ServerStatus.unconfigured;
   ServerStatus get profileStatus => _profileStatus;
-  String? id;
-  Map<String, Object?>? _serverManagement;
-  Map<String, Object?>? get serverManagement => _serverManagement;
-  bool get serverApplicationConfigured =>
-      (_serverManagement?['packageSelection'] as Map?)?['application'] != null;
-  (int, int)? _pendingRegistrations;
-  int get pendingRegistrationCount =>
-      administrator && _pendingRegistrations?.$1 == session
-      ? _pendingRegistrations!.$2
-      : 0;
-  (int, Set<String>)? _avatarQueue;
-  Set<String> get pendingAvatarSubmissions =>
-      administrator && _avatarQueue?.$1 == session
-      ? _avatarQueue!.$2
-      : const {};
-  int get pendingServerManagementCount => administrator
-      ? pendingRegistrationCount +
-            pendingAvatarSubmissions.length +
-            (_serverManagement?['maintenancePending'] == true ? 1 : 0)
-      : 0;
-  bool get administrator => id != null && _serverManagement != null;
+  String? _id;
+  String? get id => _id;
+  ServerManagement? _management;
+  ServerManagement? get management => _management;
+  bool get administrator => id != null && _management != null;
   bool get administratorProfile => _selection?.reference.administrator == true;
   bool get canSignIn =>
       supported &&
@@ -281,6 +252,13 @@ final class AccountConnection extends ChangeNotifier {
 
   ProfileModeration? _moderation;
   ProfileModeration? get moderation => id == null ? null : _moderation;
+
+  void _clearSession() {
+    _active = null;
+    _id = null;
+    _management = null;
+    _clearProfile();
+  }
 
   void _clearProfile() {
     _moderation = null;
@@ -314,10 +292,7 @@ final class AccountConnection extends ChangeNotifier {
           _signInEnded = true;
         }
         if (_active != attempt) return;
-        _active = null;
-        id = null;
-        _serverManagement = null;
-        _clearProfile();
+        _clearSession();
         _changed();
       case MethodCall(method: final method, arguments: final int attempt)
           when method == 'sessionStorageUnavailable' ||
@@ -1314,8 +1289,8 @@ final class AccountConnection extends ChangeNotifier {
         when response.length == 2 && _accountId.hasMatch(value)) {
       _validateTraffic(sample);
       _clearProfile();
-      _serverManagement = null;
-      id = value;
+      _management = null;
+      _id = value;
     } else {
       throw const FormatException('account_response_invalid');
     }
@@ -1429,959 +1404,71 @@ final class AccountConnection extends ChangeNotifier {
           'status': final Map status,
         }
         when response.length == 3 && _accountId.hasMatch(user)) {
-      _serverManagement = _managementStatus(status);
+      _management = ServerManagement._(this, status);
       _clearProfile();
-      _mailboxAddress = _serverManagement!['accountMailbox'] as String?;
-      id = user;
+      _mailboxAddress = _management!.status['accountMailbox'] as String?;
+      _id = user;
     } else {
       throw const FormatException('account_response_invalid');
     }
   }
 
-  static Map<String, Object?> _managementStatus(Map value) {
-    const capabilities = {
-      'announcements',
-      'registrationApprovals',
-      'userDirectory',
-      'nativeUpdate',
-    };
-    final advertised = value.keys.where(capabilities.contains);
-    final running = value['state'] == 'ready';
-    final publication = value['packagePublication'];
-    final publishing = value.containsKey('packagePublication');
-    final resources = value['resources'];
-    final validResources = switch (resources) {
-      null => true,
-      {'residentBytes': int bytes, 'cpuBasisPoints': int cpu} =>
-        running &&
-            resources.length == 2 &&
-            bytes >= 0 &&
-            bytes <= 9007199254740991 &&
-            cpu >= 0 &&
-            cpu <= 0xffffffff,
-      _ => false,
-    };
-    final maintenance = value.containsKey('maintenancePending');
-    final mailbox = value['accountMailbox'];
-    final hasMailbox = value.containsKey('accountMailbox');
-    if ((hasMailbox && (mailbox is! String || !validAccountMailbox(mailbox))) ||
-        value.length !=
-            6 +
-                advertised.length +
-                (publishing ? 2 : 0) +
-                (maintenance ? 1 : 0) +
-                (hasMailbox ? 1 : 0) ||
-        (maintenance && value['maintenancePending'] is! bool) ||
-        (publishing && (publication is! String || !isSha256Hex(publication))) ||
-        value.containsKey('packageTarget') != publishing ||
-        advertised.any((key) => value[key] != true) ||
-        !value.keys.toSet().containsAll(const {
-          'state',
-          'generation',
-          'plugins',
-          'packageSelection',
-          'resources',
-          'history',
-        }) ||
-        !const {'ready', 'stopped'}.contains(value['state']) ||
-        value['generation'] is! int ||
-        (value['generation'] as int) < 0 ||
-        (running ? value['plugins'] is! Map : value['plugins'] != null) ||
-        !validResources ||
-        value['history'] is! List ||
-        (value['history'] as List).length > 8 ||
-        !(value['history'] as List).every(
-          (item) => switch (item) {
-            {
-              'code': final code,
-              'at': final at,
-              'action': final String action,
-              'generation': final int generation,
-              'result': final String result,
-            } =>
-              item.length == 5 &&
-                  (code == null ||
-                      code is String &&
-                          RegExp(r'^[a-z][a-z0-9_]{0,79}$').hasMatch(code)) &&
-                  (at == null || at is int && at > 0 && at <= 4102444800000) &&
-                  generation >= 0 &&
-                  RegExp(r'^[a-z][a-z-]{0,47}$').hasMatch(action) &&
-                  const {
-                    'completed',
-                    'partial',
-                    'rejected',
-                    'failed',
-                  }.contains(result),
-            _ => false,
-          },
-        )) {
-      throw const FormatException('account_response_invalid');
-    }
-    if (value['packageSelection'] != null) {
-      ServerPluginSelection.parse(value['packageSelection']);
-    }
-    if (publishing) ServerPluginSelection.parse(value['packageTarget']);
-    return Map<String, Object?>.from(value);
-  }
-
-  Future<Map?> _administratorRequest(
-    Map<String, Object?> fields, {
-    required bool mayCommit,
-  }) async {
-    try {
-      return await _platform
-          .invokeMethod<Map>('manageAdministrator', fields)
-          .timeout(_nativeReplyTimeout);
-    } on TimeoutException {
-      throw PlatformException(
-        code: mayCommit
-            ? 'account_management_unknown'
-            : 'account_management_timeout',
-      );
-    }
-  }
-
-  Future<Map?> serverNativeUpdate({
-    ({String current, String candidate})? selection,
-  }) async {
-    final owner = session;
-    final connection = _selection;
-    if (!administrator ||
-        busy ||
-        owner == null ||
-        connection == null ||
-        _serverManagement?['nativeUpdate'] != true) {
-      return null;
-    }
-    if (selection != null &&
-        (_serverManagement?['state'] != 'stopped' ||
-            !isSha256Hex(selection.current) ||
-            !isSha256Hex(selection.candidate) ||
-            selection.current == selection.candidate)) {
-      return null;
-    }
+  // Closing a session takes ownership of the channel until cancellation ends.
+  Future<T> _withNativeChannel<T>(Future<T> Function() work) async {
     final attempt = _attempt;
     _nativeBusy = true;
     _changed();
     try {
-      final result = await _administratorRequest({
-        'connectionSha256': connection.reference.digest,
-        'publicProfile': connection.profile,
-        'action': selection == null
-            ? 'check-native-update'
-            : {
-                'apply-native-update': {
-                  'current': selection.current,
-                  'candidate': selection.candidate,
-                },
-              },
-      }, mayCommit: selection != null);
-      if (session != owner || !administrator) return null;
-      if (result case {'state': 'rejected', 'code': final String code}
-          when result.length == 2) {
-        throw PlatformException(code: cliErrorCode(code));
-      }
-      if (selection != null &&
-          (result?['state'] != 'native-update-applied' ||
-              result?['current'] != selection.candidate ||
-              result?['restartRequired'] != true)) {
-        throw PlatformException(code: 'account_management_unknown');
-      }
-      return result;
+      return await work();
     } finally {
       if (_attempt == attempt) {
         _nativeBusy = false;
         _changed();
       }
     }
-  }
-
-  Future<Map?> _pluginManagementRequest(
-    ServerPluginRole role,
-    ServerPluginPackage package,
-    int generation,
-    String operation,
-    Map<String, Object?> fields,
-  ) async {
-    final owner = session;
-    final connection = _selection;
-    final status = _serverManagement;
-    if (!administrator ||
-        busy ||
-        owner == null ||
-        connection == null ||
-        status == null ||
-        (operation != 'plugin-logo' && status['state'] != 'ready') ||
-        status['generation'] != generation ||
-        ((status['packageSelection'] as Map?)?[role.name]?['sha256'] !=
-                package.sha256 &&
-            (operation != 'plugin-logo' ||
-                (status['packageTarget'] as Map?)?[role.name]?['sha256'] !=
-                    package.sha256))) {
-      throw PlatformException(code: 'management_plugin_changed');
-    }
-    final target = {
-      'role': role.name,
-      'sha256': package.sha256,
-      'generation': generation,
-    };
-    final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
-      final result = await _administratorRequest(
-        {
-          'connectionSha256': connection.reference.digest,
-          'publicProfile': connection.profile,
-          'action': {
-            operation: fields.isEmpty ? target : {'target': target, ...fields},
-          },
-        },
-        mayCommit:
-            operation != 'review-plugin' &&
-            operation != 'plugin-logo' &&
-            (operation != 'plugin-storage' || fields['operation'] != 'inspect'),
-      );
-      if (session != owner || !administrator) return null;
-      if (result == null) {
-        throw const FormatException('account_response_invalid');
-      }
-      if (result['state'] == 'rejected' || result['state'] == 'partial') {
-        final code = result['code'];
-        if (code is! String || !RegExp(r'^[a-z_]{1,80}$').hasMatch(code)) {
-          throw const FormatException('account_response_invalid');
-        }
-        throw PlatformException(code: code, details: result['completed']);
-      }
-      return result;
-    } finally {
-      if (_attempt == attempt) {
-        _nativeBusy = false;
-        _changed();
-      }
-    }
-  }
-
-  Future<Uint8List?> serverPluginLogo(
-    ServerPluginRole role,
-    ServerPluginPackage package,
-    int generation,
-  ) async {
-    final result = await _pluginManagementRequest(
-      role,
-      package,
-      generation,
-      'plugin-logo',
-      {},
-    );
-    if (result == null) return null;
-    if (result.length != 3 ||
-        result['state'] != 'plugin_logo' ||
-        result['sha256'] != package.sha256) {
-      throw const FormatException('account_response_invalid');
-    }
-    return decodePluginLogo(result['png']);
-  }
-
-  Future<ServerPluginReview?> reviewServerPlugin(
-    ServerPluginRole role,
-    ServerPluginPackage package,
-  ) async {
-    final generation = _serverManagement?['generation'] as int?;
-    if (generation == null) return null;
-    final result = await _pluginManagementRequest(
-      role,
-      package,
-      generation,
-      'review-plugin',
-      {},
-    );
-    return result == null
-        ? null
-        : parseServerPluginReview(result, package, generation);
-  }
-
-  Future<PluginStorageUsage> serverPluginStorage(
-    ServerPluginRole role,
-    ServerPluginPackage package, {
-    required int generation,
-    PluginStorageKind? clear,
-    String? dataRevision,
-  }) async {
-    final result = await _pluginManagementRequest(
-      role,
-      package,
-      generation,
-      'plugin-storage',
-      {
-        'operation': switch (clear) {
-          null => 'inspect',
-          PluginStorageKind.cache => 'clear-cache',
-          PluginStorageKind.data => 'delete-data',
-        },
-        if (clear == PluginStorageKind.data) 'revision': dataRevision,
-      },
-    );
-    if (result == null) {
-      throw PlatformException(code: 'management_plugin_changed');
-    }
-    if (result
-        case {
-          'state': 'storage',
-          'dataBytes': final data,
-          'dataRevision': final revision,
-          'cacheBytes': final int cache,
-          'canClearCache': final bool canClearCache,
-        }
-        when result.length == 5 &&
-            cache >= 0 &&
-            cache <= maxPluginStorageBytes - package.packageBytes &&
-            (data == null ||
-                data is int &&
-                    data >= 0 &&
-                    data <=
-                        maxPluginStorageBytes - package.packageBytes - cache) &&
-            (revision == null ||
-                data != null &&
-                    revision is String &&
-                    _storageRevision.hasMatch(revision) &&
-                    int.tryParse(revision) != null) &&
-            (clear != PluginStorageKind.data ||
-                data == 0 && revision == null)) {
-      return PluginStorageUsage(
-        packageBytes: package.packageBytes,
-        dataBytes: data as int?,
-        cacheBytes: cache,
-        canDeleteData: revision != null,
-        canClearCache: canClearCache,
-        dataRevision: revision as String?,
-      );
-    }
-    throw const FormatException('account_response_invalid');
-  }
-
-  static final _storageRevision = RegExp(r'^[1-9][0-9]{0,18}$');
-
-  Future<void> configureServerPlugin(
-    ServerPluginRole role,
-    ServerPluginPackage package,
-    ServerPluginReview review,
-    List<String>? permissions,
-  ) async {
-    final result = await _pluginManagementRequest(
-      role,
-      package,
-      review.generation,
-      'configure-plugin',
-      {'review': review.digest, 'permissions': permissions},
-    );
-    if (result == null) return;
-    try {
-      final status = _managementStatus(result);
-      if (status['generation'] != review.generation ||
-          status['state'] != 'ready') {
-        throw const FormatException('account_response_invalid');
-      }
-      _serverManagement = status;
-      _changed();
-    } on FormatException {
-      throw PlatformException(code: 'account_management_unknown');
-    }
-  }
-
-  Future<RegistrationMailTemplateState?> registrationMailTemplate({
-    ({int revision, RegistrationMailTemplate? template})? update,
-  }) async {
-    final receipt = await manageAdministrator(
-      registration: update == null
-          ? {'operation': 'get-mail-template'}
-          : {
-              'operation': 'set-mail-template',
-              'revision': update.revision,
-              'template': switch (update.template) {
-                final template? => {
-                  'subject': template.subject,
-                  'body': template.body,
-                },
-                null => null,
-              },
-            },
-    );
-    if (receipt == null) return null;
-    final state = parseRegistrationMailTemplate(receipt);
-    if (update != null &&
-        (state.revision < update.revision ||
-            state.revision > update.revision + 1 ||
-            state.custom != (update.template != null) ||
-            state.active != (update.template ?? state.defaults))) {
-      throw PlatformException(code: 'account_management_unknown');
-    }
-    return state;
-  }
-
-  Future<({int revision, String mailbox, bool oauth, bool configured})>
-  registrationMailSender({
-    ({int revision, String mailbox, String authorization})? update,
-  }) async {
-    final receipt = await manageAdministrator(
-      registration: update == null
-          ? {'operation': 'get-mail-sender'}
-          : {
-              'operation': 'set-mail-sender',
-              'revision': update.revision,
-              'sender': {
-                'mailbox': update.mailbox,
-                'authorization': update.authorization,
-              },
-            },
-    );
-    if (receipt == null) {
-      throw PlatformException(
-        code: busy ? 'registration_approval_busy' : 'account_connection_failed',
-      );
-    }
-    final revision = receipt['revision'] as int;
-    final mailbox = receipt['mailbox'] as String;
-    if (update != null &&
-        (mailbox != update.mailbox ||
-            receipt['configured'] != true ||
-            revision < update.revision ||
-            revision > update.revision + 1)) {
-      throw PlatformException(code: 'account_management_unknown');
-    }
-    return (
-      revision: revision,
-      mailbox: mailbox,
-      oauth: receipt['mode'] == 'startTlsOAuth2',
-      configured: receipt['configured'] as bool,
-    );
-  }
-
-  Future<({List<AvatarReviewEntry> rows, String? next})?> avatarReviewPage({
-    String? after,
-  }) async {
-    final owner = session;
-    if (owner == null || !administrator) return null;
-    final page = await manageAdministrator(
-      moderation: {'operation': 'queue', 'after': after},
-    );
-    if (owner != session || page == null) return null;
-    if (page case {'items': final List items, 'next': final String? next}
-        when items.length <= 8) {
-      final rows = <AvatarReviewEntry>[];
-      final ids = <String>{};
-      for (final item in items) {
-        if (item
-            case {
-              'user': final String user,
-              'name': final String name,
-              'submission': final String id,
-              'bytes': final int bytes,
-            }
-            when _accountId.hasMatch(user) &&
-                RegExp(r'^[0-9a-f]{32}$').hasMatch(id) &&
-                ids.add(id) &&
-                AccountAvatarImage.validLength(bytes)) {
-          rows.add((user: user, name: name, id: id, bytes: bytes));
-        } else {
-          throw const FormatException('profile_queue');
-        }
-      }
-      if (next != null && (rows.isEmpty || next != rows.last.user)) {
-        throw const FormatException('profile_cursor');
-      }
-      if (after == null &&
-          next == null &&
-          !setEquals(ids, pendingAvatarSubmissions)) {
-        _avatarQueue = (owner, Set.unmodifiable(ids));
-        _changed();
-      }
-      return (rows: rows, next: next);
-    }
-    throw const FormatException('profile_queue');
-  }
-
-  Future<Map<String, Object?>?> manageAdministrator({
-    ServerManagementAction action = ServerManagementAction.status,
-    ({String? after, String? query})? users,
-    String? plugin,
-    Map<String, String>? command,
-    Map<String, Object?>? announcement,
-    Map<String, Object?>? registration,
-    Map<String, Object?>? maintenance,
-    Map<String, Object?>? moderation,
-    Map<String, Object?>? fileTransferPolicy,
-    Map<String, Object?>? networkPolicy,
-    String? userDetails,
-    String? publication,
-  }) async {
-    final owner = session;
-    final selection = _selection;
-    final state = _serverManagement?['state'];
-    final lifecycle = action != ServerManagementAction.status;
-    final directoryActions = [
-      moderation,
-      fileTransferPolicy,
-      networkPolicy,
-      userDetails,
-    ].nonNulls.length;
-    final publish = action == ServerManagementAction.publishPackages;
-    final requiredState = switch (action) {
-      ServerManagementAction.status ||
-      ServerManagementAction.publishPackages => null,
-      ServerManagementAction.restart || ServerManagementAction.stop => 'ready',
-      ServerManagementAction.start => 'stopped',
-    };
-    if (!administrator ||
-        busy ||
-        owner == null ||
-        selection == null ||
-        ((action == ServerManagementAction.start ||
-                action == ServerManagementAction.restart) &&
-            !serverApplicationConfigured) ||
-        (maintenance != null &&
-            (lifecycle ||
-                plugin != null ||
-                registration != null ||
-                announcement != null ||
-                users != null ||
-                _serverManagement?['maintenancePending'] is! bool)) ||
-        directoryActions > 1 ||
-        (userDetails != null && !_accountId.hasMatch(userDetails)) ||
-        (directoryActions == 1 &&
-            (lifecycle ||
-                maintenance != null ||
-                users != null ||
-                plugin != null ||
-                registration != null ||
-                announcement != null ||
-                _serverManagement?['userDirectory'] != true)) ||
-        (plugin == null) != (command == null) ||
-        (lifecycle &&
-            (plugin != null ||
-                announcement != null ||
-                registration != null ||
-                users != null ||
-                (requiredState != null && state != requiredState))) ||
-        (publish != (publication != null)) ||
-        (publication != null &&
-            (!isSha256Hex(publication) ||
-                publication != _serverManagement?['packagePublication'])) ||
-        (users != null &&
-            (plugin != null ||
-                announcement != null ||
-                registration != null ||
-                _serverManagement?['userDirectory'] != true ||
-                (users.after != null && !_accountId.hasMatch(users.after!)) ||
-                (users.query != null &&
-                    !validServerUserQuery(users.query!)))) ||
-        (announcement != null &&
-            (plugin != null || _serverManagement?['announcements'] != true)) ||
-        (registration != null &&
-            (announcement != null ||
-                plugin != null ||
-                _serverManagement?['registrationApprovals'] != true))) {
-      return null;
-    }
-    final value = command == null ? null : jsonEncode(command);
-    if (value != null && utf8.encode(value).length > 176) {
-      throw const FormatException('management_plugin_command_invalid');
-    }
-    final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
-      final response = await _administratorRequest(
-        {
-          'connectionSha256': selection.reference.digest,
-          'publicProfile': selection.profile,
-          'action': publication != null
-              ? {'publish-packages': packagePublicationBytes(publication)}
-              : userDetails != null
-              ? {
-                  'user-details': {'user': userDetails},
-                }
-              : networkPolicy != null
-              ? {'network-policy': networkPolicy}
-              : fileTransferPolicy != null
-              ? {'file-transfer-policy': fileTransferPolicy}
-              : moderation != null
-              ? {'profile-moderation': moderation}
-              : users != null
-              ? {
-                  'users': {'after': users.after, 'query': ?users.query},
-                }
-              : maintenance != null
-              ? {'maintenance': maintenance}
-              : registration != null
-              ? {'registration': registration}
-              : announcement != null
-              ? {'announcement': announcement}
-              : value == null
-              ? action.name
-              : {
-                  'plugin': {'plugin': plugin, 'value': value},
-                },
-        },
-        mayCommit:
-            lifecycle ||
-            command != null ||
-            fileTransferPolicy?['operation'] == 'set' ||
-            networkPolicy?['operation'] == 'set' ||
-            (moderation != null &&
-                {'configure', 'decide'}.contains(moderation['operation'])) ||
-            (announcement != null && announcement['operation'] != 'list') ||
-            (registration != null &&
-                !const {
-                  'list',
-                  'get-policy',
-                  'get-pending-count',
-                  'get-mail-template',
-                  'get-mail-sender',
-                  'get-mail-domains',
-                }.contains(registration['operation'])) ||
-            (maintenance != null && maintenance['operation'] != 'list'),
-      );
-      if (session != owner || response == null) return null;
-      if (maintenance != null) {
-        if (response case {'state': 'rejected', 'code': final String code}) {
-          throw PlatformException(code: cliErrorCode(code));
-        }
-        if (!validMaintenanceReport(response)) {
-          throw const FormatException('maintenance_receipt_invalid');
-        }
-        _serverManagement = Map.of(_serverManagement!)
-          ..['maintenancePending'] = response['plan'] != null;
-        return Map<String, Object?>.from(response);
-      }
-      if (networkPolicy != null || userDetails != null) {
-        if (response case {'state': 'rejected', 'code': final String code}) {
-          throw PlatformException(code: cliErrorCode(code));
-        }
-        final result = Map<String, Object?>.from(response);
-        if (networkPolicy != null) {
-          if (!validServerNetworkPolicy(result)) {
-            if (networkPolicy['operation'] == 'set') {
-              throw PlatformException(code: 'account_management_unknown');
-            }
-            throw const FormatException('network_policy_invalid');
-          }
-        } else if (!validUserDetails(result, userDetails!)) {
-          throw const FormatException('user_details_invalid');
-        }
-        return result;
-      }
-      if (fileTransferPolicy != null) {
-        if (response case {'state': 'rejected', 'code': final String code}) {
-          throw PlatformException(code: cliErrorCode(code));
-        }
-        final bytes = response['maxBytes'];
-        final revision = response['revision'];
-        if (response.length != 3 ||
-            response['enabled'] is! bool ||
-            revision is! int ||
-            revision < 0 ||
-            revision > 0xffffffff ||
-            bytes is! String ||
-            !RegExp(r'^[1-9][0-9]{0,19}$').hasMatch(bytes) ||
-            BigInt.parse(bytes).bitLength > 64) {
-          throw const FormatException('file_transfer_policy_invalid');
-        }
-        return Map<String, Object?>.from(response);
-      }
-      if (moderation != null) {
-        if (response case {'state': 'rejected', 'code': final String code}) {
-          throw PlatformException(code: cliErrorCode(code));
-        }
-        if (moderation['operation'] == 'pending') {
-          final ids = response['submissions'];
-          if (response.length != 1 ||
-              ids is! List ||
-              ids.length > 64 ||
-              ids.any(
-                (id) =>
-                    id is! String || !RegExp(r'^[0-9a-f]{32}$').hasMatch(id),
-              ) ||
-              ids.toSet().length != ids.length) {
-            throw const FormatException('profile_queue');
-          }
-          _avatarQueue = (owner, Set<String>.unmodifiable(ids.cast<String>()));
-        } else if (moderation['operation'] == 'decide' &&
-            response['submission'] == moderation['submission'] &&
-            response['approved'] == moderation['approve']) {
-          _avatarQueue = (
-            owner,
-            Set<String>.unmodifiable(
-              pendingAvatarSubmissions.where(
-                (id) => id != response['submission'],
-              ),
-            ),
-          );
-        }
-        return Map<String, Object?>.from(response);
-      }
-      if (users != null) {
-        if (response
-            case {'state': 'rejected', 'code': 'user_directory_unavailable'}
-            when response.length == 2) {
-          throw PlatformException(code: 'user_directory_unavailable');
-        }
-        return Map<String, Object?>.from(response);
-      }
-      if (registration != null) {
-        if (response case {'state': 'rejected', 'code': final String code}
-            when response.length == 2) {
-          throw PlatformException(code: cliErrorCode(code));
-        }
-        final valid = switch ((registration['operation'], response)) {
-          (
-            'get-pending-count',
-            {'state': 'pending-count', 'pending': final int count},
-          ) =>
-            response.length == 2 && count >= 0 && count <= 64,
-          (
-            'list',
-            {
-              'state': 'listed',
-              'required': bool _,
-              'applications': List _,
-              'next': Object? _,
-            },
-          ) =>
-            response.length == 4,
-          (
-            'decide',
-            {
-              'state': 'decided',
-              'id': final String id,
-              'approved': final bool approved,
-            },
-          ) =>
-            id == registration['id'] &&
-                approved == registration['approved'] &&
-                response.length == 3,
-          (
-            'get-mail-domains' || 'set-mail-domains',
-            {'state': 'mail-domains', 'domains': final List domains},
-          ) =>
-            response.length == 2 &&
-                domains.length <= 16 &&
-                domains.every(
-                  (domain) =>
-                      domain is String &&
-                      domain.length <= 253 &&
-                      domain.isNotEmpty &&
-                      !_mailDomainCharacters.hasMatch(domain),
-                ),
-          ('get-policy', {'state': 'configured', 'required': bool _}) =>
-            response.length == 2,
-          (
-            'require',
-            {'state': 'configured', 'required': final bool required},
-          ) =>
-            required == registration['required'] && response.length == 2,
-          (
-            'get-mail-template' || 'set-mail-template',
-            {'state': 'mail-template'},
-          ) =>
-            true,
-          (
-            'get-mail-sender' || 'set-mail-sender',
-            {
-              'state': 'mail-sender',
-              'revision': final int revision,
-              'mailbox': final String mailbox,
-              'mode': 'implicitTlsLogin' || 'startTlsOAuth2',
-              'configured': bool _,
-            },
-          ) =>
-            response.length == 5 &&
-                revision > 0 &&
-                revision <= 0xffffffff &&
-                mailbox.length <= 254 &&
-                _mailbox.hasMatch(mailbox),
-          _ => false,
-        };
-        if (!valid) throw const FormatException('registration_receipt_invalid');
-        switch (response['state']) {
-          case 'pending-count':
-            _pendingRegistrations = (owner, response['pending'] as int);
-          case 'decided' when pendingRegistrationCount > 0:
-            _pendingRegistrations = (owner, pendingRegistrationCount - 1);
-        }
-        return Map<String, Object?>.from(response);
-      }
-      if (announcement != null) {
-        switch ((announcement['operation'], response)) {
-          case ('create', {'state': 'created', 'id': final String id})
-              when response.length == 2 && announcementId(id):
-          case ('remove', {'state': 'removed', 'id': final String id})
-              when response.length == 2 && id == announcement['id']:
-          case ('list', {'state': 'listed', 'rules': final List _})
-              when response.length == 2:
-            return Map<String, Object?>.from(response);
-          case (_, {'state': 'rejected', 'code': final String code})
-              when const {
-                'announcement_capacity',
-                'announcement_busy',
-                'announcement_schedule_elapsed',
-                'announcement_missing',
-                'announcement_recipient_unavailable',
-                'maintenance_rule_in_use',
-              }.contains(code):
-            throw PlatformException(code: code);
-          default:
-            throw const FormatException('announcement_receipt_invalid');
-        }
-      }
-      if (plugin == null) {
-        if (response case {'state': 'rejected', 'code': final String code}
-            when lifecycle && response.length == 2) {
-          throw PlatformException(code: code);
-        }
-        if (publish) {
-          if (response
-              case {
-                'state': 'published',
-                'configurationHash': final String hash,
-              }
-              when response.length == 2 && isSha256Hex(hash)) {
-            _serverManagement = Map.of(_serverManagement!)
-              ..['state'] = 'stopped'
-              ..['plugins'] = null
-              ..['resources'] = null
-              ..['packageSelection'] = _serverManagement!['packageTarget']
-              ..remove('packagePublication')
-              ..remove('packageTarget');
-            return Map<String, Object?>.from(response);
-          }
-          throw PlatformException(code: 'account_management_unknown');
-        }
-        try {
-          final status = _managementStatus(response);
-          if (lifecycle &&
-              (status['state'] !=
-                      (action == ServerManagementAction.stop
-                          ? 'stopped'
-                          : 'ready') ||
-                  (action != ServerManagementAction.stop &&
-                      (status['generation'] as int) <=
-                          (_serverManagement!['generation'] as int)))) {
-            throw const FormatException('account_response_invalid');
-          }
-          return _serverManagement = status;
-        } on FormatException {
-          if (lifecycle) {
-            throw PlatformException(code: 'account_management_unknown');
-          }
-          rethrow;
-        }
-      }
-      if (response case {'state': 'rejected', 'code': final String code}
-          when response.length == 2) {
-        throw PlatformException(code: cliErrorCode(code));
-      }
-      if (response['status'] == 'read' || response['status'] == 'committed') {
-        final body = response['value'];
-        if (body is String && utf8.encode(body).length <= 3072) {
-          return Map<String, Object?>.from(jsonDecode(body) as Map);
-        }
-      }
-      throw const FormatException('management_plugin_response_invalid');
-    } finally {
-      if (_attempt == attempt) {
-        _nativeBusy = false;
-        _changed();
-      }
-    }
-  }
-
-  Future<ServerUserPage?> listServerUsers({
-    String? after,
-    String? query,
-  }) async {
-    final result = await manageAdministrator(
-      users: (after: after, query: query),
-    );
-    if (result == null) return null;
-    if (result
-        case {
-          'state': 'listed',
-          'users': final List rows,
-          'next': final String? next,
-        }
-        when result.length == 3 && rows.length <= 16) {
-      final users = <ServerUser>[];
-      var previous = after;
-      for (final row in rows) {
-        if (row case {'id': final String id, 'enabled': final bool enabled}
-            when row.length == 2 &&
-                _accountId.hasMatch(id) &&
-                (previous == null || id.compareTo(previous) > 0)) {
-          users.add((id: id, enabled: enabled, deletionStatus: null));
-          previous = id;
-        } else if (row
-            case {'id': final String id, 'status': final String status}
-            when row.length == 2 &&
-                _accountId.hasMatch(id) &&
-                const {'deleted', 'deletion_pending'}.contains(status) &&
-                (previous == null || id.compareTo(previous) > 0)) {
-          users.add((id: id, enabled: false, deletionStatus: status));
-          previous = id;
-        } else {
-          throw const FormatException('user_directory_receipt_invalid');
-        }
-      }
-      if (next == null || (users.length == 16 && next == users.last.id)) {
-        return (users: List<ServerUser>.unmodifiable(users), next: next);
-      }
-    }
-    throw const FormatException('user_directory_receipt_invalid');
   }
 
   Future<void> signOut() async {
+    final owner = session;
+    if (owner == null || busy) return;
     final selection = _selection;
     if (administrator && selection != null) {
-      if (busy) return;
-      _nativeBusy = true;
-      _changed();
-      try {
+      return _withNativeChannel(() async {
         await _platform.invokeMethod<void>('signOut', {
           'connectionSha256': selection.reference.digest,
           'publicProfile': selection.profile,
         });
-        await close();
-      } finally {
-        _nativeBusy = false;
-        _changed();
-      }
-      return;
+        if (session == owner) await close();
+      });
     }
-    await _accountCommand('signOut');
+    await _ordinaryRequest('signOut', (response) {
+      _validateTraffic(response);
+      _clearSession();
+      return true;
+    });
   }
 
   Future<bool> changePassword(Map<String, String> labels) async {
     final owner = session;
     if (owner == null || administrator || busy) return false;
     final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
+    return _withNativeChannel(() async {
       final changed = await _platform.invokeMethod<bool>('changePassword', {
         ...labels,
         'attempt': owner,
       });
       // A confirmed rotation can end its own session before the method returns.
       return _attempt == attempt && changed == true;
-    } finally {
-      if (_attempt == attempt) {
-        _nativeBusy = false;
-        _changed();
-      }
-    }
+    });
   }
 
-  Future<bool> checkSession() => _accountCommand('checkSession');
+  Future<bool> checkSession() async {
+    return await _ordinaryRequest('checkSession', (response) {
+          _validateTraffic(response);
+          return true;
+        }) ??
+        false;
+  }
 
   Future<AnnouncementDelivery?> readAnnouncement({
     required String? showing,
@@ -2406,21 +1493,11 @@ final class AccountConnection extends ChangeNotifier {
   Future<Map?> _announcement(Map<String, Object?> request) async {
     final current = session;
     if (current == null || administrator || busy) return null;
-    final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
+    return _withNativeChannel(() async {
       final value = await _platform.invokeMethod<Map>('announcement', request);
       return session == current ? value : null;
-    } finally {
-      if (_attempt == attempt) {
-        _nativeBusy = false;
-        _changed();
-      }
-    }
+    });
   }
-
-  Future<bool> refreshProfile() => _accountCommand('profile');
 
   bool get hasWorkspaceSession =>
       session != null && _accountPluginLibrary != null;
@@ -2455,160 +1532,141 @@ final class AccountConnection extends ChangeNotifier {
         busy) {
       throw const CliOperationError('account_workspace_unavailable');
     }
-    final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
-      final raw = await _platform
-          .invokeMethod<String>('workspace', {
-            'attempt': owner,
-            'request': request,
-          })
-          .timeout(_nativeReplyTimeout);
-      if (_disposed || session != owner || raw == null) {
-        throw const CliOperationError('account_workspace_unavailable');
+    return _withNativeChannel(() async {
+      try {
+        final raw = await _platform
+            .invokeMethod<String>('workspace', {
+              'attempt': owner,
+              'request': request,
+            })
+            .timeout(_nativeReplyTimeout);
+        if (_disposed || session != owner || raw == null) {
+          throw const CliOperationError('account_workspace_unavailable');
+        }
+        return decodeBoundedObject(raw, maxBytes: 16384, maxDepth: 12);
+      } on TimeoutException {
+        throw CliOperationError(
+          request['operation'] == 'action'
+              ? 'account_workspace_unknown'
+              : 'account_workspace_transport',
+        );
+      } on PlatformException catch (error) {
+        throw CliOperationError(switch (error.code) {
+          'account_workspace_unavailable' ||
+          'account_workspace_unknown' ||
+          'gui_permission_state_unavailable' => error.code,
+          _ when request['operation'] == 'action' =>
+            'account_workspace_unknown',
+          _ => 'account_workspace_transport',
+        });
       }
-      return decodeBoundedObject(raw, maxBytes: 16384, maxDepth: 12);
-    } on TimeoutException {
-      throw CliOperationError(
-        request['operation'] == 'action'
-            ? 'account_workspace_unknown'
-            : 'account_workspace_transport',
-      );
-    } on PlatformException catch (error) {
-      throw CliOperationError(switch (error.code) {
-        'account_workspace_unavailable' ||
-        'account_workspace_unknown' ||
-        'gui_permission_state_unavailable' => error.code,
-        _ when request['operation'] == 'action' => 'account_workspace_unknown',
-        _ => 'account_workspace_transport',
-      });
-    } finally {
-      if (_attempt == attempt) {
-        _nativeBusy = false;
-        _changed();
+    });
+  }
+
+  Future<T?> _ordinaryRequest<T>(
+    String method,
+    FutureOr<T> Function(Object? response) accept, {
+    Object? argument,
+  }) async {
+    final owner = session;
+    if (owner == null || administrator || busy) return null;
+    return _withNativeChannel(() async {
+      if (session != owner) return null;
+      try {
+        final response = await _platform.invokeMethod<Object>(method, argument);
+        if (session != owner) return null;
+        return await accept(response);
+      } catch (_) {
+        if (session == owner) await close();
+        rethrow;
       }
+    });
+  }
+
+  Future<bool> refreshProfile() async {
+    return await _ordinaryRequest('profile', _acceptProfile) ?? false;
+  }
+
+  Future<bool> _acceptProfile(Object? response) async {
+    if (response
+        case {
+          'nickname': final String saved,
+          'mailbox': final String mailbox,
+          'pixels': final Uint8List? pixels,
+          'moderation': final moderation,
+          'traffic': final traffic,
+        }
+        when response.length == 5 &&
+            validAccountMailbox(mailbox) &&
+            validNickname(saved)) {
+      _validateTraffic(traffic);
+      final status = ProfileModeration.parse(moderation);
+      final owner = session;
+      final image = pixels == null
+          ? null
+          : await AccountAvatarImage.decode(pixels);
+      if (session != owner || _disposed) {
+        image?.dispose();
+        return false;
+      }
+      _replaceAvatar(image);
+      _moderation = status;
+      _mailboxAddress = mailbox;
+      _nickname = saved.isEmpty ? null : saved;
+      return true;
     }
+    throw const FormatException('account_profile_invalid');
   }
 
   Future<AvatarSubmission?> setAvatar(Uint8List pixels) async {
     if (administrator) return null;
     AccountAvatarImage.validate(pixels);
-    AvatarSubmission? submission;
     final owner = session;
-    final ok = await _accountCommand(
-      'setAvatar',
-      argument: pixels,
-      onAvatar: (value) => submission = value,
-    );
-    return ok && owner == session && await refreshProfile() ? submission : null;
+    final submission = await _ordinaryRequest('setAvatar', (response) {
+      if (response
+          case {'published': final bool? published, 'traffic': final traffic}
+          when response.length == 2) {
+        _validateTraffic(traffic);
+        return switch (published) {
+          true => AvatarSubmission.published,
+          false => AvatarSubmission.pending,
+          null => AvatarSubmission.declined,
+        };
+      }
+      throw const FormatException('account_profile_invalid');
+    }, argument: pixels);
+    if (submission == null || owner != session || !await refreshProfile()) {
+      return null;
+    }
+    return submission;
   }
 
   Future<bool> setNickname(String value) async {
-    if (administrator || !validNickname(value)) return false;
-    final owner = session;
-    final accepted = await _accountCommand('setNickname', argument: value);
-    return owner != null &&
-        owner == session &&
-        await refreshProfile() &&
-        accepted;
+    if (!validNickname(value)) return false;
+    return _editProfile('setNickname', value);
   }
 
   Future<bool> withdrawAvatar(String submission) async {
-    if (administrator || moderation?.submission != submission) return false;
+    if (moderation?.submission != submission) return false;
+    return _editProfile('withdrawAvatar', submission);
+  }
+
+  Future<bool> _editProfile(String method, String value) async {
     final owner = session;
-    final accepted = await _accountCommand(
-      'withdrawAvatar',
-      argument: submission,
-    );
-    return owner != null &&
+    final accepted = await _ordinaryRequest(method, (response) {
+      if (response
+          case {'accepted': final bool accepted, 'traffic': final traffic}
+          when response.length == 2) {
+        _validateTraffic(traffic);
+        return accepted;
+      }
+      throw const FormatException('account_profile_invalid');
+    }, argument: value);
+    // A declined change can still update the moderation status.
+    return accepted != null &&
         owner == session &&
         await refreshProfile() &&
         accepted;
-  }
-
-  Future<bool> _accountCommand(
-    String method, {
-    Object? argument,
-    void Function(AvatarSubmission)? onAvatar,
-  }) async {
-    final logout = method == 'signOut';
-    final active = _active;
-    if (busy || id == null || active == null) return false;
-    final attempt = _attempt;
-    _nativeBusy = true;
-    _changed();
-    try {
-      final response = await _platform.invokeMethod<Object>(method, argument);
-      if (_attempt != attempt || (!logout && _active != active)) return false;
-      switch (method) {
-        case 'profile':
-          if (response
-              case {
-                'nickname': final String saved,
-                'mailbox': final String mailbox,
-                'pixels': final pixels,
-                'moderation': final moderation,
-                'traffic': final traffic,
-              }
-              when response.length == 5 &&
-                  validAccountMailbox(mailbox) &&
-                  validNickname(saved) &&
-                  (pixels == null || pixels is Uint8List)) {
-            _validateTraffic(traffic);
-            final status = ProfileModeration.parse(moderation);
-            if (!await _cacheAvatar(pixels as Uint8List?, active)) return false;
-            // Decoding pixels yields to the event loop. Recheck the owner.
-            if (_active != active || _disposed) return false;
-            _moderation = status;
-            _mailboxAddress = mailbox;
-            _nickname = saved.isEmpty ? null : saved;
-          } else {
-            throw const FormatException('account_profile_invalid');
-          }
-        case 'withdrawAvatar':
-        case 'setNickname':
-          if (response
-              case {'accepted': final bool accepted, 'traffic': final traffic}
-              when response.length == 2 && argument is String) {
-            _validateTraffic(traffic);
-            return accepted;
-          } else {
-            throw const FormatException('account_profile_invalid');
-          }
-        case 'setAvatar':
-          if (response
-              case {'published': final published, 'traffic': final traffic}
-              when response.length == 2 &&
-                  argument is Uint8List &&
-                  (published is bool || published == null)) {
-            _validateTraffic(traffic);
-            onAvatar?.call(switch (published) {
-              true => AvatarSubmission.published,
-              false => AvatarSubmission.pending,
-              _ => AvatarSubmission.declined,
-            });
-          } else {
-            throw const FormatException('account_profile_invalid');
-          }
-        default:
-          _validateTraffic(response);
-      }
-      return true;
-    } on Object {
-      if (_active == active) await close();
-      rethrow;
-    } finally {
-      if (_attempt == attempt) {
-        if (logout) {
-          _active = null;
-          id = null;
-          _clearProfile();
-        }
-        _nativeBusy = false;
-        _changed();
-      }
-    }
   }
 
   static void _validateTraffic(Object? raw) {
@@ -2628,16 +1686,6 @@ final class AccountConnection extends ChangeNotifier {
       return;
     }
     throw const FormatException('server_traffic_invalid');
-  }
-
-  Future<bool> _cacheAvatar(Uint8List? bytes, int active) async {
-    final image = bytes == null ? null : await AccountAvatarImage.decode(bytes);
-    if (_active != active || _disposed) {
-      image?.dispose();
-      return false;
-    }
-    _replaceAvatar(image);
-    return true;
   }
 
   Future<void> close() {
@@ -2660,12 +1708,9 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<void> _close() async {
     final attempt = ++_attempt;
-    _active = null;
-    id = null;
-    _serverManagement = null;
+    _clearSession();
     _signInSelection = null;
     _signInEnded = false;
-    _clearProfile();
     _nativeBusy = true;
     _changed();
     try {
@@ -2699,7 +1744,7 @@ final class AccountConnection extends ChangeNotifier {
     _wakeChannelWaiters();
     runtime.cancelServerProfileCheck();
     devices.dispose();
-    _clearProfile();
+    _clearSession();
     if (supported) _platform.setMethodCallHandler(null);
     super.dispose();
   }

@@ -417,8 +417,8 @@ class _EkdysClientState extends State<EkdysClient> {
     if (_endingSession ||
         _suspending ||
         session == null ||
-        (connection.serverManagement?['registrationApprovals'] != true &&
-            connection.serverManagement?['userDirectory'] != true)) {
+        (connection.management?.status['registrationApprovals'] != true &&
+            connection.management?.status['userDirectory'] != true)) {
       _registrationPoll?.cancel();
       _registrationPoll = null;
       _polledAdminSession = null;
@@ -446,21 +446,21 @@ class _EkdysClientState extends State<EkdysClient> {
       _pollingApprovals = true;
       _polledAdminSession = session;
       try {
-        if (connection.serverManagement?['registrationApprovals'] == true) {
+        if (connection.management?.status['registrationApprovals'] == true) {
           try {
-            await connection.manageAdministrator(
-              registration: {'operation': 'get-pending-count'},
-            );
+            await connection.management?.manageRegistration({
+              'operation': 'get-pending-count',
+            });
           } on Exception {
             // Retain the last confirmed count until the next successful read.
           }
         }
         if (current() &&
             !connection.busy &&
-            connection.serverManagement?['userDirectory'] == true) {
-          await connection.manageAdministrator(
-            moderation: {'operation': 'pending'},
-          );
+            connection.management?.status['userDirectory'] == true) {
+          await connection.management?.manageModeration({
+            'operation': 'pending',
+          });
         }
       } on Exception {
         // Retain the last confirmed queue across temporary transport failures.
@@ -475,7 +475,9 @@ class _EkdysClientState extends State<EkdysClient> {
     final session = _accountConnection.administrator
         ? _accountConnection.session
         : null;
-    final avatars = _accountConnection.pendingAvatarSubmissions;
+    final avatars =
+        (_accountConnection.management?.pendingAvatarSubmissions ??
+        const <String>{});
     final previousAvatars = _avatarActivity;
     _avatarActivity = session == null ? null : (session, avatars);
     if (previousAvatars != null &&
@@ -508,7 +510,8 @@ class _EkdysClientState extends State<EkdysClient> {
       }
     }
     final previous = _registrationActivity;
-    final count = _accountConnection.pendingRegistrationCount;
+    final count =
+        (_accountConnection.management?.pendingRegistrationCount ?? 0);
     _registrationActivity = session == null ? null : (session, count);
     if (previous != null &&
         previous.$2 > 0 &&
@@ -527,7 +530,9 @@ class _EkdysClientState extends State<EkdysClient> {
         mounted &&
         !_endingSession &&
         _accountConnection.session == session &&
-        _accountConnection.pendingAvatarSubmissions.any(submissions.contains);
+        (_accountConnection.management?.pendingAvatarSubmissions ??
+                const <String>{})
+            .any(submissions.contains);
     if (!current() || !await _notifications.requestPermission() || !current()) {
       return;
     }
@@ -536,7 +541,10 @@ class _EkdysClientState extends State<EkdysClient> {
       _strings.avatarReview,
       _strings.avatarReviewNotice,
     );
-    if (!current() && _accountConnection.pendingAvatarSubmissions.isEmpty) {
+    if (!current() &&
+        (_accountConnection.management?.pendingAvatarSubmissions ??
+                const <String>{})
+            .isEmpty) {
       await _notifications.clear(ClientNotification.avatarReview);
     }
   }
@@ -547,7 +555,7 @@ class _EkdysClientState extends State<EkdysClient> {
         !_endingSession &&
         _accountConnection.administrator &&
         _accountConnection.session == session &&
-        _accountConnection.pendingRegistrationCount > 0 &&
+        (_accountConnection.management?.pendingRegistrationCount ?? 0) > 0 &&
         _page != ClientPage.registrationApplications;
     if (!current() || _windowHidden || _accountOpen) return;
     _registrationNotificationInFlight = true;
@@ -1740,12 +1748,14 @@ class _EkdysClientState extends State<EkdysClient> {
                 final compactNavigation =
                     sidebarWidth < NavigationAppearance.sidebarTitleWidth;
                 final colors = Theme.of(context).colorScheme;
-                final pending = _accountConnection.pendingRegistrationCount;
+                final pending =
+                    (_accountConnection.management?.pendingRegistrationCount ??
+                    0);
                 final pendingBadge = pending > 0
                     ? NavigationBadge(count: pending)
                     : null;
                 final accountPending = _accountConnection.administrator
-                    ? _accountConnection.pendingServerManagementCount
+                    ? (_accountConnection.management?.pendingCount ?? 0)
                     : _announcementPending && _accountConnection.session != null
                     ? 1
                     : 0;

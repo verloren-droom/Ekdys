@@ -92,9 +92,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
     final page = widget.page;
     setState(() => _loading = true);
     try {
-      final receipt = await connection.manageAdministrator(
-        registration: request,
-      );
+      final receipt = await connection.management?.manageRegistration(request);
       if (!mounted ||
           receipt == null ||
           connection.session != session ||
@@ -165,9 +163,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
     final s = widget.strings;
     setState(() => _loading = true);
     try {
-      final current = await connection.manageAdministrator(
-        registration: {'operation': 'get-mail-domains'},
-      );
+      final current = await connection.management?.registrationMailDomains();
       if (!mounted || widget.page != page || connection.session != session) {
         return;
       }
@@ -175,7 +171,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         throw PlatformException(code: 'registration_approval_busy');
       }
       setState(() => _loading = false);
-      var input = (current['domains'] as List).join('\n');
+      var input = current.join('\n');
       final domains = await showDialog<List<String>>(
         context: context,
         builder: (context) => AlertDialog(
@@ -223,8 +219,8 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         return;
       }
       setState(() => _loading = true);
-      final receipt = await connection.manageAdministrator(
-        registration: {'operation': 'set-mail-domains', 'domains': domains},
+      final receipt = await connection.management?.registrationMailDomains(
+        update: domains,
       );
       if (receipt == null && connection.session == session) {
         throw PlatformException(code: 'registration_approval_busy');
@@ -396,7 +392,9 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             title: Text(s.registrationApplications),
             trailing: NavigationBadgeIcon(
               badge: NavigationBadge(
-                count: widget.connection.pendingRegistrationCount,
+                count:
+                    (widget.connection.management?.pendingRegistrationCount ??
+                    0),
               ),
               child: const Icon(Icons.chevron_right),
             ),

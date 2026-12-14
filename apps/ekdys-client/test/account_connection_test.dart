@@ -365,7 +365,7 @@ void main() {
       expect(connection.session, owner);
       expect(connection.busy, isFalse);
       final pending = expectLater(
-        connection.manageAdministrator(),
+        connection.management?.service(ServerManagementAction.status),
         throwsA(
           isA<PlatformException>().having(
             (e) => e.code,
@@ -379,12 +379,204 @@ void main() {
       await pending;
       expect(connection.busy, isFalse);
       expect(connection.administrator, isTrue);
-      expect(await connection.manageAdministrator(), status);
+      expect(
+        await connection.management?.service(ServerManagementAction.status),
+        status,
+      );
       missing.complete({...status, 'generation': 9});
       await tester.pump();
-      expect(connection.serverManagement!['generation'], 1);
+      expect(connection.management!.status['generation'], 1);
     },
   );
+
+  group('administrator receipts', () {
+    late AccountConnection connection;
+    late ServerManagement management;
+    late Future<Object?> Function(Object action) respond;
+    const status = {
+      'state': 'ready',
+      'generation': 1,
+      'plugins': <String, Object?>{},
+      'packageSelection': null,
+      'resources': null,
+      'history': <Object?>[],
+      'registrationApprovals': true,
+      'userDirectory': true,
+    };
+    final unknown = throwsA(
+      isA<PlatformException>().having(
+        (error) => error.code,
+        'code',
+        'account_management_unknown',
+      ),
+    );
+
+    setUp(() async {
+      final runtime = TestServerRuntime()
+        ..passwordOnly = true
+        ..administrator = true;
+      connection = AccountConnection(
+        capabilities: testAccountCapabilities,
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() {
+        connection.dispose();
+        messenger.setMockMethodCallHandler(platform, null);
+      });
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        switch (call.method) {
+          case 'signInAdministrator':
+            return {'id': id, 'role': 'administrator', 'status': status};
+          case 'cancel':
+            return null;
+          case 'manageAdministrator':
+            return respond(call.arguments['action']);
+          default:
+            throw StateError(call.method);
+        }
+      });
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await connection.signIn({}), isTrue);
+      management = connection.management!;
+    });
+
+    test(
+      'a new login of the same account discards pending calls and counts',
+      () async {
+        final pending = Completer<Object?>();
+        var calls = 0;
+        respond = (action) async {
+          calls++;
+          if (action == 'status') return pending.future;
+          return {'state': 'pending-count', 'pending': 3};
+        };
+        await management.manageRegistration({'operation': 'get-pending-count'});
+        expect(management.pendingCount, 3);
+        final old = management.service(ServerManagementAction.status);
+        expect(connection.busy, isTrue);
+        expect(await management.registrationMailDomains(), isNull);
+        await connection.close();
+        expect(connection.management, isNull);
+        expect(await connection.signIn({}), isTrue);
+        final current = connection.management!;
+        expect(current.pendingCount, 0);
+        expect(await management.service(ServerManagementAction.stop), isNull);
+        final latest = Completer<Object?>();
+        respond = (_) => latest.future;
+        final refresh = current.service(ServerManagementAction.status);
+        pending.complete({...status, 'generation': 99});
+        expect(await old, isNull);
+        expect(connection.busy, isTrue);
+        expect(current.status['generation'], 1);
+        expect(calls, 2);
+        latest.complete({...status, 'generation': 2});
+        await refresh;
+        expect(current.status['generation'], 2);
+        expect(connection.busy, isFalse);
+      },
+    );
+
+    test('mail domain saves require the normalized selection', () async {
+      const domains = ['QQ.COM', '163.com'];
+      respond = (action) async {
+        expect(action, {
+          'registration': {'operation': 'set-mail-domains', 'domains': domains},
+        });
+        return {
+          'state': 'mail-domains',
+          'domains': ['163.com', 'qq.com'],
+        };
+      };
+      expect(await management.registrationMailDomains(update: domains), [
+        '163.com',
+        'qq.com',
+      ]);
+      respond = (_) async => {
+        'state': 'mail-domains',
+        'domains': ['qq.com'],
+      };
+      await expectLater(
+        management.registrationMailDomains(update: domains),
+        unknown,
+      );
+      respond = (_) async => {
+        'state': 'mail-domains',
+        'domains': ['qq.com', 'qq.com'],
+      };
+      await expectLater(
+        management.registrationMailDomains(),
+        throwsFormatException,
+      );
+      respond = (_) async => {'state': 'mail-domains', 'domains': <String>[]};
+      expect(
+        await management.registrationMailDomains(update: const []),
+        isEmpty,
+      );
+    });
+
+    test(
+      'file transfer saves verify the selected limit and revision',
+      () async {
+        const update = (revision: 7, enabled: true, maxBytes: '1024');
+        const receipt = {'revision': 8, 'enabled': true, 'maxBytes': '1024'};
+        respond = (_) async => receipt;
+        expect(await management.fileTransferPolicy(update: update), receipt);
+        for (final result in [
+          {...receipt, 'revision': 9},
+          {...receipt, 'maxBytes': '2048'},
+          {...receipt, 'enabled': false},
+          null,
+        ]) {
+          respond = (_) async => result;
+          await expectLater(
+            management.fileTransferPolicy(update: update),
+            unknown,
+          );
+        }
+        respond = (_) async => {
+          'state': 'rejected',
+          'code': 'file_transfer_policy_changed',
+        };
+        await expectLater(
+          management.fileTransferPolicy(update: update),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'file_transfer_policy_changed',
+            ),
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'a missing write receipt expires once and late success is ignored',
+      (tester) async {
+        final pending = Completer<Object?>();
+        var writes = 0;
+        respond = (action) {
+          expect(action, 'stop');
+          writes++;
+          return pending.future;
+        };
+        final expired = expectLater(
+          management.service(ServerManagementAction.stop),
+          unknown,
+        );
+        await tester.pump(const Duration(seconds: 18));
+        await expired;
+        pending.complete({...status, 'state': 'stopped', 'plugins': null});
+        await tester.pump();
+        expect(management.status['state'], 'ready');
+        expect(connection.busy, isFalse);
+        expect(writes, 1);
+      },
+    );
+  });
 
   test('administrator native apply requires a stopped service and submits the selected digests', () async {
     final runtime = TestServerRuntime()
@@ -436,17 +628,22 @@ void main() {
       messenger.setMockMethodCallHandler(platform, null);
     });
     await connection.saveServer(runtime.origin, utf8.encode('{}'));
-    expect(await connection.serverNativeUpdate(), isNull);
+    expect(await connection.management?.nativeUpdate(), isNull);
     expect(await connection.signIn({}), isTrue);
-    expect(await connection.serverNativeUpdate(selection: selection), isNull);
+    expect(
+      await connection.management?.nativeUpdate(selection: selection),
+      isNull,
+    );
     expect(requests, isEmpty);
     expect(
-      (await connection.serverNativeUpdate())?['state'],
+      (await connection.management?.nativeUpdate())?['state'],
       'native-update-checked',
     );
-    await connection.manageAdministrator(action: ServerManagementAction.stop);
+    await connection.management?.service(ServerManagementAction.stop);
     expect(
-      (await connection.serverNativeUpdate(selection: selection))?['current'],
+      (await connection.management?.nativeUpdate(
+        selection: selection,
+      ))?['current'],
       candidate,
     );
     expect(requests, hasLength(3));

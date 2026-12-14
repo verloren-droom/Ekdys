@@ -55,33 +55,82 @@ bool validServerNetworkPolicy(Map<String, Object?> value) {
   return false;
 }
 
-bool validUserDetails(Map<String, Object?> value, String user) {
-  if (value.length == 2 && value['id'] == user) {
-    return const {'deleted', 'deletion_pending'}.contains(value['status']);
+extension ServerPolicies on ServerManagement {
+  Future<Map<String, Object?>?> networkPolicy({
+    ({String scope, int revision, Map<String, Object?> rules})? update,
+  }) async {
+    if (_status['userDirectory'] != true) return null;
+    return _request(
+      {
+        'network-policy': update == null
+            ? {'operation': 'read'}
+            : {
+                'operation': 'set',
+                'scope': update.scope,
+                'revision': update.revision,
+                'rules': update.rules,
+              },
+      },
+      mayCommit: update != null,
+      accept: (response) {
+        if (!validServerNetworkPolicy(response)) {
+          throw const FormatException('network_policy_invalid');
+        }
+        if (update != null) {
+          final actual = response['rules'] as Map;
+          final rules = update.rules;
+          if (response['scope'] != update.scope ||
+              response['revision'] != update.revision + 1 ||
+              actual['maxConnections'] != rules['maxConnections'] ||
+              actual['maxPerIp'] != rules['maxPerIp'] ||
+              !listEquals(actual['allow'] as List, rules['allow'] as List) ||
+              !listEquals(actual['deny'] as List, rules['deny'] as List)) {
+            throw const FormatException('network_policy_invalid');
+          }
+        }
+        return response;
+      },
+    );
   }
-  if (value
-      case {
-        'id': final String id,
-        'enabled': bool(),
-        'email': final String email,
-        'registeredDevices': final int devices,
-        'connections': final addresses,
-      }
-      when value.length == 5 &&
-          id == user &&
-          AccountConnection.validAccountMailbox(email) &&
-          devices >= 0 &&
-          devices <= 8) {
-    if (addresses == null) return true;
-    if (addresses case {'count': final int count, 'addresses': final List ips}
-        when addresses.length == 2 &&
-            count >= 0 &&
-            ips.length == count.clamp(0, 8)) {
-      return ips.every(
-        (v) =>
-            v is String && !v.contains('/') && canonicalServerNetwork(v) == v,
-      );
-    }
+
+  Future<Map<String, Object?>?> fileTransferPolicy({
+    ({int revision, bool enabled, String maxBytes})? update,
+  }) async {
+    if (_status['userDirectory'] != true) return null;
+    return _request(
+      {
+        'file-transfer-policy': update == null
+            ? {'operation': 'read'}
+            : {
+                'operation': 'set',
+                'revision': update.revision,
+                'enabled': update.enabled,
+                'maxBytes': update.maxBytes,
+              },
+      },
+      mayCommit: update != null,
+      accept: (response) {
+        final bytes = response['maxBytes'];
+        final revision = response['revision'];
+        if (response.length != 3 ||
+            response['enabled'] is! bool ||
+            revision is! int ||
+            revision < 0 ||
+            revision > 0xffffffff ||
+            bytes is! String ||
+            !RegExp(r'^[1-9][0-9]{0,19}$').hasMatch(bytes) ||
+            BigInt.parse(bytes).bitLength > 64) {
+          throw const FormatException('file_transfer_policy_invalid');
+        }
+        if (update != null &&
+            (bytes != update.maxBytes ||
+                response['enabled'] != update.enabled ||
+                revision < update.revision ||
+                revision > update.revision + 1)) {
+          throw const FormatException('file_transfer_policy_invalid');
+        }
+        return response;
+      },
+    );
   }
-  return false;
 }

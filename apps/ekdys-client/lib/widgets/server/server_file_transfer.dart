@@ -13,9 +13,7 @@ Future<void> editServerFileLimit(
 ) async {
   final session = connection.session;
   try {
-    final settings = await connection.manageAdministrator(
-      fileTransferPolicy: {'operation': 'read'},
-    );
+    final settings = await connection.management?.fileTransferPolicy();
     if (!context.mounted || settings == null || connection.session != session) {
       return;
     }
@@ -28,28 +26,25 @@ Future<void> editServerFileLimit(
         connection.session != session) {
       return;
     }
-    final saved = await connection.manageAdministrator(
-      fileTransferPolicy: {
-        'operation': 'set',
-        'revision': settings['revision'],
-        'enabled': selection.enabled,
-        'maxBytes': selection.bytes,
-      },
+    final saved = await connection.management?.fileTransferPolicy(
+      update: (
+        revision: settings['revision'] as int,
+        enabled: selection.enabled,
+        maxBytes: selection.bytes,
+      ),
     );
     if (context.mounted && saved != null && connection.session == session) {
       showClientSuccess(context, s.operationSaved);
     }
   } catch (error) {
     if (context.mounted && connection.session == session) {
-      await showClientError(
-        context,
-        s,
-        error is PlatformException &&
-                error.code == 'file_transfer_policy_changed'
-            ? s.serverFilePolicyChanged
-            : s.operationFailed,
-        presentation: ErrorPresentation.timedToast,
-      );
+      await showClientError(context, s, switch (error) {
+        PlatformException(code: 'file_transfer_policy_changed') =>
+          s.serverFilePolicyChanged,
+        PlatformException(code: 'account_management_unknown') =>
+          s.accountManagementUnknown,
+        _ => s.operationFailed,
+      }, presentation: ErrorPresentation.timedToast);
     }
   }
 }
