@@ -23,30 +23,35 @@ const optionalDevices = [
   "client.https.request",
 ] as const;
 const peer = ["client.peer.connect", "client.peer.listen"] as const;
-export const DEVICE_OPERATIONS = Object.freeze([...clipboard, ...optionalDevices] as const);
+// Keep the frozen catalogs out of bundles that only use unrelated SDK helpers.
+export const DEVICE_OPERATIONS = /* @__PURE__ */ deviceOperations();
+function deviceOperations() {
+  return Object.freeze([...clipboard, ...optionalDevices] as const);
+}
 export type DeviceOperation = typeof DEVICE_OPERATIONS[number];
 export function isDeviceOperation(value: unknown): value is DeviceOperation {
   return DEVICE_OPERATIONS.some(operation => operation === value);
 }
 
-export const CAPABILITIES = Object.freeze([
-  ...DEVICE_OPERATIONS,
-  "host.echo",
-  "host.media.decode",
-  "host.status",
-  "host.app.handle",
-  "host.event.subscribe",
-  "host.event.read",
-  "host.app.invoke",
-  "host.record.read",
-  "host.record.write",
-  "host.storage.read",
-  "host.storage.write",
-  ...peer,
-  "client.account.invoke",
-] as const);
-const optionalOnly = new Set<Capability>([...optionalDevices, ...peer]);
-
+export const CAPABILITIES = /* @__PURE__ */ capabilities();
+function capabilities() {
+  return Object.freeze([
+    ...DEVICE_OPERATIONS,
+    "host.echo",
+    "host.media.decode",
+    "host.status",
+    "host.app.handle",
+    "host.event.subscribe",
+    "host.event.read",
+    "host.app.invoke",
+    "host.record.read",
+    "host.record.write",
+    "host.storage.read",
+    "host.storage.write",
+    ...peer,
+    "client.account.invoke",
+  ] as const);
+}
 export type Capability = typeof CAPABILITIES[number];
 
 function isCapability(value: unknown): value is Capability {
@@ -195,7 +200,7 @@ export function parseManifest(text: string): PluginManifest {
       invalid(`${path}.purpose`, "expected nonempty text of at most 256 UTF-8 bytes without controls");
     }
     if (typeof permission.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
-    if (permission.required && optionalOnly.has(capability)) invalid(`${path}.required`, "capability requires optional access");
+    if (permission.required && (optionalDevices.some(id => id === capability) || peer.some(id => id === capability))) invalid(`${path}.required`, "capability requires optional access");
     permissions.push({ capability, scope: permission.scope as PermissionRequest["scope"], purpose: permission.purpose, required: permission.required });
   }
   const result: PluginManifest = {
