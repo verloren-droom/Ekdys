@@ -222,7 +222,12 @@ fn fixed_size_and_fresh_salt_cover_empty_full_and_repeated_candidates_across_key
         {"id":format!("c.{}", "d".repeat(94)),"packageHash":"2".repeat(64),"capabilities":capabilities},
     ]))
     .unwrap();
-    for plaintext in [&empty, &full, &public_policy(true)] {
+    let media = AuthorizationPolicy::from_value(json!([{
+        "id":"dev.test.media", "packageHash":"3".repeat(64),
+        "capabilities":["host.app.handle", "host.storage.read", "host.storage.write", "host.media.decode"]
+    }])).unwrap();
+    assert_eq!(encode_capability(Capability::MediaDecode), Ok(10));
+    for plaintext in [&empty, &full, &media, &public_policy(true)] {
         let first = key.seal(plaintext, &BINDING, 1).unwrap();
         let second = key.seal(plaintext, &BINDING, 1).unwrap();
         assert_eq!(first.len(), ENVELOPE_BYTES * 2);

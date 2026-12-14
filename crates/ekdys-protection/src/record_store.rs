@@ -16,7 +16,9 @@ impl RecordStore {
         plugin: &str,
         record_id: &str,
     ) -> Result<Self, ProtectionError> {
-        validate_record(record_id)?;
+        if !ekdys_core::valid_record_id(record_id) {
+            return Err(ProtectionError::InvalidInput);
+        }
         host.status(plugin)?;
         if owner.bound {
             return Err(ProtectionError::KeyOwnerBound);
@@ -162,7 +164,8 @@ impl RecordStore {
         Ok(())
     }
 
-    fn revision(&self) -> u64 {
+    /// Trusted owner metadata for conditional writes. Zero means no committed record.
+    pub fn revision(&self) -> u64 {
         self.current.as_ref().map_or(0, |record| record.revision)
     }
 }
@@ -178,18 +181,6 @@ fn associated_data(plugin: &str, record_id: &str) -> Vec<u8> {
         data.extend_from_slice(field);
     }
     data
-}
-
-fn validate_record(record: &str) -> Result<(), ProtectionError> {
-    if record.is_empty()
-        || record.len() > 64
-        || !record
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte))
-    {
-        return Err(ProtectionError::InvalidInput);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

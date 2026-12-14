@@ -280,10 +280,9 @@ fn request_startup_consent<I: InputSource>(
     let mut approved = true;
     for permission in &manifest.permissions {
         // Data access and decoding require their own later approval.
-        if matches!(
-            permission.capability,
-            Capability::StorageRead | Capability::StorageWrite | Capability::MediaDecode
-        ) {
+        if application_capability(permission.capability)
+            && permission.capability != Capability::AppHandle
+        {
             continue;
         }
         if !permitted(permission.capability) {

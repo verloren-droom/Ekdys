@@ -35,11 +35,14 @@ RFC1918_NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/1
 
 
 def default_lan_address():
-    """Read the default IPv4 route source without sending a datagram."""
+    """Use an explicitly selected private interface or the default route source."""
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
-            route.connect(("1.1.1.1", 9))
-            address = ipaddress.IPv4Address(route.getsockname()[0])
+        if "EKDYS_TEST_LAN_IPV4" in os.environ:
+            address = ipaddress.IPv4Address(os.environ["EKDYS_TEST_LAN_IPV4"])
+        else:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect(("1.1.1.1", 9))
+                address = ipaddress.IPv4Address(route.getsockname()[0])
     except (OSError, ValueError):
         raise RuntimeError("server_lan_address_unavailable") from None
     if not any(address in network for network in RFC1918_NETWORKS):
@@ -114,7 +117,7 @@ def certificates(directory, bind_address=None):
 
 def write_lan_startup_config(directory, worker, packages, trusted_key, configuration_hash,
                              address, *, storage=None):
-    """Exercise the server's default bind selection with one permitted test source."""
+    """Bind the test endpoint to the same private interface used by its only allowed source."""
     application, *extensions = packages
     config = {
         "certificate": "server.pem",
@@ -128,6 +131,8 @@ def write_lan_startup_config(directory, worker, packages, trusted_key, configura
         "networkPolicy": {"allow": [str(address)], "deny": [],
                           "maxConnections": 8, "maxPerIp": 8},
     }
+    if "EKDYS_TEST_LAN_IPV4" in os.environ:
+        config["bindAddress"] = str(address)
     if extensions:
         config["extension"] = str(extensions[0].resolve())
     if storage is not None:
@@ -529,6 +534,9 @@ class ServerProcess:
         extension = extensions[0] if extensions else None
         selection = {
             "approve app": (application, "host.app.handle"),
+            "approve record read": (application, "host.record.read"),
+            "approve record write": (application, "host.record.write"),
+            "approve media": (application, "host.media.decode"),
             "approve storage read": (application, "host.storage.read"),
             "approve storage write": (application, "host.storage.write"),
             "approve extension subscribe": (extension, "host.event.subscribe"),

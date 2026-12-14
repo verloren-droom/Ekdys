@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPSHandler, ProxyHandler
 
 from scripts import ROOT
-from scripts.ekdys_tools import server_fixture
+from scripts.ekdys_tools import server_client, server_fixture
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir
 
 
@@ -436,28 +436,102 @@ class ServerProcessLifecycleTests(unittest.TestCase):
             self.assertLessEqual(len(response.read(1025)), 1024)
 
     @staticmethod
-    def start_lan(server, directory, address, material=None):
+    def start_lan(server, directory, address, material=None, *, packages=None):
         if material is None:
             credentials = directory / "credentials.json"
-            material = server_fixture.create_credentials_file(credentials, server)
+            material = server_fixture.create_credentials_file(credentials, server, packages=packages)
             _, trust, administrator = material
             server_fixture.initialize_credentials_checkpoint(
                 server, credentials, directory / "checkpoint/current.json",
                 trust, administrator.configuration_hash,
             )
         _, trust, administrator = material
-        packages = (server_fixture.REFERENCE_APPLICATION_PACKAGE, server_fixture.REFERENCE_EXTENSION_PACKAGE)
+        consents = ()
+        if packages is None:
+            packages = (server_fixture.REFERENCE_APPLICATION_PACKAGE, server_fixture.REFERENCE_EXTENSION_PACKAGE)
+        else:
+            consents = (server_fixture.ServerProcess._approval_prompt("approve app", allow=True, packages=packages),)
         config = server_fixture.write_lan_startup_config(
             directory, WORKER, packages, trust, administrator.configuration_hash, address,
         )
         return server_fixture.ServerProcess(
             server, WORKER, directory, bootstrap_credentials=material,
-            startup_config=config, expected_address=address,
+            startup_config=config, expected_address=address, packages=packages, startup_consents=consents,
         )
 
     def assert_process_group_gone(self, process):
         with self.assertRaises(ProcessLookupError, msg="server left a member of its owned process group alive"):
             os.killpg(process.pid, 0)
+
+    def test_temporary_records_through_real_worker_and_independent_tls_sessions(self):
+        self.require_executables()
+        with tempfile.TemporaryDirectory(prefix="ekdys-drafts-") as temporary, ExitStack() as owners:
+            directory = Path(temporary)
+            address = server_fixture.default_lan_address()
+            server_fixture.certificates(directory, address)
+            plugin = directory / "drafts"
+            plugin.mkdir()
+            manifest = json.loads((server_fixture.REFERENCE_APPLICATION_PACKAGE / "plugin.json").read_text())
+            manifest["id"] = "dev.ekdys.drafts"
+            manifest["permissions"] = [
+                {"capability": capability, "scope": "self", "purpose": "Synthetic drafts",
+                 "required": capability == "host.app.handle"}
+                for capability in ("host.app.handle", "host.record.read", "host.record.write")
+            ]
+            (plugin / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+            (plugin / "plugin.js").write_text("""
+                globalThis.handle = input => {
+                    if (input.dataVersion === 1) {
+                        const request = {dataVersion: 1, record: "draft"};
+                        return input.request.value === "read"
+                            ? {...request, operation: "read_temporary"}
+                            : {...request, operation: "write_temporary", expected: null, value: input.request.value};
+                    }
+                    return {eventVersion: 1, state: null, events: [], view: {
+                        text: "Draft", inputBinding: "view", items: [],
+                        input: {id: "draft", label: "Draft", maxBytes: 512}
+                    }};
+                };
+            """, encoding="utf-8")
+            server = self.start_lan(SERVER, directory, address, packages=(plugin,))
+            owners.callback(server.close)
+            context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+            sessions = []
+            for token in server.credentials:
+                cookie = server_client.login(server.origin, context, token)
+                client = server_client.WebSocket(server.origin, context, cookie)
+                owners.callback(client.close)
+                sessions.append(client)
+            alice, bob = sessions
+
+            def request(client, request_id, value):
+                client.send({"version": 1, "kind": "data", "id": request_id,
+                             "revision": client.snapshot["revision"], "inputRevision": client.snapshot["inputRevision"],
+                             "action": "draft", "value": value})
+                result = client.read_json()
+                self.assertEqual((result["kind"], result["id"]), ("data_result", request_id))
+                return result
+
+            server.approve("approve record write", allow=False)
+            self.assertEqual(request(alice, 1, "first")["code"], "permission_denied")
+            server.approve("approve record write", allow=True)
+            self.assertEqual(request(alice, 2, "first")["revision"], "1")
+            self.assertEqual(request(alice, 3, "read")["code"], "permission_denied")
+            server.approve("approve record read", allow=True)
+            self.assertIsNone(request(bob, 1, "read")["value"])
+            self.assertEqual(request(bob, 2, "second")["revision"], "1")
+            self.assertEqual(request(alice, 4, "read")["value"], "first")
+            self.assertEqual(request(alice, 5, "replace")["code"], "storage_revision_conflict")
+            server.control("revoke record read")
+            self.assertEqual(request(bob, 3, "read")["code"], "permission_denied")
+            server.approve("approve record read", allow=True)
+            self.assertEqual(request(bob, 4, "read")["value"], "second")
+            process = server.process
+            for session in sessions:
+                session.close()
+            server.shutdown()
+            self.assert_process_group_gone(process)
 
     def test_real_management_lock_keeps_tls_health_and_requires_separate_fresh_approvals(self):
         self.require_executables()

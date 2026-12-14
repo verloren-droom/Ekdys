@@ -2,21 +2,17 @@
 //! Storage results do not commit application state or acknowledge durable events.
 
 use super::{Commit, Engine, Input, MAX_INTEGER, RequestControl};
-use serde::Serialize;
+use ekdys_core::{CallTicket, Capability};
+use serde::{Serialize, Serializer};
+use serde_json::Value;
+use zeroize::Zeroizing;
 
-#[cfg(feature = "sqlcipher")]
-use {
-    ekdys_core::{CallTicket, Capability},
-    serde::Serializer,
-    serde_json::Value,
-    zeroize::Zeroizing,
-};
-
-#[cfg(feature = "sqlcipher")]
 #[path = "data/action.rs"]
 mod action;
-#[cfg(feature = "sqlcipher")]
 pub(super) use action::StorageAction;
+#[path = "data/temporary.rs"]
+mod temporary;
+pub(super) use temporary::TemporaryRecords;
 #[cfg(feature = "sqlcipher")]
 #[path = "data/transform.rs"]
 mod transform;
@@ -54,7 +50,6 @@ pub struct DataResult {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum Outcome {
-    #[cfg(feature = "sqlcipher")]
     Read {
         operation: &'static str,
         revision: Option<String>,
@@ -71,7 +66,6 @@ pub enum Outcome {
         #[serde(serialize_with = "serialize_value")]
         value: Option<Zeroizing<String>>,
     },
-    #[cfg(feature = "sqlcipher")]
     Committed {
         operation: &'static str,
         revision: String,
@@ -86,7 +80,6 @@ pub enum Outcome {
     },
 }
 
-#[cfg(feature = "sqlcipher")]
 fn serialize_value<S: Serializer>(
     value: &Option<Zeroizing<String>>,
     serializer: S,
@@ -98,6 +91,10 @@ fn serialize_value<S: Serializer>(
 }
 
 impl DataResult {
+    pub fn outcome(&self) -> &Outcome {
+        &self.outcome
+    }
+
     pub fn into_outcome(self) -> Outcome {
         self.outcome
     }
@@ -178,7 +175,6 @@ impl Engine {
 
     /// An authenticated account may use an explicitly selected application input.
     /// The ingress owns account authorization and rechecks it through RequestControl.
-    #[cfg(feature = "sqlcipher")]
     pub fn dispatch_authenticated_account_input(
         &mut self,
         account: &str,
@@ -206,10 +202,7 @@ impl Engine {
     ) -> Result<DataResult, &'static str> {
         let counter = match index {
             Some(index) => &mut self.highest_request[index],
-            #[cfg(feature = "sqlcipher")]
             None => &mut self.participant_request,
-            #[cfg(not(feature = "sqlcipher"))]
-            None => return Err("invalid_subject"),
         };
         let id = counter
             .checked_add(1)
@@ -239,32 +232,10 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> DataResult {
         let id = input.id;
-        #[cfg(feature = "sqlcipher")]
-        let result = self.apply_data(subject, input, control);
-        #[cfg(not(feature = "sqlcipher"))]
-        let result = (|| {
-            let view = self.view()?;
-            self.validate_input_revisions(view, input.revision, input.input_revision)?;
-            Self::validate_public_input(view, &input.action, &input.value)?;
-            self.apply_data(subject, input, control)
-        })();
-        match result {
-            Ok(result) => result,
-            Err(code) => DataResult::failure(id, code),
-        }
+        self.apply_data(subject, input, control)
+            .unwrap_or_else(|code| DataResult::failure(id, code))
     }
 
-    #[cfg(not(feature = "sqlcipher"))]
-    fn apply_data(
-        &mut self,
-        _subject: &str,
-        _input: Input,
-        _control: Option<&RequestControl<'_>>,
-    ) -> Result<DataResult, &'static str> {
-        Err("storage_unsupported")
-    }
-
-    #[cfg(feature = "sqlcipher")]
     fn apply_data(
         &mut self,
         subject: &str,
@@ -274,37 +245,68 @@ impl Engine {
         let (pending, job) = self.prepare_data_selection(subject, input, control)?;
         let stopped = || Self::check_request(control).is_err();
         let evaluated = job.execute(&stopped);
-        self.complete_data_selection(pending, evaluated, control, None)
+        self.complete_data_selection(pending, evaluated, control)
     }
 
-    #[cfg(feature = "sqlcipher")]
     pub(super) fn finish_selected_data(
         &mut self,
+        subject: &str,
         id: u64,
         ticket: CallTicket,
         action: StorageAction,
         control: Option<&RequestControl<'_>>,
     ) -> Result<DataResult, &'static str> {
         Self::check_request(control)?;
-        let store = self.storage.as_mut().ok_or("storage_unavailable")?;
+        let current = || {
+            if let Some(control) = control {
+                control.check_commit()?;
+            }
+            self.host
+                .validate_call(&self.app.manifest().id, &ticket, Capability::AppHandle)
+                .map_err(|error| error.code())
+        };
         let outcome = match action {
+            StorageAction::ReadTemporary { record } => self.temporary.read(
+                &self.host,
+                &self.app.manifest().id,
+                subject,
+                &record,
+                current,
+            )?,
+            StorageAction::WriteTemporary {
+                record,
+                expected,
+                value,
+            } => self.temporary.write(
+                &self.host,
+                &self.app.manifest().id,
+                subject,
+                record,
+                (expected, &value),
+                current,
+            )?,
+            #[cfg(feature = "sqlcipher")]
             StorageAction::WriteUpload { .. } | StorageAction::Transform { .. } => {
                 return Err("invalid_storage_action");
             }
+            #[cfg(feature = "sqlcipher")]
             StorageAction::Read { record } => {
-                let record = store.begin_read(&self.host, &record)?.finish(&self.host)?;
-                let (revision, value) = text_record(record, MAX_DATA_BYTES)?;
+                let store = self.storage.as_mut().ok_or("storage_unavailable")?;
+                let pending = store.begin_read(&self.host, &record)?;
+                current()?;
+                let (revision, value) = text_record(pending.finish(&self.host)?, MAX_DATA_BYTES)?;
                 Outcome::Read {
                     operation: "read",
                     revision: revision.map(|revision| revision.to_string()),
                     value,
                 }
             }
+            #[cfg(feature = "sqlcipher")]
             StorageAction::ReadRange { record, range } => {
-                let chunk = store
-                    .begin_read_range(&self.host, &record, range)?
-                    .finish(&self.host)?;
-                match chunk {
+                let store = self.storage.as_mut().ok_or("storage_unavailable")?;
+                let pending = store.begin_read_range(&self.host, &record, range)?;
+                current()?;
+                match pending.finish(&self.host)? {
                     Some(chunk) => Outcome::Range {
                         operation: "read_range",
                         revision: Some(chunk.revision.to_string()),
@@ -321,11 +323,13 @@ impl Engine {
                     },
                 }
             }
+            #[cfg(feature = "sqlcipher")]
             StorageAction::Write {
                 record,
                 expected,
                 value,
             } => {
+                let store = self.storage.as_mut().ok_or("storage_unavailable")?;
                 let pending = store.begin_write(
                     &self.host,
                     &record,
@@ -338,22 +342,15 @@ impl Engine {
                     &self.host,
                     &self.app.manifest().id,
                     &ticket,
-                    || Self::check_request(control),
+                    || control.map_or(Ok(()), RequestControl::check_commit),
                 )?;
-                return Ok(DataResult::new(
-                    id,
-                    Outcome::Committed {
-                        operation: "write",
-                        revision: revision.to_string(),
-                        value: None,
-                    },
-                ));
+                Outcome::Committed {
+                    operation: "write",
+                    revision: revision.to_string(),
+                    value: None,
+                }
             }
         };
-        self.host
-            .finish_call(&self.app.manifest().id, ticket, Capability::AppHandle)
-            .map_err(|error| error.code())?;
-        Self::check_request(control)?;
         Ok(DataResult::new(id, outcome))
     }
 
@@ -374,7 +371,6 @@ impl Engine {
         StorageAction::parse(&raw)
     }
 
-    #[cfg(feature = "sqlcipher")]
     pub(super) fn serialize_storage_request(
         &self,
         subject: &str,
@@ -386,7 +382,6 @@ impl Engine {
             .expect("validated data request must serialize within its budget")
     }
 
-    #[cfg(feature = "sqlcipher")]
     fn serialize_data_input(
         &self,
         subject: &str,
@@ -415,7 +410,6 @@ impl Engine {
     }
 }
 
-#[cfg(feature = "sqlcipher")]
 pub(super) const MAX_DATA_BYTES: usize = 2_048;
 
 #[cfg(feature = "sqlcipher")]
@@ -442,10 +436,10 @@ fn commit_write(
     ticket: &CallTicket,
     current: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<u64, &'static str> {
-    let authorized = host
-        .validate_call(application, ticket, Capability::AppHandle)
-        .map_err(|error| error.code())
-        .and_then(|()| current());
+    let authorized = current().and_then(|()| {
+        host.validate_call(application, ticket, Capability::AppHandle)
+            .map_err(|error| error.code())
+    });
     if let Err(code) = authorized {
         pending.cancel()?;
         return Err(code);
@@ -453,7 +447,6 @@ fn commit_write(
     pending.commit(host)
 }
 
-#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DataInput<'a> {
@@ -466,7 +459,6 @@ struct DataInput<'a> {
     request: DataRequest<'a>,
 }
 
-#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 struct RecordInput<'a> {
     #[serde(rename = "fileTransferLimit", skip_serializing_if = "Option::is_none")]
@@ -474,7 +466,6 @@ struct RecordInput<'a> {
     value: Option<&'a str>,
 }
 
-#[cfg(feature = "sqlcipher")]
 #[derive(Serialize)]
 struct DataRequest<'a> {
     id: u64,

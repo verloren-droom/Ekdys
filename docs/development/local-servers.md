@@ -35,7 +35,7 @@ ekdys-server --serve-config startup.json EXPECTED_SHA256
 
 ## 独立应用进程的账号插件监听
 
-SQLCipher 构建提供以下启动形式。应用仍使用原受保护启动、权限同意及存储装配，账号目录单独绑定其已有当前权威。两个入口必须选择同一部署标识。`APP` 选择部署的应用包。客户端包摘要由部署方独立核对，`ACTION` 使用应用的公开动作。
+服务端支持通过以下入口装配账号插件。仅使用临时记录的应用可选择默认构建，持久记录需要 SQLCipher 构建及对应的存储装配。应用沿用受保护启动和权限同意，账号目录单独绑定其已有当前权威。两个入口必须选择同一部署标识。`APP` 选择部署的应用包。客户端包摘要由部署方独立核对，`ACTION` 使用应用的公开动作。
 
 ```text
 ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION [--announcements ABSOLUTE_FILE] [--additional-source IPV4] \

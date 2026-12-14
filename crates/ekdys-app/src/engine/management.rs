@@ -52,6 +52,13 @@ fn storage_usage(data: Option<u64>, revision: Option<u64>, can_clear_cache: bool
 }
 
 impl Engine {
+    pub(super) fn clear_application(&mut self) {
+        self.cancel_extension();
+        self.temporary = Default::default();
+        self.state = Value::Null;
+        self.view = None;
+    }
+
     /// Apply a verified deployment restriction; this never grants consent or
     /// recreates a disabled application, session, delivery or expired permit.
     pub fn apply_authorization(
@@ -78,9 +85,7 @@ impl Engine {
         self.prune_extension();
         if !app_capabilities.contains(&Capability::AppHandle) {
             let changed = self.view.is_some();
-            self.cancel_extension();
-            self.state = Value::Null;
-            self.view = None;
+            self.clear_application();
             return Ok(if changed {
                 ControlEffect::ApplicationChanged
             } else {
@@ -253,9 +258,7 @@ impl Engine {
         if capability != Capability::AppHandle {
             return Ok(ControlEffect::Unchanged);
         }
-        self.cancel_extension();
-        self.state = Value::Null;
-        self.view = None;
+        self.clear_application();
         Ok(ControlEffect::ApplicationChanged)
     }
 
@@ -295,9 +298,7 @@ impl Engine {
             "lock authorization" => {
                 self.clear_uploads();
                 self.host.lock_authorization();
-                self.cancel_extension();
-                self.state = Value::Null;
-                self.view = None;
+                self.clear_application();
                 #[cfg(feature = "sqlcipher")]
                 self.lock_attached_storage()?;
                 Ok(ControlEffect::ApplicationChanged)
@@ -313,9 +314,7 @@ impl Engine {
                     .disable(&self.app.manifest().id)
                     .map_err(|e| e.code())?;
                 self.clear_uploads();
-                self.cancel_extension();
-                self.state = Value::Null;
-                self.view = None;
+                self.clear_application();
                 Ok(ControlEffect::ApplicationChanged)
             }
             "start app" => {

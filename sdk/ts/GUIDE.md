@@ -52,7 +52,9 @@ const value = createPluginApiRequest({
 
 实际部署须选择并批准提供方和消费者包。请求使用消费者声明的完整操作范围和提供方声明的输入字段。字段含义、对象访问规则和结果由提供方的公开契约定义。 [插件 API 契约](../../docs/contracts/host/plugin-host.md#同宿主只读插件-api)
 
-`host.record.read/write`仍仅用于独立Rust内存保护模块；`host.storage.read/write`用于受控SQLCipher产品存储。两组能力及各自读写分别批准，内存记录权限不能扩大为持久化。JS处理器可返回严格StorageAction，由Rust执行所选记录操作；客户端可经原认证WSS使用SDK构造请求、解析回执并完整下载或分段上传记录。存储许可不交付任意SQL、路径、数据库连接、裸钥或供钥／恢复入口，SDK／manifest／客户端自报同意不构成授权。
+服务端应用的 `DataHandler` 可通过 `StorageAction` 选择当前用户的加密临时记录（`read_temporary`、`write_temporary`），分别申请 `host.record.read` 和 `host.record.write`。持久读写使用 `read` 和 `write`，分别申请 `host.storage.read` 和 `host.storage.write`。四项均为可选权限。使用账号控件时，临时记录的成功回执可用 `parseDataResult(input.accountResult.value)` 解析。修改已有记录时将回执的 `revision` 作为 `expected` 传回。正文、版本和结果格式见[数据调用契约](../../docs/contracts/host/storage.md#插件选择的公开数据调用)。
+
+本地探针使用 `ekdys-cli run PACKAGE_DIR`。同时声明回显和状态查询时，用 `--action host.status` 选择查询。只声明状态查询的探针直接执行查询。处理器收到 `{"capability":"host.status"}` 后返回 `{ capability: "host.status", payload: null }`，宿主向终端返回这个插件自身的标识和状态。
 
 普通worker入口为同步`globalThis.handle(input)`，返回形状由调用入口定义。本地action的`PluginAction`仅允许`host.echo`和`host.status`，示例返回`{ capability, payload }`；事件、持久发布和数据处理器使用各自声明类型，不能混用返回协议。宿主在调用和结果提交时独立检查票据及当前授权。普通同步入口拒绝Promise；显式P2P worker入口另允许一次有界exchange及同VM异步续算，见本文隔离异步说明与[worker契约](../../docs/contracts/host/worker.md#交互式客户端计算)。模块加载、npm包解析和任意宿主对象不在这些接口中；manifest依赖只用于宿主生命周期检查。
 

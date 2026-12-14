@@ -13,6 +13,7 @@ sqlcipher = ["dep:ekdys-storage", "ekdys-storage/sqlcipher", "dep:data-encoding"
 
 [dependencies]
 ekdys-core.workspace = true
+ekdys-protection.workspace = true
 ekdys-media = { path = "../ekdys-media", optional = true }
 ekdys-executor.workspace = true
 ekdys-package.workspace = true

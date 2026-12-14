@@ -115,14 +115,7 @@ pub struct RecordChunk {
     pub value: Zeroizing<Vec<u8>>,
 }
 
-/// Shared namespace and record syntax; validity does not grant data access.
-pub fn valid_identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.:-".contains(&byte)
-        })
-}
+pub use ekdys_core::valid_record_id as valid_identifier;
 
 /// Persisted rows also include event keys created only by the typed event API.
 /// Public namespaces and record operations retain their narrower syntax.

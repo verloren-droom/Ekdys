@@ -103,66 +103,120 @@ fn approve_fixture(host: &mut Host, manifest: &Manifest) -> Result<(), &'static 
     Ok(())
 }
 
-fn run_probe(path: &Path, fixture: bool) -> Result<(), CallError> {
-    // Snapshot source before consent; do not execute a changed package after approval.
+const RUN_USAGE: &str = "ekdys-cli run PACKAGE_DIR [--action host.echo|host.status]";
+
+fn run_fixture(path: &Path) -> Result<(), CallError> {
     let package = Package::read(path)?;
     let manifest = package.manifest();
-    if fixture {
-        let expected = match manifest.id.as_str() {
-            "dev.ekdys.probe-js" => {
-                "55994d8d635ed120949463828744744f7678067e943f2f96b2b05ae5f9720257"
-            }
-            "dev.ekdys.probe-ts" => {
-                "a70392382400b8c88772fcad51069d17abd0f0a92a32b418ac83ccdf6f7bd6f4"
-            }
-            _ => return Err("fixture_package_mismatch".into()),
+    let expected = match manifest.id.as_str() {
+        "dev.ekdys.probe-js" => "55994d8d635ed120949463828744744f7678067e943f2f96b2b05ae5f9720257",
+        "dev.ekdys.probe-ts" => "a70392382400b8c88772fcad51069d17abd0f0a92a32b418ac83ccdf6f7bd6f4",
+        _ => return Err("fixture_package_mismatch".into()),
+    };
+    package.require_sha256(expected)?;
+    let mut host = Host::new().map_err(|error| error.code())?;
+    host.install(manifest.clone())
+        .map_err(|error| error.code())?;
+    write_stdout(format_args!(
+        "M1 first-party fixture: synthetic input; no identity/OS sandbox qualification.\n"
+    ))?;
+    approve_fixture(&mut host, manifest)?;
+    host.enable(&manifest.id).map_err(|error| error.code())?;
+    run_echo(&mut host, &package)
+}
+
+fn run_local(path: &Path, selected: Option<&OsStr>) -> Result<(), CallError> {
+    // Use the same admitted snapshot for presentation, consent and execution.
+    let package = Package::read(path)?;
+    let manifest = package.manifest();
+    let requested = local_action(manifest, selected)?;
+    let mut host = authorize_local(manifest, requested)?;
+    if requested == Capability::Status {
+        let input = serde_json::json!({"capability": requested}).to_string();
+        let status = execute(&host, &package, &input, requested)?;
+        return write_stdout(format_args!("{status}\n")).map_err(CallError::from);
+    }
+    run_echo(&mut host, &package)
+}
+
+fn local_action(manifest: &Manifest, selected: Option<&OsStr>) -> Result<Capability, CallError> {
+    if manifest.target != "server" {
+        return Err("unsupported_action".into());
+    }
+    let actions = [Capability::Echo, Capability::Status];
+    let declares = |capability| {
+        manifest
+            .permissions
+            .iter()
+            .any(|p| p.capability == capability)
+    };
+    let requested = match selected {
+        Some(name) => actions
+            .into_iter()
+            .find(|cap| name == cap.as_str())
+            .ok_or("unsupported_action")?,
+        None => actions
+            .into_iter()
+            .find(|cap| declares(*cap))
+            .ok_or("unsupported_action")?,
+    };
+    if !declares(requested) {
+        return Err("permission_undeclared".into());
+    }
+    if manifest
+        .permissions
+        .iter()
+        .any(|p| p.required && !actions.contains(&p.capability))
+    {
+        return Err("unsupported_action".into());
+    }
+    Ok(requested)
+}
+
+fn authorize_local(manifest: &Manifest, requested: Capability) -> Result<Host, CallError> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err("interactive_consent_required".into());
+    }
+    write_stdout(format_args!(
+        "Local first-party plugin host; use only source you have reviewed.\n\
+         Plugin: {}\nDeclared publisher (not verified): {}\nTarget: {}\nAction: {}\n\
+         No network, persistent data, Node, or device capabilities are exposed.\n",
+        manifest.id,
+        manifest.publisher,
+        manifest.target,
+        requested.as_str()
+    ))?;
+    if !prompt("Install this local package without granting permissions?")? {
+        return Err("installation_cancelled".into());
+    }
+    let mut host = Host::new().map_err(|error| error.code())?;
+    host.install(manifest.clone())
+        .map_err(|error| error.code())?;
+    for permission in &manifest.permissions {
+        if !permission.required && permission.capability != requested {
+            continue;
+        }
+        let consent = if prompt(&permission_question(permission))? {
+            Consent::Allow
+        } else {
+            Consent::Deny
         };
-        package.require_sha256(expected)?;
+        host.decide(
+            &manifest.id,
+            permission.capability,
+            consent,
+            Duration::from_secs(3600),
+        )
+        .map_err(|error| error.code())?;
     }
-    let mut host = Host::new().map_err(|e| e.code())?;
-    host.install(manifest.clone()).map_err(|e| e.code())?;
-    if fixture {
-        // Test-only authorization; fixed synthetic input, no user data or external effects.
-        write_stdout(format_args!(
-            "M1 first-party fixture: synthetic input; no identity/OS sandbox qualification.\n"
-        ))?;
-        approve_fixture(&mut host, manifest)?;
-    } else {
-        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-            return Err("interactive_consent_required".into());
-        }
-        write_stdout(format_args!(
-            "Local first-party plugin host; use only source you have reviewed.\n"
-        ))?;
-        write_stdout(format_args!(
-            "Plugin: {}\nDeclared publisher (not verified): {}\nTarget: server\n",
-            manifest.id, manifest.publisher
-        ))?;
-        write_stdout(format_args!(
-            "No network, persistent data, Node, or device capabilities are exposed.\n"
-        ))?;
-        if !prompt("Install this local package without granting permissions?")? {
-            return Err("installation_cancelled".into());
-        }
-        for p in &manifest.permissions {
-            let question = permission_question(p);
-            let consent = if prompt(&question)? {
-                Consent::Allow
-            } else {
-                Consent::Deny
-            };
-            host.decide(
-                &manifest.id,
-                p.capability,
-                consent,
-                Duration::from_secs(3600),
-            )
-            .map_err(|e| e.code())?;
-        }
-    }
-    host.enable(&manifest.id).map_err(|e| e.code())?;
+    host.enable(&manifest.id).map_err(|error| error.code())?;
+    Ok(host)
+}
+
+fn run_echo(host: &mut Host, package: &Package) -> Result<(), CallError> {
+    let manifest = package.manifest();
     let input = r#"{"message":"synthetic probe","sequence":1}"#;
-    let result = execute(&host, &package, input, Capability::Echo)?;
+    let result = execute(host, package, input, Capability::Echo)?;
     if result != parse_json(input).map_err(|_| "fixture_error")? {
         return Err("probe_mismatch".into());
     }
@@ -385,10 +439,16 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
                 ))
             }).map_err(CallError::from)
         }
-        [command, path] if command == "run" => run_probe(Path::new(path), false),
-        [command, path] if command == "fixture" => run_probe(Path::new(path), true),
+        [command, help] if command == "run" && help == "--help" => {
+            write_stdout(format_args!("{RUN_USAGE}\n")).map_err(CallError::from)
+        }
+        [command, path] if command == "run" => run_local(Path::new(path), None),
+        [command, path, option, action] if command == "run" && option == "--action" => {
+            run_local(Path::new(path), Some(action))
+        }
+        [command, path] if command == "fixture" => run_fixture(Path::new(path)),
         [command, path] if command == "widget-fixture" => run_widget_fixture(Path::new(path)),
-        _ => Err("usage: ekdys-cli [inspect PACKAGE_DIR | inspect --json ... | run PACKAGE_DIR | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
+        _ => Err("usage: ekdys-cli [inspect PACKAGE_DIR | inspect --json ... | run PACKAGE_DIR [--action host.echo|host.status] | fixture PACKAGE_DIR | widget-fixture PACKAGE_DIR | gui --help | package --help | p2p --help | server --help | update --help]".into()),
     }
 }
 

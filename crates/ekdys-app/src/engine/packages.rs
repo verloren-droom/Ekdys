@@ -36,8 +36,12 @@ impl PreparedPlugins {
                     || !application_capability(permission.capability)
                     || (permission.capability == Capability::MediaDecode
                         && !cfg!(feature = "media"))
-                    || (permission.capability != Capability::AppHandle
-                        && (!cfg!(feature = "sqlcipher") || permission.required))
+                    || (permission.capability != Capability::AppHandle && permission.required)
+                    || (!cfg!(feature = "sqlcipher")
+                        && matches!(
+                            permission.capability,
+                            Capability::StorageRead | Capability::StorageWrite
+                        ))
             })
         {
             return Err("invalid_application_package");

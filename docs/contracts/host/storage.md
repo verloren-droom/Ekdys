@@ -103,6 +103,8 @@ Engine验证当前连接、主体、视图及声明后，将当前应用state编
 {"dataVersion":1,"operation":"write","record":"subject:alice","expected":null,"value":"example"}
 ```
 
+临时记录操作使用相同字段，操作名和回执中的 `operation` 为 `read_temporary` 或 `write_temporary`。宿主将记录绑定到当前应用和经过认证的 `request.source`。每个主体最多 16 条，每个应用实例最多 1024 条，到达配额后仍可更新已有记录。临时记录按应用运行期管理，停用或锁定后重新读取取得新状态。每条记录使用独立的认证加密密钥，读写各需 `host.record.read` 或 `host.record.write` 的可选授权。控制台以 `approve record read`、`approve record write` 分别批准，以 `revoke record read`、`revoke record write` 分别撤销。服务端默认构建支持临时记录，持久操作需要已就绪的 SQLCipher 存储。 [内存记录保护](data-protection.md)
+
 `record`为`[a-z0-9_.:-]{1,64}`；写入`value`为最多2,048个UTF-8字节的合法Unicode字符串，允许空字符串及经JSON转义的控制字符。此存储正文预算独立于客户端公开输入的512B预算，处理器不能借较大正文预算扩大公开输入。`expected`必须显式为null或规范正十进制字符串：null仅创建缺失记录，字符串仅更新匹配修订；字符串不含前导零，范围为`"1"..="9223372036854775807"`。修订使用字符串以保留完整i64正数范围。原生库仍支持更大的BLOB；经普通`read`动作读取超2,048B或非UTF-8的已有值，明确返回`storage_value_unsupported`，不截断、不替换。
 
 服务端在`engine/data/action`直接解码一个封闭的标量对象，不先构建通用JSON值树。除`expected`外，显式null不能替代缺失字段；各动作只接受自己的完整字段组合，未知／重复字段（含转义后的同名字段）、非对象、嵌套值及尾随内容均拒绝。写入正文解码成功后立即由`Zeroizing<String>`持有，超限、后续字段失败或动作组合不合法都会释放并清零该自有正文；成功时转移给原存储执行路径，不另复制正文。这不保证JSON解码器内部暂存、运行时原输出或系统分配器所有历史副本都被清零；原输入／输出owner及其预算和清理责任仍按各自契约执行。
@@ -111,7 +113,7 @@ Engine验证当前连接、主体、视图及声明后，将当前应用state编
 
 每次数据调用均须原`AppHandle`开始授权。Unix显式`sqlcipher`构建将处理器选择阶段拆为准备、纯计算和最终执行：actor保留原票据、主体／连接代次、当前state对应的精确`revision`及`inputRevision`，计算线程只取得已准入不可变应用包的共享引用、本次自有且释放时清零的有界输入及只读停止观察。完成后仍由actor严格校验输出，复核当前连接、原请求期限、任务取消、原Host票据及两个修订；只有输入声明未变不足以接受读取旧state的选择结果。任一授权代次或快照变化均拒绝旧结果，不刷新期限、不重新执行处理器。并发、输入顺序及回收预算统一见[数据选择的有界调度](events.md#数据选择的有界调度)。
 
-普通data在公共输入／修订检查、确认附着Store及原AppHandle开始授权通过后，由原Store执行`check_available`；已锁定或退役时在序列化选择输入和创建计算任务之前返回`storage_locked`或`storage_unavailable`，不执行处理器。同步dispatch和actor准备共用这一入口；合法新请求号仍先消耗，拒绝不会回退floor。Engine不复制Store状态或推测处理器会选择读还是写；可用性检查不代替后续具体能力、记录、CAS、配额、路径及开始／最终授权。冷解锁或显式关闭后由新owner认证重开，均沿原恢复流程，不重试被拒请求、不复活原任务或自动恢复grant。
+仅使用持久存储的应用在公共输入、修订及原 AppHandle 授权通过后，由附着的 Store 执行`check_available`；已锁定或退役时在序列化选择输入和创建计算任务之前返回`storage_locked`或`storage_unavailable`，不执行处理器。同步dispatch和actor准备共用这一入口；合法新请求号仍先消耗，拒绝不会回退floor。Engine不复制Store状态或推测处理器会选择读还是写；可用性检查不代替后续具体能力、记录、CAS、配额、路径及开始／最终授权。冷解锁或显式关闭后由新owner认证重开，均沿原恢复流程，不重试被拒请求、不复活原任务或自动恢复grant。
 
 通过上述复核后才进入原Store的读／写开始及最终授权。读值只有在Store完成读授权、原`AppHandle`最终复核和[请求控制](events.md#公开请求寿命与取消)检查均通过后才可交付；请求检查覆盖连接关闭、会话到期、停机及原入队前期限。写候选在原`AppHandle`最终复核或请求检查失败时，由原owner显式cancel／ROLLBACK；回滚／清理错误保持可见，不用停止原因覆盖。通过这些前提后，Store仍在真实COMMIT前完成自己的最终授权；成功COMMIT才形成`committed`。最终准入后发生的撤销、断线、停机或期限到达不能追溯取消内核已完成的提交，也不能把成功或提交未知改写为拒绝；回执丢失不表示未执行。
 

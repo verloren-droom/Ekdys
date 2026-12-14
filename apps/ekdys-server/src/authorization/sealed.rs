@@ -236,36 +236,35 @@ impl<'a> PolicyReader<'a> {
     }
 }
 
+// The index is the stable wire byte in an authenticated version-1 policy.
+// Append new server capabilities without renumbering stored decisions.
+const POLICY_CAPABILITIES: &[Capability] = &[
+    Capability::Echo,
+    Capability::Status,
+    Capability::AppHandle,
+    Capability::EventSubscribe,
+    Capability::EventRead,
+    Capability::AppInvoke,
+    Capability::RecordRead,
+    Capability::RecordWrite,
+    Capability::StorageRead,
+    Capability::StorageWrite,
+    Capability::MediaDecode,
+];
+
 fn encode_capability(capability: Capability) -> Result<u8, &'static str> {
-    Ok(match capability {
-        Capability::Echo => 0,
-        Capability::Status => 1,
-        Capability::AppHandle => 2,
-        Capability::EventSubscribe => 3,
-        Capability::EventRead => 4,
-        Capability::AppInvoke => 5,
-        Capability::RecordRead => 6,
-        Capability::RecordWrite => 7,
-        Capability::StorageRead => 8,
-        Capability::StorageWrite => 9,
-        _ => return Err("invalid_authorization_policy"),
-    })
+    POLICY_CAPABILITIES
+        .iter()
+        .position(|entry| *entry == capability)
+        .and_then(|index| u8::try_from(index).ok())
+        .ok_or("invalid_authorization_policy")
 }
 
 fn decode_capability(value: u8) -> Result<Capability, &'static str> {
-    match value {
-        0 => Ok(Capability::Echo),
-        1 => Ok(Capability::Status),
-        2 => Ok(Capability::AppHandle),
-        3 => Ok(Capability::EventSubscribe),
-        4 => Ok(Capability::EventRead),
-        5 => Ok(Capability::AppInvoke),
-        6 => Ok(Capability::RecordRead),
-        7 => Ok(Capability::RecordWrite),
-        8 => Ok(Capability::StorageRead),
-        9 => Ok(Capability::StorageWrite),
-        _ => Err("invalid_authorization_policy"),
-    }
+    POLICY_CAPABILITIES
+        .get(usize::from(value))
+        .copied()
+        .ok_or("invalid_authorization_policy")
 }
 
 #[cfg(test)]

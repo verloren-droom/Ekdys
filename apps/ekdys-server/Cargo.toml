@@ -41,6 +41,9 @@ nix = { workspace = true, features = ["feature", "fs", "poll", "process", "user"
 [target.'cfg(windows)'.dependencies]
 mio.workspace = true
 
+[dev-dependencies]
+ekdys-protection.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["signal", "process", "time"] }
 

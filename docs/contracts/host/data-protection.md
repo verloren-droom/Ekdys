@@ -18,7 +18,7 @@
 
 ## 目的与信任前提
 
-验证现有Host调用前/最终授权，能与独立内存KeyOwner、标准认证加密、锁定和单记录版本提交组合。仅使用合成字节，不接入JS、网络、UI、文件、数据库、真实账号或业务插件。共用manifest增加`host.record.read/self`和`host.record.write/self`，分别只授权该插件自身的内存记录读取和写入；Rust及TS声明校验一致。应用处理、echo或其他权限不隐含任何记录访问权，读写之间不互相授予；不授予文件、持久化、导出或网络能力，不新增JS记录调用接口。
+服务端应用通过 [数据调用](storage.md#插件选择的公开数据调用) 使用受信 Rust 所有者管理的加密临时记录。每条记录独占一个密钥和存储实例，按应用和受信主体隔离。处理器选择记录名，宿主掌握主体、授权、密钥和交付。读写分别需要 `host.record.read/self` 和 `host.record.write/self`。应用停用、授权锁定、运行失败导致宿主关闭或进程退出时释放临时记录和密钥。单独撤销读或写权限保留数据，由宿主拒绝该方向的新调用和失效的在途调用。
 
 受信调用方分别拥有Host、KeyOwner及RecordStore，串行管理授权、锁定和操作。KeyOwner独占随机钥/nonce、锁定gate、解锁epoch及进程内身份，初始锁定且未绑定。RecordStore独占固定HostIdentity、plugin及包含固定record目标的附加认证数据（AAD）、Store身份、绑定的KeyOwner身份和唯一可选当前版本/密文；不持密钥、owner引用/Arc或第二份锁定状态。Pending只拥有开始时的Store身份、epoch、版本、Host票据及私有候选缓冲，不保活Host、Store或KeyOwner。
 
@@ -32,7 +32,7 @@ HostIdentity和owner身份都是不可由外部构造/序列化的进程内实�
 
 两项权限可分别声明为必需或可选。撤销必需权限按Host规则停用插件；撤销可选写权限后，新合法读取仍可继续，反向同理。任何授权决定仍推进插件整体代次，使两类在途票据失效；重新批准不复活旧Pending。期限在最终步骤按对应能力复核，过期读取不能交付已解密的Pending。
 
-owner显式unlock后才能使用；lock立即拒绝新操作及完成在途结果。record ID为1–64个ASCII小写字母、数字、点或连字符，构造时验证一次。明文最多65,536字节，允许空内容；空内容与无记录不同。编码头与原文一起加密，合法记录密文在26–65,562字节内；密钥层复制前核对含tag的16–65,562范围，完整认证后由codec拒绝短头/未知编码。错误仅含静态分类或HostError，不携带内容、密钥、路径或密码库异常。
+owner显式unlock后才能使用；lock立即拒绝新操作及完成在途结果。record ID为1–64个ASCII小写字母、数字、点、下划线、冒号或连字符，构造时验证一次。明文最多65,536字节，允许空内容；空内容与无记录不同。编码头与原文一起加密，合法记录密文在26–65,562字节内；密钥层复制前核对含tag的16–65,562范围，完整认证后由codec拒绝短头/未知编码。错误仅含静态分类或HostError，不携带内容、密钥、路径或密码库异常。
 
 - begin_write只借用Store、独占借用owner并接受显式Compression：明文边界→owner身份→锁定→创建Host→Host begin_call(RecordWrite)→版本可递增→受限编码→seal，返回绑定开始记录版本及owner epoch的PendingWrite。
 - begin_read借用Store及owner：owner身份→锁定→创建Host→Host begin_call(RecordRead)→记录存在→完整认证解密→编码边界及有界解压，返回PendingRead。

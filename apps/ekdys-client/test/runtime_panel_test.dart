@@ -823,7 +823,7 @@ void main() {
       (
         capability: 'host.echo',
         scope: 'self',
-        purpose: 'Render a view\u202e',
+        purpose: 'Return a local result\u202e',
         required: true,
       ),
       (
@@ -872,10 +872,10 @@ void main() {
       [true, true, false],
     );
     expect(find.text(s.pluginKeychainSigningRequired), findsOneWidget);
-    expect(find.text('Run the plugin interface'), findsOneWidget);
+    expect(find.text('Return local results'), findsOneWidget);
     final scope = find.text('Applies to: The main instance of dev.test.source');
     final purpose = find.text(
-      r'Plugin’s stated purpose: Render a view\u{202e}',
+      r'Plugin’s stated purpose: Return a local result\u{202e}',
     );
     Future<void> tapControl(String key) async {
       final control = find.byKey(ValueKey(key));
@@ -937,7 +937,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, '确认并启用'), findsOneWidget);
     expect(find.widgetWithText(TextButton, '取消'), findsOneWidget);
-    expect(find.text('运行插件界面'), findsOneWidget);
+    expect(find.text('返回本地计算结果'), findsOneWidget);
     expect(find.text('读取应用事件内容'), findsOneWidget);
     expect(find.text('适用范围：应用 dev.test.source 的主实例'), findsNothing);
     await tapControl('permission-details-host.event.read');

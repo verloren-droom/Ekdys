@@ -220,7 +220,7 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
     let changed = Package::read(&files.0).unwrap();
     assert_ne!(snapshot.sha256(), changed.sha256());
     assert_eq!(
-        run_probe(&files.0, true),
+        run_fixture(&files.0),
         Err("package_reference_mismatch".into())
     );
 
@@ -335,7 +335,7 @@ fn cli_refuses_noninteractive_consent() {
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/plugins/probe-js");
         assert_eq!(
-            run_probe(&root, false),
+            run_local(&root, None),
             Err("interactive_consent_required".into())
         );
     }

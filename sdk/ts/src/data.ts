@@ -28,12 +28,15 @@ export type StorageTransform = { dataVersion: 1; value: string | null; response:
 
 /** A canonical positive decimal string; the host validates it before any write. */
 export type DataRevision = string;
+/** Temporary operations are scoped by the host to this application and
+ * authenticated subject. Stopping the application drops all temporary records.
+ */
 export type StorageAction =
-  | { dataVersion: 1; operation: "read"; record: string }
+  | { dataVersion: 1; operation: "read" | "read_temporary"; record: string }
   | { dataVersion: 1; operation: "transform"; record: string; guards?: string[]; fileTransferPolicy?: boolean }
   | { dataVersion: 1; operation: "read_range"; record: string; expected: DataRevision | null; offset: number; length: number }
   | { dataVersion: 1; operation: "write_upload"; record: string; expected: DataRevision | null; totalBytes: number }
-  | { dataVersion: 1; operation: "write"; record: string; expected: DataRevision | null; value: string };
+  | { dataVersion: 1; operation: "write" | "write_temporary"; record: string; expected: DataRevision | null; value: string };
 /** Select one controlled record operation from validated business input.
  * Rust owns the encrypted Store, grants, revision/CAS checks and commit result;
  * the handler receives no connection, path, SQL or key and changes no live view.
@@ -53,9 +56,9 @@ export type DataRangeResult = DataResultBase & (
 );
 export type DataFailureResult = DataResultBase & { status: "rejected" | "unknown"; code: string };
 export type DataResult = (DataResultBase & (
-  | { status: "read"; operation: "read"; revision: null; value: null }
-  | { status: "read"; operation: "read"; revision: DataRevision; value: string }
-  | { status: "committed"; operation: "write"; revision: DataRevision; value: null }
+  | { status: "read"; operation: "read" | "read_temporary"; revision: null; value: null }
+  | { status: "read"; operation: "read" | "read_temporary"; revision: DataRevision; value: string }
+  | { status: "committed"; operation: "write" | "write_temporary"; revision: DataRevision; value: null }
   | { status: "read"; operation: "transform"; revision: DataRevision | null; value: string }
   | { status: "committed"; operation: "transform"; revision: DataRevision; value: string }
 )) | DataRangeResult | DataFailureResult;
@@ -113,7 +116,7 @@ export function parseStorageAction(source: string): StorageAction {
   const parsed = parse(source, MAX_REQUEST_BYTES, code);
   const operation = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
     ? parsed.operation : undefined;
-  const readsRecord = operation === "read" || operation === "transform";
+  const readsRecord = operation === "read" || operation === "read_temporary" || operation === "transform";
   const guarded = operation === "transform" && parsed !== null &&
     typeof parsed === "object" && Object.hasOwn(parsed, "guards");
   const policy = operation === "transform" && parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "fileTransferPolicy");
@@ -145,7 +148,7 @@ export function parseStorageAction(source: string): StorageAction {
         !safeInteger(action.totalBytes, true) || action.totalBytes > MAX_RECORD_BYTES) invalid(code);
     return parsed as StorageAction;
   }
-  if (operation !== "write" || (action.expected !== null && !recordRevision(action.expected)) || !body(action.value)) {
+  if ((operation !== "write" && operation !== "write_temporary") || (action.expected !== null && !recordRevision(action.expected)) || !body(action.value)) {
     invalid(code);
   }
   return parsed as StorageAction;
@@ -209,9 +212,9 @@ function parseResult(source: string): { result: DataResult; binary: string | nul
   } else if (result.operation === "transform" && (status === "read" || status === "committed")) {
     if (!body(result.value) || (!(status === "read" && result.revision === null) &&
         !recordRevision(result.revision))) invalid(code);
-  } else if (status === "read" && result.operation === "read") {
+  } else if (status === "read" && (result.operation === "read" || result.operation === "read_temporary")) {
     if (result.revision === null ? result.value !== null : !recordRevision(result.revision) || !body(result.value)) invalid(code);
-  } else if (status === "committed" && result.operation === "write") {
+  } else if (status === "committed" && (result.operation === "write" || result.operation === "write_temporary")) {
     if (!recordRevision(result.revision) || result.value !== null) invalid(code);
   } else if (status === "range" && result.operation === "read_range") {
     if (!safeInteger(result.offset, true) || result.offset > MAX_RECORD_BYTES) invalid(code);

@@ -1,9 +1,12 @@
 """Finite synthetic confirmation journeys through the actual local CLI PTY."""
 from contextlib import contextmanager
 import errno
+import json
 import os
+from pathlib import Path
 import select
 import subprocess
+import tempfile
 import time
 import tty
 import unittest
@@ -88,14 +91,14 @@ class Dialogue:
 
 
 @contextmanager
-def running_cli():
+def running_cli(package="tests/fixtures/plugins/probe-js", *options):
     master, slave = os.openpty()
     process = None
     try:
         # Preserve exact UTF-8 bytes, LF/CRLF and the absence of a newline.
         tty.setraw(slave)
         process = subprocess.Popen(
-            [str(cargo_target_dir(os.environ) / "debug/ekdys-cli"), "run", "tests/fixtures/plugins/probe-js"],
+            [str(cargo_target_dir(os.environ) / "debug/ekdys-cli"), "run", package, *options],
             cwd=ROOT, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
             start_new_session=True,
         )
@@ -119,6 +122,55 @@ def running_cli():
 
 
 class CliConsentTests(unittest.TestCase):
+    def test_status_uses_the_selected_ticket_and_only_reports_host_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            manifest = json.loads((ROOT / "tests/fixtures/plugins/probe-js/plugin.json").read_text())
+            manifest["id"] = "dev.test.local"
+            manifest["permissions"][0]["required"] = False
+            (package / "plugin.json").write_text(json.dumps(manifest))
+            program = package / "plugin.js"
+            selection = ("--action", "host.status")
+            program.write_text("globalThis.handle = () => ({capability:'host.echo',payload:null});")
+            with running_cli(package, *selection) as changed:
+                changed.wait_for(INSTALL_PROMPT)
+                changed.send(b"y\n")
+                changed.wait_for(STATUS_PROMPT)
+                changed.send(b"y\n")
+                self.assertEqual(changed.wait_for_exit(), 1)
+                self.assertEqual(changed.stderr, b"capability_changed\n")
+
+            program.write_text("globalThis.handle = input => ({capability:input.capability,"
+                               "payload:{id:'dev.test.other',state:'disabled'}});")
+            for approve in (False, True):
+                with running_cli(package, *selection) as run:
+                    run.wait_for(INSTALL_PROMPT)
+                    run.send(b"y\n")
+                    run.wait_for(STATUS_PROMPT)
+                    self.assertIn(b"Allow host.status", run.stdout)
+                    self.assertNotIn(b"Allow host.echo", run.stdout)
+                    run.send(b"y\n" if approve else b"n\n")
+                    self.assertEqual(run.wait_for_exit(), 0 if approve else 1)
+                    self.assertNotIn(b"dev.test.other", run.stdout)
+                    if approve:
+                        self.assertIn(b'{"id":"dev.test.local","state":"enabled"}', run.stdout)
+                    else:
+                        self.assertEqual(run.stderr, b"permission_denied\n")
+
+            manifest["permissions"].pop(0)
+            (package / "plugin.json").write_text(json.dumps(manifest))
+            with running_cli(package, "--action", "host.echo") as missing:
+                self.assertEqual(missing.wait_for_exit(), 1)
+                self.assertEqual(missing.stderr, b"permission_undeclared\n")
+                self.assertEqual(missing.stdout, b"")
+            with running_cli(package) as automatic:
+                automatic.wait_for(INSTALL_PROMPT)
+                automatic.send(b"y\n")
+                automatic.wait_for(STATUS_PROMPT)
+                automatic.send(b"y\n")
+                self.assertEqual(automatic.wait_for_exit(), 0)
+                self.assertIn(b'{"id":"dev.test.local","state":"enabled"}', automatic.stdout)
+
     def test_full_unterminated_replies_reject_then_new_cli_recovers(self):
         failures = []
         for stage in ["install", "required permission"]:
@@ -139,8 +191,6 @@ class CliConsentTests(unittest.TestCase):
             recovered.send(b"y" + b" " * 126 + b"\n")
             recovered.wait_for(ECHO_PROMPT)
             recovered.send(b"Y" + b" " * 125 + b"\r\n")
-            recovered.wait_for(STATUS_PROMPT)
-            recovered.send(b"n\n")
             recovery = recovered.wait_for_exit()
             recovery_stdout = bytes(recovered.stdout)
             recovery_stderr = bytes(recovered.stderr)
@@ -149,6 +199,7 @@ class CliConsentTests(unittest.TestCase):
         self.assertEqual(recovery_stderr, b"")
         self.assertIn(COMPLETED, recovery_stdout)
         self.assertIn(REVOKED, recovery_stdout)
+        self.assertNotIn(STATUS_PROMPT, recovery_stdout)
         for stage, rejected, rejected_stdout, rejected_stderr in failures:
             with self.subTest(stage=stage):
                 self.assertEqual(rejected, 1, "full unterminated confirmation must finish while PTY remains open")

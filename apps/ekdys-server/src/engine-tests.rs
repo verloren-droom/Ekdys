@@ -35,6 +35,8 @@ mod request_lifecycle;
 mod storage;
 #[path = "engine-tests/subjects.rs"]
 mod subjects;
+#[path = "engine-tests/temporary.rs"]
+mod temporary;
 
 #[cfg(not(all(feature = "sqlcipher", unix)))]
 #[test]

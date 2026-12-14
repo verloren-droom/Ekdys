@@ -21,6 +21,15 @@ pub fn version_parts(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(parsed)
 }
 
+/// Shared namespace and record syntax; validity does not grant data access.
+pub fn valid_record_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.:-".contains(&byte)
+        })
+}
+
 /// Byte ceiling for a declared plugin input and its UTF-8 event value.
 pub const MAX_PLUGIN_INPUT_BYTES: usize = 2048;
 /// Upload one storage page, including its bounded request metadata.

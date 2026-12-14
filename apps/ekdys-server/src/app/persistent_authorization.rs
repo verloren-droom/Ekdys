@@ -69,6 +69,8 @@ impl PermissionCommand {
     pub fn parse(command: &str) -> Option<Self> {
         match command {
             "approve app" => Some(Self::Approve(Capability::AppHandle)),
+            "approve record read" => Some(Self::Approve(Capability::RecordRead)),
+            "approve record write" => Some(Self::Approve(Capability::RecordWrite)),
             "approve storage read" => Some(Self::Approve(Capability::StorageRead)),
             "approve storage write" => Some(Self::Approve(Capability::StorageWrite)),
             "approve media" => Some(Self::Approve(Capability::MediaDecode)),
@@ -76,6 +78,8 @@ impl PermissionCommand {
             "approve extension read" => Some(Self::Approve(Capability::EventRead)),
             "approve extension invoke" => Some(Self::Approve(Capability::AppInvoke)),
             "revoke app" => Some(Self::Revoke(Capability::AppHandle)),
+            "revoke record read" => Some(Self::Revoke(Capability::RecordRead)),
+            "revoke record write" => Some(Self::Revoke(Capability::RecordWrite)),
             "revoke storage read" => Some(Self::Revoke(Capability::StorageRead)),
             "revoke storage write" => Some(Self::Revoke(Capability::StorageWrite)),
             "revoke media" => Some(Self::Revoke(Capability::MediaDecode)),

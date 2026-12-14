@@ -39,7 +39,9 @@ JSON文本最大16,384 UTF-8字节，manifest根、权限项、依赖项及贡�
 
 Manifest 与 JSON 行为样例在 `tests/fixtures/` 单一维护，Rust 与 TS 分别验证。共用ekdys-package负责插件包文件边界、SHA-256准入和不可变快照；CLI的run/inspect及各fixture没有单独绕过。包读取拒绝目录及manifest/entry符号链接、非普通文件和超限；不把此检查视作抵御恶意本地文件系统竞争的完整安全安装器。纯Host::install仍只是受信低层manifest/能力状态接口，不把它称为完整来源验证。
 
-`host.storage.read`与`host.storage.write`使用精确`self`范围，分别控制受信Rust存储提供方交付该插件自身加密存储记录与提交其写入；当前调用方限定为独立[SQLCipher参考组合](encrypted-storage.md)。开始操作及最终交付/提交各自复核当前Host、插件、能力和票据；读写分别批准，`host.record.read/write`只覆盖原内存记录，不能授予存储权限。声明或批准存储能力不交付数据库连接、SQL、文件句柄、原始密钥、供钥/恢复或授权管理接口，不增加JS存储调用入口，也不允许未加密持久化。8项声明上限保持，不因已识别的能力种类增加而扩大。
+应用处理器通过 [StorageAction](storage.md#插件选择的公开数据调用) 请求操作。服务端按 `self` 范围独立批准临时记录的 `host.record.read`、`host.record.write` 和持久记录的 `host.storage.read`、`host.storage.write`。宿主保管密钥、SQL 和数据库连接，在开始和最终交付或提交时检查权限。每份清单最多声明八项。
+
+`ekdys-cli run PACKAGE_DIR [--action host.echo|host.status]` 在交互终端运行本地探针。默认优先执行已声明的回显，只有状态查询时自动选择该操作。宿主在执行脚本前选定能力并核对清单，提示必需权限和选定操作，脚本返回的能力必须匹配票据。回显使用固定合成输入，状态查询的输入是 `{"capability":"host.status"}`，终端只显示宿主取得的本插件标识和启用状态。客户端插件通过控件宿主运行。
 
 CLI的`inspect PACKAGE_DIR`、`run PACKAGE_DIR`、`fixture PACKAGE_DIR`及`widget-fixture PACKAGE_DIR`均显式接收插件包目录，相对路径按调用时工作目录解释；运行期不从编译时源码目录、语言标签或固定安装位置定位参考插件包。fixture自动批准前还须检查对应合成角色：probe仅允许`dev.ekdys.probe-js`或`dev.ekdys.probe-ts`，widget仅允许`dev.ekdys.widget`；自动授权前还须核对该合成夹具的精确摘要，ID本身不证明可信，错误角色明确拒绝，不扩大到其它准入插件包的自动授权。旧js/ts标签不再作为选择器，若作为目录输入则只按普通路径校验，缺失时明确拒绝。空宿主不启动worker；执行插件时启动独立Cargo应用`ekdys-worker`，CLI本身不提供worker模式。
 

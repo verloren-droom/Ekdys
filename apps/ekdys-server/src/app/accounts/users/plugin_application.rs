@@ -102,9 +102,6 @@ pub(in crate::app) fn split(
     if args.first().is_none_or(|flag| flag != "--plugin-account") {
         return Ok(None);
     }
-    if !cfg!(feature = "sqlcipher") {
-        return Err("storage_feature_required");
-    }
     let end = args
         .iter()
         .enumerate()

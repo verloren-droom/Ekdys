@@ -3,9 +3,10 @@
 
 #[path = "data.rs"]
 mod data;
-#[cfg(feature = "sqlcipher")]
 #[path = "data_evaluation.rs"]
 mod data_evaluation;
+#[path = "evaluation.rs"]
+mod evaluation;
 #[path = "executions.rs"]
 mod executions;
 #[path = "extension.rs"]
@@ -41,7 +42,9 @@ mod upload;
 
 pub use data::{DataResult, DispatchResult, Outcome as DataOutcome};
 #[cfg(feature = "sqlcipher")]
-pub use data_evaluation::{AccountList, PendingData, PreparedData, PreparedDataDispatch};
+pub use data_evaluation::AccountList;
+pub use data_evaluation::{PendingData, PreparedData, PreparedDataDispatch};
+pub use evaluation::{EvaluatedSelection, SelectionJob};
 pub use executions::ExecutionMetrics;
 pub use management::{ControlEffect, PluginStorageClear, Status};
 pub const SERVER_GRANT_LIFETIME: Duration = Duration::from_secs(900);
@@ -50,9 +53,7 @@ pub use protocol::ParsedRequest;
 pub use publication::PublicationResult;
 pub use request::{REQUEST_TIMEOUT, RequestControl};
 #[cfg(feature = "sqlcipher")]
-pub use selection::{
-    EvaluatedSelection, PendingSelection, PreparedSelectionDispatch, SelectionJob, SelectionStep,
-};
+pub use selection::{PendingSelection, PreparedSelectionDispatch, SelectionStep};
 pub use upload::UploadResult;
 
 use crate::{
@@ -90,6 +91,8 @@ pub fn application_capability(capability: Capability) -> bool {
     matches!(
         capability,
         Capability::AppHandle
+            | Capability::RecordRead
+            | Capability::RecordWrite
             | Capability::StorageRead
             | Capability::StorageWrite
             | Capability::MediaDecode
@@ -174,7 +177,10 @@ pub struct FileTransferLimit {
 #[cfg(feature = "sqlcipher")]
 impl FileTransferLimit {
     pub fn new(bytes: Option<u64>, guard: Option<std::fs::File>) -> Self {
-        Self { bytes, _guard: guard }
+        Self {
+            bytes,
+            _guard: guard,
+        }
     }
     fn check(&self, length: usize) -> Result<(), &'static str> {
         if self.bytes.is_some_and(|limit| length as u64 > limit) {
@@ -201,6 +207,7 @@ pub struct Engine {
     #[cfg(feature = "sqlcipher")]
     file_limit_reader: Option<Box<FileLimitReader>>,
     host: Host,
+    temporary: data::TemporaryRecords,
     #[cfg(feature = "sqlcipher")]
     storage: Option<ekdys_storage::Store>,
     #[cfg(feature = "sqlcipher")]
@@ -216,7 +223,6 @@ pub struct Engine {
     input_revision: u64,
     subject_ids: [String; SUBJECT_COUNT],
     highest_request: [u64; SUBJECT_COUNT],
-    #[cfg(feature = "sqlcipher")]
     participant_request: u64,
     queue: VecDeque<Delivery>,
     inflight: Option<InFlight>,
@@ -334,6 +340,7 @@ impl Engine {
             #[cfg(feature = "sqlcipher")]
             file_limit_reader: None,
             host,
+            temporary: data::TemporaryRecords::default(),
             #[cfg(feature = "sqlcipher")]
             storage: None,
             #[cfg(feature = "sqlcipher")]
@@ -349,7 +356,6 @@ impl Engine {
             input_revision: 0,
             subject_ids: subjects,
             highest_request: [0; SUBJECT_COUNT],
-            #[cfg(feature = "sqlcipher")]
             participant_request: 0,
             queue: VecDeque::new(),
             inflight: None,
@@ -364,7 +370,10 @@ impl Engine {
     }
 
     #[cfg(feature = "sqlcipher")]
-    pub fn set_file_limit_reader(&mut self, read: impl Fn() -> Result<FileTransferLimit, &'static str> + Send + 'static) {
+    pub fn set_file_limit_reader(
+        &mut self,
+        read: impl Fn() -> Result<FileTransferLimit, &'static str> + Send + 'static,
+    ) {
         self.file_limit_reader = Some(Box::new(read));
     }
 
@@ -402,8 +411,7 @@ impl Engine {
         #[cfg(feature = "sqlcipher")]
         self.close_attached_storage()?;
         self.host.lock_authorization();
-        self.state = Value::Null;
-        self.view = None;
+        self.clear_application();
         Ok(())
     }
 
@@ -458,9 +466,7 @@ impl Engine {
             self.execution_failure = Some("worker_cleanup_failed");
             self.host.lock_authorization();
             self.clear_uploads();
-            self.cancel_extension();
-            self.state = Value::Null;
-            self.view = None;
+            self.clear_application();
         }
     }
 

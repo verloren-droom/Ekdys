@@ -74,7 +74,12 @@ fn app_manifest() -> Manifest {
 
 fn storage_manifest() -> Manifest {
     let mut manifest = app_manifest();
-    for capability in [Capability::StorageRead, Capability::StorageWrite] {
+    for capability in [
+        Capability::StorageRead,
+        Capability::StorageWrite,
+        Capability::RecordRead,
+        Capability::RecordWrite,
+    ] {
         manifest.permissions.push(Permission {
             capability,
             scope: "self".into(),
@@ -776,6 +781,10 @@ fn runtime_approval_requires_a_new_yes_for_each_target_and_keeps_other_commands_
             ControlAction::ApproveApplication(Capability::StorageWrite),
             ControlAction::RevokeApplication(Capability::StorageRead),
             ControlAction::RevokeApplication(Capability::StorageWrite),
+            ControlAction::ApproveApplication(Capability::RecordWrite),
+            ControlAction::ApproveApplication(Capability::RecordRead),
+            ControlAction::RevokeApplication(Capability::RecordWrite),
+            ControlAction::RevokeApplication(Capability::RecordRead),
             ControlAction::ApproveExtension(Capability::EventRead),
             ControlAction::Command("metrics".into()),
             ControlAction::ApproveExtension(Capability::EventSubscribe),
@@ -847,8 +856,8 @@ fn runtime_approval_requires_a_new_yes_for_each_target_and_keeps_other_commands_
                 "storage write approved without its own confirmation",
             ));
         }
-        writer.write_all(b"yes\nrevoke storage read\nrevoke storage write\napprove extension read\ndeny\napprove extension subscribe\nYES\napprove extension invoke\n\napprove extension read\nyes\nmetrics\n")?;
-        for _ in 0..5 {
+        writer.write_all(b"yes\nrevoke storage read\nrevoke storage write\napprove record read\ndeny\napprove record write\nyes\napprove record read\nyes\nrevoke record write\nrevoke record read\napprove extension read\ndeny\napprove extension subscribe\nYES\napprove extension invoke\n\napprove extension read\nyes\nmetrics\n")?;
+        for _ in 0..9 {
             completed
                 .recv_timeout(Duration::from_secs(2))
                 .map_err(io::Error::other)?;

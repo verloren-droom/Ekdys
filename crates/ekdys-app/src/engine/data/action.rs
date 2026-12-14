@@ -10,23 +10,36 @@ const INVALID: &str = "invalid_storage_action";
 const MAX_ACTION_BYTES: usize = 16_384;
 
 pub(in super::super) enum StorageAction {
+    ReadTemporary {
+        record: String,
+    },
+    WriteTemporary {
+        record: String,
+        expected: Option<u64>,
+        value: Zeroizing<String>,
+    },
+    #[cfg(feature = "sqlcipher")]
     Read {
         record: String,
     },
+    #[cfg(feature = "sqlcipher")]
     Transform {
         record: String,
         guards: Vec<String>,
         file_transfer_policy: bool,
     },
+    #[cfg(feature = "sqlcipher")]
     ReadRange {
         record: String,
         range: ekdys_storage::ReadRange,
     },
+    #[cfg(feature = "sqlcipher")]
     Write {
         record: String,
         expected: Option<u64>,
         value: Zeroizing<String>,
     },
+    #[cfg(feature = "sqlcipher")]
     WriteUpload {
         record: String,
         expected: Option<u64>,
@@ -37,6 +50,8 @@ pub(in super::super) enum StorageAction {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Operation {
+    ReadTemporary,
+    WriteTemporary,
     Read,
     Transform,
     ReadRange,
@@ -55,8 +70,8 @@ struct WireAction {
     #[serde(deserialize_with = "one")]
     data_version: u8,
     operation: Operation,
-    #[serde(default)]
-    file_transfer_policy: bool,
+    #[serde(default, deserialize_with = "policy")]
+    file_transfer_policy: Option<bool>,
     record: String,
     #[serde(default, deserialize_with = "guards")]
     guards: Vec<String>,
@@ -70,6 +85,10 @@ struct WireAction {
     length: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     total_bytes: Option<f64>,
+}
+
+fn policy<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 
 fn guards<'de, D: de::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -106,6 +125,7 @@ fn number<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> 
     f64::deserialize(d).map(Some)
 }
 
+#[cfg(feature = "sqlcipher")]
 fn integer(value: f64, maximum: usize) -> Result<usize, &'static str> {
     if value.is_finite() && value.fract() == 0.0 && (0.0..=maximum as f64).contains(&value) {
         Ok(value as usize)
@@ -121,13 +141,13 @@ impl StorageAction {
         }
         let JsonObject(wire): JsonObject<WireAction> =
             serde_json::from_str(raw).map_err(|_| INVALID)?;
-        if wire.file_transfer_policy && !matches!(wire.operation, Operation::Transform)
+        if wire.file_transfer_policy.is_some() && !matches!(wire.operation, Operation::Transform)
             || wire.data_version != 1
-            || !ekdys_storage::valid_identifier(&wire.record)
+            || !ekdys_core::valid_record_id(&wire.record)
             || wire.guards.iter().enumerate().any(|(index, guard)| {
                 !matches!(wire.operation, Operation::Transform)
                     || guard == &wire.record
-                    || !ekdys_storage::valid_identifier(guard)
+                    || !ekdys_core::valid_record_id(guard)
                     || wire.guards[..index].contains(guard)
             })
         {
@@ -141,14 +161,27 @@ impl StorageAction {
             wire.length,
             wire.total_bytes,
         ) {
+            (Operation::ReadTemporary, None, None, None, None, None) => Ok(Self::ReadTemporary {
+                record: wire.record,
+            }),
+            (Operation::WriteTemporary, Some(expected), Some(value), None, None, None) => {
+                Ok(Self::WriteTemporary {
+                    record: wire.record,
+                    expected,
+                    value,
+                })
+            }
+            #[cfg(feature = "sqlcipher")]
             (Operation::Read, None, None, None, None, None) => Ok(Self::Read {
                 record: wire.record,
             }),
+            #[cfg(feature = "sqlcipher")]
             (Operation::Transform, None, None, None, None, None) => Ok(Self::Transform {
                 record: wire.record,
                 guards: wire.guards,
-                file_transfer_policy: wire.file_transfer_policy,
+                file_transfer_policy: wire.file_transfer_policy.unwrap_or(false),
             }),
+            #[cfg(feature = "sqlcipher")]
             (Operation::ReadRange, Some(expected), None, Some(offset), Some(length), None) => {
                 let range = ekdys_storage::ReadRange::new(
                     expected,
@@ -161,11 +194,13 @@ impl StorageAction {
                     range,
                 })
             }
+            #[cfg(feature = "sqlcipher")]
             (Operation::Write, Some(expected), Some(value), None, None, None) => Ok(Self::Write {
                 record: wire.record,
                 expected,
                 value,
             }),
+            #[cfg(feature = "sqlcipher")]
             (Operation::WriteUpload, Some(expected), None, None, None, Some(total_bytes)) => {
                 Ok(Self::WriteUpload {
                     record: wire.record,

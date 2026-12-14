@@ -72,7 +72,6 @@ impl ParsedRequest {
                 })
     }
 
-    #[cfg(feature = "sqlcipher")]
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         self.parsed.as_ref().map(|_| ()).map_err(|error| *error)
     }
@@ -90,7 +89,6 @@ pub(super) fn one<'de, D: de::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     }
 }
 
-#[cfg(feature = "sqlcipher")]
 pub(super) fn record_revision(text: &str) -> Option<u64> {
     if text.is_empty()
         || text.len() > 19

@@ -43,6 +43,27 @@ test("transform selects one record and bounds its private projection", () => {
   ]) assert.throws(() => result(malformed), DataValidationError);
 });
 
+test("temporary actions and receipts keep the authenticated subject outside plugin selection", () => {
+  const load = { dataVersion: 1, operation: "read_temporary", record: "draft:one" };
+  const save = { ...load, operation: "write_temporary", expected: null, value: "草稿" };
+  for (const request of [load, save, { ...save, expected: "1", value: "" }]) {
+    assert.deepEqual(action(request), request);
+    assert.throws(() => action({ ...request, source: "subject:other" }), DataValidationError);
+    assert.throws(() => action({ ...request, fileTransferPolicy: false }), DataValidationError);
+  }
+  for (const request of [{ ...save, expected: "01" }, { ...load, expected: null },
+    { ...save, value: "é".repeat(1025) }, { ...load, record: "../draft" }]) {
+    assert.throws(() => action(request), DataValidationError);
+  }
+  for (const receipt of [
+    { ...read(1), operation: load.operation },
+    { ...committed(2, "1"), operation: save.operation },
+    { ...read(3, "1", "草稿"), operation: load.operation },
+  ]) assert.deepEqual(result(receipt), receipt);
+  assert.throws(() => result({ ...read(4), operation: save.operation }), DataValidationError);
+  assert.throws(() => result({ ...committed(5, "1"), operation: load.operation }), DataValidationError);
+});
+
 test("SDK preserves exact CAS revisions through missing, create, update and conflict receipts", () => {
   const firstRead = JSON.parse(createDataRequest({ id: 1, revision: 7, inputRevision: 3, action: "record", value: '{"operation":"read"}' }));
   assert.deepEqual(firstRead, {

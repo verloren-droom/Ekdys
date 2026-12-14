@@ -89,7 +89,7 @@ Rust语言本身不授予系统权限；权限由实际进程身份、OS沙箱�
 
 客户端P2P的`client.peer.connect`／`client.peer.listen`分别声明，只允许client／self／可选能力。每次交换通过同一Host申请并由受信控制明确批准原插件、对端、用途及本次数据释放；通用grant不跳过逐次批准。已准入包由CLI源索引绑定原插件，worker输出不能选择另一插件或切换原连接／监听能力；实际输出正文摘要进入逐次同意。模式、地址／验证名称及原Pairing由CLI在worker前固定，同意描述从该上下文取得目标和CRL摘要，批准后只消费原配置执行；本地加密配对记录只确认本机profile下的精确对端／用途，创建、材料更新及撤销由受信CLI控制，不授予插件或设备权限；设备模式额外验证独立公钥签名的证书绑定，固定同key和单调证书修订，不构成统一设备目录或全局撤销状态，网络对端不能授予本地许可；失效／取消停止后续释放，发送后异常保留unknown。异步SDK的参考装配同样由CLI精确准入包绑定真实插件选择，不从PeerRequest取得插件身份，仍沿原Host逐次批准；可选Node控制器不是插件沙箱，批准回调和秘密材料不得交给插件。当前窄接口及安装端剩余边界见[P2P契约](../contracts/host/peer-connections.md)。
 
-当前声明明确区分`host.record.read/write`的内存记录与`host.storage.read/write`的加密持久记录，两组均仅接受`self`，各方向单独批准；内存访问不继承持久访问，写入也不隐含读取。存储能力用于受信Rust的SQLCipher参考组合及M2可选[产品适配与事件Engine接线](../contracts/host/storage.md)，提供方在开始与最终交付/事务提交时复核当前授权；本地JS action入口继续拒绝。权限不授予任意SQL、文件访问、数据库连接、裸钥、供钥/恢复或管理操作，具体声明边界见[宿主契约](../contracts/host/plugin-host.md#manifest-版本-1)。
+服务端应用通过数据处理器选择临时记录（`host.record.read`、`host.record.write`）或持久记录（`host.storage.read`、`host.storage.write`）。四项均使用 `self` 范围，读写分别批准。宿主在操作开始和交付或提交时复核授权。临时记录按应用实例和认证主体隔离，应用停用或授权锁定时销毁。持久记录由应用的 SQLCipher 存储管理。插件只提交操作描述，密钥、数据库连接和文件由宿主持有。 [数据调用](../contracts/host/storage.md#插件选择的公开数据调用) · [宿主契约](../contracts/host/plugin-host.md#manifest-版本-1)
 
 当前[加密文件供钥后端](../contracts/host/provider-record.md)已通过记录绑定的caller公钥、240B新挑战／64B调用方证明和基于独立精确选择的批准约束调用方；该证明不产生Host grant。供钥记录主密钥及调用方签名种子的系统保管、OS最终接收者隔离、独立全局current及产品恢复政策仍须分别验收。
 

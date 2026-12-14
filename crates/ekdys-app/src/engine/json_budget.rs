@@ -1,6 +1,5 @@
 use serde::Serialize;
 use std::io::{self, Write};
-#[cfg(feature = "sqlcipher")]
 use zeroize::Zeroizing;
 
 struct BudgetWriter<W> {
@@ -35,7 +34,6 @@ pub(super) fn fits_json_budget(value: &impl Serialize, limit: usize) -> bool {
     .is_ok()
 }
 
-#[cfg(feature = "sqlcipher")]
 pub(super) fn serialize_json_with_budget(
     value: &impl Serialize,
     limit: usize,
@@ -52,7 +50,7 @@ pub(super) fn serialize_json_with_budget(
     Ok(Zeroizing::new(text))
 }
 
-#[cfg(all(test, feature = "sqlcipher"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -3,10 +3,17 @@
 //! A prepared request spends its ID once and retains the original Host ticket.
 //! The caller owns scheduling, cancellation, connection identity and thread cleanup.
 
+#[cfg(feature = "sqlcipher")]
+use super::data::PendingTransform;
+#[cfg(feature = "sqlcipher")]
+#[path = "data/administration.rs"]
+mod administration;
 use super::{
     DataResult, Engine, EvaluatedSelection, Input, ParsedRequest, RequestControl, SelectionJob,
-    data::{PendingTransform, StorageAction},
+    data::StorageAction,
 };
+#[cfg(feature = "sqlcipher")]
+pub use administration::AccountList;
 use ekdys_core::{CallTicket, Capability};
 use zeroize::Zeroizing;
 
@@ -48,10 +55,12 @@ pub struct PendingData {
     action: String,
     value: Zeroizing<String>,
     ticket: CallTicket,
+    #[cfg(feature = "sqlcipher")]
     transform: Option<Box<PendingTransform>>,
 }
 
 impl PendingData {
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn evaluation_input(&self, engine: &Engine) -> Zeroizing<String> {
         engine.serialize_storage_request(&self.subject, self.id, &self.action, &self.value)
     }
@@ -152,14 +161,11 @@ impl Engine {
         let view = self.view()?;
         self.validate_input_revisions(view, input.revision, input.input_revision)?;
         Self::validate_data_input(view, subject, &input.action, &input.value)?;
-        let store = self.storage.as_ref().ok_or("storage_unavailable")?;
+        self.check_data_backend(subject)?;
         let ticket = self
             .host
             .begin_call(&self.app.manifest().id, Capability::AppHandle)
             .map_err(|error| error.code())?;
-        // No selector can produce a usable action for a locked/retired owner.
-        // Keep lifecycle truth on Store; do not serialize or create a job first.
-        store.check_available(&self.host)?;
         let job = self.selection_job(self.serialize_storage_request(
             subject,
             input.id,
@@ -176,9 +182,31 @@ impl Engine {
             action: input.action,
             value: Zeroizing::new(input.value),
             ticket,
+            #[cfg(feature = "sqlcipher")]
             transform: None,
         };
         Ok((pending, job))
+    }
+
+    fn check_data_backend(&self, subject: &str) -> Result<(), &'static str> {
+        if subject != MANAGEMENT_SOURCE
+            && self.app.manifest().permissions.iter().any(|p| {
+                matches!(
+                    p.capability,
+                    Capability::RecordRead | Capability::RecordWrite
+                )
+            })
+        {
+            return Ok(());
+        }
+        #[cfg(feature = "sqlcipher")]
+        return self
+            .storage
+            .as_ref()
+            .ok_or("storage_unavailable")?
+            .check_available(&self.host);
+        #[cfg(not(feature = "sqlcipher"))]
+        Err("storage_unsupported")
     }
 
     pub(super) fn validate_data_input(
@@ -194,48 +222,13 @@ impl Engine {
             return Ok(());
         }
         let input = &view["input"];
-        if input["attachmentPages"] == true && input["id"].as_str() == Some(action)
-            && super::protocol::text(value, ekdys_core::MAX_ATTACHMENT_INPUT_BYTES, false) {
+        if input["attachmentPages"] == true
+            && input["id"].as_str() == Some(action)
+            && super::protocol::text(value, ekdys_core::MAX_ATTACHMENT_INPUT_BYTES, false)
+        {
             return Ok(());
         }
         Self::validate_public_input(view, action, value)
-    }
-
-    /// Called only by the trusted control owner. Network data ingress resolves
-    /// real Engine subjects and can never select the reserved management source.
-    pub fn manage_plugin(
-        &mut self,
-        plugin: &str,
-        operator: Option<&str>,
-        accounts: Option<&AccountList<'_>>,
-        value: String,
-        control: &RequestControl<'_>,
-    ) -> Result<DataResult, &'static str> {
-        control.check_commit()?;
-        if self.app.manifest().id != plugin || !self.app.manifest().has_administration() {
-            return Err("management_plugin_unavailable");
-        }
-        let input = Input {
-            version: 1,
-            kind: "data".into(),
-            id: 1,
-            revision: self.revision,
-            input_revision: self.input_revision,
-            action: "admin".into(),
-            value,
-        };
-        let (pending, job) =
-            self.prepare_data_selection(MANAGEMENT_SOURCE, input, Some(control))?;
-        let stop = || Self::check_request(Some(control)).is_err();
-        self.complete_data_selection(
-            pending,
-            job.execute(&stop),
-            Some(control),
-            Some(ManagementAccounts {
-                operator,
-                read: accounts,
-            }),
-        )
     }
 
     /// Finish only on the actor, after its ordering and connection barriers.
@@ -246,7 +239,7 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> DataResult {
         let id = pending.id;
-        match self.complete_data_selection(pending, evaluated, control, None) {
+        match self.complete_data_selection(pending, evaluated, control) {
             Ok(result) => result,
             Err(code) => {
                 self.metrics.rejected = self.metrics.rejected.saturating_add(1);
@@ -260,13 +253,19 @@ impl Engine {
         pending: PendingData,
         evaluated: EvaluatedSelection,
         control: Option<&RequestControl<'_>>,
-        accounts: Option<ManagementAccounts<'_>>,
     ) -> Result<DataResult, &'static str> {
-        let mut step = self.advance_data_selection(pending, evaluated, control, accounts)?;
+        let step = self.advance_data_selection(pending, evaluated, control)?;
+        self.complete_data_steps(step, control)
+    }
+
+    fn complete_data_steps(
+        &mut self,
+        mut step: PreparedData,
+        control: Option<&RequestControl<'_>>,
+    ) -> Result<DataResult, &'static str> {
         while let PreparedData::Evaluation { pending, job } = step {
             let stopped = || Self::check_request(control).is_err();
-            step =
-                self.advance_data_selection(pending, job.execute(&stopped), control, accounts)?;
+            step = self.advance_data_selection(pending, job.execute(&stopped), control)?;
         }
         let PreparedData::Immediate(result) = step else {
             unreachable!("completed data selection")
@@ -274,6 +273,7 @@ impl Engine {
         Ok(result)
     }
 
+    #[cfg(feature = "sqlcipher")]
     pub(super) fn advance_prepared_data(
         &mut self,
         pending: PendingData,
@@ -281,7 +281,7 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> PreparedData {
         let id = pending.id;
-        match self.advance_data_selection(pending, evaluated, control, None) {
+        match self.advance_data_selection(pending, evaluated, control) {
             Ok(step) => step,
             Err(code) => {
                 self.metrics.rejected = self.metrics.rejected.saturating_add(1);
@@ -292,11 +292,20 @@ impl Engine {
 
     fn advance_data_selection(
         &mut self,
-        mut pending: PendingData,
+        pending: PendingData,
         evaluated: EvaluatedSelection,
         control: Option<&RequestControl<'_>>,
-        accounts: Option<ManagementAccounts<'_>>,
     ) -> Result<PreparedData, &'static str> {
+        let raw = self.validate_data_evaluation(&pending, evaluated, control)?;
+        self.select_data_action(pending, &raw, control)
+    }
+
+    fn validate_data_evaluation(
+        &mut self,
+        pending: &PendingData,
+        evaluated: EvaluatedSelection,
+        control: Option<&RequestControl<'_>>,
+    ) -> Result<Zeroizing<String>, &'static str> {
         let raw =
             self.finish_selection_evaluation(evaluated, &pending.subject, pending.id, control)?;
         Self::check_request(control)?;
@@ -318,84 +327,34 @@ impl Engine {
             pending.requested_input_revision,
         )?;
         Self::validate_data_input(view, &pending.subject, &pending.action, &pending.value)?;
+        Ok(raw)
+    }
+
+    fn select_data_action(
+        &mut self,
+        pending: PendingData,
+        raw: &str,
+        control: Option<&RequestControl<'_>>,
+    ) -> Result<PreparedData, &'static str> {
+        #[cfg(feature = "sqlcipher")]
+        let mut pending = pending;
+        #[cfg(feature = "sqlcipher")]
         if let Some(mut transform) = pending.transform.take() {
-            if let Some(job) = self.prepare_projection(&mut transform, &raw, &pending, control)? {
+            if let Some(job) = self.prepare_projection(&mut transform, raw, &pending, control)? {
                 pending.transform = Some(transform);
                 return Ok(PreparedData::Evaluation { pending, job });
             }
             return self
-                .finish_transform(
-                    pending.id,
-                    &pending.ticket,
-                    *transform,
-                    &raw,
-                    control,
-                    false,
-                )
+                .finish_transform(pending.id, &pending.ticket, *transform, raw, control, false)
                 .map(PreparedData::Immediate);
         }
-        if pending.subject == MANAGEMENT_SOURCE
-            && let Ok(ekdys_core::JsonObject(selection)) =
-                serde_json::from_str::<ekdys_core::JsonObject<DirectorySelection>>(&raw)
-        {
-            let store = self.storage.as_mut().ok_or("storage_unavailable")?;
-            let (entries, next) = match selection.operation {
-                Directory::Accounts => {
-                    let ticket = self
-                        .host
-                        .begin_call(&self.app.manifest().id, Capability::StorageRead)
-                        .map_err(|error| error.code())?;
-                    store.check_available(&self.host)?;
-                    let accounts = accounts.ok_or("management_plugin_command_invalid")?;
-                    let mut ids = if let Some(read) = accounts.read {
-                        let control = control.ok_or("management_plugin_command_invalid")?;
-                        control.check_commit()?;
-                        read()?
-                    } else {
-                        self.subject_ids
-                            .iter()
-                            .filter_map(|id| {
-                                let hex = id.strip_prefix("subject:")?;
-                                ekdys_core::encoding::parse_hex::<16>(hex)?;
-                                Some(format!("user:{hex}"))
-                            })
-                            .collect()
-                    };
-                    if let Some(id) = accounts.operator {
-                        crate::subjects::account_subject(id)?;
-                        ids.push(id.to_owned());
-                    }
-                    ids.sort_unstable();
-                    ids.dedup();
-                    self.host
-                        .finish_call(&self.app.manifest().id, ticket, Capability::StorageRead)
-                        .map_err(|error| error.code())?;
-                    (ids, None)
-                }
-                Directory::Keys { prefix, after } => {
-                    store.list_record_keys(&self.host, &prefix, after.as_deref())?
-                }
-            };
-            self.host
-                .finish_call(
-                    &self.app.manifest().id,
-                    pending.ticket,
-                    Capability::AppHandle,
-                )
-                .map_err(|error| error.code())?;
-            Self::check_request(control)?;
-            let value = serde_json::json!({"entries":entries,"nextAfter":next}).to_string();
-            return Ok(PreparedData::Immediate(DataResult::new(
-                pending.id,
-                super::DataOutcome::Read {
-                    operation: "directory",
-                    revision: None,
-                    value: Some(Zeroizing::new(value)),
-                },
-            )));
-        }
-        match StorageAction::parse(&raw)? {
-            StorageAction::Transform { record, guards, file_transfer_policy } => {
+        match StorageAction::parse(raw)? {
+            #[cfg(feature = "sqlcipher")]
+            StorageAction::Transform {
+                record,
+                guards,
+                file_transfer_policy,
+            } => {
                 if let Some(control) = control {
                     control.check_commit()?;
                 }
@@ -411,34 +370,14 @@ impl Engine {
             }
             _ if pending.subject == MANAGEMENT_SOURCE => Err("management_plugin_command_invalid"),
             action => self
-                .finish_selected_data(pending.id, pending.ticket, action, control)
+                .finish_selected_data(
+                    &pending.subject,
+                    pending.id,
+                    pending.ticket,
+                    action,
+                    control,
+                )
                 .map(PreparedData::Immediate),
         }
     }
-}
-
-pub type AccountList<'a> = dyn Fn() -> Result<Vec<String>, &'static str> + 'a;
-
-#[derive(Clone, Copy)]
-pub(super) struct ManagementAccounts<'a> {
-    operator: Option<&'a str>,
-    read: Option<&'a AccountList<'a>>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct DirectorySelection {
-    #[serde(rename = "dataVersion", deserialize_with = "super::protocol::one")]
-    _version: u8,
-    operation: Directory,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum Directory {
-    Accounts,
-    Keys {
-        prefix: String,
-        after: Option<String>,
-    },
 }

@@ -175,6 +175,8 @@ python3 -m scripts.benchmarks.capacity --sqlcipher-prefix SQLCIPHER_PREFIX
 
 ### 局域网会话测量
 
+测试夹具默认使用系统出站接口。当默认路由经过 VPN 等虚拟接口时，可用 `EKDYS_TEST_LAN_IPV4` 显式选择本机一个 RFC 1918 地址。夹具在受信启动配置中指定该地址，证书、来源白名单与客户端使用同一地址。
+
 预先构建同源服务端和 worker，在已存在的报告目录下运行以下命令。
 
 ```sh

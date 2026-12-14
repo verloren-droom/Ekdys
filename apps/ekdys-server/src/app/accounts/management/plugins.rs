@@ -24,6 +24,10 @@ fn permission_action(cap: Capability, allow: bool) -> Option<Action> {
     Some(match (cap, allow) {
         (Capability::AppHandle, true) => ApproveApplication,
         (Capability::AppHandle, false) => RevokeApplication,
+        (Capability::RecordRead, true) => ApproveRecordRead,
+        (Capability::RecordRead, false) => RevokeRecordRead,
+        (Capability::RecordWrite, true) => ApproveRecordWrite,
+        (Capability::RecordWrite, false) => RevokeRecordWrite,
         (Capability::StorageRead, true) => ApproveStorageRead,
         (Capability::StorageRead, false) => RevokeStorageRead,
         (Capability::StorageWrite, true) => ApproveStorageWrite,
