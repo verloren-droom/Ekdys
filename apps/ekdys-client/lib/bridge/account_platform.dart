@@ -13,7 +13,7 @@ enum AccountCapability {
   accountWorkspace,
   keepSessionWhenHidden,
   traySync,
-  keychainUpgrade,
+  sessionUpgrade,
 }
 
 /// Resolves the installed native adapter once at application startup.
@@ -47,6 +47,21 @@ class AccountChannel {
   const AccountChannel(this.capabilities, this.owner);
   final Set<AccountCapability> capabilities;
   final int? Function() owner;
+
+  // These keys are shared with installed preview builds.
+  static const upgradeDeferredKey = 'account.macos-upgrade-deferred';
+  static const upgradeCompleteKey = 'account.macos-upgrade-complete';
+
+  Future<bool> canSetUpSession() async =>
+      await AccountPlatform.channel.invokeMethod<bool>('canSetUpSession') ==
+      true;
+
+  Future<bool> verifySavedSession(int attempt) async =>
+      await AccountPlatform.channel.invokeMethod<bool>(
+        'verifySavedSession',
+        attempt,
+      ) ==
+      true;
 
   void setMethodCallHandler(Future<void> Function(MethodCall)? handler) =>
       AccountPlatform.channel.setMethodCallHandler(handler);

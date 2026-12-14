@@ -126,7 +126,7 @@ final class AccountLogin {
     case "capabilities":
       let available = (try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
       result(available ? [
-        "ordinarySignIn", "administratorSignIn", "accountEmail", "accountWorkspace", "traySync", "keychainUpgrade",
+        "ordinarySignIn", "administratorSignIn", "accountEmail", "accountWorkspace", "traySync", "sessionUpgrade",
       ] : [String]())
     case "signIn":
       if canReattach { closeWindow() }
@@ -137,7 +137,7 @@ final class AccountLogin {
       if canReattach { closeWindow() }
       switchableSignIn(call.arguments, result, management: true)
     case "resumeAdministrator": resume(call, result, management: true)
-    case "canSetUpKeychainLogin":
+    case "canSetUpSession":
       guard call.arguments == nil, !hasAccount, SavedAccount.hasSignedApplicationIdentity
       else { result(false); return }
       io.async {

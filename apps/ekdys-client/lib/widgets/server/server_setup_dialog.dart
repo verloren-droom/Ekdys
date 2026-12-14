@@ -146,8 +146,8 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
         return;
       }
       if (widget.onPrepared case final prepared?) {
-        final target = await widget.connection.prepareSwitch(
-          profile: bytes,
+        final target = await widget.connection.prepareServerSwitch(
+          bytes,
           confirm: _confirm,
         );
         if (target != null &&

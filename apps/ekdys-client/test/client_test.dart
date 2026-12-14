@@ -1287,7 +1287,7 @@ void main() {
         messenger.setMockMethodCallHandler(account, (call) async {
           calls.add(call.method);
           switch (call.method) {
-            case 'canSetUpKeychainLogin':
+            case 'canSetUpSession':
               return true;
             case 'signIn':
               final arguments = call.arguments as Map;
@@ -1327,7 +1327,7 @@ void main() {
               bridge: ClientBridge(connection: runtime),
               accountCapabilities: const {
                 ...testAccountCapabilities,
-                AccountCapability.keychainUpgrade,
+                AccountCapability.sessionUpgrade,
               },
               accountStorage: storage,
               themes: _chatScreenshotTheme(),

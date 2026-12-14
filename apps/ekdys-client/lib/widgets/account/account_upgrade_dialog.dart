@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../strings.dart';
 
-Future<bool?> showMacOSAccountUpgrade(
+Future<bool?> showAccountUpgrade(
   BuildContext context,
   ClientStrings strings,
   String origin,

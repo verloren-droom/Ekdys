@@ -19,6 +19,8 @@ import 'server_announcement.dart';
 import 'server_plugin_selection.dart';
 
 part 'account_devices.dart';
+part 'account_history.dart';
+part 'account_upgrade.dart';
 part 'server_management.dart';
 part 'server_network.dart';
 part 'server_plugin_management.dart';
@@ -41,7 +43,6 @@ typedef ServerImportPreview = ({
   String? certificate,
   bool disconnectsAccount,
 });
-typedef MacOSAccountUpgrade = ({String origin, String digest, bool deferred});
 
 enum AvatarSubmission { published, pending, declined }
 
@@ -96,16 +97,6 @@ class ProfileModeration {
 
 enum SessionStorageIssue { unavailable, signingRequired }
 
-typedef RecentLogin = ({
-  String account,
-  String? loginName,
-  String origin,
-  bool administrator,
-  String digest,
-  String profile,
-  String? sharedProfile,
-});
-
 typedef _ServerReference = ({
   String origin,
   String digest,
@@ -125,9 +116,21 @@ typedef _ServerConfiguration = ({
 });
 
 final class AccountSwitchTarget {
-  AccountSwitchTarget._(this._configuration, this.login);
+  AccountSwitchTarget._(
+    this._connection,
+    this._owner,
+    this._configuration, {
+    this._login,
+    this._prefill,
+  });
+  final AccountConnection _connection;
+  final int _owner;
   _ServerConfiguration _configuration;
-  final RecentLogin? login;
+  final RecentLogin? _login;
+  final String? _prefill;
+
+  bool _current(AccountConnection connection) =>
+      identical(_connection, connection) && connection.session == _owner;
 }
 
 /// The native owner holds the authenticated CLI channel; this holds only its identity.
@@ -157,11 +160,6 @@ final class AccountConnection extends ChangeNotifier {
       : null;
 
   static const _publicProfileKey = 'server.public-profile';
-  static const _recentAccountKey = 'account.recent-id';
-  static const _recentLoginsKey = 'account.recent-logins';
-  static const _macOSUpgradeDeferredKey = 'account.macos-upgrade-deferred';
-  static const _macOSUpgradeCompleteKey = 'account.macos-upgrade-complete';
-  static const _recentLoginLimit = 8;
   static const maxProfileBytes = 131072;
   static const maxOriginLength = 267;
   static final _accountId = RegExp(r'^user:[0-9a-f]{32}$');
@@ -188,7 +186,7 @@ final class AccountConnection extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _closing;
   Future<bool>? _profileTask;
-  Future<void>? _recentAccountWrite;
+  late final _history = _LoginHistory(() => _preferences);
   String? _submittedLoginName;
   bool _nativeBusy = false;
   Completer<void>? _channelChange;
@@ -286,7 +284,7 @@ final class AccountConnection extends ChangeNotifier {
           return;
         }
         _submittedLoginName = account;
-        await (_recentAccountWrite = _saveRecentAccount(selection, account));
+        await _history.submit(selection.reference.digest, account);
       case MethodCall(method: 'ended', arguments: final int attempt):
         if (_signInSelection != null && _attempt == attempt) {
           _signInEnded = true;
@@ -309,221 +307,20 @@ final class AccountConnection extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveRecentAccount(
-    _ServerSelection selection,
-    String account,
-  ) async {
-    try {
-      await _recentAccountWrite;
-      await _preferences.setString(
-        _recentAccountKey,
-        '${selection.reference.digest}:$account',
-      );
-    } on Object {
-      // Account prefill is optional and independent of authentication.
+  Future<List<RecentLogin>> recentLogins() async {
+    final logins = await _history.read();
+    if (!_administratorSignIn) {
+      logins.removeWhere((login) => login.administrator);
     }
+    return logins;
   }
 
-  Future<String> _recentAccount(_ServerSelection selection) async {
-    try {
-      await _recentAccountWrite;
-      final value = await _preferences.getString(_recentAccountKey);
-      final prefix = '${selection.reference.digest}:';
-      if (value != null &&
-          value.length <= prefix.length + 254 &&
-          value.startsWith(prefix)) {
-        final account = value.substring(prefix.length);
-        if (_validLoginName(account)) return account;
-      }
-    } on Object {
-      // A preference read failure leaves the field empty.
-    }
-    return '';
-  }
-
-  Future<MacOSAccountUpgrade?> macOSAccountUpgrade() async {
-    final selection = _selection;
-    if (!capabilities.contains(AccountCapability.keychainUpgrade) ||
-        !canConnect ||
-        !hasAccountProfile ||
-        selection == null) {
-      return null;
-    }
-    final reference = selection.reference;
-    try {
-      if (await _preferences.getString(_macOSUpgradeCompleteKey) ==
-          reference.digest) {
-        return null;
-      }
-      if ((await _recentAccount(selection)).isEmpty &&
-          !(await recentLogins()).any(
-            (login) =>
-                login.origin == reference.origin &&
-                login.digest == reference.digest,
-          )) {
-        return null;
-      }
-      final deferred =
-          await _preferences.getString(_macOSUpgradeDeferredKey) ==
-          reference.digest;
-      final available = await _platform.invokeMethod<bool>(
-        'canSetUpKeychainLogin',
-      );
-      if (available == true && canConnect && _selection == selection) {
-        return (
-          origin: reference.origin,
-          digest: reference.digest,
-          deferred: deferred,
-        );
-      }
-    } on Exception {
-      // The usual login flow remains available if the migration check fails.
-    }
-    return null;
-  }
-
-  bool canContinueMacOSUpgrade(MacOSAccountUpgrade upgrade) =>
-      canConnect && _selection?.reference.digest == upgrade.digest;
-
-  Future<void> deferMacOSUpgrade(MacOSAccountUpgrade upgrade) async {
-    if (!canContinueMacOSUpgrade(upgrade)) return;
-    try {
-      await _preferences.setString(_macOSUpgradeDeferredKey, upgrade.digest);
-    } on Exception {
-      // Dismissing the current prompt does not require a preference write.
-    }
-  }
-
-  Future<bool> completeMacOSUpgrade(
-    MacOSAccountUpgrade upgrade,
-    int owner,
-  ) async {
-    if (!capabilities.contains(AccountCapability.keychainUpgrade) ||
-        _disposed ||
-        session != owner) {
-      return false;
-    }
-    try {
-      final verified = await _platform.invokeMethod<bool>(
-        'verifySavedSession',
-        owner,
-      );
-      if (verified != true || _disposed || session != owner) return false;
-    } on Exception {
-      return false;
-    }
-    try {
-      await _preferences.setString(_macOSUpgradeCompleteKey, upgrade.digest);
-    } on Exception {
-      // Read-back already confirmed the stored session independently.
-    }
-    return !_disposed && session == owner;
-  }
-
-  Future<List<RecentLogin>> recentLogins({bool strict = false}) async {
-    try {
-      final entries = await _preferences.getStringList(_recentLoginsKey);
-      return [
-        for (final entry in (entries ?? const <String>[]).take(
-          _recentLoginLimit,
-        ))
-          if (_decodeRecentLogin(entry) case final login?
-              when !login.administrator || _administratorSignIn)
-            login,
-      ];
-    } on Object {
-      if (strict) rethrow;
-      return const [];
-    }
-  }
-
-  static RecentLogin? _decodeRecentLogin(String entry) {
-    if (entry.length > maxProfileBytes * 2 + 1024) return null;
-    try {
-      final decoded = jsonDecode(entry);
-      if (decoded
-          case {
-            'account': final String account,
-            'origin': final String origin,
-            'administrator': final bool administrator,
-            'digest': final String digest,
-            'profile': final String profile,
-          }
-          when _accountId.hasMatch(account) &&
-              isSha256Hex(digest) &&
-              origin.startsWith('https://') &&
-              origin.length <= maxOriginLength &&
-              _validProfileSize(utf8.encode(profile))) {
-        final name = decoded['loginName'];
-        final shared = decoded['sharedProfile'];
-        return (
-          account: account,
-          loginName: name is String && _validLoginName(name) ? name : null,
-          origin: origin,
-          administrator: administrator,
-          digest: digest,
-          profile: profile,
-          sharedProfile:
-              shared is String && shared.length <= maxProfileBytes + 64
-              ? shared
-              : null,
-        );
-      }
-    } on FormatException {
-      return null;
-    }
-    return null;
-  }
-
-  Future<void> _writeRecentLogins(Iterable<RecentLogin> logins) =>
-      _preferences.setStringList(_recentLoginsKey, [
-        for (final login in logins.take(_recentLoginLimit))
-          jsonEncode({
-            'account': login.account,
-            if (login.loginName != null) 'loginName': login.loginName,
-            'origin': login.origin,
-            'administrator': login.administrator,
-            'digest': login.digest,
-            'profile': login.profile,
-            if (login.sharedProfile != null)
-              'sharedProfile': login.sharedProfile,
-          }),
-      ]);
-
-  Future<void> _rememberLogin(
-    _ServerSelection selection,
-    String account,
-    String? loginName,
-  ) async {
-    final reference = selection.reference;
-    try {
-      final logins = await recentLogins(strict: true);
-      if (_disposed || id != account || !identical(_selection, selection)) {
-        return;
-      }
-      final previous = logins
-          .where(
-            (login) =>
-                login.account == account && login.digest == reference.digest,
-          )
-          .firstOrNull;
-      await _writeRecentLogins([
-        (
-          account: account,
-          loginName: loginName ?? previous?.loginName,
-          origin: reference.origin,
-          administrator: reference.administrator,
-          digest: reference.digest,
-          profile: selection.profile,
-          sharedProfile: sharedServerProfile ? _configuration?.stored : null,
-        ),
-        ...logins.where(
-          (login) =>
-              login.account != account || login.digest != reference.digest,
-        ),
-      ]);
-    } on Object {
-      // The server has already authenticated this session.
+  Future<void> _forgetNativeLogin(RecentLogin login) async {
+    if (supported) {
+      await _platform.invokeMethod<void>('forgetRecentLogin', {
+        'id': login.account,
+        'digest': login.digest,
+      });
     }
   }
 
@@ -531,38 +328,13 @@ final class AccountConnection extends ChangeNotifier {
     if (session == null || isCurrentLogin(login)) return false;
     var removed = false;
     await _runProfile(() async {
-      final logins = await recentLogins(strict: true);
-      final retained = logins
-          .where(
-            (saved) =>
-                saved.account != login.account || saved.digest != login.digest,
-          )
-          .toList();
-      if (retained.length != logins.length && !_disposed) {
-        await _recentAccountWrite;
-        final prefill = await _preferences.getString(_recentAccountKey);
-        if (prefill == '${login.digest}:${login.loginName ?? login.account}') {
-          await _preferences.remove(_recentAccountKey);
-        }
-        if (supported) {
-          await _platform.invokeMethod<void>('forgetRecentLogin', {
-            'id': login.account,
-            'digest': login.digest,
-          });
-        }
-        await _writeRecentLogins(retained);
-        removed = true;
-      }
+      removed = await _history.remove(
+        digests: {login.digest},
+        account: login.account,
+        forgetNative: _forgetNativeLogin,
+      );
     }, allowActive: true);
     return removed;
-  }
-
-  Future<bool> selectRecentLogin(RecentLogin login) {
-    if (!canConnect) return Future.value(false);
-    return _runProfile(() async {
-      final configuration = await _recentConfiguration(login);
-      if (!_disposed) await _saveConfiguration(configuration);
-    });
   }
 
   Future<_ServerConfiguration> _recentConfiguration(RecentLogin login) async {
@@ -601,58 +373,80 @@ final class AccountConnection extends ChangeNotifier {
         : _singleSelection(selection);
   }
 
-  Future<AccountSwitchTarget?> prepareSwitch({
+  Future<AccountSwitchTarget?> prepareSwitch({RecentLogin? login}) =>
+      _prepareSwitch(
+        () async {
+          if (login != null) return _recentConfiguration(login);
+          final current = _configuration!;
+          if (current.selectedEntry == ServerEntry.administrator &&
+              current.entries.containsKey(ServerEntry.account)) {
+            return _chooseEntry(current, ServerEntry.account);
+          }
+          return current;
+        },
+        login: login,
+        prefill: login?.loginName ?? login?.account ?? '',
+      );
+
+  Future<AccountSwitchTarget?> prepareServerSwitch(
+    Uint8List profile, {
+    required Future<bool> Function(ServerImportPreview) confirm,
+  }) {
+    if (!_validProfileSize(profile)) {
+      throw const FormatException('server_profile_size');
+    }
+    final bytes = Uint8List.fromList(profile);
+    return _prepareSwitch(() async {
+      final imported = await _readConfiguration(bytes, requireAccount: true);
+      return imported.selectedEntry == null
+          ? imported
+          : _discoverConfiguration(imported);
+    }, confirm: confirm);
+  }
+
+  Future<AccountSwitchTarget?> _prepareSwitch(
+    Future<_ServerConfiguration> Function() resolve, {
     RecentLogin? login,
-    Uint8List? profile,
+    String? prefill,
     Future<bool> Function(ServerImportPreview)? confirm,
   }) async {
     final owner = session;
     if (owner == null || !canCheck) return null;
     AccountSwitchTarget? result;
     await _runProfile(() async {
-      final current = _configuration!;
-      final target = profile != null
-          ? await _discoverIfShared(
-              await _readConfiguration(profile, requireAccount: true),
-            )
-          : login != null
-          ? await _recentConfiguration(login)
-          : current.selectedEntry == ServerEntry.administrator &&
-                current.entries.containsKey(ServerEntry.account)
-          ? _chooseEntry(current, ServerEntry.account)
-          : current;
-      final selection = target.selection;
-      if (!selection.reference.passwordOnly ||
-          (selection.reference.administrator && !_administratorSignIn) ||
+      final target = await resolve();
+      final reference = target.selection.reference;
+      if (!reference.passwordOnly ||
+          (reference.administrator && !_administratorSignIn) ||
           session != owner) {
         return;
       }
       if (confirm != null && !await confirm(_preview(target))) return;
-      if (session == owner && !_disposed) {
-        result = AccountSwitchTarget._(target, login);
+      if (session == owner) {
+        result = AccountSwitchTarget._(
+          this,
+          owner,
+          target,
+          login: login,
+          prefill: prefill,
+        );
       }
     }, allowActive: true);
     return result;
   }
 
-  Future<_ServerConfiguration> _discoverIfShared(
-    _ServerConfiguration configuration,
-  ) async => configuration.selectedEntry != null
-      ? _discoverConfiguration(configuration)
-      : configuration;
-
   Future<bool> checkSwitchTarget(AccountSwitchTarget target) async {
-    if (!canCheck || session == null) return false;
+    if (!canCheck || !target._current(this)) return false;
     final configuration = target._configuration;
     final selection = configuration.selection;
-    return _runProfile(() async {
+    final checked = await _runProfile(() async {
       if (configuration.selectedEntry == ServerEntry.account &&
           identical(configuration.entries, _configuration?.entries)) {
         final verified = await _discoverConfiguration(configuration);
         if (verified.selection.reference != selection.reference) {
           throw const FormatException('server_profile_response_invalid');
         }
-        target._configuration = verified;
+        if (target._current(this)) target._configuration = verified;
         return;
       }
       if (await _verifyPublicProfile(
@@ -663,6 +457,7 @@ final class AccountConnection extends ChangeNotifier {
         throw const FormatException('server_profile_response_invalid');
       }
     }, allowActive: true);
+    return checked && target._current(this);
   }
 
   Future<void> _saveConfiguration(_ServerConfiguration configuration) async {
@@ -858,29 +653,17 @@ final class AccountConnection extends ChangeNotifier {
         }
       }
       if (_selection case final selection?) {
-        final logins = await recentLogins(strict: true);
         final digests = {
           selection.reference.digest,
-          for (final entry
-              in _configuration?.entries.values ?? const <_ServerSelection>[])
+          for (final entry in _configuration!.entries.values)
             entry.reference.digest,
         };
-        final retained = logins
-            .where((login) => !digests.contains(login.digest))
-            .toList();
-        if (retained.length != logins.length) {
-          if (supported) {
-            for (final login in logins.where(
-              (login) => digests.contains(login.digest),
-            )) {
-              await _platform.invokeMethod<void>('forgetRecentLogin', {
-                'id': login.account,
-                'digest': login.digest,
-              });
-            }
-          }
-          await _writeProfile(() => _writeRecentLogins(retained));
-        }
+        await _writeProfile(() async {
+          await _history.remove(
+            digests: digests,
+            forgetNative: _forgetNativeLogin,
+          );
+        });
       }
       await _writeProfile(() => _preferences.remove(_publicProfileKey));
       _applyConfiguration(null);
@@ -1205,14 +988,14 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<bool> signIn(
     Map<String, Object> labels, {
-    String? account,
     Map<String, String>? emailLabels,
     bool? darkAppearance,
     AccountSwitchTarget? switchTarget,
   }) async {
+    if (switchTarget != null && !switchTarget._current(this)) return false;
     final configuration = switchTarget?._configuration ?? _configuration;
     if (configuration == null) return false;
-    final fresh = switchTarget?.login == null;
+    final fresh = switchTarget?._login == null;
     final selection = fresh
         ? configuration.entries[ServerEntry.account] ?? configuration.selection
         : configuration.selection;
@@ -1246,7 +1029,6 @@ final class AccountConnection extends ChangeNotifier {
           },
       },
       administrator ? _acceptAdministrator : _acceptOrdinaryAccount,
-      prefill: account,
       emailLabels: _accountEmail && !administrator ? emailLabels : null,
       switchTarget: switchTarget,
       administratorSelection: alternate,
@@ -1301,7 +1083,6 @@ final class AccountConnection extends ChangeNotifier {
     _ServerSelection selection,
     Map<String, Object> fields,
     void Function(Object) accept, {
-    String? prefill,
     Map<String, String>? emailLabels,
     AccountSwitchTarget? switchTarget,
     _ServerSelection? administratorSelection,
@@ -1323,10 +1104,9 @@ final class AccountConnection extends ChangeNotifier {
     _changed();
     try {
       final initialAccount =
-          prefill != null && (prefill.isEmpty || _validLoginName(prefill))
-          ? prefill
-          : await _recentAccount(selection);
-      if (_disposed || _attempt != attempt) return false;
+          switchTarget?._prefill ??
+          await _history.prefill(selection.reference.digest);
+      if (_disposed || _attempt != attempt || session != previous) return false;
       final response = await _platform.invokeMethod<Object>(method, {
         ...fields,
         'connectionSha256': selection.reference.digest,
@@ -1335,12 +1115,13 @@ final class AccountConnection extends ChangeNotifier {
         'initialAccount': initialAccount,
         'attempt': attempt,
         if (switching) 'switchFrom': previous,
-        if (switchTarget?.login case final login?) 'restoreUser': login.account,
+        if (switchTarget?._login case final login?)
+          'restoreUser': login.account,
         'emailLabels': ?emailLabels,
         'pluginLibrary': ?_accountPluginLibrary,
       });
-      if (_attempt != attempt || response == null) return false;
-      if (_signInEnded) {
+      if (_disposed || _attempt != attempt || response == null) return false;
+      if (_signInEnded || session != previous) {
         await close();
         return false;
       }
@@ -1371,13 +1152,21 @@ final class AccountConnection extends ChangeNotifier {
               () => _preferences.setString(_publicProfileKey, stored),
             );
           } on PlatformException {
-            _sessionStorageIssue ??= SessionStorageIssue.unavailable;
+            if (session == attempt) {
+              _sessionStorageIssue ??= SessionStorageIssue.unavailable;
+            }
           }
         }
-        if (_active == attempt) _profileStatus = ServerStatus.checked;
+        if (session == attempt) _profileStatus = ServerStatus.checked;
       }
+      if (session != attempt) return false;
       if (id case final authenticated?) {
-        await _rememberLogin(accepted, authenticated, _submittedLoginName);
+        await _history.remember(
+          configuration,
+          authenticated,
+          _submittedLoginName,
+          current: () => session == attempt,
+        );
       }
       return _active == attempt;
     } on FormatException {
@@ -1701,7 +1490,7 @@ final class AccountConnection extends ChangeNotifier {
       );
     }
     if (_active == null && !_nativeBusy) {
-      return _recentAccountWrite ?? Future.value();
+      return _history.settled;
     }
     return _closing = _close();
   }

@@ -44,7 +44,7 @@ void main() {
             'accountEmail',
             'keepSessionWhenHidden',
             'traySync',
-            'keychainUpgrade',
+            'sessionUpgrade',
             'jsonPayloads',
             'futureCapability',
           ],
@@ -713,8 +713,8 @@ void main() {
     expect(await connection.signIn(labels), isTrue);
     final active = connection.session;
     final original = storage.profile;
-    final target = (await connection.prepareSwitch(
-      profile: utf8.encode(
+    final target = (await connection.prepareServerSwitch(
+      utf8.encode(
         jsonEncode({
           ...bundle,
           'account': {
@@ -724,6 +724,7 @@ void main() {
           },
         }),
       ),
+      confirm: (_) async => true,
     ))!;
     expect(await connection.checkSwitchTarget(target), isTrue);
     expect(await connection.signIn(labels, switchTarget: target), isFalse);
@@ -747,6 +748,8 @@ void main() {
     outcome = 'other';
     expect(await connection.signIn(labels, switchTarget: target), isTrue);
     expect(connection.id, other);
+    expect(await connection.checkSwitchTarget(target), isFalse);
+    expect(await connection.signIn(labels, switchTarget: target), isFalse);
     expect(connection.session, isNot(active));
     expect(connection.serverOrigin, 'https://localhost:59722');
     final saved = (await connection.recentLogins()).firstWhere(
@@ -1437,6 +1440,121 @@ void main() {
       await reopened.signIn({});
     },
   );
+
+  test(
+    'session setup ignores a different server and late native read-back',
+    () async {
+      final runtime = TestServerRuntime()..passwordOnly = true;
+      final storage = TestServerPreferences();
+      final connection = AccountConnection(
+        capabilities: const {
+          ...testAccountCapabilities,
+          AccountCapability.sessionUpgrade,
+        },
+        runtime: runtime,
+        storage: storage,
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() {
+        connection.dispose();
+        messenger.setMockMethodCallHandler(platform, null);
+      });
+      final started = Completer<void>();
+      final verified = Completer<bool>();
+      var reads = 0;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        switch (call.method) {
+          case 'canSetUpSession':
+            return true;
+          case 'signIn':
+            return identity;
+          case 'verifySavedSession':
+            reads++;
+            started.complete();
+            return verified.future;
+          case 'cancel':
+            return null;
+          default:
+            fail('Unexpected ${call.method}');
+        }
+      });
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      await storage.setString('account.recent-id', '${runtime.digest}:$id');
+      final setup = (await AccountUpgrade.find(connection))!;
+      runtime.digest = 'b' * 64;
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(setup.canContinue, isFalse);
+      await setup.defer();
+      expect(
+        await storage.getString(AccountChannel.upgradeDeferredKey),
+        isNull,
+      );
+      expect(await connection.signIn({}), isTrue);
+      expect(await setup.complete(connection.session!), isNull);
+      expect(reads, 0);
+      await connection.close();
+      final second = (await AccountUpgrade.find(connection))!;
+      expect(await connection.signIn({}), isTrue);
+      final reading = second.complete(connection.session!);
+      await started.future;
+      await connection.close();
+      expect(await connection.signIn({}), isTrue);
+      verified.complete(true);
+      expect(await reading, isNull);
+      expect(
+        await storage.getString(AccountChannel.upgradeCompleteKey),
+        isNull,
+      );
+      expect(reads, 1);
+    },
+  );
+
+  test('history keeps temporarily unsupported roles and clears only matching prefill', () async {
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final storage = TestServerPreferences();
+    final connection = AccountConnection(
+      capabilities: const {AccountCapability.ordinarySignIn},
+      runtime: runtime,
+      storage: storage,
+    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() {
+      connection.dispose();
+      messenger.setMockMethodCallHandler(platform, null);
+    });
+    messenger.setMockMethodCallHandler(
+      platform,
+      (call) async => call.method == 'signIn' ? identity : null,
+    );
+    final hidden = jsonEncode({
+      'account': id,
+      'origin': runtime.origin,
+      'administrator': true,
+      'digest': 'b' * 64,
+      'profile': '{}',
+    });
+    await storage.setStringList('account.recent-logins', [hidden]);
+    await connection.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await connection.signIn({}), isTrue);
+    expect((await connection.recentLogins()).single.administrator, isFalse);
+    expect(await storage.getStringList('account.recent-logins'), hasLength(2));
+    await connection.close();
+    final otherHint = '${'b' * 64}:$id';
+    await storage.setString('account.recent-id', otherHint);
+    await connection.forget();
+    expect(await storage.getStringList('account.recent-logins'), [hidden]);
+    expect(await storage.getString('account.recent-id'), otherHint);
+    await connection.saveServer(runtime.origin, utf8.encode('{}'));
+    await storage.setString(
+      'account.recent-id',
+      '${runtime.digest}:attempt@example.test',
+    );
+    await connection.forget();
+    expect(await storage.getString('account.recent-id'), isNull);
+    expect(await storage.getStringList('account.recent-logins'), [hidden]);
+  });
 
   test('a late password receipt cannot release a newer login', () async {
     final messenger =

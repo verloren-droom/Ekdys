@@ -102,7 +102,7 @@ class _EkdysClientState extends State<EkdysClient> {
   late final ClientUpdates _updates;
   late final KeyboardPresence _keyboard;
   bool _accountOpen = false;
-  MacOSAccountUpgrade? _macOSUpgrade;
+  AccountUpgrade? _accountUpgrade;
   bool _announcementPending = false;
   DialogRoute<bool>? _signInCheck;
   bool _accountPickerOpen = false;
@@ -311,19 +311,19 @@ class _EkdysClientState extends State<EkdysClient> {
     if (mounted && context != null && context.mounted) {
       _reportAccountStorageIssue(context, _strings);
     }
-    if (!restored && mounted) unawaited(_findMacOSAccountUpgrade());
+    if (!restored && mounted) unawaited(_findAccountUpgrade());
   }
 
-  Future<void> _findMacOSAccountUpgrade() async {
-    final upgrade = await _accountConnection.macOSAccountUpgrade();
+  Future<void> _findAccountUpgrade() async {
+    final upgrade = await AccountUpgrade.find(_accountConnection);
     if (!mounted || upgrade == null) return;
-    setState(() => _macOSUpgrade = upgrade);
+    setState(() => _accountUpgrade = upgrade);
     if (!upgrade.deferred && _navigator.currentState?.canPop() == false) {
-      await _continueMacOSAccountUpgrade(upgrade);
+      await _continueAccountUpgrade(upgrade);
     }
   }
 
-  Future<void> _continueMacOSAccountUpgrade(MacOSAccountUpgrade upgrade) async {
+  Future<void> _continueAccountUpgrade(AccountUpgrade upgrade) async {
     final context = _navigator.currentState?.overlay?.context;
     final account = _accountConnection;
     if (context == null ||
@@ -333,32 +333,32 @@ class _EkdysClientState extends State<EkdysClient> {
         _windowHidden ||
         _suspending ||
         bridge.busy ||
-        !account.canContinueMacOSUpgrade(upgrade)) {
+        !upgrade.canContinue) {
       return;
     }
     _accountOpen = true;
     final strings = _strings;
     try {
-      final choice = await showMacOSAccountUpgrade(
-        context,
-        strings,
-        upgrade.origin,
-      );
+      final choice = await showAccountUpgrade(context, strings, upgrade.origin);
       if (!context.mounted ||
           _endingSession ||
           _windowHidden ||
-          !account.canContinueMacOSUpgrade(upgrade)) {
+          !upgrade.canContinue) {
         return;
       }
-      if (choice == false) await account.deferMacOSUpgrade(upgrade);
+      if (choice == false) await upgrade.defer();
       if (choice != true || !context.mounted) return;
-      await _signIn(context, strings);
-      final owner = account.session;
+      final owner = await _signIn(context, strings);
       if (owner == null || !context.mounted) return;
-      final saved = await account.completeMacOSUpgrade(upgrade, owner);
-      if (!mounted || !context.mounted || account.session != owner) return;
+      final saved = await upgrade.complete(owner);
+      if (saved == null ||
+          !mounted ||
+          !context.mounted ||
+          account.session != owner) {
+        return;
+      }
       if (saved) {
-        setState(() => _macOSUpgrade = null);
+        setState(() => _accountUpgrade = null);
         showClientSuccess(context, strings.accountUpgradeComplete);
       } else if (account.sessionStorageIssue == null) {
         showClientError(
@@ -1494,7 +1494,7 @@ class _EkdysClientState extends State<EkdysClient> {
     if (session == null) return;
     late final List<RecentLogin> logins;
     try {
-      logins = await connection.recentLogins(strict: true);
+      logins = await connection.recentLogins();
     } on Object {
       if (context.mounted) {
         await showClientError(
@@ -1523,15 +1523,7 @@ class _EkdysClientState extends State<EkdysClient> {
           ? await showAccountSwitchProfile(context, connection, s)
           : await connection.prepareSwitch(login: choice.login);
       if (target != null && context.mounted && connection.session == session) {
-        await _signIn(
-          context,
-          s,
-          switchTarget: target,
-          account:
-              choice.login?.loginName ??
-              choice.login?.account ??
-              (choice.importProfile ? null : ''),
-        );
+        await _signIn(context, s, switchTarget: target);
       }
     } on Object {
       if (context.mounted) {
@@ -1639,10 +1631,9 @@ class _EkdysClientState extends State<EkdysClient> {
     );
   }
 
-  Future<void> _signIn(
+  Future<int?> _signIn(
     BuildContext context,
     ClientStrings s, {
-    String? account,
     InstalledPlugin? workspace,
     AccountSwitchTarget? switchTarget,
   }) async {
@@ -1650,7 +1641,7 @@ class _EkdysClientState extends State<EkdysClient> {
     if (!context.mounted ||
         _endingSession ||
         (previous != null) != (switchTarget != null)) {
-      return;
+      return null;
     }
     final source = _page;
     final verified = await _checkSignInServer(
@@ -1662,23 +1653,25 @@ class _EkdysClientState extends State<EkdysClient> {
         !context.mounted ||
         _endingSession ||
         _accountConnection.session != previous) {
-      return;
+      return null;
     }
     try {
       if (!await _accountConnection.signIn(
         s.signInLabels,
-        account: account,
         switchTarget: switchTarget,
         emailLabels: s.accountEmailLabels,
         darkAppearance: Theme.of(context).brightness == Brightness.dark,
       )) {
-        return;
+        return null;
       }
+      final owner = _accountConnection.session;
+      if (owner == null) return null;
       await _refreshAccountProfile();
-      if (context.mounted && _accountConnection.id != null) {
+      if (context.mounted && _accountConnection.session == owner) {
         _reportAccountStorageIssue(context, s);
         if (_page == source) await _openSignedInWorkspace(workspace);
       }
+      return owner;
     } on Object {
       if (context.mounted) {
         await showClientError(
@@ -1688,6 +1681,7 @@ class _EkdysClientState extends State<EkdysClient> {
           title: s.signIn,
         );
       }
+      return null;
     }
   }
 
@@ -2397,18 +2391,17 @@ class _EkdysClientState extends State<EkdysClient> {
                                             keyboard: _keyboard,
                                             account: _accountConnection,
                                             serverKey: _serverSettingsKey,
-                                            onAccountUpgrade: switch (_macOSUpgrade) {
-                                              final upgrade?
-                                                  when _accountConnection
-                                                      .canContinueMacOSUpgrade(
-                                                        upgrade,
-                                                      ) =>
-                                                () =>
-                                                    _continueMacOSAccountUpgrade(
-                                                      upgrade,
-                                                    ),
-                                              _ => null,
-                                            },
+                                            onAccountUpgrade:
+                                                switch (_accountUpgrade) {
+                                                  final upgrade?
+                                                      when upgrade
+                                                          .canContinue =>
+                                                    () =>
+                                                        _continueAccountUpgrade(
+                                                          upgrade,
+                                                        ),
+                                                  _ => null,
+                                                },
                                             onRegistrationApplications:
                                                 _accountConnection.administrator
                                                 ? () => _selectPage(
