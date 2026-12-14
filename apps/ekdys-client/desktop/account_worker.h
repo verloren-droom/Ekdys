@@ -1,6 +1,7 @@
 #ifndef EKDYS_DESKTOP_ACCOUNT_WORKER_H_
 #define EKDYS_DESKTOP_ACCOUNT_WORKER_H_
 
+#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,19 @@ namespace ekdys {
 
 class SavedAccount;
 
+struct AccountForm {
+  // Allow one excess character so an overlong paste fails validation.
+  static constexpr int kNameLimit = 255;
+  static constexpr int kPasswordLimit = 65;
+
+  bool login;
+  std::array<const char*, 3> labels;
+  int focus;
+
+  int size() const { return login ? 2 : 3; }
+  bool secret(int index) const { return !login || index != 0; }
+};
+
 struct AccountRequest {
   AccountRequest() = default;
   AccountRequest(const AccountRequest&) = delete;
@@ -32,9 +46,9 @@ struct AccountRequest {
   std::map<std::string, std::string> labels;
 
   bool Prepare();
+  AccountForm Form() const;
   void ClearPasswords();
-  // Leave the native form open for corrections using the protocol input rules.
-  const char* Validate(std::string_view repeated) const;
+  const char* Validate(std::string_view repeated);
 };
 
 struct AccountReply {

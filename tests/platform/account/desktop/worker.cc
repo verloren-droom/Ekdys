@@ -14,6 +14,48 @@ constexpr char kUser[] = "user:07070707070707070707070707070707";
 bool removed = false;
 std::vector<std::string> writes;
 
+bool CheckForms() {
+  AccountRequest login;
+  login.method = "signIn";
+  login.attempt = 1;
+  login.labels = {{"title", "Login"}, {"submit", "Submit"}, {"cancel", "Cancel"},
+                  {"showInput", "Show"}, {"hideInput", "Hide"}, {"invalidPassword", "Invalid"},
+                  {"id", "Account"}, {"password", "Password"}, {"invalidAccount", "Invalid"},
+                  {"origin", std::string(267, 'a')}, {"publicProfile", "{}"},
+                  {"connectionSha256", std::string(64, 'a')}};
+  if (!login.Prepare() || login.origin.size() != 267) return false;
+  const auto fields = login.Form();
+  if (!fields.login || fields.size() != 2 || fields.focus != 0 ||
+      fields.secret(0) || !fields.secret(1)) return false;
+  login.account = kUser;
+  if (login.Form().focus != 1) return false;
+  login.password.assign(AccountForm::kPasswordLimit, 'a');
+  if (!login.Validate({}) || !login.password.empty()) return false;
+  login.password.assign(AccountForm::kPasswordLimit - 1, 'a');
+  if (login.Validate({}) || login.password.empty()) return false;
+
+  AccountRequest change;
+  change.method = "changePassword";
+  change.attempt = 1;
+  change.labels = login.labels;
+  change.labels.emplace("currentPassword", "Current");
+  change.labels.emplace("newPassword", "New");
+  change.labels.emplace("passwordMismatch", "Mismatch");
+  if (change.Prepare()) return false;
+  change.labels["repeatPassword"] = "Repeat";
+  if (!change.Prepare()) return false;
+  const auto passwords = change.Form();
+  if (passwords.login || passwords.size() != 3 || passwords.focus != 0) return false;
+  for (int i = 0; i < passwords.size(); ++i) {
+    if (!passwords.secret(i)) return false;
+  }
+  change.password = "old-Passphrase";
+  change.replacement = "new-Passphrase";
+  const char* error = change.Validate("different");
+  return error && std::string_view(error) == "passwordMismatch" &&
+         change.password.empty() && change.replacement.empty();
+}
+
 class Driver {
  public:
   AccountReply Call(std::unique_ptr<AccountRequest> request, bool cancel = false) {
@@ -120,6 +162,7 @@ bool SavedAccount::Remove() { return removed = true; }
 
 int main(int argc, char** argv) {
   if ((argc != 2 && argc != 3) || !AccountInputProtected()) return 1;
+  if (!CheckForms()) return 16;
   const Selection first(argv[1]);
   if (argc == 3) return Switch(first, Selection(argv[2]));
   Driver driver;

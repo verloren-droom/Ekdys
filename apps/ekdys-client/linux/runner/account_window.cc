@@ -8,6 +8,7 @@
 
 namespace {
 using ekdys::AccountController;
+using ekdys::AccountForm;
 using ekdys::AccountReply;
 using ekdys::AccountRequest;
 
@@ -80,8 +81,9 @@ class AccountWindow {
     if (method == "capabilities") {
       g_autoptr(FlValue) values = fl_value_new_list();
       if (ekdys::AccountInputProtected()) {
-        fl_value_append_take(values, fl_value_new_string("ordinarySignIn"));
-        fl_value_append_take(values, fl_value_new_string("jsonPayloads"));
+        for (const auto* capability : ekdys::kAccountCapabilities) {
+          fl_value_append_take(values, fl_value_new_string(capability));
+        }
       }
       fl_method_call_respond_success(call, values, nullptr);
       return;
@@ -137,7 +139,7 @@ class AccountWindow {
     auto* input = GTK_ENTRY(gtk_entry_new());
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), GTK_WIDGET(input));
     gtk_entry_set_activates_default(input, TRUE);
-    gtk_entry_set_max_length(input, secret ? 65 : 255);
+    gtk_entry_set_max_length(input, secret ? AccountForm::kPasswordLimit : AccountForm::kNameLimit);
     if (secret) {
       gtk_entry_set_input_purpose(input, GTK_INPUT_PURPOSE_PASSWORD);
       gtk_entry_set_input_hints(input, static_cast<GtkInputHints>(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI));
@@ -163,47 +165,46 @@ class AccountWindow {
     gtk_box_set_spacing(GTK_BOX(content), 8);
     gtk_container_set_border_width(GTK_CONTAINER(content), 24);
     gtk_widget_set_size_request(content, 365 + 48, -1);
-    if (form.method == "signIn") {
+    const auto fields = form.Form();
+    if (fields.login) {
       auto* origin = gtk_label_new(form.origin.c_str());
       gtk_label_set_line_wrap(GTK_LABEL(origin), TRUE);
       gtk_label_set_line_wrap_mode(GTK_LABEL(origin), PANGO_WRAP_CHAR);
       gtk_label_set_max_width_chars(GTK_LABEL(origin), 42);
       gtk_box_pack_start(GTK_BOX(content), origin, FALSE, FALSE, 0);
-      account_ = AddField(content, "id", false);
-      gtk_entry_set_text(account_, form.account.c_str());
-      current_ = AddField(content, "password", true);
-    } else {
-      current_ = AddField(content, "currentPassword", true);
-      replacement_ = AddField(content, "newPassword", true);
-      repeated_ = AddField(content, "repeatPassword", true);
     }
-    message_ = GTK_LABEL(gtk_label_new(account_ ? "" : labels.at("invalidPassword").c_str()));
+    for (int i = 0; i < fields.size(); ++i) {
+      inputs_[i] = AddField(content, fields.labels[i], fields.secret(i));
+    }
+    if (fields.login) gtk_entry_set_text(inputs_[0], form.account.c_str());
+    message_ = GTK_LABEL(gtk_label_new(fields.login ? "" : labels.at("invalidPassword").c_str()));
     gtk_label_set_line_wrap(message_, TRUE);
     gtk_label_set_max_width_chars(message_, 42);
     gtk_box_pack_start(GTK_BOX(content), GTK_WIDGET(message_), FALSE, FALSE, 0);
     g_signal_connect(dialog_, "focus-out-event", G_CALLBACK(+[](
         GtkWidget*, GdkEventFocus*, gpointer data) -> gboolean {
       auto* self = static_cast<AccountWindow*>(data);
-      self->Mask(self->current_, true);
-      if (self->replacement_) self->Mask(self->replacement_, true);
-      if (self->repeated_) self->Mask(self->repeated_, true);
+      const auto fields = self->controller_->form().Form();
+      for (int i = 0; i < fields.size(); ++i) {
+        if (fields.secret(i)) self->Mask(self->inputs_[i], true);
+      }
       return FALSE;
     }), this);
     g_signal_connect(dialog_, "response", G_CALLBACK(+[](GtkDialog*, int response, gpointer data) {
       static_cast<AccountWindow*>(data)->Respond(response == GTK_RESPONSE_OK);
     }), this);
     gtk_widget_show_all(dialog_);
-    gtk_widget_grab_focus(GTK_WIDGET(account_ && form.account.empty() ? account_ : current_));
+    gtk_widget_grab_focus(GTK_WIDGET(inputs_[fields.focus]));
   }
 
   void Respond(bool submit) {
     if (submit) {
       auto& form = controller_->form();
-      if (account_) form.account = gtk_entry_get_text(account_);
-      form.password = gtk_entry_get_text(current_);
-      if (replacement_) form.replacement = gtk_entry_get_text(replacement_);
-      if (const auto* error = form.Validate(repeated_ ? gtk_entry_get_text(repeated_) : "")) {
-        form.ClearPasswords();
+      const bool login = form.Form().login;
+      if (login) form.account = gtk_entry_get_text(inputs_[0]);
+      form.password = gtk_entry_get_text(inputs_[login ? 1 : 0]);
+      if (!login) form.replacement = gtk_entry_get_text(inputs_[1]);
+      if (const auto* error = form.Validate(login ? "" : gtk_entry_get_text(inputs_[2]))) {
         gtk_label_set_text(message_, form.labels.at(error).c_str());
         return;
       }
@@ -216,19 +217,19 @@ class AccountWindow {
   void CloseForm() {
     if (!dialog_) return;
     g_signal_handlers_disconnect_by_data(dialog_, this);
-    for (auto* field : {current_, replacement_, repeated_}) {
+    for (auto* field : inputs_) {
       if (field) gtk_entry_set_text(field, "");
     }
     gtk_widget_destroy(dialog_);
     dialog_ = nullptr;
-    account_ = current_ = replacement_ = repeated_ = nullptr;
+    inputs_.fill(nullptr);
   }
 
   GtkWindow* window_;
   FlMethodChannel* channel_;
   std::shared_ptr<AccountController> controller_;
   GtkWidget* dialog_ = nullptr;
-  GtkEntry *account_ = nullptr, *current_ = nullptr, *replacement_ = nullptr, *repeated_ = nullptr;
+  std::array<GtkEntry*, 3> inputs_{};
   GtkLabel* message_ = nullptr;
 };
 }  // namespace

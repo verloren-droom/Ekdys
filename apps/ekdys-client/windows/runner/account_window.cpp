@@ -14,6 +14,7 @@
 namespace {
 using Value = flutter::EncodableValue;
 using ekdys::AccountController;
+using ekdys::AccountForm;
 using ekdys::AccountReply;
 using ekdys::AccountRequest;
 constexpr UINT kAccountReady = WM_APP + 47;
@@ -46,7 +47,7 @@ void ReadFields(const Value* arguments, AccountRequest& request) {
 }
 
 void ReadSecret(HWND dialog, int field, std::string& secret) {
-  std::array<wchar_t, 66> buffer{};
+  std::array<wchar_t, AccountForm::kPasswordLimit + 1> buffer{};
   const int length = GetDlgItemTextW(dialog, field, buffer.data(), static_cast<int>(buffer.size()));
   const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, buffer.data(), length,
                                          nullptr, 0, nullptr, nullptr);
@@ -88,8 +89,7 @@ class AccountWindow::State {
     if (method == "capabilities") {
       flutter::EncodableList values;
       if (ekdys::AccountInputProtected()) {
-        values.emplace_back("ordinarySignIn");
-        values.emplace_back("jsonPayloads");
+        for (const auto* capability : ekdys::kAccountCapabilities) values.emplace_back(capability);
       }
       result->Success(Value(values));
       return;
@@ -185,34 +185,31 @@ class AccountWindow::State {
     }
     Label(IDOK, "submit");
     Label(IDCANCEL, "cancel");
-    const bool login = form.method == "signIn";
-    for (int field = IDC_ACCOUNT_FIRST; field <= IDC_ACCOUNT_THIRD; ++field) {
-      SendDlgItemMessageW(dialog_, field, EM_SETLIMITTEXT, login && field == IDC_ACCOUNT_SECOND ? 255 : 65, 0);
+    const auto fields = form.Form();
+    const int first = fields.login ? IDC_ACCOUNT_SECOND : IDC_ACCOUNT_FIRST;
+    for (int i = 0; i < fields.size(); ++i) {
+      Label(IDC_ACCOUNT_FIRST_LABEL + first - IDC_ACCOUNT_FIRST + i, fields.labels[i]);
+      const int limit = fields.secret(i) ? AccountForm::kPasswordLimit : AccountForm::kNameLimit;
+      SendDlgItemMessageW(dialog_, first + i, EM_SETLIMITTEXT, limit, 0);
     }
-    int focus = IDC_ACCOUNT_FIRST;
-    if (login) {
+    if (fields.login) {
       for (int id : {IDC_ACCOUNT_FIRST, IDC_ACCOUNT_FIRST_LABEL, IDC_ACCOUNT_FIRST_TOGGLE,
                      IDC_ACCOUNT_SECOND_TOGGLE}) ShowWindow(GetDlgItem(dialog_, id), SW_HIDE);
       SetDlgItemTextW(dialog_, IDC_ACCOUNT_ORIGIN, Wide(form.origin).c_str());
-      Label(IDC_ACCOUNT_SECOND_LABEL, "id");
-      Label(IDC_ACCOUNT_THIRD_LABEL, "password");
       auto* account = GetDlgItem(dialog_, IDC_ACCOUNT_SECOND);
       SendMessageW(account, EM_SETPASSWORDCHAR, 0, 0);
-      RECT bounds{16, 67, 238, 85};
-      MapDialogRect(dialog_, &bounds);
-      MoveWindow(account, bounds.left, bounds.top, bounds.right - bounds.left,
-                 bounds.bottom - bounds.top, TRUE);
+      RECT bounds{}, toggle{};
+      GetWindowRect(account, &bounds);
+      GetWindowRect(GetDlgItem(dialog_, IDC_ACCOUNT_SECOND_TOGGLE), &toggle);
+      SetWindowPos(account, nullptr, 0, 0, toggle.right - bounds.left, bounds.bottom - bounds.top,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
       SetWindowTextW(account, Wide(form.account).c_str());
-      focus = form.account.empty() ? IDC_ACCOUNT_SECOND : IDC_ACCOUNT_THIRD;
     } else {
       ShowWindow(GetDlgItem(dialog_, IDC_ACCOUNT_ORIGIN), SW_HIDE);
-      Label(IDC_ACCOUNT_FIRST_LABEL, "currentPassword");
-      Label(IDC_ACCOUNT_SECOND_LABEL, "newPassword");
-      Label(IDC_ACCOUNT_THIRD_LABEL, "repeatPassword");
       Label(IDC_ACCOUNT_MESSAGE, "invalidPassword");
     }
     MaskAll();
-    SetFocus(GetDlgItem(dialog_, focus));
+    SetFocus(GetDlgItem(dialog_, first + fields.focus));
   }
 
   void Mask(int field, bool hidden) {
@@ -223,7 +220,7 @@ class AccountWindow::State {
   }
 
   void MaskAll() {
-    if (controller_->form().method != "signIn") {
+    if (!controller_->form().Form().login) {
       Mask(IDC_ACCOUNT_FIRST, true);
       Mask(IDC_ACCOUNT_SECOND, true);
     }
@@ -233,8 +230,8 @@ class AccountWindow::State {
   void Submit() {
     auto& form = controller_->form();
     std::string repeated;
-    if (form.method == "signIn") {
-      std::array<wchar_t, 256> account{};
+    if (form.Form().login) {
+      std::array<wchar_t, AccountForm::kNameLimit + 1> account{};
       GetDlgItemTextW(dialog_, IDC_ACCOUNT_SECOND, account.data(), static_cast<int>(account.size()));
       form.account = Utf8FromUtf16(account.data());
       ReadSecret(dialog_, IDC_ACCOUNT_THIRD, form.password);
@@ -246,7 +243,6 @@ class AccountWindow::State {
     const char* error = form.Validate(repeated);
     if (!repeated.empty()) SecureZeroMemory(repeated.data(), repeated.size());
     if (error) {
-      form.ClearPasswords();
       Label(IDC_ACCOUNT_MESSAGE, error);
       return;
     }

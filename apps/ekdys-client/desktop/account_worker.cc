@@ -92,11 +92,11 @@ bool AccountRequest::Prepare() {
     for (auto key : {"title", "submit", "cancel", "showInput", "hideInput", "invalidPassword"}) {
       if (labels[key].empty()) return false;
     }
-    if (method == "signIn") {
-      return !labels["id"].empty() && !labels["password"].empty() && !labels["invalidAccount"].empty();
+    const auto form = Form();
+    for (int i = 0; i < form.size(); ++i) {
+      if (labels[form.labels[i]].empty()) return false;
     }
-    return !labels["currentPassword"].empty() && !labels["newPassword"].empty() &&
-           !labels["repeatPassword"].empty() && !labels["passwordMismatch"].empty();
+    return !labels[form.login ? "invalidAccount" : "passwordMismatch"].empty();
   }
   return method == "resume" || method == "signOut" || method == "profile" ||
          method == "checkSession" || method == "setAvatar" || method == "setNickname" ||
@@ -105,19 +105,30 @@ bool AccountRequest::Prepare() {
 
 AccountRequest::~AccountRequest() { ClearPasswords(); }
 
+AccountForm AccountRequest::Form() const {
+  if (method == "signIn") {
+    return {true, {"id", "password"}, account.empty() ? 0 : 1};
+  }
+  return {false, {"currentPassword", "newPassword", "repeatPassword"}, 0};
+}
+
 void AccountRequest::ClearPasswords() {
   Erase(password);
   Erase(replacement);
 }
 
-const char* AccountRequest::Validate(std::string_view repeated) const {
-  if (method == "signIn" && !ekdys_account_valid(View(account), false)) return "invalidAccount";
-  if (!ekdys_account_valid(View(password), true)) return "invalidPassword";
-  if (method == "changePassword") {
-    if (!ekdys_account_valid(View(replacement), true)) return "invalidPassword";
-    if (repeated != replacement) return "passwordMismatch";
+const char* AccountRequest::Validate(std::string_view repeated) {
+  const char* error = nullptr;
+  if (method == "signIn" && !ekdys_account_valid(View(account), false)) {
+    error = "invalidAccount";
+  } else if (!ekdys_account_valid(View(password), true) ||
+             (method == "changePassword" && !ekdys_account_valid(View(replacement), true))) {
+    error = "invalidPassword";
+  } else if (method == "changePassword" && repeated != replacement) {
+    error = "passwordMismatch";
   }
-  return nullptr;
+  if (error) ClearPasswords();
+  return error;
 }
 
 struct AccountWorker::Session {
