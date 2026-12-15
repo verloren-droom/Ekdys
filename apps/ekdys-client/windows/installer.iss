@@ -6,6 +6,8 @@ VersionInfoTextVersion={#ProductVersion}
 AppPublisher=Ekdys
 AppPublisherURL=https://github.com/verloren-droom/Ekdys
 DefaultDirName={localappdata}\Programs\Ekdys
+DisableDirPage=auto
+UsePreviousAppDir=HasInstalledClient
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -56,6 +58,23 @@ function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
   external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
+
+function HasInstalledClient: Boolean;
+var
+  Directory: string;
+begin
+  { A stale uninstall record must not hide the directory picker. }
+  Result := RegQueryStringValue(HKCU,
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1',
+    'Inno Setup: App Path', Directory) and (Directory <> '') and
+    FileExists(AddBackslash(Directory) + 'Ekdys.exe');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectDir then
+    Log('Ekdys installation directory selection is available.');
+end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): string;
 var

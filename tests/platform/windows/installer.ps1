@@ -8,14 +8,14 @@ $appKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths
 $startupKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $startupName = 'app.ekdys.client'
 $startupCommand = '"' + $executable + '"'
-$installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installDir")
+$installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
 function Get-EkdysStartupCommand {
   [Microsoft.Win32.Registry]::GetValue($startupKey, $startupName, $null)
 }
 
-function Invoke-EkdysInstaller($phase, $executable, $arguments) {
+function Invoke-EkdysInstaller($phase, $program, $arguments) {
   $log = Join-Path $env:GITHUB_WORKSPACE "ekdys-installer-$phase.log"
-  $start = [Diagnostics.ProcessStartInfo]::new($executable)
+  $start = [Diagnostics.ProcessStartInfo]::new($program)
   foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
   $start.ArgumentList.Add("/LOG=$log")
   Write-Host "Windows installer phase: $phase"
@@ -31,9 +31,16 @@ function Invoke-EkdysInstaller($phase, $executable, $arguments) {
     if ($process.ExitCode -ne 0) {
       throw "Windows installer phase $phase exited with code $($process.ExitCode). See the uploaded setup log."
     }
-    if ($phase -ne 'uninstall' -and
-        !(Select-String -LiteralPath $log -SimpleMatch -Quiet 'Installed Ekdys worker is ready.')) {
+    if ($phase -eq 'uninstall') { return }
+    $directoryPage = Select-String -LiteralPath $log -SimpleMatch -Quiet 'Ekdys installation directory selection is available.'
+    if ($directoryPage -ne ($phase -ne 'reinstall')) {
+      throw "Unexpected directory selection behavior during $phase."
+    }
+    if (!(Select-String -LiteralPath $log -SimpleMatch -Quiet 'Installed Ekdys worker is ready.')) {
       throw "Windows installer phase $phase did not prepare worker isolation. See the uploaded setup log."
+    }
+    if ([Microsoft.Win32.Registry]::GetValue($appKey, '', $null) -ne $executable) {
+      throw "Windows installer phase $phase did not register the selected directory in App Paths."
     }
   } finally {
     $process.Dispose()
@@ -43,11 +50,11 @@ function Invoke-EkdysInstaller($phase, $executable, $arguments) {
 if ($null -ne (Get-EkdysStartupCommand)) {
   throw 'The Windows runner already has an Ekdys startup entry.'
 }
-Invoke-EkdysInstaller 'install' $installer $installArgs
-if ([Microsoft.Win32.Registry]::GetValue($appKey, '', $null) -ne $executable) {
-  Write-Host '::error::Ekdys installation did not register the executable in App Paths.'
-  throw 'Missing Windows app registration.'
-}
+$customArgs = $installArgs + "/DIR=$installDir"
+Invoke-EkdysInstaller 'install' $installer $customArgs
+# Simulate a deleted client with its installation record still present.
+Remove-Item -LiteralPath $executable
+Invoke-EkdysInstaller 'repair' $installer $customArgs
 @'
 import { findClient } from "./sdk/ts/tools/client.mjs";
 import { realpath } from "node:fs/promises";
@@ -381,6 +388,7 @@ try {
   if ($runtime.HasExited) { throw 'The installed CLI session ended during window reuse.' }
   # Seed the same current-user value the app writes when startup is enabled.
   [Microsoft.Win32.Registry]::SetValue($startupKey, $startupName, $startupCommand, 'String')
+  # Reinstall without /DIR so the wizard must recover the previous custom path.
   Invoke-EkdysInstaller 'reinstall' $installer ($installArgs + '/LOGCLOSEAPPLICATIONS')
   if ((Get-EkdysStartupCommand) -cne $startupCommand) {
     throw 'Ekdys reinstall changed the existing startup entry.'
@@ -392,8 +400,7 @@ try {
     throw 'Closing the installed client left its bundled CLI running.'
   }
   $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File
-  Invoke-EkdysInstaller 'uninstall' $uninstaller.FullName @(
-    '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+  Invoke-EkdysInstaller 'uninstall' $uninstaller.FullName $installArgs
   # Inno Setup's uninstaller removes its launcher from a second process.
   Wait-EkdysCondition {
     !(Test-Path -LiteralPath $uninstaller.FullName) -and

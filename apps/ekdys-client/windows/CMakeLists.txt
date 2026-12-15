@@ -80,13 +80,6 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
-# Use the selected Visual Studio toolset's redistributable DLLs beside Ekdys.exe.
-if(MSVC)
-  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${INSTALL_BUNDLE_LIB_DIR}")
-  set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Runtime)
-  include(InstallRequiredSystemLibraries)
-endif()
-
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
@@ -105,3 +98,15 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/desktop_bundle.cmake")
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Resolve the redistributables after installing the native plugins and helpers.
+if(MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+  include(InstallRequiredSystemLibraries)
+  install(CODE "
+    set(bundle \"${BUILD_BUNDLE_DIR}\")
+    set(linker \"${CMAKE_LINKER}\")
+    set(redistributables \"${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}\")
+    include(\"${CMAKE_CURRENT_SOURCE_DIR}/install_runtime.cmake\")
+    " COMPONENT Runtime)
+endif()

@@ -16,7 +16,7 @@ import tempfile
 from scripts import ROOT
 from scripts.checks.client import APP, EVIDENCE, account_signing_entitlements
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, check_macos_release_assets
+from scripts.ekdys_tools.client_artifacts import FLUTTER_REVISION, check_host_assets
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS
 from scripts.ekdys_tools.macos_image import build_macos_disk_image
 
@@ -86,7 +86,7 @@ def notarize(app, work, output, credential):
 
 
 def verify_app(app, identifier, architecture, identity, profile, entitlements, distribution):
-    check_macos_release_assets(path.relative_to(app).as_posix() for path in app.rglob('*'))
+    check_host_assets(path.relative_to(app).as_posix() for path in app.rglob('*'))
     contents = app / 'Contents'
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     if info['CFBundleIdentifier'] != identifier:

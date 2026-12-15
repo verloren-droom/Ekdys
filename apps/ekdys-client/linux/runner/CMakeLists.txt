@@ -27,6 +27,7 @@ add_executable(${BINARY_NAME}
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_17)
+target_link_options(${BINARY_NAME} PRIVATE "$<$<CONFIG:Release>:-Wl,--gc-sections,--strip-all>")
 
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")

@@ -62,7 +62,7 @@ def build_runtime(root, app, ndk, env, run, *, offline=False):
     adapter = installed / ACCOUNT_ADAPTER
     run('android-account-transport', [linker, '-std=c17', '-Wall', '-Wextra', '-Werror',
         '-O2', '-shared', '-fPIC', '-fvisibility=hidden', '-fstack-protector-strong',
-        '-Wl,-z,noexecstack', '-Wl,-z,relro,-z,now', PAGE_ALIGNMENT,
+        '-Wl,-z,noexecstack', '-Wl,-z,relro,-z,now', '-Wl,--gc-sections,--strip-all', PAGE_ALIGNMENT,
         app / 'android/app/src/main/c/account_transport.c', '-o', adapter], selected=rust)
     digests['account-transport'] = file_sha256(adapter)
     return digests

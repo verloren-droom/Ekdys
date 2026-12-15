@@ -15,7 +15,7 @@ import time
 
 from scripts import ROOT
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, MACOS_BUILD_INFO, check_macos_release_assets
+from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, MACOS_BUILD_INFO, prepare_release_bundle
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir, rust_environment
 from scripts.ekdys_tools.client_metadata import runtime_digests, write_client_metadata
@@ -261,7 +261,7 @@ def main():
     # Rust and the packaged frameworks are already stripped. Keep the Swift runner's external symbols.
     run('strip-runner', ['xcrun', 'strip', '-x', bundle/'Contents/MacOS/Ekdys'])
     if not probe:
-        check_macos_release_assets(path.relative_to(bundle).as_posix() for path in bundle.rglob('*'))
+        prepare_release_bundle(bundle)
         aot = (bundle/'Contents/Frameworks/App.framework/Versions/A/App').read_bytes()
         if any(marker in aot for marker in (b'EKDYS_NATIVE_RESULT', b'EKDYS_UI_IMAGE', b'EKDYS_CHAT_IMAGE', b'EKDYS_PERF_RESULT', b'EKDYS_PERF_READY')):
             raise RuntimeError('Test entrypoint in product package')

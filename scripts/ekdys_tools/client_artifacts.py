@@ -2,6 +2,7 @@
 import json
 from hashlib import file_digest
 from pathlib import Path, PurePosixPath
+import shutil
 from struct import unpack_from
 from zipfile import ZipFile
 
@@ -88,26 +89,44 @@ def preview_artifact_name(platform):
     return PREVIEW_ASSETS[platform].split('.', 1)[0]
 
 
+def _build_only(path):
+    if path.name in {'.DS_Store', 'Thumbs.db'} or path.name.endswith('.dSYM'):
+        return True
+    if path.name in {'Headers', 'PrivateHeaders', 'Modules'}:
+        parent = path.parent
+        if parent.parent.name == 'Versions':
+            parent = parent.parent.parent
+        return parent.suffix == '.framework'
+    return 'flutter_assets' not in path.parts and path.suffix.lower() in {
+        '.pdb', '.ilk', '.exp', '.lib', '.debug', '.dwo',
+    }
+
+
+def prepare_release_bundle(bundle):
+    """Trim only the build output, before signing and archiving."""
+    for path in bundle.rglob('*'):
+        if _build_only(path.relative_to(bundle)):
+            if path.is_symlink() or not path.is_dir():
+                path.unlink()
+            else:
+                shutil.rmtree(path)
+    check_host_assets(path.relative_to(bundle).as_posix() for path in bundle.rglob('*'))
+
+
 def check_host_assets(names):
-    """Reject installed-plugin artifacts and test fixtures in a product bundle."""
+    """Check the same release boundary for packaged and unpacked clients."""
     for name in names:
         path = PurePosixPath(name)
         if (path.name in {'plugin.json', 'plugin.js', 'plugin.lua', 'resources.bin', 'ekdys-plugin.tar.gz'}
                 or {'fixtures', 'synthetic-plugin', 'chat-journey-package'}.intersection(path.parts)
                 or '/flutter_assets/assets/plugins/' in '/' + path.as_posix() + '/'):
             raise RuntimeError(f'Plugin or test resource in product package: {path}')
-
-
-def check_macos_release_assets(names):
-    paths = [PurePosixPath(name) for name in names]
-    check_host_assets(paths)
-    for path in paths:
-        if (path.name in {'.DS_Store', '__preview.dylib', 'kernel_blob.bin',
+        if (_build_only(path) or path.name in {'__preview.dylib', 'kernel_blob.bin',
                           'isolate_snapshot_data', 'vm_snapshot_data'}
                 or path.name.endswith(('.dart', '.dill', '.debug.dylib'))
                 or {'test', 'tests', '.cache'}.intersection(path.parts)
                 or any(part.endswith('.dSYM') for part in path.parts)):
-            raise RuntimeError(f'Development artifact in macOS Release package: {path}')
+            raise RuntimeError(f'Development artifact in client release package: {path}')
 
 
 def artifact_identity(name, platform, source_revision):

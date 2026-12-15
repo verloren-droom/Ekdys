@@ -12,7 +12,7 @@ import tempfile
 
 from scripts import ROOT
 from scripts.ekdys_tools.client_artifacts import (
-    check_host_assets,
+    prepare_release_bundle,
     CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, MACOS_BUILD_INFO, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
     artifact_receipt, verify_windows_archive,
 )
@@ -160,13 +160,17 @@ def main():
         options = ['--no-codesign'] if args.platform == 'ios' else []
         run([flutter, '--suppress-analytics', 'build', args.platform, '--release', '--no-pub',
              '--tree-shake-icons', *options], APP, timeout=1200)
+        bundle = APP / 'build' / {
+            'linux': 'linux/x64/release/bundle',
+            'windows': 'windows/x64/runner/Release',
+            'ios': 'ios/iphoneos/Ekdys.app',
+        }[args.platform]
+        prepare_release_bundle(bundle)
         if args.platform == 'linux':
-            bundle = APP / 'build/linux/x64/release/bundle'
             metadata = verify_linux_bundle(bundle)
             stem = PREVIEW_ASSETS['linux'].removesuffix('.tar.gz')
             artifact = Path(shutil.make_archive(str(output / stem), 'gztar', bundle.parent, bundle.name))
         elif args.platform == 'windows':
-            bundle = APP / 'build/windows/x64/runner/Release'
             metadata = bundle / WINDOWS_BUILD_INFO
             signing = output / 'signing'
             signing.mkdir()
@@ -176,12 +180,16 @@ def main():
             artifact = output / PREVIEW_ASSETS['windows']
             build_windows_installer(bundle, artifact, metadata)
         else:
-            bundle = APP / 'build/ios/iphoneos/Ekdys.app'
             if not (bundle / 'Ekdys').is_file():
                 raise RuntimeError('iOS bundle is missing its executable')
+            run(['xcrun', 'strip', '-x', bundle / 'Ekdys'])
+            # The unsigned app embeds frameworks with their own resource seals.
+            for framework in (bundle / 'Frameworks').glob('*.framework'):
+                if (framework / '_CodeSignature').is_dir():
+                    run(['codesign', '--force', '--sign', '-', framework])
+                    run(['codesign', '--verify', '--strict', framework])
             artifact = output / PREVIEW_ASSETS['ios']
-            run(['ditto', '-c', '-k', '--keepParent', str(bundle), str(artifact)])
-        check_host_assets(path.relative_to(bundle).as_posix() for path in bundle.rglob('*'))
+            run(['ditto', '-c', '-k', '--norsrc', '--keepParent', str(bundle), str(artifact)])
     shutil.copy2(metadata, output / 'build-info.json')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     record = artifact_receipt(artifact, args.platform, revision)

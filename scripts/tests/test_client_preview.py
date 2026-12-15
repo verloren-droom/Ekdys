@@ -8,7 +8,8 @@ from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import (
     FLUTTER_REVISION, PREVIEW_ASSETS,
-    artifact_receipt, check_host_assets, preview_artifact_name, verify_windows_archive, versioned_client_asset,
+    artifact_receipt, check_host_assets, prepare_release_bundle, preview_artifact_name,
+    verify_windows_archive, versioned_client_asset,
 )
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, write_client_metadata
 from scripts.release.stage_client_preview import stage
@@ -43,6 +44,27 @@ class ClientPreviewTests(unittest.TestCase):
         for name in ('plugin.js', 'plugin.lua', 'plugin.json', 'resources.bin', 'ekdys-plugin.tar.gz'):
             with self.assertRaises(RuntimeError):
                 check_host_assets([f'Resources/example/{name}'])
+
+    def test_release_trims_build_outputs_and_keeps_runtime_resources(self):
+        bundle = self.output
+        framework = 'Frameworks/Flutter.framework'
+        assets = 'data/flutter_assets'
+        keep = ['Ekdys.exe', 'lib/libapp.so', 'plugin.dll', f'{framework}/PrivacyInfo.xcprivacy',
+                f'{assets}/assets/languages/zh.json', f'{assets}/assets/Headers/custom.lib',
+                f'{assets}/NOTICES.Z', f'{assets}/shaders/ink_sparkle.frag']
+        discard = ['Ekdys.pdb', 'Ekdys.exp', 'Ekdys.lib', 'Ekdys.debug', '.DS_Store',
+                   'Ekdys.dSYM/Contents/Resources/DWARF/Ekdys', f'{framework}/Headers/Flutter.h',
+                   f'{framework}/Versions/A/Modules/module.modulemap']
+        for name in keep + discard:
+            path = bundle / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'content')
+        prepare_release_bundle(bundle)
+        self.assertCountEqual([file.relative_to(bundle).as_posix()
+                               for file in bundle.rglob('*') if file.is_file()], keep)
+        (bundle / assets / 'kernel_blob.bin').touch()
+        with self.assertRaisesRegex(RuntimeError, 'Development artifact'):
+            prepare_release_bundle(bundle)
 
     def test_linux_bundle_verifies_both_runtime_executables_against_metadata(self):
         bundle = self.output.with_name('linux-bundle')
