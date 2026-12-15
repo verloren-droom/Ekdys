@@ -45,6 +45,25 @@ void main() {
     }
   });
 
+  test('a single pipe read can contain a large plugin and the next header', () async {
+    const size = 64 * 1024;
+    final data = Uint8List(12 + 1 + size + 1 + 12);
+    ByteData.sublistView(data)
+      ..setUint32(0, 1)
+      ..setUint32(4, size)
+      ..setUint32(8, 1);
+    data[12] = 1;
+    data[13 + size - 1] = 2;
+    data[13 + size] = 3;
+    final frames = await previewPackages(FrameReader(Stream.value(data))).toList();
+    expect(frames.length, 2);
+    expect(frames.first!.manifest.single, 1);
+    expect(frames.first!.source.length, size);
+    expect(frames.first!.source.last, 2);
+    expect(frames.first!.resources.single, 3);
+    expect(frames.last, isNull);
+  });
+
   testWidgets(
     'a build error and a redraw keep focus, caret and text for the same input',
     (tester) async {

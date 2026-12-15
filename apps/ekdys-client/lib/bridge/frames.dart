@@ -21,11 +21,10 @@ final class FrameReader {
           if (allowEnd && filled == 0) return Uint8List(0);
           throw const FormatException('gui_channel_closed');
         }
+        // A pipe read may span several frames. Each protocol bounds its
+        // declared lengths before requesting the corresponding bytes.
         _chunk = _chunks.current;
         _offset = 0;
-        if (_chunk.length > 65536) {
-          throw const FormatException('gui_frame_too_large');
-        }
       }
       final count = (length - filled).clamp(0, _chunk.length - _offset);
       result.setRange(filled, filled + count, _chunk, _offset);
