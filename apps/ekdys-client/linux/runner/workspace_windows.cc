@@ -1,5 +1,7 @@
 #include "workspace_windows.h"
 
+#include <epoxy/egl.h>
+
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -10,6 +12,21 @@
 
 namespace {
 constexpr char kWindows[] = "ekdys-workspace-windows";
+
+// GTK on X11 leaves a GLX context current after painting. Flutter sets up
+// and retires its view compositor with EGL on this same platform thread.
+// Neither binding can be made current while the other owns the thread.
+void release_flutter_context() {
+  EGLDisplay display = eglGetCurrentDisplay();
+  if (display != EGL_NO_DISPLAY)
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+}
+
+void destroy_workspace(GtkWindow* window) {
+  gdk_gl_context_clear_current();
+  gtk_widget_destroy(GTK_WIDGET(window));
+  release_flutter_context();
+}
 
 class WorkspaceWindows {
  public:
@@ -31,7 +48,7 @@ class WorkspaceWindows {
     Blur(active_);
     for (const auto& entry : children_) {
       g_signal_handlers_disconnect_by_data(entry.second, this);
-      gtk_widget_destroy(GTK_WIDGET(entry.second));
+      destroy_workspace(entry.second);
     }
   }
 
@@ -93,6 +110,11 @@ class WorkspaceWindows {
       gtk_window_present(self.main_);
   }
 
+  static gboolean CloseRequested(GtkWindow* window, GdkEvent*, gpointer) {
+    destroy_workspace(window);
+    return TRUE;
+  }
+
   FlValue* Open(FlValue* title) {
     if (!gtk_widget_get_mapped(GTK_WIDGET(main_)) || !title ||
         fl_value_get_type(title) != FL_VALUE_TYPE_STRING) return nullptr;
@@ -105,17 +127,21 @@ class WorkspaceWindows {
     gtk_window_set_default_size(window, 680, 480);
     gtk_widget_set_size_request(GTK_WIDGET(window), 320, 230);
     gtk_widget_realize(GTK_WIDGET(window));
+    gdk_gl_context_clear_current();
     auto* view = fl_view_new_for_engine(fl_view_get_engine(view_));
     gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
     const auto id = fl_view_get_id(view);
     if (id < 0 || !children_.emplace(id, window).second) {
-      gtk_widget_destroy(GTK_WIDGET(window));
+      destroy_workspace(window);
       return nullptr;
     }
     Watch(window);
+    g_signal_connect(window, "delete-event", G_CALLBACK(CloseRequested), this);
     g_signal_connect(window, "destroy", G_CALLBACK(Closed), this);
     attach_file_drop(view_, view);
     gtk_widget_show(GTK_WIDGET(view));
+    gtk_widget_realize(GTK_WIDGET(view));
+    release_flutter_context();
     gtk_widget_grab_focus(GTK_WIDGET(view));
     gtk_window_present(window);
     return fl_value_new_int(id);
@@ -137,7 +163,7 @@ class WorkspaceWindows {
         auto it = self.children_.find(fl_value_get_int(args));
         if (it != self.children_.end()) {
           if (g_str_equal(method, "close"))
-            gtk_widget_destroy(GTK_WIDGET(it->second));
+            destroy_workspace(it->second);
           else if (gtk_widget_get_visible(GTK_WIDGET(self.main_)))
             gtk_window_present(it->second);
         }
