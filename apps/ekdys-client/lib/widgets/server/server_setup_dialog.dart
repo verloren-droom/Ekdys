@@ -533,7 +533,7 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
               children: [
-                if (supportsFileExport && connection.hasAccountProfile)
+                if (connection.hasAccountProfile)
                   Flexible(
                     child: TextButton(
                       key: const ValueKey('server-export-login'),

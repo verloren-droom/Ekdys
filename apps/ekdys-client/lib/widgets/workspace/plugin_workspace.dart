@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../../attachment_export.dart';
-import '../../file_export.dart';
 import '../../bridge/client_bridge.dart';
 import '../../bridge/https_request.dart';
 import '../../bridge/plugin_view.dart';
@@ -635,9 +634,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
         bytes.fillRange(0, bytes.length, 0);
       }
     },
-    save: supportsFileExport
-        ? (current) => _exportAttachment(selection, current)
-        : null,
+    save: (current) => _exportAttachment(selection, current),
   );
 
   Future<void> _openImages(PluginView observed, PluginListItem item) async {
@@ -1771,7 +1768,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                         _openingAttachment == null
                   ? () => _expandAttachment(view, item)
                   : null,
-              onSaveAttachment: attachment && supportsFileExport
+              onSaveAttachment: attachment
                   ? () => _saveAttachment(view, item)
                   : null,
               canSaveAttachment:

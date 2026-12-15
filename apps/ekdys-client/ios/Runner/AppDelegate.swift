@@ -14,6 +14,7 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
   private let notifications = PluginNotifications()
   private(set) var devices: DeviceAccess?
   private var keyboard: KeyboardPresence?
+  private var exports: AttachmentExport?
   private(set) var serverProfiles: ServerProfileChannel?
   private(set) var accounts: AccountLogin?
   private(set) var screenPrivacyEnabled = false
@@ -33,15 +34,18 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
     serverProfiles = ServerProfileChannel(messenger: messenger)
     accounts?.close()
     accounts = AccountLogin(messenger: messenger)
+    exports?.close()
+    let exports = AttachmentExport()
+    self.exports = exports
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
-      .setMethodCallHandler { [weak self] call, result in
+      .setMethodCallHandler { [weak self, weak exports] call, result in
         if call.method == "screenPrivacyCoverage" {
           result(self == nil ? nil : "scene")
           return
         }
         guard call.method == "setScreenPrivacy" else {
-          result(FlutterMethodNotImplemented)
-          return
+          guard let exports else { result(FlutterMethodNotImplemented); return }
+          return exports.handle(call, result: result)
         }
         guard let self, let enabled = call.arguments as? Bool else {
           result(FlutterError(code: "screen_privacy_invalid", message: nil, details: nil))
@@ -55,5 +59,8 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
       }
   }
 
-  deinit { keyboard?.close() }
+  deinit {
+    keyboard?.close()
+    exports?.close()
+  }
 }

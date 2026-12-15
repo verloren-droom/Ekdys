@@ -7,12 +7,6 @@ import 'package:flutter/services.dart'
 
 const _channel = MethodChannel('app.ekdys/client');
 
-bool get supportsFileExport =>
-    Platform.isAndroid ||
-    Platform.isMacOS ||
-    Platform.isLinux ||
-    Platform.isWindows;
-
 /// Writes an explicit user export to the destination selected by the system.
 Future<bool> saveSelectedFile(
   String name, {

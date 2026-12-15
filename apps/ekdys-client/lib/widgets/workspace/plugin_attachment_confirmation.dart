@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../attachment_export.dart';
-import '../../file_export.dart';
 import '../../local_attachment.dart';
 import '../../local_image.dart';
 import '../../local_media.dart';
@@ -110,14 +109,11 @@ class _PluginAttachmentConfirmationState
     load: (current) async => current()
         ? decodeAttachmentImage(file.bytes!, attachmentImageFormat(file.name)!)
         : null,
-    save: supportsFileExport
-        ? (current) => saveAttachmentAs(
-            file.name ?? 'image.png',
-            current: current,
-            read: () async =>
-                current() ? Uint8List.fromList(file.bytes!) : null,
-          )
-        : null,
+    save: (current) => saveAttachmentAs(
+      file.name ?? 'image.png',
+      current: current,
+      read: () async => current() ? Uint8List.fromList(file.bytes!) : null,
+    ),
   );
 
   @override

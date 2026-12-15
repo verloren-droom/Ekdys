@@ -5,11 +5,19 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum DevicePlatform {
-  static var foreground: Bool {
-    UIApplication.shared.connectedScenes.contains { scene in
-      scene.activationState == .foregroundActive &&
-        (scene as? UIWindowScene)?.windows.contains(where: { $0.isKeyWindow && !$0.isHidden }) == true
+  private static var activeWindow: UIWindow? {
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
+      where scene.activationState == .foregroundActive {
+      if let window = scene.keyWindow, !window.isHidden { return window }
     }
+    return nil
+  }
+
+  static var foreground: Bool { activeWindow != nil }
+
+  static var presenter: UIViewController? {
+    let root = activeWindow?.rootViewController
+    return root?.presentedViewController == nil ? root : nil
   }
   static let didHide = UIScene.didEnterBackgroundNotification
   static let resigned = UIScene.willDeactivateNotification

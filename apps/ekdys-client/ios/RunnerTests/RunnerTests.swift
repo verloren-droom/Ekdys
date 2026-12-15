@@ -5,6 +5,29 @@ import XCTest
 @testable import Ekdys
 
 final class RunnerTests: XCTestCase {
+  func testFileExportPreservesExistingFilesAndRejectsPaths() throws {
+    for name in ["", ".", "..", ".hidden", "dir/file", "a\\b", "a:b", "a\n", String(repeating: "文", count: 22)] {
+      XCTAssertFalse(AttachmentExport.validName(name))
+    }
+    let name = "server-login.json"
+    XCTAssertTrue(AttachmentExport.validName(name))
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let file = folder.appendingPathComponent(name)
+    try AttachmentExport.write(Data([1]), to: file)
+    try AttachmentExport.write(Data([2]), to: file)
+    XCTAssertEqual(try Data(contentsOf: file), Data([1]))
+    let copies = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+      .filter { $0.lastPathComponent != name }
+    XCTAssertEqual(copies.count, 1)
+    let copy = try XCTUnwrap(copies.first)
+    XCTAssertEqual(copy.pathExtension, "json")
+    XCTAssertEqual(try Data(contentsOf: copy), Data([2]))
+    XCTAssertThrowsError(try AttachmentExport.write(Data([3]), to: file.appendingPathComponent("missing")))
+  }
+
   func testNativeAccountTransportCancelsAndAcceptsANewExchange() throws {
     let binding = String(repeating: "a", count: 64)
     for operation in [AccountTransport.Operation.login, .management, .registration] {

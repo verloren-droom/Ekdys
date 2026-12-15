@@ -14,7 +14,7 @@ typedef PluginViewerImage = ({
   int bytes,
   bool Function() current,
   Future<ui.Image?> Function(bool Function() current) load,
-  Future<void> Function(bool Function() current)? save,
+  Future<void> Function(bool Function() current) save,
 });
 
 Future<void> showPluginImageViewer(
@@ -144,7 +144,7 @@ class _PluginImageViewerState extends State<_PluginImageViewer> {
   Future<void> _save() async {
     final index = _index;
     final save = widget.images[index].save;
-    if (save == null || _image == null || _saving || !_current(index)) return;
+    if (_image == null || _saving || !_current(index)) return;
     setState(() {
       _saving = true;
       _saveFailed = false;
@@ -416,15 +416,14 @@ class _PluginImageViewerState extends State<_PluginImageViewer> {
                         spacing: 8,
                         children: [
                           _imageInfo(image),
-                          if (widget.images[_index].save != null)
-                            _button(
-                              Icons.save_alt_rounded,
-                              strings.saveAttachmentAs,
-                              image != null && !_saving
-                                  ? () => unawaited(_save())
-                                  : null,
-                              'save-preview-image',
-                            ),
+                          _button(
+                            Icons.save_alt_rounded,
+                            strings.saveAttachmentAs,
+                            image != null && !_saving
+                                ? () => unawaited(_save())
+                                : null,
+                            'save-preview-image',
+                          ),
                           _button(
                             Icons.close_rounded,
                             strings.close,

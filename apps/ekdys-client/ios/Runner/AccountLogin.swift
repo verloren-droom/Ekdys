@@ -171,7 +171,7 @@ final class AccountLogin {
 
   private func showLogin(_ candidate: Attempt, labels: [String: String], initial: String, darkAppearance: Bool?,
                          email: [String: String]?, mailConfigured: Bool?, approvalRequired: Bool?) {
-    guard let presenter = presenter(), AccountChannel.protectInput() else {
+    guard let presenter = DevicePlatform.presenter, AccountChannel.protectInput() else {
       finish(candidate, Self.failure())
       return
     }
@@ -408,7 +408,7 @@ final class AccountLogin {
             "title", "submit", "cancel", "currentPassword", "newPassword", "repeatPassword",
             "invalidPassword", "passwordMismatch", "showInput", "hideInput",
           ]),
-          let presenter = presenter() else { result(Self.failure()); return }
+          let presenter = DevicePlatform.presenter else { result(Self.failure()); return }
     let view = AccountForm(labels: labels,
                            fields: ["currentPassword", "newPassword", "repeatPassword"].map {
                              .init(label: labels[$0]!, secret: true)
@@ -500,15 +500,6 @@ final class AccountLogin {
     let closing = form
     form = nil
     closing?.close()
-  }
-
-  private func presenter() -> UIViewController? {
-    let root = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive }?
-      .windows.first { $0.isKeyWindow }?.rootViewController
-    guard root?.presentedViewController == nil else { return nil }
-    return root
   }
 
   private static func labels(_ fields: [String: Any], keys: [String]) -> [String: String]? {
