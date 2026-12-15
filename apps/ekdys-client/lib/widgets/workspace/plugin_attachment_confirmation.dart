@@ -108,15 +108,10 @@ class _PluginAttachmentConfirmationState
         _selected.contains(file),
     load: (current) async {
       if (!current()) return null;
-      final bytes = await file.content!.copyBytes();
-      try {
-        return await decodeAttachmentImage(
-          bytes,
-          attachmentImageFormat(file.name)!,
-        );
-      } finally {
-        bytes.fillRange(0, bytes.length, 0);
-      }
+      return file.content!.withBytes(
+        (bytes) =>
+            decodeAttachmentImage(bytes, attachmentImageFormat(file.name)!),
+      );
     },
     save: (current) => saveAttachmentAs(
       file.name ?? 'image.png',

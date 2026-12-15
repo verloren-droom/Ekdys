@@ -187,18 +187,27 @@ final class AttachmentContent {
     }
   }
 
-  Future<Uint8List> copyBytes() async {
-    final result = Uint8List(size);
-    var offset = 0;
+  /// For size-checked image and clipboard consumers that need contiguous bytes.
+  /// The read-only view is borrowed until the callback completes.
+  Future<T> withBytes<T>(Future<T> Function(Uint8List) use) async {
+    if (_closed) throw StateError('attachment_closed');
+    _readers++;
+    Uint8List? scratch;
     try {
+      if (_bytes case final memory?) {
+        return await use(memory.asUnmodifiableView());
+      }
+      scratch = Uint8List(size);
+      var offset = 0;
       await for (final block in blocks()) {
-        result.setRange(offset, offset + block.length, block);
+        scratch.setRange(offset, offset + block.length, block);
         offset += block.length;
       }
-      return result;
-    } catch (_) {
-      result.fillRange(0, offset, 0);
-      rethrow;
+      if (_closed) throw StateError('attachment_closed');
+      return await use(scratch.asUnmodifiableView());
+    } finally {
+      scratch?.fillRange(0, size, 0);
+      _releaseReader();
     }
   }
 

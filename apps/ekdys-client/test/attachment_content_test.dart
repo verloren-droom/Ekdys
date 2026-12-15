@@ -156,6 +156,32 @@ void main() {
     },
   );
 
+  for (final size in [32, block + 1]) {
+    test('borrowed $size byte view is read-only and released on failure', () async {
+      final original = fixture(size);
+      final content = await capture(Stream.value(original));
+      final started = Completer<void>();
+      final finish = Completer<void>();
+      late Uint8List borrowed;
+      final reading = content.withBytes<void>((bytes) async {
+        borrowed = bytes;
+        started.complete();
+        await finish.future;
+        throw const FormatException('consumer failed');
+      });
+      await started.future;
+      final closing = content.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(borrowed, orderedEquals(original));
+      expect(() => borrowed[0] = 7, throwsUnsupportedError);
+      finish.complete();
+      await expectLater(reading, throwsFormatException);
+      await closing;
+      expect(borrowed.every((value) => value == 0), isTrue);
+      await expectLater(content.withBytes((_) async => true), throwsStateError);
+    });
+  }
+
   test(
     'swapped, corrupted and truncated encrypted blocks fail before delivery',
     () async {
@@ -179,6 +205,10 @@ void main() {
         );
         await file.writeAsBytes(encoded.sublist(0, half - 1));
         await expectLater(content.readAt(0, 1), throwsFormatException);
+        await expectLater(
+          content.withBytes((_) async => fail('incomplete snapshot delivered')),
+          throwsFormatException,
+        );
       } finally {
         await content.close();
       }

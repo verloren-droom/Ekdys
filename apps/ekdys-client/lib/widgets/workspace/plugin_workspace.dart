@@ -303,29 +303,22 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
         if (source.content case final selected?) {
           if (imageFormat == null) {
             await validateAttachmentFile(name!, selected);
-          } else if (raw != null) {
-            thumbnail = await tryAttachmentImagePreview(
-              raw,
-              imageFormat,
-              side: 96,
+          } else if (source.size <= maxLocalImageBytes) {
+            thumbnail = await selected.withBytes(
+              (bytes) =>
+                  tryAttachmentImagePreview(bytes, imageFormat, side: 96),
             );
           } else {
             final signature = await selected.readAt(
               0,
               imageFormat.signature.length,
             );
-            if (!imageFormat.matches(signature)) throw const FormatException();
-            if (source.size <= maxLocalImageBytes) {
-              final bytes = await selected.copyBytes();
-              try {
-                thumbnail = await tryAttachmentImagePreview(
-                  bytes,
-                  imageFormat,
-                  side: 96,
-                );
-              } finally {
-                bytes.fillRange(0, bytes.length, 0);
+            try {
+              if (!imageFormat.matches(signature)) {
+                throw const FormatException();
               }
+            } finally {
+              signature.fillRange(0, signature.length, 0);
             }
           }
         }
@@ -462,14 +455,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     const unavailable = (image: null, text: null, media: null);
     if (attachmentImageFormat(name) case final format?) {
       if (source.size > maxLocalImageBytes) return unavailable;
-      final bytes = source.bytes ?? await source.copyBytes();
-      try {
+      return source.withBytes((bytes) async {
         if (prepareViewer != null) await prepareViewer(bytes);
         final image = await tryAttachmentImagePreview(bytes, format, side: 768);
         return (image: image, text: null, media: null);
-      } finally {
-        if (source.bytes == null) bytes.fillRange(0, bytes.length, 0);
-      }
+      });
     }
     if (name == null || !supportsFileAttachmentPreview(name)) {
       return unavailable;
@@ -533,21 +523,22 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     final owner = _conversation(observed);
     bool current() => _currentAttachment(owner, item) != null;
     setState(() => _copyingAttachment = true);
-    Uint8List? bytes;
     try {
       final content = await _readCurrentAttachment((
         owner: owner,
         item: item,
       ), current);
       if (content == null) return;
+      final bool copied;
       try {
-        if (current()) bytes = await content.copyBytes();
+        if (!current()) return;
+        copied = await content.withBytes(
+          (bytes) async =>
+              current() && await clipboard.copy(item.attachmentName, bytes),
+        );
       } finally {
         await content.close();
       }
-      if (!current()) return;
-      final copied =
-          bytes != null && await clipboard.copy(item.attachmentName, bytes);
       if (!mounted || !current()) return;
       if (copied) {
         showClientSuccess(context, widget.strings.attachmentCopied);
@@ -557,7 +548,6 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     } catch (_) {
       if (current()) _attachmentError(widget.strings.attachmentCopyFailed);
     } finally {
-      bytes?.fillRange(0, bytes.length, 0);
       if (mounted) setState(() => _copyingAttachment = false);
     }
   }
@@ -639,41 +629,40 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       }
       final content = await _readCurrentAttachment(selection, current);
       if (content == null) return null;
-      Uint8List? bytes;
       try {
         if (!current()) return null;
         if (content.size > maxLocalImageBytes) return null;
-        bytes = await content.copyBytes();
-        final image = await decodeAttachmentImage(bytes, format);
-        if (!current()) {
-          image.dispose();
-          return null;
-        }
-        if (!_expandedAttachments.containsKey(selection.item.id)) {
-          try {
-            final inline = await decodeAttachmentImage(
-              bytes,
-              format,
-              side: 768,
-            );
-            if (!current()) {
-              inline.dispose();
-              image.dispose();
-              return null;
-            }
-            _rememberAttachment(selection, (
-              image: inline,
-              text: null,
-              media: null,
-            ));
-          } on Exception {
+        return await content.withBytes<ui.Image?>((bytes) async {
+          final image = await decodeAttachmentImage(bytes, format);
+          if (!current()) {
             image.dispose();
-            rethrow;
+            return null;
           }
-        }
-        return image;
+          if (!_expandedAttachments.containsKey(selection.item.id)) {
+            try {
+              final inline = await decodeAttachmentImage(
+                bytes,
+                format,
+                side: 768,
+              );
+              if (!current()) {
+                inline.dispose();
+                image.dispose();
+                return null;
+              }
+              _rememberAttachment(selection, (
+                image: inline,
+                text: null,
+                media: null,
+              ));
+            } on Exception {
+              image.dispose();
+              rethrow;
+            }
+          }
+          return image;
+        });
       } finally {
-        bytes?.fillRange(0, bytes.length, 0);
         await content.close();
       }
     },
