@@ -52,12 +52,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingSave: Pair<File, MethodChannel.Result>? = null
-    private enum class Document(val request: Int, val mime: String, val limit: Int) {
-        PLUGIN_FILE(5139, "*/*", 10 * 1024 * 1024),
-        SERVER_PROFILE(5140, "application/json", 128 * 1024),
-        LOCAL_IMAGE(5142, "image/*", 2 * 1024 * 1024),
-        ATTACHMENT_FILE(5143, "*/*", LocalMediaPlayback.maximumBytes),
-        PLUGIN_FOLDER(5144, "*/*", 0),
+    private enum class Document(val mime: String, val limit: Int) {
+        PLUGIN_FILE("*/*", 10 * 1024 * 1024),
+        SERVER_PROFILE("application/json", 128 * 1024),
+        LOCAL_IMAGE("image/*", 2 * 1024 * 1024),
+        ATTACHMENT_FILE("*/*", LocalMediaPlayback.maximumBytes),
+        PLUGIN_FOLDER("*/*", 0),
     }
 
     private data class DocumentSelection(
@@ -210,7 +210,7 @@ class MainActivity : FlutterActivity() {
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(ClientUpdateInstaller.mime)
                         .putExtra(Intent.EXTRA_TITLE, file.name)
-                    startActivityForResult(intent, SAVE_UPDATE)
+                    startActivityForResult(intent, ActivityRequest.SAVE_UPDATE.code)
                 } catch (_: Exception) {
                     pendingSave = null
                     result.error("update_save_unavailable", null, null)
@@ -452,7 +452,7 @@ class MainActivity : FlutterActivity() {
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, fileTypes)
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxCount > 1)
             }
-            startActivityForResult(intent, document.request)
+            startActivityForResult(intent, ActivityRequest.SELECT_DOCUMENT.code)
         } catch (_: Exception) {
             pendingDocument = null
             result.error("document_picker_unavailable", null, null)
@@ -463,10 +463,9 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (updateInstaller.selected(requestCode, resultCode)) return
         if (attachmentExport.selected(requestCode, resultCode, data)) return
-        if (Document.entries.any { requestCode == it.request }) {
+        if (requestCode == ActivityRequest.SELECT_DOCUMENT.code) {
             val selection = pendingDocument ?: return
             val (document, pending) = selection
-            if (requestCode != document.request) return
             if (resultCode != Activity.RESULT_OK) {
                 pendingDocument = null
                 pending.success(null)
@@ -569,7 +568,7 @@ class MainActivity : FlutterActivity() {
             }.start()
             return
         }
-        if (requestCode != SAVE_UPDATE) {
+        if (requestCode != ActivityRequest.SAVE_UPDATE.code) {
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
@@ -687,7 +686,6 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
-        private const val SAVE_UPDATE = 5138
         private const val REQUEST_NOTIFICATION_PERMISSION = 5143
     }
 }

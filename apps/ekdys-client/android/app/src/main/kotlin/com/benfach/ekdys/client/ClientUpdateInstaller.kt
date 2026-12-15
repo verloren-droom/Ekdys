@@ -56,7 +56,7 @@ internal class ClientUpdateInstaller(private val activity: MainActivity) {
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.fromParts("package", activity.packageName, null),
                 )
-                activity.startActivityForResult(settings, permissionRequest)
+                activity.startActivityForResult(settings, ActivityRequest.ALLOW_INSTALL.code)
             } else {
                 launch(install)
             }
@@ -89,14 +89,14 @@ internal class ClientUpdateInstaller(private val activity: MainActivity) {
         )?.activityInfo)
         intent.component = ComponentName(handler.packageName, handler.name)
         pending = install
-        activity.startActivityForResult(intent, installRequest)
+        activity.startActivityForResult(intent, ActivityRequest.INSTALL_UPDATE.code)
     }
 
     fun selected(request: Int, resultCode: Int): Boolean {
-        if (request != permissionRequest && request != installRequest) return false
+        if (request != ActivityRequest.ALLOW_INSTALL.code && request != ActivityRequest.INSTALL_UPDATE.code) return false
         val install = pending ?: return true
         pending = null
-        if (request == permissionRequest) {
+        if (request == ActivityRequest.ALLOW_INSTALL.code) {
             try {
                 if (Build.VERSION.SDK_INT >= 26 && packages.canRequestPackageInstalls()) launch(install)
                 else install.result.success("permission_required")
@@ -147,8 +147,6 @@ internal class ClientUpdateInstaller(private val activity: MainActivity) {
     companion object {
         const val mime = "application/vnd.android.package-archive"
         private const val maxBytes = 128L * 1024 * 1024
-        private const val installRequest = 5145
-        private const val permissionRequest = 5146
         private val directoryName = Regex("ekdys-update-[a-zA-Z0-9]+")
         private val apkName = Regex("""ekdys-(\d{1,5}\.\d{1,5}\.\d{1,5})(?:-preview\.[1-9]\d{0,9})?-android-arm64\.apk""")
         private var cleanedOnStartup = false

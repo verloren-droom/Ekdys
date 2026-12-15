@@ -42,7 +42,7 @@ internal class AttachmentExport(private val activity: Activity) {
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/octet-stream")
                     .putExtra(Intent.EXTRA_TITLE, name),
-                requestCode,
+                ActivityRequest.EXPORT_ATTACHMENT.code,
             )
         } catch (_: Exception) {
             picker = null
@@ -51,7 +51,7 @@ internal class AttachmentExport(private val activity: Activity) {
     }
 
     fun selected(request: Int, code: Int, data: Intent?): Boolean {
-        if (request != requestCode) return false
+        if (request != ActivityRequest.EXPORT_ATTACHMENT.code) return false
         val result = picker ?: return true
         picker = null
         val uri = data?.data
@@ -97,9 +97,5 @@ internal class AttachmentExport(private val activity: Activity) {
         picker?.success(null)
         picker = null
         destination = null
-    }
-
-    private companion object {
-        const val requestCode = 5144
     }
 }
