@@ -36,6 +36,8 @@ def write_client_metadata(app: Path, cli_info=None, *, client_target=None, runti
         cli_info = {**cli_info, 'sha256': runtime}
     value = {'client': {'version': version, 'build': build,
                         'target': client_target or (cli_info or {}).get('target')}, 'cli': cli_info}
+    if cli_info and cli_info['target'].endswith(('-apple-darwin', '-windows-msvc', '-linux-gnu')):
+        value['client']['pluginPreview'] = 'ekdys-preview-v1'
     if os.environ.get('GITHUB_REF_TYPE') == 'tag':
         tag = os.environ.get('GITHUB_REF_NAME', '')
         preview = re.fullmatch(r'v' + re.escape(version) + r'-preview\.([1-9][0-9]{0,9})', tag)

@@ -31,7 +31,9 @@ npx --no-install ekdys-plugin init --id dev.yourname.hello --repository https://
 
 ### 实时预览客户端插件
 
-安装支持插件预览的 Ekdys 桌面客户端后，在插件源码项目根目录运行 `npm run dev`。已有项目或已有其他 `dev` 脚本时可运行 `npx --no-install ekdys-plugin dev`。SDK 自动查找常见安装位置，自选目录可通过 `EKDYS_CLIENT` 指定客户端可执行文件的绝对路径。初始化和构建只需要 SDK 工具链。
+安装支持插件预览的 Ekdys 桌面客户端后，在插件源码项目根目录运行 `npm run dev`。已有项目或已有其他 `dev` 脚本时可运行 `npx --no-install ekdys-plugin dev`。初始化和构建只需要 SDK 工具链。
+
+macOS 通过系统登记的应用标识查找，Windows 使用安装器登记的位置，Linux 解析 `PATH` 中的 `Ekdys` 命令。SDK 根据桌面包声明的预览协议选择客户端。便携版或并存多份客户端时，可用 `EKDYS_CLIENT` 指定应用目录（macOS 为 `.app`）或可执行文件的绝对路径。
 
 预览直接读取 `src/client/plugin.json` 和同目录的 `plugin.ts` 或 `plugin.js`，无需先执行 `build`。即使已有 `dist`，预览也只跟踪当前源码和依赖，导出文件由 `build` 管理。验收成品目录或压缩包时，请在客户端的插件管理中选择本地安装。
 

@@ -1,48 +1,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { constants, watch } from "node:fs";
-import { access, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { compileTarget, locateTarget, readTarget, runPython } from "./build.mjs";
+import { findClient, previewProtocol } from "./client.mjs";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
-
-function clientLocations() {
-  const selected = process.env.EKDYS_CLIENT;
-  if (selected) {
-    if (!isAbsolute(selected)) throw new Error("EKDYS_CLIENT must be an absolute path to the Ekdys executable.");
-    return [selected];
-  }
-  switch (process.platform) {
-    case "darwin":
-      return ["/Applications", join(homedir(), "Applications")]
-        .map(folder => join(folder, "Ekdys.app", "Contents", "MacOS", "Ekdys"));
-    case "win32":
-      return [process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles]
-        .filter(Boolean).map(folder => join(folder, "Ekdys", "Ekdys.exe"));
-    case "linux":
-      return [join(homedir(), ".local/bin/Ekdys"), "/usr/local/bin/Ekdys", "/usr/bin/Ekdys", "/opt/Ekdys/Ekdys"];
-    default:
-      return [];
-  }
-}
-
-async function findClient(localClient) {
-  const locations = clientLocations();
-  if (localClient && !process.env.EKDYS_CLIENT) locations.unshift(localClient);
-  for (const path of locations) {
-    try {
-      await access(path, constants.X_OK);
-      if ((await stat(path)).isFile()) return path;
-    } catch (error) {
-      if (!["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) throw error;
-    }
-  }
-  throw new Error("Install the Ekdys desktop client or set EKDYS_CLIENT to its executable path.");
-}
 
 async function build(project, cached, onInputs, packager) {
   const client = cached?.client ?? await readTarget(project, "client");
@@ -77,11 +42,12 @@ function send(stream, result) {
   if (resources.length) stream.write(resources);
 }
 
-export async function previewPlugin(project, { packager = sdk, localClient } = {}) {
+export async function previewPlugin(project, { packager = sdk, buildDirectory } = {}) {
   if (!await locateTarget(project, "client")) {
     throw new Error("Run dev from a plugin source project with src/client/plugin.json and plugin.ts or plugin.js. Install exported packages in Ekdys.");
   }
-  const executable = await findClient(localClient);
+  const executable = await findClient(buildDirectory);
+  console.log(`Preview client: ${executable}`);
   const child = spawn(executable, ["--plugin-preview"], {
     cwd: dirname(executable), stdio: ["pipe", "pipe", "inherit"], detached: process.platform !== "win32",
   });
@@ -209,7 +175,7 @@ export async function previewPlugin(project, { packager = sdk, localClient } = {
   lines.on("line", line => {
     if (stopping) return;
     if (!started) {
-      if (line !== "ekdys-preview-v1") return;
+      if (line !== previewProtocol) return;
       started = true;
       clearTimeout(startup);
       try {

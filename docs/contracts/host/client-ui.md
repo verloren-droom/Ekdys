@@ -18,6 +18,8 @@
 
 SDK 先校验源码清单，再为预览生成权限为空的临时清单。插件可使用编译期常量 `EKDYS_PREVIEW` 在原入口提供合成数据。仅开发预览将其设为真，构建安装包时设为假。此常量只用于选择展示数据，权限始终由宿主检查。预览中的 `input.granted` 为空，真实账号、设备与网络操作通过安装验收。
 
+带运行时的桌面包在 `build-info.json` 的 `client.pluginPreview` 中声明协议 `ekdys-preview-v1`。SDK 用它筛选自动发现的客户端，连接后仍须核对握手。显式配置 `EKDYS_CLIENT` 时只使用指定的可执行文件或应用目录。
+
 SDK 启动本机桌面客户端 `--plugin-preview`。该进程仅创建独立工作区窗口，使用私有标准流，不参与主窗口的单实例、托盘、账号和插件库。它启动随包 `ekdys-cli gui-preview`，复用上述帧和序号，握手能力为 `widget.echo` 和 `widget.preview`。该连接仅允许 `preview`、普通 `action`、`close` 和 `shutdown`。正式 GUI 拒绝预览请求。
 
 客户端就绪后输出一行 `ekdys-preview-v1`。SDK 每次发送三个大端 uint32 长度及对应的清单、脚本、资源字节，长度限制同 `open_selected`。三个长度均为零代表构建失败。窗口等当前操作完成后转交 CLI，成功时输出一行 `preview-ready`，构建失败或拒绝时输出 `preview-error`。SDK 在收到回执前合并后续保存。窗口只保留最后一次构建供手动重置。源码目录由 SDK 独占，窗口无需项目文件访问权限。

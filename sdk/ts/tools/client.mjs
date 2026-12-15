@@ -1,0 +1,78 @@
+import { spawnSync } from "node:child_process";
+import { constants } from "node:fs";
+import { access, readFile, realpath, stat } from "node:fs/promises";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+
+export const previewProtocol = "ekdys-preview-v1";
+const mac = process.platform === "darwin";
+const windows = process.platform === "win32";
+const entry = mac ? "Contents/MacOS/Ekdys" : windows ? "Ekdys.exe" : "Ekdys";
+const applicationId = "com.benfach.ekdys.client";
+
+function registeredLocations() {
+  if (mac) {
+    const query = 'ObjC.import("AppKit"); JSON.stringify(ObjC.unwrap($.NSWorkspace.sharedWorkspace.' +
+      `URLsForApplicationsWithBundleIdentifier("${applicationId}")).map(url => ObjC.unwrap(url.path)))`;
+    const result = spawnSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", query],
+      { encoding: "utf8", timeout: 2000 });
+    if (result.status === 0) return JSON.parse(result.stdout);
+  }
+  if (windows && process.env.SystemRoot) {
+    const shell = join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const key = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${applicationId}_is1`;
+    const query = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
+      `Get-ItemPropertyValue -LiteralPath '${key}' -Name InstallLocation -ErrorAction SilentlyContinue`;
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query],
+      { encoding: "utf8", windowsHide: true, timeout: 2000 });
+    if (result.status === 0) return [result.stdout.trim()];
+  }
+  return [];
+}
+
+function* locations(buildDirectory) {
+  if (buildDirectory) {
+    for (const mode of ["Debug", "Release"]) {
+      if (mac) yield join(buildDirectory, "macos/Build/Products", mode, "Ekdys.app");
+      else if (windows) yield join(buildDirectory, "windows", process.arch, "runner", mode);
+      else yield join(buildDirectory, "linux", process.arch, mode.toLowerCase(), "bundle");
+    }
+  }
+  if (mac || windows) {
+    yield* registeredLocations();
+  } else if (process.platform === "linux") {
+    for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+      if (isAbsolute(folder) && !folder.endsWith("/node_modules/.bin")) yield join(folder, entry);
+    }
+  }
+}
+
+export async function findClient(buildDirectory) {
+  const selected = process.env.EKDYS_CLIENT;
+  if (selected && !isAbsolute(selected)) throw new Error("EKDYS_CLIENT must be an absolute path.");
+  const checked = new Set();
+  let incompatible;
+  for (const location of selected ? [selected] : locations(buildDirectory)) {
+    if (!isAbsolute(location) || checked.has(location)) continue;
+    checked.add(location);
+    try {
+      const file = (await stat(location)).isDirectory() ? join(location, entry) : location;
+      const executable = await realpath(file);
+      await access(executable, constants.X_OK);
+      if (!(await stat(executable)).isFile()) continue;
+      if (selected) return executable;
+      // Check the small build record before launching any application.
+      incompatible = executable;
+      const assets = mac ? "../Frameworks/App.framework/Resources" : "data";
+      const info = join(dirname(executable), assets, "flutter_assets/assets/build-info.json");
+      const metadata = await stat(info);
+      if (!metadata.isFile() || metadata.size > 16384) continue;
+      const { client } = JSON.parse(await readFile(info, "utf8"));
+      if (client?.pluginPreview === previewProtocol) return executable;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !["ENOENT", "ENOTDIR", "EACCES", "ELOOP"].includes(error.code)) throw error;
+    }
+  }
+  if (selected) throw new Error(`Cannot run EKDYS_CLIENT at ${selected}. Check the application path and permissions.`);
+  if (incompatible) throw new Error(`Update or rebuild Ekdys for plugin preview. Incompatible client: ${incompatible}.`);
+  throw new Error("Install the Ekdys desktop client or set EKDYS_CLIENT to its absolute path.");
+}

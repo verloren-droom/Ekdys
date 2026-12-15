@@ -43,6 +43,8 @@ if ($null -ne (Get-EkdysStartupCommand)) {
   throw 'The Windows runner already has an Ekdys startup entry.'
 }
 Invoke-EkdysInstaller 'install' $installer $installArgs
+node --input-type=module -e 'import {findClient} from "./sdk/ts/tools/client.mjs"; import {realpath} from "node:fs/promises"; if (await findClient() !== await realpath(process.argv[1])) throw Error("Unexpected registered Ekdys client");' $executable
+if ($LASTEXITCODE -ne 0) { throw 'Could not discover the installed Ekdys client for preview.' }
 if ($null -ne (Get-EkdysStartupCommand)) {
   throw 'Installation enabled startup without user action.'
 }

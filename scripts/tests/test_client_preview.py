@@ -98,12 +98,15 @@ class ClientPreviewTests(unittest.TestCase):
         metadata = app / 'assets/build-info.json'
         valid = metadata.read_bytes()
         self.assertEqual(json.loads(valid)['client'],
-                         {'version': '2.4.6', 'build': '17', 'target': cli['target']})
+                         {'version': '2.4.6', 'build': '17', 'target': cli['target'],
+                          'pluginPreview': 'ekdys-preview-v1'})
         with self.assertRaisesRegex(ValueError, 'must match the client'):
             write_client_metadata(app, {**cli, 'version': '2.4.5'}, runtime=runtime)
         with self.assertRaisesRegex(ValueError, 'must match the client'):
             write_client_metadata(app, cli, client_target='x86_64-unknown-linux-gnu', runtime=runtime)
         self.assertEqual(metadata.read_bytes(), valid)
+        write_client_metadata(app, {**cli, 'target': 'aarch64-linux-android'}, runtime=runtime)
+        self.assertNotIn('pluginPreview', json.loads(metadata.read_bytes())['client'])
 
     def test_stages_one_package_per_platform(self):
         with patch('scripts.release.stage_client_preview.file_sha256', wraps=file_sha256) as digest:
