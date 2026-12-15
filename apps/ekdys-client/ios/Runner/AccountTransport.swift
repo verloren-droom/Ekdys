@@ -46,6 +46,37 @@ final class AccountTransport {
     }
   }
 
+  func authenticate(_ endpoint: AccountEndpoint, user: String, credential: [String: String])
+    -> (user: String, value: [String: Any])? {
+    let request = [
+      "user": user, "profile": endpoint.profile, "connectionSha256": endpoint.digest,
+    ].merging(credential) { first, _ in first }
+    if endpoint.administrator {
+      guard var status = management(endpoint, request: request.merging(["action": "status"]) { first, _ in first }),
+            let subject = AccountManagement.authenticatedUser(user, status: &status) else { return nil }
+      return (subject, ["id": subject, "role": "administrator", "status": status])
+    }
+    var identity = endpoint.identity
+    if AccountExchange.validSubject(user) { identity["id"] = user }
+    do {
+      let reply = try exchange.accountRequest(request, sequence: 0, state: "logged-in", identity: identity)
+      return (reply.id, ["id": reply.id, "traffic": reply.traffic])
+    } catch {
+      cancel()
+      _ = wait()
+      return nil
+    }
+  }
+
+  // The in-process peer owns one management operation and checks final delivery before exiting.
+  func management(_ endpoint: AccountEndpoint, request: [String: Any],
+                  submitting: (() -> Void)? = nil) -> [String: Any]? {
+    let receipt = try? exchange.management(request, authority: endpoint.authority,
+                                          deployment: endpoint.deployment, submitting: submitting)
+    if receipt == nil { cancel() }
+    return wait() == nil ? receipt : nil
+  }
+
   var running: Bool { completion.running }
   func observeExit(_ observer: @escaping () -> Void) { completion.observe(observer) }
   func cancel() { channel.cancel() }

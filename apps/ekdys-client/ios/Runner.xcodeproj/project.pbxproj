@@ -24,6 +24,7 @@
 		AD7100010000000000000001 /* KeyboardPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7100020000000000000001 /* KeyboardPresence.swift */; };
 		AD7200010000000000000001 /* AccountChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7200020000000000000001 /* AccountChannel.swift */; };
 		AD7300010000000000000001 /* AccountExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7300020000000000000001 /* AccountExchange.swift */; };
+		BA4C00010000000000000001 /* AccountManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA4C00020000000000000001 /* AccountManagement.swift */; };
 		AD7500010000000000000001 /* AccountRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7500020000000000000001 /* AccountRegistration.swift */; };
 		AD7400010000000000000001 /* SavedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7400020000000000000001 /* SavedAccount.swift */; };
 		EF7000010000000000000005 /* DeviceTagReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF7000020000000000000005 /* DeviceTagReader.swift */; };
@@ -78,6 +79,7 @@
 		AD7100020000000000000001 /* KeyboardPresence.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/KeyboardPresence.swift"; sourceTree = "<group>"; };
 		AD7200020000000000000001 /* AccountChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountChannel.swift"; sourceTree = "<group>"; };
 		AD7300020000000000000001 /* AccountExchange.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountExchange.swift"; sourceTree = "<group>"; };
+		BA4C00020000000000000001 /* AccountManagement.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountManagement.swift"; sourceTree = "<group>"; };
 		AD7500020000000000000001 /* AccountRegistration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "../../apple/AccountRegistration.swift"; sourceTree = "<group>"; };
 		AD7400020000000000000001 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/SavedAccount.swift"; sourceTree = "<group>"; };
 		EF7000020000000000000005 /* DeviceTagReader.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "DeviceTagReader.swift"; sourceTree = "<group>"; };
@@ -167,6 +169,7 @@
 				AD7100020000000000000001 /* KeyboardPresence.swift */,
 				AD7200020000000000000001 /* AccountChannel.swift */,
 				AD7300020000000000000001 /* AccountExchange.swift */,
+				BA4C00020000000000000001 /* AccountManagement.swift */,
 				AD7500020000000000000001 /* AccountRegistration.swift */,
 				AD7400020000000000000001 /* SavedAccount.swift */,
 				EF7000020000000000000005 /* DeviceTagReader.swift */,
@@ -355,6 +358,7 @@
 				AD7100010000000000000001 /* KeyboardPresence.swift in Sources */,
 				AD7200010000000000000001 /* AccountChannel.swift in Sources */,
 				AD7300010000000000000001 /* AccountExchange.swift in Sources */,
+				BA4C00010000000000000001 /* AccountManagement.swift in Sources */,
 				AD7500010000000000000001 /* AccountRegistration.swift in Sources */,
 				AD7400010000000000000001 /* SavedAccount.swift in Sources */,
 				EF7000010000000000000005 /* DeviceTagReader.swift in Sources */,

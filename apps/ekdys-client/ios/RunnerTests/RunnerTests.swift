@@ -27,6 +27,60 @@ final class RunnerTests: XCTestCase {
     XCTAssertTrue(alreadyEnded)
   }
 
+  func testAdministratorRouteIsBoundToTheDiscoveredServer() throws {
+    var fields = ["origin": "https://example.test:443", "account_authority": String(repeating: "a", count: 64),
+                  "account_deployment": String(repeating: "b", count: 64), "certificate": "pinned"]
+    func profile() throws -> String {
+      String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+    }
+    let account = try XCTUnwrap(AccountEndpoint(profile: profile(), digest: String(repeating: "d", count: 64)))
+    fields["origin"] = "https://example.test:444"
+    fields["account_authority"] = String(repeating: "c", count: 64)
+    fields["account_role"] = "administrator"
+    func route() throws -> AdministratorRoute? {
+      AdministratorRoute([
+        "profile": try profile(), "digest": String(repeating: "e", count: 64),
+        "selectors": ["1a86f7f44fcca23614339d2d7c00f3e8e56c702142a75e184325fc1d7b9a8c62"],
+      ], from: account)
+    }
+    let selected = try XCTUnwrap(route())
+    XCTAssertTrue(selected.matches("Admin@EXAMPLE.test"))
+    XCTAssertFalse(selected.matches("admin@example.test"))
+    for (key, value) in ["origin": "https://other.test:444", "certificate": "other",
+                         "account_deployment": String(repeating: "f", count: 64), "account_role": "ordinary"] {
+      let original = fields.updateValue(value, forKey: key)
+      XCTAssertNil(try route())
+      fields[key] = original
+    }
+  }
+
+  func testAdministratorLoginRequiresAuthenticatedIdentityAndStatus() {
+    let user = "user:" + String(repeating: "1", count: 32)
+    var status: [String: Any] = ["state": "ready", "generation": 1]
+    XCTAssertNil(AccountManagement.authenticatedUser("Admin@example.test", status: &status))
+    status["accountId"] = user
+    XCTAssertEqual(AccountManagement.authenticatedUser("Admin@example.test", status: &status), user)
+    XCTAssertNil(status["accountId"])
+    status["state"] = "rejected"
+    XCTAssertNil(AccountManagement.authenticatedUser(user, status: &status))
+    XCTAssertTrue(AccountManagement.validAction(["registration": ["operation": "get-mail-domains"]]))
+    XCTAssertFalse(AccountManagement.validAction(["registration": ["operation": "get-mail-domains", "extra": true]]))
+  }
+
+  func testFailedManagementReleasesTransport() throws {
+    let binding = String(repeating: "d", count: 64)
+    let profile = ["origin": "https://example.test:443", "account_authority": String(repeating: "a", count: 64),
+                   "account_deployment": String(repeating: "b", count: 64), "account_role": "administrator"]
+    let json = String(decoding: try JSONSerialization.data(withJSONObject: profile), as: UTF8.self)
+    let endpoint = try XCTUnwrap(AccountEndpoint(profile: json, digest: binding))
+    for _ in 0..<3 {
+      let link = try AccountTransport(binding: binding, operation: .management)
+      XCTAssertNil(link.authenticate(endpoint, user: "invalid", credential: [:]))
+      XCTAssertFalse(link.running)
+      XCTAssertNotNil(link.wait())
+    }
+  }
+
   @MainActor
   func testNativeAccountChannelAdvertisesOnlyConnectedFlows() async throws {
     let accounts = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.accounts)
@@ -38,8 +92,9 @@ final class RunnerTests: XCTestCase {
       }
     }
     let capabilities = await call("capabilities")
-    XCTAssertEqual(capabilities as? [String], ["ordinarySignIn", "accountEmail"])
-    for method in ["signIn", "resume", "changePassword", "checkSession"] {
+    XCTAssertEqual(capabilities as? [String], ["ordinarySignIn", "accountEmail", "administratorSignIn"])
+    for method in ["signIn", "resume", "signInAdministrator", "resumeAdministrator",
+                   "manageAdministrator", "signOut", "changePassword", "checkSession"] {
       let response = await call(method)
       XCTAssertEqual((response as? FlutterError)?.code, "account_connection_failed")
     }

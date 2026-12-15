@@ -1,10 +1,14 @@
 # 实施进度与证据台账
 
-更新于 2026-12-14。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-15。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
+
+iOS 接入管理员登录、恢复、服务器管理、设备目录和退出。Apple 两端共用管理入口、身份回执和动作校验。macOS ARM64 上的 Flutter 账号回归 37 项通过。iOS 27 ARM64 模拟器上的四项原生测试覆盖入口匹配、登录回执、管理失败回收和取消后新建通道。签名真机完整管理旅程和本地插件运行仍待验。[客户端矩阵](../clients/platforms.md#客户端目标矩阵)
+
+`v0.1.1` 客户端、CLI、SDK、服务端和两个插件的发布附件已按 `f1dd3a0` 覆盖。四份公开清单及附件摘要已核对。原 Git 标签仍对应初始源码，发布说明另列实际构建提交。SDK 从发行页下载后在仓库外验证了初始化、默认预览、按文件变化切换开发入口及正式导出。 [五端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49504789699) · [客户端发行](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1)
 
 提交 `7dddf5e` 的 Windows 安装测试在恢复账号时返回 `server_channel_failed`，Ubuntu 产品检查在八配置替换夹具复用旧期限时失败。Windows 启动器现从系统目录构造受限环境，传输夹具验证套接字创建。注册表读写使用原地加解密，替换测试使用最后一次提交的已验证回执。原期限下 Ubuntu 和原生存储作业已通过。Windows 与 Linux 的会话现按配置与账号切回，交接前取消会丢弃候选。macOS ARM64 的 GLib 与真实 CLI 联调 12 项通过，含双配置切换、移除历史及取消时的存储检查。 [首次安装失败](https://github.com/verloren-droom/Ekdys/actions/runs/49214561486/job/151401851761) · [首次产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/49214561404) · [产品复验](https://github.com/verloren-droom/Ekdys/actions/runs/49217574159)
 

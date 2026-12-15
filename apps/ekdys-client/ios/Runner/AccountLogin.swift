@@ -5,59 +5,37 @@ import UIKit
 /// Holds the Flutter replies and session selection on the main thread.
 /// The serial I/O queue owns account exchanges and Keychain access.
 final class AccountLogin {
-  private struct Selection {
-    let profile: String
-    let digest: String
-    let authority: String
-    let deployment: String
-    let origin: String
-    let hasRegistration: Bool
-
-    init?(_ fields: [String: Any]) {
-      guard let profile = fields["publicProfile"] as? String, profile.utf8.count <= 131072,
-            let parsed = (try? JSONSerialization.jsonObject(with: Data(profile.utf8))) as? [String: String],
-            let origin = parsed["origin"], origin == fields["origin"] as? String,
-            let authority = parsed["account_authority"], AccountChannel.hex(authority, length: 32) != nil,
-            let deployment = parsed["account_deployment"], AccountChannel.hex(deployment, length: 32) != nil,
-            let digest = fields["connectionSha256"] as? String, AccountChannel.hex(digest, length: 32) != nil
-      else { return nil }
-      self.profile = profile
-      self.digest = digest
-      self.authority = authority
-      self.deployment = deployment
-      self.origin = origin
-      hasRegistration = parsed["registration_authority"] != nil && parsed["registration_port"] != nil
-    }
-
-    var identity: [String: String] { ["authority": authority, "deployment": deployment] }
-  }
-
   private final class Attempt {
     let id: Int
-    let selection: Selection
+    let selection: AccountEndpoint
+    let route: AdministratorRoute?
     let result: FlutterResult
     var transport: AccountTransport?
 
-    init(_ id: Int, selection: Selection, result: @escaping FlutterResult) {
+    init(_ id: Int, selection: AccountEndpoint, route: AdministratorRoute?, result: @escaping FlutterResult) {
       self.id = id
       self.selection = selection
+      self.route = route
       self.result = result
     }
   }
 
   private final class Session {
     let attempt: Int
-    let transport: AccountTransport
+    let endpoint: AccountEndpoint
+    var transport: AccountTransport?
+    var management: AccountTransport?
     let saved: SavedAccount
     let identity: [String: String]
     var sequence = 0
     var busy = false
 
-    init(attempt: Attempt, transport: AccountTransport, saved: SavedAccount) {
+    init(attempt: Attempt, endpoint: AccountEndpoint, transport: AccountTransport?, saved: SavedAccount) {
       self.attempt = attempt.id
+      self.endpoint = endpoint
       self.transport = transport
       self.saved = saved
-      identity = attempt.selection.identity.merging(["id": saved.user]) { first, _ in first }
+      identity = endpoint.identity.merging(["id": saved.user]) { first, _ in first }
     }
   }
 
@@ -86,13 +64,17 @@ final class AccountLogin {
   func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "capabilities":
-      result(AccountChannel.protectInput() ? ["ordinarySignIn", "accountEmail"] : [String]())
-    case "signIn", "resume":
-      begin(call.arguments, restoring: call.method == "resume", result: result)
+      result(AccountChannel.protectInput() ? ["ordinarySignIn", "accountEmail", "administratorSignIn"] : [String]())
+    case "signIn", "resume", "signInAdministrator", "resumeAdministrator":
+      begin(call.arguments, restoring: call.method.hasPrefix("resume"),
+            administrator: call.method.hasSuffix("Administrator"), result: result)
+    case "manageAdministrator":
+      manage(call.arguments, logout: false, result: result)
     case "cancel":
       cancel(result)
     case "signOut":
-      command("logout", state: "logged-out", result: result)
+      if session?.endpoint.administrator == true { manage(call.arguments, logout: true, result: result) }
+      else { command("logout", state: "logged-out", result: result) }
     case "checkSession":
       command("whoami", state: "logged-in", result: result)
     case "profile":
@@ -134,10 +116,12 @@ final class AccountLogin {
     }
   }
 
-  private func begin(_ raw: Any?, restoring: Bool, result: @escaping FlutterResult) {
+  private func begin(_ raw: Any?, restoring: Bool, administrator: Bool, result: @escaping FlutterResult) {
     guard attempt == nil, form == nil, session?.busy != true,
           let fields = raw as? [String: Any], let id = fields["attempt"] as? Int, id > 0,
-          let selection = Selection(fields),
+          let profile = fields["publicProfile"] as? String, let digest = fields["connectionSha256"] as? String,
+          let selection = AccountEndpoint(profile: profile, digest: digest),
+          selection.origin == fields["origin"] as? String, selection.administrator == administrator,
           let initial = fields["initialAccount"] as? String,
           initial.isEmpty || AccountExchange.validLoginName(initial),
           fields["switchFrom"] as? Int == session?.attempt,
@@ -146,9 +130,11 @@ final class AccountLogin {
             "register", "forgotPassword",
           ]) else { result(Self.failure()); return }
     let email = fields["emailLabels"] as? [String: String]
-    guard fields["emailLabels"] == nil || email.map(AccountRegistration.validLabels) == true
+    let route = fields["management"].flatMap { AdministratorRoute($0, from: selection) }
+    guard fields["management"] == nil || (!restoring && route != nil),
+          fields["emailLabels"] == nil || (!administrator && email.map(AccountRegistration.validLabels) == true)
     else { result(Self.failure()); return }
-    let candidate = Attempt(id, selection: selection, result: result)
+    let candidate = Attempt(id, selection: selection, route: route, result: result)
     attempt = candidate
 
     if restoring {
@@ -230,34 +216,30 @@ final class AccountLogin {
   private func connect(_ candidate: Attempt, user: String, credential: [String: String], token: String,
                        onFailure: (() -> Void)? = nil) {
     let restoring = credential["resume"] != nil
-    let transport: AccountTransport
-    do { transport = try AccountTransport(binding: candidate.selection.digest, operation: .login) }
-    catch {
+    let endpoint: AccountEndpoint
+    if !restoring, let route = candidate.route, route.matches(user) {
+      endpoint = route.endpoint
+    } else {
+      endpoint = candidate.selection
+    }
+    func failed() {
+      candidate.transport = nil
       if let onFailure { onFailure() }
       else { finish(candidate, restoring ? nil : Self.failure()) }
-      return
     }
+    let transport: AccountTransport
+    do {
+      transport = try AccountTransport(binding: endpoint.digest, operation: endpoint.administrator ? .management : .login)
+    } catch { failed(); return }
     candidate.transport = transport
-    let selection = candidate.selection
-    let request = [
-      "user": user, "profile": selection.profile, "connectionSha256": selection.digest,
-    ].merging(credential) { first, _ in first }
-    var expected = selection.identity
-    if AccountExchange.validSubject(user) { expected["id"] = user }
-    let identity = expected
     io.async {
-      let reply = try? transport.exchange.accountRequest(request, sequence: 0, state: "logged-in", identity: identity)
-      if reply == nil { transport.cancel(); _ = transport.wait() }
+      let reply = transport.authenticate(endpoint, user: user, credential: credential)
       DispatchQueue.main.async {
         guard self.attempt === candidate else { return }
-        guard let reply, transport.running else {
-          candidate.transport = nil
-          if let onFailure { onFailure() }
-          else { self.finish(candidate, restoring ? nil : Self.failure()) }
-          return
-        }
-        let saved = SavedAccount(user: reply.id, digest: selection.digest, token: token)
-        let active = Session(attempt: candidate, transport: transport, saved: saved)
+        guard let reply, endpoint.administrator || transport.running else { failed(); return }
+        let saved = SavedAccount(user: reply.user, digest: endpoint.digest, token: token)
+        let active = Session(attempt: candidate, endpoint: endpoint,
+                             transport: endpoint.administrator ? nil : transport, saved: saved)
         self.accept(active)
         if !restoring || onFailure != nil {
           self.io.async {
@@ -269,7 +251,7 @@ final class AccountLogin {
             }
           }
         }
-        self.finish(candidate, ["id": active.saved.user, "traffic": reply.traffic])
+        self.finish(candidate, reply.value)
       }
     }
   }
@@ -279,14 +261,13 @@ final class AccountLogin {
     session = active
     retained.removeAll { $0.user == active.saved.user && $0.digest == active.saved.digest }
     if let previous {
-      previous.transport.cancel()
-      io.async { _ = previous.transport.wait() }
+      retireConnection(previous)
       if previous.saved.user != active.saved.user || previous.saved.digest != active.saved.digest {
         retained.insert(previous.saved, at: 0)
         if retained.count > 8 { retained.removeLast() }
       }
     }
-    active.transport.observeExit { [weak self, weak active] in
+    active.transport?.observeExit { [weak self, weak active] in
       DispatchQueue.main.async {
         guard let self, let active, !active.busy else { return }
         self.end(active)
@@ -298,6 +279,13 @@ final class AccountLogin {
                        result: @escaping FlutterResult) {
     guard let active = session, !active.busy, attempt == nil, form == nil
     else { result(Self.failure()); return }
+    if active.endpoint.administrator {
+      guard operation == "workspace", let request = fields["request"] as? [String: Any]
+      else { result(Self.failure()); return }
+      participantWorkspace(active, request: request, result: result)
+      return
+    }
+    guard let transport = active.transport else { result(Self.failure()); return }
     active.busy = true
     active.sequence += 1
     let sequence = active.sequence
@@ -305,18 +293,18 @@ final class AccountLogin {
     io.async {
       let logout = operation == "logout"
       let storageCleared = !logout || SavedAccount.remove()
-      let reply = try? active.transport.exchange.accountRequest(
+      let reply = try? transport.exchange.accountRequest(
         request, sequence: sequence, state: state, identity: active.identity, pixels: pixels
       )
       let ending = logout || reply == nil
       // Keep the local peer alive until Rust finishes validating delivery.
-      if reply == nil { active.transport.cancel() }
-      let closed = ending && active.transport.wait() == nil
+      if reply == nil { transport.cancel() }
+      let closed = ending && transport.wait() == nil
       DispatchQueue.main.async {
         guard self.session === active else { result(Self.failure()); return }
         active.busy = false
         if logout { self.retained.removeAll { $0.user == active.saved.user && $0.digest == active.saved.digest } }
-        if ending || !active.transport.running { self.end(active) }
+        if ending || !transport.running { self.end(active) }
         guard storageCleared else { result(Self.failure("account_storage_failed")); return }
         guard let reply, logout ? closed : self.session === active else { result(Self.failure()); return }
         result(reply.flutterValue(for: operation))
@@ -324,8 +312,97 @@ final class AccountLogin {
     }
   }
 
+  private func manage(_ raw: Any?, logout: Bool, result: @escaping FlutterResult) {
+    guard let active = session, active.endpoint.administrator, !active.busy, attempt == nil, form == nil,
+          let fields = raw as? [String: Any], fields.count == (logout ? 2 : 3),
+          fields["connectionSha256"] as? String == active.endpoint.digest,
+          fields["publicProfile"] as? String == active.endpoint.profile,
+          let action = logout ? "status" : fields["action"], AccountManagement.validAction(action)
+    else { result(Self.failure()); return }
+
+    let endpoint = active.endpoint
+    let saved = active.saved
+    var request: [String: Any] = [
+      "profile": endpoint.profile, "connectionSha256": endpoint.digest,
+      "user": saved.user, "resume": saved.token, "action": action,
+    ]
+    if logout {
+      request["revoke"] = true
+      retained.removeAll { $0.user == saved.user && $0.digest == saved.digest }
+      retireConnection(active)
+    }
+    active.busy = true
+    let transport = try? AccountTransport(binding: endpoint.digest, operation: .management)
+    active.management = transport
+    io.async { [request] in
+      let cleared = !logout || SavedAccount.remove()
+      var submitted = false
+      let reply = transport?.management(endpoint, request: request, submitting: logout ? nil : { submitted = true })
+      let error = submitted ? "account_management_unknown" : "account_connection_failed"
+      DispatchQueue.main.async {
+        guard self.session === active else { result(nil); return }
+        active.management = nil
+        active.busy = false
+        if logout { self.end(active) }
+        guard cleared else { result(Self.failure("account_storage_failed")); return }
+        guard let reply else { result(Self.failure(error)); return }
+        result(logout ? nil : reply)
+      }
+    }
+  }
+
+  private func retireConnection(_ active: Session) {
+    guard let transport = active.transport else { return }
+    active.transport = nil
+    active.sequence = 0
+    transport.cancel()
+    io.async { _ = transport.wait() }
+  }
+
+  private func participantWorkspace(_ active: Session, request: [String: Any], result: @escaping FlutterResult) {
+    if active.transport?.running == false { retireConnection(active) }
+    let fresh = active.transport == nil
+    if fresh {
+      active.transport = try? AccountTransport(binding: active.endpoint.digest, operation: .login)
+    }
+    guard let participant = active.transport else { result(Self.failure("account_workspace_unavailable")); return }
+    if fresh {
+      participant.observeExit { [weak self, weak active, weak participant] in
+        DispatchQueue.main.async {
+          guard let self, let active, let participant, active.transport === participant else { return }
+          self.retireConnection(active)
+        }
+      }
+    }
+    active.busy = true
+    active.sequence += 1
+    let sequence = active.sequence
+    io.async {
+      var error = "account_workspace_unavailable"
+      let reply = try? { () throws -> AccountExchange.Reply in
+        if fresh {
+          let login = ["profile": active.endpoint.profile, "connectionSha256": active.endpoint.digest,
+                       "user": active.saved.user, "resume": active.saved.token]
+          _ = try participant.exchange.accountRequest(login, sequence: 0, state: "logged-in", identity: active.identity)
+        }
+        if request["operation"] as? String == "action" { error = "account_workspace_unknown" }
+        return try participant.exchange.accountRequest(
+          ["operation": "workspace", "sequence": sequence, "request": request],
+          sequence: sequence, state: "workspace", identity: active.identity)
+      }()
+      DispatchQueue.main.async { [error] in
+        guard self.session === active else { result(nil); return }
+        active.busy = false
+        if reply == nil || !participant.running { self.retireConnection(active) }
+        guard let reply else { result(Self.failure(error)); return }
+        result(reply.flutterValue(for: "workspace"))
+      }
+    }
+  }
+
   private func changePassword(_ raw: Any?, result: @escaping FlutterResult) {
-    guard let active = session, !active.busy, attempt == nil, form == nil,
+    guard let active = session, !active.endpoint.administrator, let transport = active.transport,
+          !active.busy, attempt == nil, form == nil,
           let fields = raw as? [String: Any], fields["attempt"] as? Int == active.attempt,
           let labels = Self.labels(fields, keys: [
             "title", "submit", "cancel", "currentPassword", "newPassword", "repeatPassword",
@@ -343,28 +420,28 @@ final class AccountLogin {
       }
       guard values[1] == values[2] else { self.form?.showError("passwordMismatch", field: 2); return }
       self.closeForm()
-      self.replacePassword(active, password: values[0], newPassword: values[1], result: result)
+      self.replacePassword(active, transport: transport, password: values[0], newPassword: values[1], result: result)
     }
     view.onCancel = { [weak self] in self?.closeForm(); result(nil) }
     form = view
     presenter.present(view, animated: true)
   }
 
-  private func replacePassword(_ active: Session, password: String, newPassword: String,
+  private func replacePassword(_ active: Session, transport: AccountTransport, password: String, newPassword: String,
                                result: @escaping FlutterResult) {
     active.busy = true
     active.sequence += 1
     let sequence = active.sequence
     io.async {
-      let reply = try? active.transport.exchange.replacePassword(
+      let reply = try? transport.exchange.replacePassword(
         password, newPassword: newPassword, sequence: sequence, identity: active.identity
       )
       let rejected = reply != nil && reply?.password == nil
       var cleared = true
       var confirmed = false
       if !rejected {
-        if reply == nil { active.transport.cancel() }
-        confirmed = active.transport.wait() == nil && reply?.password != nil
+        if reply == nil { transport.cancel() }
+        confirmed = transport.wait() == nil && reply?.password != nil
         cleared = SavedAccount.remove()
       }
       let outcome: Any = rejected ? Self.failure("account_password_rejected")
@@ -376,7 +453,7 @@ final class AccountLogin {
         if !rejected {
           self.retained.removeAll { $0.user == active.saved.user && $0.digest == active.saved.digest }
         }
-        if !rejected || !active.transport.running { self.end(active) }
+        if !rejected || !transport.running { self.end(active) }
         result(outcome)
       }
     }
@@ -402,7 +479,7 @@ final class AccountLogin {
   }
 
   private func cancel(_ result: @escaping FlutterResult) {
-    let transports = [session?.transport, attempt?.transport].compactMap { $0 }
+    let transports = [session?.transport, session?.management, attempt?.transport].compactMap { $0 }
     transports.forEach { $0.cancel() }
     if let attempt { finish(attempt, nil) }
     if let session { end(session) }
@@ -446,7 +523,8 @@ final class AccountLogin {
 
   deinit {
     attempt?.transport?.cancel()
-    session?.transport.cancel()
+    session?.transport?.cancel()
+    session?.management?.cancel()
   }
 }
 
