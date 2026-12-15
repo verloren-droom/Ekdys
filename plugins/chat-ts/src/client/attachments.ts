@@ -39,12 +39,12 @@ export function attachmentAction(
     return { actionRejected: "file_transfer_too_large" as const };
   }
   if (event.action === readAttachment) {
-    const match = /^(m[1-9][0-9]*):(0|[1-9][0-9]{0,2})$/u.exec(event.value);
+    const match = /^(m[1-9][0-9]*):(0|[1-9][0-9]*)$/u.exec(event.value);
     if (!match) return null;
     const id = match[1]!;
     const part = Number(match[2]);
     const attachment = attachmentFor(id);
-    if (!attachment || part >= attachmentPartCount(attachment.bytes)) return null;
+    if (!attachment || !Number.isSafeInteger(part) || part >= attachmentPartCount(attachment.bytes)) return null;
     if (result === undefined) {
       return { ...request("attachment_read", { sequence: Number(id.slice(1)), slot: attachment.slot, part }),
         ...(input.account?.readAttachmentPart ? { readPart: part } : {}) };
@@ -79,6 +79,14 @@ export function attachmentAction(
     if (!prepared.every(file => file !== null)) return null;
     if (result === undefined) return request("attachment_prepare", { slot, token, files: prepared, ...layout });
     return body?.status === "prepared" ? { upload: { ...draft, files: prepared, ...layout } } : null;
+  }
+  if (operation === "renew") {
+    const [, , index, part] = command;
+    if (command.length !== 4 || !files || typeof index !== "number" || !Number.isInteger(index) ||
+        !files[index] || typeof part !== "number" || !Number.isSafeInteger(part) ||
+        part < 0 || part >= attachmentPartCount(files[index]!.bytes)) return null;
+    if (result === undefined) return request("attachment_renew", { slot, token, index, part, ...(draft.pageParts ? { pageParts: draft.pageParts } : {}) });
+    return body?.status === "renewed" ? { upload: draft } : null;
   }
   if (operation === "write-part" || operation === "write-page") {
     const [, , index, part, data, previous] = command;

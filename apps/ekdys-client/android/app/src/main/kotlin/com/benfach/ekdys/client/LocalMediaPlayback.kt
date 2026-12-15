@@ -4,6 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaDataSource
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -19,17 +24,13 @@ import kotlin.math.roundToInt
 
 internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
     PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-    companion object {
-        const val maximumBytes = 512 * 1024
-    }
-
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val params = args as? Map<*, *>
-        val bytes = params?.get("bytes") as? ByteArray
+        val name = params?.get("source") as? String
+        val size = (params?.get("size") as? Number)?.toLong() ?: 0L
         val format = params?.get("format")
         val channel = MethodChannel(messenger, "app.ekdys/media/$viewId")
-        if (bytes == null || bytes.size !in 1..maximumBytes || (format != "video" && format != "audio")) {
-            bytes?.fill(0)
+        if (name == null || !name.startsWith("app.ekdys/media/source/") || size <= 0 || (format != "video" && format != "audio")) {
             return object : PlatformView {
                 private val empty = View(context)
                 init { channel.setMethodCallHandler { _, result -> result.success(mapOf("status" to "failed")) } }
@@ -37,41 +38,66 @@ internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
                 override fun dispose() { channel.setMethodCallHandler(null) }
             }
         }
-        return PlaybackView(context, bytes, format == "video", channel)
+        return PlaybackView(context, MediaBytes(MethodChannel(messenger, name), size), format == "video", channel)
     }
 }
 
-private class MediaBytes(private val bytes: ByteArray) : MediaDataSource() {
-    private var closed = false
+private class MediaBytes(private val channel: MethodChannel, private val length: Long) : MediaDataSource() {
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var closed = false
+    @Volatile private var pending: CountDownLatch? = null
 
-    @Synchronized
-    override fun getSize(): Long = if (closed) 0 else bytes.size.toLong()
+    override fun getSize(): Long = if (closed) 0 else length
 
+    // MediaPlayer reads on its decoder thread. Only the channel invocation
+    // runs on the UI thread. Disposal wakes the reader before player.release().
     @Synchronized
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (closed || position < 0 || position >= bytes.size || offset < 0 ||
-            offset > buffer.size || size < 0 || size > buffer.size - offset
-        ) return -1
-        val start = position.toInt()
-        val count = min(bytes.size - start, size)
-        bytes.copyInto(buffer, offset, start, start + count)
-        return count
+        if (size == 0) return 0
+        if (closed || position < 0 || position >= length || offset < 0 ||
+            offset > buffer.size || size < 0 || size > buffer.size - offset) return -1
+        if (Looper.myLooper() == Looper.getMainLooper()) throw IOException("media_thread")
+        val done = CountDownLatch(1)
+        pending = done
+        var block: ByteArray? = null
+        try {
+            if (closed) return -1
+            main.post {
+                if (closed || pending !== done) return@post
+                channel.invokeMethod("read", listOf(position, size), object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        val bytes = result as? ByteArray
+                        if (pending === done && !closed) block = bytes else bytes?.fill(0)
+                        done.countDown()
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { done.countDown() }
+                    override fun notImplemented() { done.countDown() }
+                })
+            }
+            if (!done.await(5, TimeUnit.SECONDS)) throw IOException("media_read_timeout")
+            if (closed) return -1
+            val bytes = block ?: throw IOException("media_unavailable")
+            if (bytes.isEmpty() || bytes.size > size || bytes.size > length - position) throw IOException("media_range")
+            bytes.copyInto(buffer, offset)
+            return bytes.size
+        } finally {
+            pending = null
+            block?.fill(0)
+        }
     }
 
-    @Synchronized
     override fun close() {
-        if (!closed) bytes.fill(0)
         closed = true
+        pending?.countDown()
     }
 }
 
 private class PlaybackView(
     context: Context,
-    bytes: ByteArray,
+    private val source: MediaBytes,
     private val video: Boolean,
     private val channel: MethodChannel,
 ) : PlatformView {
-    private val source = MediaBytes(bytes)
     private val layout = FrameLayout(context)
     private val surface = if (video) SurfaceView(context) else null
     private var player: MediaPlayer? = null
@@ -118,14 +144,16 @@ private class PlaybackView(
                         }
                         "seek" -> {
                             val target = call.arguments as? Int
-                            if (target != null && target in 0..duration) current.seekTo(target)
+                            if (target != null && target in 0..duration) {
+                                current.seekTo(target)
+                                position = target
+                            }
                         }
                         "state" -> Unit
                         else -> { result.notImplemented(); return@setMethodCallHandler }
                     }
-                    val seek = (call.arguments as? Int)?.takeIf { call.method == "seek" && it in 0..duration }
                     result.success(mapOf("status" to "ready", "duration" to duration,
-                        "position" to (seek ?: position), "playing" to playing))
+                        "position" to position, "playing" to playing))
                 } catch (_: IllegalStateException) {
                     closePlayer()
                     result.success(mapOf("status" to "failed"))
@@ -136,18 +164,16 @@ private class PlaybackView(
     }
 
     private fun prepare() {
-        val current = MediaPlayer()
-        player = current
         try {
+            val current = MediaPlayer()
+            player = current
             current.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build())
             current.setOnPreparedListener {
                 if (player !== it) return@setOnPreparedListener
-                if (it.duration !in 1..30_000 ||
-                    (video && (it.videoWidth !in 1..1280 || it.videoHeight !in 1..1280 ||
-                        min(it.videoWidth, it.videoHeight) > 720))) {
+                if (it.duration <= 0) {
                     closePlayer()
                     return@setOnPreparedListener
                 }
@@ -156,6 +182,9 @@ private class PlaybackView(
                     fitVideo()
                     it.seekTo(0)
                 }
+            }
+            current.setOnVideoSizeChangedListener { changed, _, _ ->
+                if (player === changed) fitVideo()
             }
             current.setOnErrorListener { failed, _, _ ->
                 if (player === failed) closePlayer()
@@ -173,9 +202,12 @@ private class PlaybackView(
         val videoView = surface ?: return
         val current = player ?: return
         if (!ready || layout.width == 0 || layout.height == 0) return
-        val scale = min(layout.width.toDouble() / current.videoWidth, layout.height.toDouble() / current.videoHeight)
-        val width = (current.videoWidth * scale).roundToInt()
-        val height = (current.videoHeight * scale).roundToInt()
+        val sourceWidth = current.videoWidth
+        val sourceHeight = current.videoHeight
+        if (sourceWidth <= 0 || sourceHeight <= 0) return
+        val scale = min(layout.width.toDouble() / sourceWidth, layout.height.toDouble() / sourceHeight)
+        val width = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val height = (sourceHeight * scale).roundToInt().coerceAtLeast(1)
         val params = videoView.layoutParams
         if (params.width == width && params.height == height) return
         videoView.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.CENTER)
@@ -188,8 +220,8 @@ private class PlaybackView(
         playing = false
         val current = player
         player = null
-        current?.release()
         source.close()
+        current?.release()
     }
 
     override fun dispose() {

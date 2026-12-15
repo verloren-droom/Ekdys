@@ -24,7 +24,7 @@ export function attachmentRejection(
   reference: Pick<AttachmentReference, "name" | "bytes">, { formats, maxBytes }: ReturnType<typeof attachmentPolicy>,
 ) {
   if (!formats.includes(attachmentFormat(reference.name))) return "format_disabled";
-  return reference.bytes > maxBytes ? "attachment_too_large" : null;
+  return maxBytes !== null && reference.bytes > maxBytes ? "attachment_too_large" : null;
 }
 
 export function publishAttachments<File extends Pick<AttachmentReference, "name" | "bytes" | "sha256">, Sender extends string>(

@@ -16,6 +16,25 @@ Future<bool> saveSelectedFile(
   required String error,
   bool createOnly = false,
 }) async {
+  return withExportDestination(name, current, (path, token) async {
+    return _writeSelectedFile(read, current, limit, error, (bytes) async {
+      if (token != null) {
+        await writeExportBlock(token, bytes, last: true);
+      } else if (createOnly) {
+        await _channel.invokeMethod<void>('writeDocumentCopy', [path!, bytes]);
+      } else {
+        return writeSelectedBlocks(File(path!), Stream.value(bytes), current);
+      }
+      return true;
+    });
+  });
+}
+
+Future<bool> withExportDestination(
+  String name,
+  bool Function() current,
+  Future<bool> Function(String? path, int? token) export,
+) async {
   if (!current()) return false;
   final int? token;
   try {
@@ -25,32 +44,54 @@ Future<bool> saveSelectedFile(
     );
   } on MissingPluginException {
     final location = await getSaveLocation(suggestedName: name);
-    if (location == null) return false;
-    return _writeSelectedFile(read, current, limit, error, (bytes) async {
-      if (createOnly) {
-        await _channel.invokeMethod<void>('writeDocumentCopy', [
-          location.path,
-          bytes,
-        ]);
-        return;
-      }
-      await File(location.path).writeAsBytes(bytes, flush: true);
-    });
+    if (location == null || !current()) return false;
+    return export(location.path, null);
   }
   if (token == null) return false;
   try {
-    return await _writeSelectedFile(
-      read,
-      current,
-      limit,
-      error,
-      (bytes) => _channel.invokeMethod<void>('writeAttachment', {
-        'token': token,
-        'bytes': bytes,
-      }),
-    );
+    if (!current()) return false;
+    return await export(null, token);
   } finally {
     await _channel.invokeMethod<void>('releaseAttachmentDestination', token);
+  }
+}
+
+Future<void> writeExportBlock(
+  int token,
+  Uint8List bytes, {
+  required bool last,
+}) => _channel.invokeMethod<void>('writeAttachment', {
+  'token': token,
+  'bytes': bytes,
+  if (!last) 'more': true,
+});
+
+/// Stage in the selected destination's filesystem. Only a complete, flushed
+/// export can replace a previous file at the user-confirmed path.
+Future<bool> writeSelectedBlocks(
+  File destination,
+  Stream<Uint8List> blocks,
+  bool Function() current,
+) async {
+  if (!current()) return false;
+  final staging = await destination.parent.createTemp('.ekdys-export-');
+  try {
+    final file = File('${staging.path}/content');
+    final output = await file.open(mode: FileMode.writeOnly);
+    try {
+      await for (final block in blocks) {
+        if (!current()) return false;
+        await output.writeFrom(block);
+      }
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+    if (!current()) return false;
+    await file.rename(destination.path);
+    return true;
+  } finally {
+    await staging.delete(recursive: true);
   }
 }
 
@@ -59,7 +100,7 @@ Future<bool> _writeSelectedFile(
   bool Function() current,
   int limit,
   String error,
-  Future<void> Function(Uint8List) write,
+  Future<bool> Function(Uint8List) write,
 ) async {
   if (!current()) return false;
   final bytes = await read();
@@ -68,8 +109,7 @@ Future<bool> _writeSelectedFile(
     if (bytes == null || bytes.isEmpty || bytes.length > limit) {
       throw FormatException(error);
     }
-    await write(bytes);
-    return true;
+    return await write(bytes);
   } finally {
     bytes?.fillRange(0, bytes.length, 0);
   }

@@ -1,18 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-
 import '../sha256.dart';
 import 'release_asset.dart';
-
-class _DigestSink implements Sink<Digest> {
-  Digest? value;
-  @override
-  void add(Digest data) => value = data;
-  @override
-  void close() {}
-}
 
 /// The destination is always a new temporary candidate, never the install path.
 Future<void> writeVerifiedDownload(
@@ -32,8 +22,7 @@ Future<void> writeVerifiedDownload(
   try {
     final output = await candidate.open(mode: FileMode.writeOnlyAppend);
     try {
-      final digest = _DigestSink();
-      final hash = sha256.startChunkedConversion(digest);
+      final hash = Sha256Accumulator();
       var received = 0;
       await for (final chunk in stream) {
         if (received + chunk.length > asset.bytes) {
@@ -44,8 +33,7 @@ Future<void> writeVerifiedDownload(
         received += chunk.length;
         onProgress(received);
       }
-      hash.close();
-      if (received != asset.bytes || digest.value.toString() != asset.sha256) {
+      if (received != asset.bytes || hash.finish() != asset.sha256) {
         throw const FormatException('client_download_integrity');
       }
       await output.flush();

@@ -501,7 +501,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
                     call(json!({"operation":"open","peer":peer}), "plugin-committed"),
                     json!({"messages":[],"nextBefore":null,"nextAfter":null,
                         "latestSequence":null,"readThrough":0,"unreadCount":0,
-                        "formatMask":191,"maxBytes":524_288,"maxCount":4})
+                        "formatMask":191,"maxBytes":1_073_741_824,"maxCount":4})
                 );
                 let receipt = call(
                     json!({"operation":"send","peer":peer,"token":"a".repeat(32),"text":message}),
@@ -527,7 +527,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
                     json!({"sequence":1,"sender":peer,"text":message,"sentAt":committed_time});
                 let view = json!({"messages":[entry],"accountNames":account_names(peer),
                     "nextBefore":null,"nextAfter":null,"latestSequence":1,"readThrough":0,"unreadCount":1,
-                    "formatMask":191,"maxBytes":524_288,"maxCount":4});
+                    "formatMask":191,"maxBytes":1_073_741_824,"maxCount":4});
                 if conversation_count {
                     assert_eq!(call(direct_count(), "plugin-read"), json!({"count":"1"}));
                 }

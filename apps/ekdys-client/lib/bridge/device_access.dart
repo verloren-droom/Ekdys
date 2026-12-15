@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -166,10 +167,11 @@ final class _FileSelection {
         maxBytes: _maxBytes,
         maxCount: 1,
         formats: textFileFormats,
+        current: () => !_result.isCompleted,
       );
       if (files.isEmpty) return cancel();
       final file = files.single;
-      if (_result.isCompleted) return file.clear();
+      if (_result.isCompleted) return await file.clear();
       _file = file;
       final state = WidgetsBinding.instance.lifecycleState;
       if (state == null || state == AppLifecycleState.resumed) {
@@ -203,8 +205,9 @@ final class _FileSelection {
       return;
     }
     try {
-      final text = fileAttachmentPreview(name, bytes);
-      if (text == null || text.isEmpty) throw const FormatException();
+      final text = attachmentText(bytes);
+      if (attachmentExtension(name) == 'json') jsonDecode(text);
+      if (text.isEmpty) throw const FormatException();
       _finish({'status': 'ok', 'text': text});
     } on FormatException {
       _finish({'status': 'failed'});

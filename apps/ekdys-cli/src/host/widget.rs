@@ -29,7 +29,6 @@ const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_ITEM_TEXT_BYTES: usize = 512;
 const MAX_ITEMS: usize = 12;
 const ATTACHMENT_PART_CHARS: usize = 1536;
-const MAX_ATTACHMENT_BYTES: usize = 512 * 1024;
 const MAX_ATTACHMENT_COUNT: usize = 4;
 const MAX_QUOTE_BYTES: usize = 96;
 const MAX_LIST_VIEW_BYTES: usize = 15 * 1024;
@@ -386,7 +385,7 @@ struct WidgetListItem {
         deserialize_with = "present_value",
         skip_serializing_if = "Option::is_none"
     )]
-    attachment_bytes: Option<usize>,
+    attachment_bytes: Option<u64>,
     #[serde(
         default,
         rename = "attachmentSha256",
@@ -1152,7 +1151,7 @@ impl WidgetSnapshot {
                                 .bytes()
                                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
                     })
-                || !(1..=MAX_ATTACHMENT_BYTES).contains(&attachments.max_bytes)
+                || attachments.max_bytes == Some(0)
                 || !(1..=MAX_ATTACHMENT_COUNT).contains(&attachments.max_count)
                 || [&attachments.send, &attachments.read]
                     .into_iter()
@@ -1197,11 +1196,9 @@ impl WidgetSnapshot {
                     .attachment_sha256
                     .as_deref()
                     .is_some_and(|digest| ekdys_core::encoding::parse_hex::<32>(digest).is_none())
-                || item.attachment_bytes.is_some_and(|bytes| {
-                    text.is_none()
-                        || view.attachments.is_none()
-                        || !(1..=MAX_ATTACHMENT_BYTES).contains(&bytes)
-                })
+                || item
+                    .attachment_bytes
+                    .is_some_and(|bytes| text.is_none() || view.attachments.is_none() || bytes == 0)
                 || (conversation != item.side.is_some())
                 || (!conversation && (item.sender.is_some() || item.time.is_some()))
                 || item.sender_id.as_ref().is_some_and(|id| {
@@ -1370,7 +1367,8 @@ struct WidgetAttachments {
     send: String,
     read: String,
     label: String,
-    max_bytes: usize,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    max_bytes: Option<u64>,
     max_count: usize,
     formats: Vec<String>,
 }
@@ -1378,15 +1376,18 @@ struct WidgetAttachments {
 impl WidgetView {
     fn attachment_part_length(&self, value: &str) -> Option<usize> {
         let (id, index) = value.split_once(':')?;
-        let index = index.parse::<usize>().ok()?;
-        let part_bytes = ATTACHMENT_PART_CHARS / 4 * 3;
+        let part = index.parse::<u64>().ok()?;
+        if part.to_string() != index {
+            return None;
+        }
+        let part_bytes = (ATTACHMENT_PART_CHARS / 4 * 3) as u64;
         let size = self
             .items
             .iter()
             .find(|item| item.id == id)?
             .attachment_bytes?;
-        let remaining = size.checked_sub(index.checked_mul(part_bytes)?)?;
-        (remaining != 0).then_some(part_bytes.min(remaining))
+        let remaining = size.checked_sub(part.checked_mul(part_bytes)?)?;
+        (remaining != 0).then_some(part_bytes.min(remaining) as usize)
     }
 
     pub(crate) fn attachment_action(&self, id: &str) -> bool {

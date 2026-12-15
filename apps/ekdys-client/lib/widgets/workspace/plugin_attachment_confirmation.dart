@@ -1,9 +1,9 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../attachment_export.dart';
+import '../../attachment_content.dart';
 import '../../local_attachment.dart';
 import '../../local_image.dart';
 import '../../local_media.dart';
@@ -15,7 +15,7 @@ typedef AttachmentCandidate = ({
   String label,
   String? name,
   int size,
-  Uint8List? bytes,
+  AttachmentContent? content,
   ui.Image? thumbnail,
   String? error,
 });
@@ -70,8 +70,8 @@ class _PluginAttachmentConfirmationState
   }
 
   void _preview(AttachmentCandidate file) {
-    final bytes = file.bytes;
-    if (bytes == null) return;
+    final content = file.content;
+    if (content == null) return;
     if (file.thumbnail != null) {
       final images = _selected
           .where((entry) => entry.thumbnail != null)
@@ -93,7 +93,7 @@ class _PluginAttachmentConfirmationState
         current: () => mounted && !_invalidated && widget.current(),
         fileName: file.name!,
         byteLength: file.size,
-        load: (current) async => current() ? Uint8List.fromList(bytes) : null,
+        content: content,
       ),
     );
   }
@@ -106,13 +106,23 @@ class _PluginAttachmentConfirmationState
         !_invalidated &&
         widget.current() &&
         _selected.contains(file),
-    load: (current) async => current()
-        ? decodeAttachmentImage(file.bytes!, attachmentImageFormat(file.name)!)
-        : null,
+    load: (current) async {
+      if (!current()) return null;
+      final bytes = await file.content!.copyBytes();
+      try {
+        return await decodeAttachmentImage(
+          bytes,
+          attachmentImageFormat(file.name)!,
+        );
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    },
     save: (current) => saveAttachmentAs(
       file.name ?? 'image.png',
       current: current,
-      read: () async => current() ? Uint8List.fromList(file.bytes!) : null,
+      read: () async => current() ? file.content : null,
+      borrowed: true,
     ),
   );
 
@@ -122,7 +132,7 @@ class _PluginAttachmentConfirmationState
     final colors = Theme.of(context).colorScheme;
     final narrow = MediaQuery.sizeOf(context).width < 560;
     final close = MaterialLocalizations.of(context).closeButtonLabel;
-    final sendable = _selected.where((file) => file.bytes != null).toList();
+    final sendable = _selected.where((file) => file.content != null).toList();
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
@@ -160,7 +170,7 @@ class _PluginAttachmentConfirmationState
                           2,
                         ),
                         onTap:
-                            file.bytes != null &&
+                            file.content != null &&
                                 (file.thumbnail != null ||
                                     attachmentMediaFormat(file.name ?? '') !=
                                         null)
@@ -175,7 +185,7 @@ class _PluginAttachmentConfirmationState
                                     borderRadius: BorderRadius.circular(9),
                                   ),
                                   child: Icon(
-                                    switch (file.bytes == null
+                                    switch (file.content == null
                                         ? null
                                         : attachmentMediaFormat(
                                             file.name ?? '',
@@ -187,10 +197,10 @@ class _PluginAttachmentConfirmationState
                                       null => Icons.insert_drive_file_outlined,
                                     },
                                     size: 21,
-                                    color: file.bytes == null
+                                    color: file.content == null
                                         ? colors.error
                                         : colors.onSurfaceVariant,
-                                    semanticLabel: file.bytes == null
+                                    semanticLabel: file.content == null
                                         ? strings.attachmentUnavailable
                                         : null,
                                   ),

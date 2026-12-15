@@ -1,5 +1,5 @@
 import { parseJsonValue, utf8Bytes, type DataInput, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentReference, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_PARTS, SMALL_ATTACHMENT_BYTES, isAttachmentSha256, isAttachmentName } from "../shared/attachments.js";
+import { attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentReference, MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, isAttachmentSha256, isAttachmentName } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import type { Message } from "./message.js";
 import { MODERATION, attachmentPolicy } from "./moderation.js";
@@ -30,7 +30,7 @@ export function attachmentCommand(fields: Fields, selector: "group" | "peer"): A
       break;
     case "attachment_append":
       if (exact(fields, ...keys, "slot", "token", "count", "index", "part", "bytes", "data", "sha256", ...(name === undefined ? [] : ["name"])) &&
-          positiveSequence(slot, MAX_MESSAGES) && identifier(token) && positiveSequence(count, MAX_ATTACHMENT_COUNT) && cursor(index, count - 1) && partIndex(part) &&
+          positiveSequence(slot, MAX_MESSAGES) && identifier(token) && positiveSequence(count, MAX_ATTACHMENT_COUNT) && cursor(index, count - 1) && cursor(part) &&
           positiveSequence(bytes, SMALL_ATTACHMENT_BYTES) && isAttachmentSha256(sha256) && (name === undefined || isAttachmentName(name)) && isAttachmentPart(data, bytes, part)) {
         return { operation, slot, token, count, index, part, bytes, data, sha256, ...(name === undefined ? {} : { name }) };
       }
@@ -46,15 +46,11 @@ export function attachmentCommand(fields: Fields, selector: "group" | "peer"): A
       break;
     case "attachment_read":
       if (exact(fields, ...keys, "sequence", "slot", "part") && positiveSequence(sequence, MAX_MESSAGES) &&
-          positiveSequence(slot, MAX_MESSAGES) && partIndex(part)) return { operation, sequence, slot, part };
+          positiveSequence(slot, MAX_MESSAGES) && cursor(part)) return { operation, sequence, slot, part };
       break;
     default: return undefined;
   }
   return invalid();
-}
-
-function partIndex(part: unknown): part is number {
-  return typeof part === "number" && Number.isInteger(part) && part >= 0 && part < MAX_ATTACHMENT_PARTS;
 }
 
 export function selectAttachment(command: AttachmentCommand, conversation: string) {
@@ -138,7 +134,7 @@ export function attachmentTransfer(
   const firstPart = () => ({ bytes, sha256, parts: [data], ...(name === undefined ? {} : { name }) });
   const receipt = { status: "staged", index, part };
   const stage = (value: StoredAttachment) => {
-    const result = reply(receipt, value);
+    const result = reply(receipt, { ...value, startedAt: Date.now() });
     const inputBytes = utf8Bytes(JSON.stringify([
       conversationGuard?.value, policyGuard?.value, result.value,
     ]));

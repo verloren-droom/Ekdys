@@ -2,10 +2,8 @@ import { parseJsonValue } from "./json.js";
 
 export const WIDGET_ATTACHMENT_PART_CHARS = 1536;
 const PART_BYTES = WIDGET_ATTACHMENT_PART_CHARS / 4 * 3;
-export const MAX_WIDGET_ATTACHMENT_BYTES = 512 * 1024;
 export const MAX_WIDGET_ATTACHMENT_COUNT = 4;
 export const WIDGET_ATTACHMENT_PAGE_PARTS = 8;
-export const MAX_WIDGET_ATTACHMENT_PARTS = Math.ceil(MAX_WIDGET_ATTACHMENT_BYTES / PART_BYTES);
 export const SMALL_WIDGET_ATTACHMENT_BYTES = PART_BYTES * 4;
 
 /** Work in raw bytes. The last part can be shorter than a full part. */
@@ -14,8 +12,8 @@ export function attachmentPartCount(bytes: number): number {
 }
 
 export function isAttachmentPart(value: unknown, bytes: number, part: number): value is string {
-  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_WIDGET_ATTACHMENT_BYTES ||
-      !Number.isSafeInteger(part) || part < 0 || part >= MAX_WIDGET_ATTACHMENT_PARTS) return false;
+  if (!Number.isSafeInteger(bytes) || bytes < 1 ||
+      !Number.isSafeInteger(part) || part < 0 || part >= attachmentPartCount(bytes)) return false;
   const remaining = bytes - part * PART_BYTES;
   const expected = Math.min(remaining, PART_BYTES);
   if (expected <= 0 || typeof value !== "string" || value.length !== 4 * Math.ceil(expected / 3)) return false;

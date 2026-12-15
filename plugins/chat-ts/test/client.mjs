@@ -52,7 +52,7 @@ export function checkClient(source) {
   const id="d".repeat(32), author="b".repeat(32), caller=account.id.slice(5);
   const entry="group:"+id;
   function reply(snapshot, action, status, value, item) {
-    if (value && Object.hasOwn(value, "latestSequence")) value = { maxBytes: 524288, maxCount: 4, formatMask: 191, ...value };
+    if (value && Object.hasOwn(value, "latestSequence")) value = { maxBytes: 2 ** 30, maxCount: 4, formatMask: 191, ...value };
     const accountResult = value === undefined ? { status } : { status, value: JSON.stringify(value) };
     return JSON.parse(handle({
       widgetVersion: 1, state: snapshot.state, event: action ? { action, value: item } : null, account, accountResult,

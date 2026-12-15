@@ -109,6 +109,7 @@ class ClientBridge extends ChangeNotifier {
   Completer<void>? _previewIdle;
   bool _attachmentBusy = false;
   bool _attachmentReadPaused = false;
+  AttachmentTransferControl? _transferControl;
   final _attachmentCache = PluginAttachmentCache();
   bool _starting = false;
   bool _disposed = false;
@@ -182,6 +183,8 @@ class ClientBridge extends ChangeNotifier {
     _workspaceRequest = null;
     _workspaceActionPending = false;
     _busy = false;
+    _transferControl?.cancel();
+    _transferControl = null;
     _attachmentBusy = false;
     _attachmentReadPaused = false;
     _attachmentCache.clear();
@@ -911,7 +914,7 @@ class ClientBridge extends ChangeNotifier {
 
   Future<bool> sendAttachments(
     PluginView observed,
-    List<({Uint8List bytes, String? name})> files, {
+    List<({AttachmentContent content, String? name})> files, {
     required bool Function() current,
     void Function(AttachmentSendProgress)? onProgress,
     AttachmentTransferControl? control,
@@ -922,7 +925,9 @@ class ClientBridge extends ChangeNotifier {
         files.length > attachments.maxCount ||
         files.any(
           (file) =>
-              file.bytes.isEmpty || file.bytes.length > attachments.maxBytes,
+              !validAttachmentLength(file.content.size) ||
+              (attachments.maxBytes != null &&
+                  file.content.size > attachments.maxBytes!),
         )) {
       return false;
     }
@@ -931,12 +936,12 @@ class ClientBridge extends ChangeNotifier {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    return await _withAttachmentTransfer(observed, () async {
+    return await _withAttachmentTransfer(observed, control, () async {
           final owner = widgetGeneration;
           final elapsed = Stopwatch()..start();
           final total = files.fold<int>(
             0,
-            (sum, file) => sum + file.bytes.length,
+            (sum, file) => sum + file.content.size,
           );
           var acknowledged = 0;
           var lastUpdate = Duration.zero;
@@ -956,11 +961,10 @@ class ClientBridge extends ChangeNotifier {
           bool canContinue() =>
               current() &&
               widgetGeneration == owner &&
-              control?.cancelled != true &&
-              elapsed.elapsed < pluginAttachmentDeadline;
+              control?.cancelled != true;
           Future<bool> ready() async =>
               canContinue() &&
-              (control == null || await control.ready(elapsed, canContinue));
+              (control == null || await control.ready(canContinue));
           Future<bool> send(List<Object> command, {bool staging = false}) =>
               _attachmentAction(
                 attachments.send,
@@ -973,13 +977,13 @@ class ClientBridge extends ChangeNotifier {
           var sent = false;
           try {
             final paged = files.any(
-              (file) => file.bytes.length > smallPluginAttachmentBytes,
+              (file) => file.content.size > smallPluginAttachmentBytes,
             );
             final metadata = [
               for (final file in files)
                 {
-                  'bytes': file.bytes.length,
-                  'sha256': pluginAttachmentSha256(file.bytes),
+                  'bytes': file.content.size,
+                  'sha256': file.content.digest,
                   'name': ?file.name,
                 },
             ];
@@ -994,52 +998,66 @@ class ClientBridge extends ChangeNotifier {
                 return false;
               }
             }
+            var renewed = elapsed.elapsed;
             for (final (index, file) in files.indexed) {
-              final bytes = file.bytes;
               final chunkBytes = page
-                  ? attachmentPartBytes * 8
+                  ? attachmentPartBytes * attachmentPageParts
                   : attachmentPartBytes;
               if (index > 0) report(index);
               final digest = metadata[index]['sha256']!;
-              for (
-                var offset = 0;
-                offset < bytes.length;
-                offset += chunkBytes
-              ) {
-                if (!await ready()) return false;
-                final end = min(offset + chunkBytes, bytes.length);
-                final part = offset ~/ attachmentPartBytes;
-                final data = base64Encode(
-                  Uint8List.sublistView(bytes, offset, end),
-                );
-                final command = paged
-                    ? [
-                        page ? 'write-page' : 'write-part',
-                        token,
-                        index,
-                        part,
-                        data,
-                        if (part == 0 && index > 0)
-                          (files[index - 1].bytes.length - 1) ~/
-                              attachmentPartBytes,
-                      ]
-                    : [
-                        'append',
-                        token,
-                        index,
-                        part,
-                        bytes.length,
-                        data,
-                        digest,
-                        ?file.name,
-                      ];
-                if (!await send(command, staging: true)) return false;
-                acknowledged += end - offset;
-                if (canContinue() &&
-                    (control?.progress.paused == true ||
-                        elapsed.elapsed - lastUpdate >=
-                            const Duration(milliseconds: 125))) {
-                  report(index);
+              var offset = 0;
+              await for (final bytes in file.content.blocks()) {
+                for (var start = 0; start < bytes.length; start += chunkBytes) {
+                  if (!await ready()) return false;
+                  final end = min(start + chunkBytes, bytes.length);
+                  final part = offset ~/ attachmentPartBytes;
+                  final data = base64Encode(
+                    Uint8List.sublistView(bytes, start, end),
+                  );
+                  final command = paged
+                      ? [
+                          page ? 'write-page' : 'write-part',
+                          token,
+                          index,
+                          part,
+                          data,
+                          if (part == 0 && index > 0)
+                            (files[index - 1].content.size - 1) ~/
+                                attachmentPartBytes,
+                        ]
+                      : [
+                          'append',
+                          token,
+                          index,
+                          part,
+                          file.content.size,
+                          data,
+                          digest,
+                          ?file.name,
+                        ];
+                  if (!await send(command, staging: true) || !canContinue()) {
+                    return false;
+                  }
+                  offset += end - start;
+                  acknowledged += end - start;
+                  if (paged &&
+                      elapsed.elapsed - renewed >= const Duration(minutes: 1)) {
+                    final confirmed = (offset - 1) ~/ attachmentPartBytes;
+                    if (!await send([
+                      'renew',
+                      token,
+                      index,
+                      confirmed,
+                    ], staging: true)) {
+                      return false;
+                    }
+                    renewed = elapsed.elapsed;
+                  }
+                  if (control?.progress.paused == true ||
+                      elapsed.elapsed - lastUpdate >=
+                          const Duration(milliseconds: 125)) {
+                    report(index);
+                  }
                 }
               }
             }
@@ -1060,18 +1078,18 @@ class ClientBridge extends ChangeNotifier {
                 final digest = metadata[index]['sha256']! as String;
                 final found = fresh.indexWhere(
                   (item) =>
-                      item.attachmentBytes == file.bytes.length &&
+                      item.attachmentBytes == file.content.size &&
                       item.attachmentName == file.name &&
                       item.attachmentSha256 == digest,
                 );
-                if (found >= 0) {
+                if (found >= 0 && file.content.bytes != null) {
                   final item = fresh.removeAt(found);
                   _attachmentCache.store((
                     navigation: navigation!.id,
                     conversation: navigation.selected!,
                     message: item.id,
                     digest: digest,
-                  ), file.bytes);
+                  ), file.content.bytes!);
                 }
               }
             }
@@ -1103,8 +1121,7 @@ class ClientBridge extends ChangeNotifier {
         navigation == null ||
         conversation == null ||
         length == null ||
-        length < 1 ||
-        length > maxPluginAttachmentBytes ||
+        !validAttachmentLength(length) ||
         digest == null ||
         !observed.items.contains(item)) {
       return null;
@@ -1122,7 +1139,7 @@ class ClientBridge extends ChangeNotifier {
     return key != null && _attachmentCache.contains(key);
   }
 
-  Future<Uint8List?> readAttachment(
+  Future<AttachmentContent?> readAttachment(
     PluginView observed,
     PluginListItem item, {
     required bool Function() current,
@@ -1135,93 +1152,100 @@ class ClientBridge extends ChangeNotifier {
     }
     final attachments = observed.attachments!;
     final length = item.attachmentBytes!;
-    return await _withAttachmentTransfer(observed, () async {
+    return await _withAttachmentTransfer(observed, control, () async {
       final owner = widgetGeneration;
       final elapsed = Stopwatch()..start();
       var lastUpdate = Duration.zero;
       bool canContinue() =>
-          current() &&
-          widgetGeneration == owner &&
-          control?.cancelled != true &&
-          elapsed.elapsed < pluginAttachmentDeadline;
-      Uint8List? bytes;
-      var complete = false;
+          current() && widgetGeneration == owner && control?.cancelled != true;
+      Future<Uint8List?> receive(int offset) async {
+        if (!canContinue() ||
+            (control != null &&
+                control.progress.paused &&
+                !await _waitForAttachmentRead(control, canContinue))) {
+          return null;
+        }
+        Uint8List? part;
+        final received = await _attachmentAction(
+          attachments.read,
+          '${item.id}:${offset ~/ attachmentPartBytes}',
+          onAttachmentPart: (value) => part = value,
+        );
+        final decoded = part;
+        if (!received ||
+            !canContinue() ||
+            decoded == null ||
+            decoded.length != min(attachmentPartBytes, length - offset)) {
+          decoded?.fillRange(0, decoded.length, 0);
+          return null;
+        }
+        return decoded;
+      }
+
+      final first = await receive(0);
+      if (first == null) {
+        _attachmentCache.discard(key);
+        return null;
+      }
       try {
-        for (var offset = 0; offset < length; offset += attachmentPartBytes) {
-          if (!canContinue() ||
-              (control != null &&
-                  control.progress.paused &&
-                  !await _waitForAttachmentRead(
-                    control,
-                    elapsed,
-                    canContinue,
-                  ))) {
-            return null;
-          }
-          Uint8List? part;
-          final received = await _attachmentAction(
-            attachments.read,
-            '${item.id}:${offset ~/ attachmentPartBytes}',
-            onAttachmentPart: (value) => part = value,
-          );
-          final decoded = part;
-          if (!received || decoded == null) {
-            decoded?.fillRange(0, decoded.length, 0);
-            _attachmentCache.discard(key);
-            return null;
-          }
-          try {
-            if (!canContinue() ||
-                decoded.length != min(attachmentPartBytes, length - offset)) {
-              return null;
-            }
-            if (offset == 0) {
-              final cached = _attachmentCache.reuse(key, decoded);
-              if (cached != null) {
-                if (cached.length == length) return cached;
-                cached.fillRange(0, cached.length, 0);
-                _attachmentCache.discard(key);
+        final cached = _attachmentCache.reuse(key, first);
+        if (cached != null) {
+          if (cached.length == length) return AttachmentContent.memory(cached);
+          cached.fillRange(0, cached.length, 0);
+          _attachmentCache.discard(key);
+        }
+        if (cacheOnly) return null;
+        Stream<Uint8List> parts() async* {
+          var offset = 0;
+          while (offset < length) {
+            final part = offset == 0 ? first : await receive(offset);
+            if (part == null) return;
+            try {
+              yield part;
+              offset += part.length;
+              if (control != null &&
+                  canContinue() &&
+                  (control.progress.paused ||
+                      offset == length ||
+                      elapsed.elapsed - lastUpdate >=
+                          const Duration(milliseconds: 125))) {
+                control.report(offset);
+                lastUpdate = elapsed.elapsed;
               }
-              if (cacheOnly) return null;
+            } finally {
+              part.fillRange(0, part.length, 0);
             }
-            bytes ??= Uint8List(length);
-            bytes.setRange(offset, offset + decoded.length, decoded);
-            if (control != null &&
-                (control.progress.paused ||
-                    offset + decoded.length == length ||
-                    elapsed.elapsed - lastUpdate >=
-                        const Duration(milliseconds: 125))) {
-              control.report(offset + decoded.length);
-              lastUpdate = elapsed.elapsed;
-            }
-          } finally {
-            decoded.fillRange(0, decoded.length, 0);
           }
         }
-        final verified = bytes;
-        complete =
-            verified != null &&
-            canContinue() &&
-            pluginAttachmentSha256(verified) == key.digest;
-        if (!complete) return null;
-        _attachmentCache.store(key, verified);
-        return verified;
+
+        final content = await AttachmentContent.capture(
+          parts(),
+          length: length,
+          current: canContinue,
+        );
+        if (!canContinue() || content.digest != key.digest) {
+          await content.close();
+          return null;
+        }
+        if (content.bytes case final bytes?) _attachmentCache.store(key, bytes);
+        return content;
+      } on FormatException {
+        return null;
       } finally {
-        if (!complete) bytes?.fillRange(0, bytes.length, 0);
+        first.fillRange(0, first.length, 0);
       }
     });
   }
 
   Future<bool> _waitForAttachmentRead(
     AttachmentTransferControl control,
-    Stopwatch elapsed,
     bool Function() current,
   ) async {
     final owner = widgetGeneration;
     _attachmentReadPaused = true;
     _changed();
     try {
-      while (await control.ready(elapsed, current)) {
+      while (await control.ready(current)) {
         if (!_commandBusy) return current();
         // A text action that started during the pause owns its current call.
         // Wait for that response before requesting another attachment fragment.
@@ -1233,11 +1257,11 @@ class ClientBridge extends ChangeNotifier {
         }
 
         addListener(observe);
+        control.addListener(observe);
         try {
-          await idle.future.timeout(pluginAttachmentDeadline - elapsed.elapsed);
-        } on TimeoutException {
-          return false;
+          await idle.future;
         } finally {
+          control.removeListener(observe);
           removeListener(observe);
         }
       }
@@ -1252,6 +1276,7 @@ class ClientBridge extends ChangeNotifier {
 
   Future<T?> _withAttachmentTransfer<T>(
     PluginView observed,
+    AttachmentTransferControl? control,
     Future<T?> Function() transfer,
   ) async {
     if (_attachmentBusy ||
@@ -1261,12 +1286,14 @@ class ClientBridge extends ChangeNotifier {
       return null;
     }
     final owner = widgetGeneration;
+    _transferControl = control;
     _attachmentBusy = true;
     _changed();
     try {
       return await transfer();
     } finally {
       if (widgetGeneration == owner) {
+        _transferControl = null;
         _attachmentBusy = false;
         _changed();
       }

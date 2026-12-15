@@ -277,7 +277,7 @@ function historyEnd(before: number | null, joinedThrough: number, latest: number
 export function conversationWindow<Sender extends string>(
   messages: Message<Sender>[], position: WindowPosition,
   caller: Sender, readThrough: number, displaySender: (sender: Sender) => string,
-  joinedThrough: number, attachments: { formats: AttachmentFormat[]; maxBytes: number; maxCount: number }, name?: string, members?: string[],
+  joinedThrough: number, attachments: { formats: AttachmentFormat[]; maxBytes: number | null; maxCount: number }, name?: string, members?: string[],
 ) {
   const latest = messages.length;
   let start: number;

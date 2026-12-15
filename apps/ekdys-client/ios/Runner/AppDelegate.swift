@@ -44,6 +44,7 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
     reviewedDocuments.close()
     clientNotifications.detach()
     let exports = AttachmentExport(picker: documentPicker)
+    let sources = AttachmentSources()
     self.exports = exports
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self, weak exports] call, result in
@@ -52,7 +53,20 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
           return
         }
         if self.clientNotifications.handle(call, delegate: self.notifications, result: result) { return }
+        if sources.handle(call, result: result) { return }
         switch call.method {
+        case "selectAttachmentFiles":
+          guard let args = call.arguments as? [String: Any], let types = args["types"] as? [String],
+                let count = args["maxCount"] as? Int else { result(FlutterMethodNotImplemented); return }
+          let formats = types.compactMap { UTType(mimeType: $0) }
+          let started = self.documentPicker.choose(formats, multiple: count > 1) { urls in
+            guard urls.count <= count else {
+              result(FlutterError(code: "attachment_count_exceeded", message: nil, details: nil))
+              return
+            }
+            sources.select(urls) { result($0) }
+          }
+          if !started { result(FlutterError(code: "document_picker_busy", message: nil, details: nil)) }
         case "reviewedDocumentMode":
           result("inPlace")
         case "chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument":

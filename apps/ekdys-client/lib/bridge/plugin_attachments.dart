@@ -5,15 +5,20 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
+import '../attachment_content.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 
-const attachmentPartChars = 1536;
-const attachmentPartBytes = attachmentPartChars ~/ 4 * 3;
+export '../attachment_content.dart'
+    show AttachmentContent, attachmentPartBytes, attachmentPageParts;
+
+const attachmentPartChars = attachmentPartBytes ~/ 3 * 4;
 const smallPluginAttachmentBytes = attachmentPartBytes * 4;
-const maxPluginAttachmentBytes = 512 * 1024;
+const maxExactInteger = 9007199254740991;
+
+bool validAttachmentLength(Object? bytes) =>
+    bytes is int && bytes > 0 && bytes <= maxExactInteger;
 const maxPluginAttachmentCount = 4;
-const pluginAttachmentDeadline = Duration(minutes: 2);
 
 typedef AttachmentSendProgress = ({
   int file,
@@ -61,9 +66,11 @@ final class AttachmentTransferControl extends ChangeNotifier {
   }
 
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
     _paused?.complete();
     _paused = null;
+    notifyListeners();
   }
 
   bool get cancelled => _cancelled;
@@ -81,19 +88,19 @@ final class AttachmentTransferControl extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> ready(Stopwatch elapsed, bool Function() current) async {
+  Future<bool> ready(bool Function() current) async {
     while (current() && !_cancelled) {
-      final remaining = pluginAttachmentDeadline - elapsed.elapsed;
-      if (remaining <= Duration.zero) return false;
       final paused = _paused;
       if (paused == null) return true;
-      try {
-        await paused.future.timeout(remaining);
-      } on TimeoutException {
-        return false;
-      }
+      await paused.future;
     }
     return false;
+  }
+
+  @override
+  void dispose() {
+    cancel();
+    super.dispose();
   }
 }
 
@@ -102,7 +109,7 @@ typedef PluginAttachments = ({
   String send,
   String read,
   String label,
-  int maxBytes,
+  int? maxBytes,
   int maxCount,
   List<String> formats,
 });
@@ -125,9 +132,8 @@ PluginAttachments parsePluginAttachments(
       value['maxCount'] is! int ||
       (value['maxCount'] as int) < 1 ||
       (value['maxCount'] as int) > maxPluginAttachmentCount ||
-      value['maxBytes'] is! int ||
-      (value['maxBytes'] as int) < 1 ||
-      (value['maxBytes'] as int) > maxPluginAttachmentBytes) {
+      (value['maxBytes'] != null &&
+          !validAttachmentLength(value['maxBytes']))) {
     throw const FormatException('gui_view_invalid');
   }
   final formats = value['formats'];
@@ -144,7 +150,7 @@ PluginAttachments parsePluginAttachments(
     send: id(value['send']),
     read: id(value['read']),
     label: displayTitle(boundedText(value['label'], 128)),
-    maxBytes: value['maxBytes'] as int,
+    maxBytes: value['maxBytes'] as int?,
     maxCount: value['maxCount'] as int,
   );
 }
@@ -173,7 +179,8 @@ typedef PluginAttachmentKey = ({
 
 /// Short, memory-only cache owned by one account workspace generation.
 final class PluginAttachmentCache {
-  static const _maxEntries = 16;
+  static const _capacity = 8 * 1024 * 1024;
+  int _used = 0;
   final _attachments = <PluginAttachmentKey, Uint8List>{};
 
   bool contains(PluginAttachmentKey key) => _attachments.containsKey(key);
@@ -197,19 +204,22 @@ final class PluginAttachmentCache {
   }
 
   void store(PluginAttachmentKey key, Uint8List bytes) {
-    if (bytes.isEmpty || bytes.length > maxPluginAttachmentBytes) {
+    if (bytes.isEmpty) {
       throw const FormatException('gui_view_invalid');
     }
     discard(key);
-    if (_attachments.length == _maxEntries) {
+    if (bytes.length > _capacity) return;
+    while (_used + bytes.length > _capacity) {
       discard(_attachments.keys.first);
     }
     _attachments[key] = Uint8List.fromList(bytes);
+    _used += bytes.length;
   }
 
   void discard(PluginAttachmentKey key) {
     final removed = _attachments.remove(key);
     if (removed == null) return;
+    _used -= removed.length;
     removed.fillRange(0, removed.length, 0);
   }
 
@@ -218,6 +228,7 @@ final class PluginAttachmentCache {
       bytes.fillRange(0, bytes.length, 0);
     }
     _attachments.clear();
+    _used = 0;
   }
 }
 

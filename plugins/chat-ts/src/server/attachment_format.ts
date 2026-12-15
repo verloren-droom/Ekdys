@@ -41,6 +41,49 @@ export function checkImageHeader(format: AttachmentFormat, part: string | undefi
       (format === "jpeg" && !part?.startsWith("/9j/"))) invalid();
 }
 
+// A complete Base64 quartet carries the three possible trailing bytes
+// of an unfinished UTF-8 scalar. No decoder state needs to be persisted.
+export function checkText(parts: string[], previous: string | undefined, final: boolean, json = false) {
+  const tail = previous ? decodeParts([previous.slice(-4)], 3) : undefined;
+  let width = 0;
+  let code = 0;
+  let minimum = 0;
+  const units: number[] = [];
+  function consume(byte: number) {
+    if (width === 0) {
+      if (byte < 0x80) {
+        if ((byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127) invalid();
+        if (json) units.push(byte);
+        return;
+      }
+      if (byte < 0xc2 || byte > 0xf4) invalid();
+      width = byte < 0xe0 ? 1 : byte < 0xf0 ? 2 : 3;
+      minimum = width === 1 ? 0x80 : width === 2 ? 0x800 : 0x10000;
+      code = byte & (0x3f >> width);
+      return;
+    }
+    if ((byte & 0xc0) !== 0x80) invalid();
+    code = (code << 6) | (byte & 63);
+    if (--width !== 0) return;
+    if (code < minimum || code < 0xa0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) invalid();
+    if (json) units.push(code);
+  }
+  if (tail) {
+    let start = tail.length - 1;
+    while (start >= 0 && (tail[start]! & 0xc0) === 0x80) start--;
+    if (start >= 0 && tail[start]! >= 0xc0) {
+      for (let i = start; i < tail.length; i++) consume(tail[i]!);
+    }
+  }
+  for (const part of parts) {
+    const padding = part.endsWith("==") ? 2 : part.endsWith("=") ? 1 : 0;
+    const bytes = decodeParts([part], part.length / 4 * 3 - padding);
+    for (const byte of bytes) consume(byte);
+  }
+  if (final && width !== 0) invalid();
+  if (json) parseJsonValue(String.fromCodePoint(...units));
+}
+
 export function checkFile(attachment: AttachmentFile & { parts: string[] }) {
   const format = attachmentFormat(attachment.name);
   if (format === "png" || format === "jpeg") {
@@ -56,10 +99,5 @@ export function checkFile(attachment: AttachmentFile & { parts: string[] }) {
     if (!/^%PDF-(?:1[.][0-7]|2[.]0)[\r\n]$/u.test(header)) invalid();
     return;
   }
-  const bytes = decodeParts(attachment.parts, attachment.bytes);
-  let escaped = "";
-  for (const byte of bytes) escaped += "%" + byte.toString(16).padStart(2, "0");
-  const text = decodeURIComponent(escaped);
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(text)) invalid();
-  if (format === "json") parseJsonValue(text);
+  checkText(attachment.parts, undefined, true, format === "json");
 }

@@ -24,6 +24,81 @@ class _SelectedFile extends XFile {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('native sources stream short reads and release skipped and failed selections together', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final reads = <int>[];
+    final released = <int>[];
+    final chunks = <Uint8List?>[
+      Uint8List.fromList([1]),
+      Uint8List.fromList([2, 3]),
+      null,
+    ];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'selectAttachmentFiles':
+          return [
+            {'name': 'unknown.txt', 'source': 1},
+            {'name': 'large.txt', 'source': 2, 'size': 1 << 33},
+            {'name': 'missing.txt', 'source': 3, 'size': 4},
+            {'name': 'other.mp4', 'source': 4, 'size': 9},
+          ];
+        case 'readAttachmentSource':
+          final id = call.arguments[0] as int;
+          reads.add(id);
+          if (id == 3) throw PlatformException(code: 'attachment_read_failed');
+          return chunks.removeAt(0);
+        case 'releaseAttachmentSources':
+          released.addAll((call.arguments as List).cast<int>());
+      }
+      return null;
+    });
+    final files = await selectAttachmentFiles(
+      maxBytes: 5,
+      maxCount: 4,
+      formats: ['txt'],
+    );
+    expect(reads, [1, 1, 1, 3]);
+    expect(released, [1, 2, 3, 4]);
+    expect(files.first.bytes, [1, 2, 3]);
+    expect(files[1].size, 1 << 33);
+    expect(files.skip(1).every((file) => file.content == null), isTrue);
+    await Future.wait(files.map((file) => file.clear()));
+  });
+
+  test(
+    'an expired picker releases every native source without opening any',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var released = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'releaseAttachmentSources');
+        expect(call.arguments, [10, 11]);
+        released = true;
+        return null;
+      });
+      await expectLater(
+        readAttachmentSources(
+          [
+            {'name': 'a.txt', 'source': 10},
+            {'name': 'b.txt', 'source': 11},
+          ],
+          maxBytes: null,
+          maxCount: 2,
+          formats: ['txt'],
+          current: () => false,
+        ),
+        throwsFormatException,
+      );
+      expect(released, isTrue);
+    },
+  );
+
   test('attachment reads start only after checking format and size', () async {
     final file = _SelectedFile(
       Stream.value(Uint8List.fromList([1, 2])),
@@ -49,12 +124,14 @@ void main() {
       formats: ['txt'],
     );
     final original = source.bytes!;
-    expect(source.takeBytes(), same(original));
-    source.clear();
+    final content = source.takeContent()!;
+    expect(content.bytes, same(original));
+    await source.clear();
     expect(original, [1, 2]);
-    expect(source.takeBytes(), isNull);
+    expect(source.takeContent(), isNull);
     expect(file.reads, 1);
-    original.fillRange(0, original.length, 0);
+    await content.close();
+    expect(original, [0, 0]);
   });
 
   test('attachment reads start from an actual desktop file path', () async {

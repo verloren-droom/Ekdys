@@ -1,6 +1,6 @@
 import { languageAlternatives, parseJsonValue, utf8Bytes, type WidgetInput, type WidgetListItem, type WidgetSnapshot, type WidgetView, type JsonValue }
   from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask, type AttachmentFormat } from "../shared/attachments.js";
+import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask, type AttachmentFormat } from "../shared/attachments.js";
 import { attachmentAction, readAttachment, sendAttachment, type AttachmentUpload } from "./attachments.js";
 
 import { accountName } from "./account-name.js";
@@ -35,7 +35,7 @@ export type State = {
   nextNewer: number | null;
   messages: ChatItem[];
   formats?: AttachmentFormat[];
-  attachmentLimit?: number;
+  attachmentLimit?: number | null;
   attachmentCount?: number;
   attachmentUpload?: AttachmentUpload;
   search?: SearchState;
@@ -279,8 +279,8 @@ function window(
   };
   const formats = formatsFromMask(raw.formatMask);
   if (formats === null) fail();
-  const attachmentLimit = number(raw.maxBytes);
-  if (!Number.isInteger(attachmentLimit) || attachmentLimit < 1 || attachmentLimit > MAX_ATTACHMENT_BYTES) fail();
+  const attachmentLimit = raw.maxBytes === null ? null : number(raw.maxBytes);
+  if (attachmentLimit !== null && (!Number.isSafeInteger(attachmentLimit) || attachmentLimit < 1)) fail();
   const attachmentCount = number(raw.maxCount);
   if (!Number.isInteger(attachmentCount) || attachmentCount < 1 || attachmentCount > MAX_ATTACHMENT_COUNT) fail();
   const members = raw.members;
@@ -728,7 +728,7 @@ export function conversationView(
           ...(menuAction ? { menuAction } : {}), ...(item.quote ? { quoteAction: "locate-quote" } : {}) };
       }),
       ...(attachments ? {
-        attachments: { pageUpload: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? MAX_ATTACHMENT_BYTES, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
+        attachments: { pageUpload: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? null, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
       } : {}),
       ...(next.selected === null ? {} : {
         input: { id: send, label: messages.writeMessage, maxBytes: MAX_TEXT_BYTES,

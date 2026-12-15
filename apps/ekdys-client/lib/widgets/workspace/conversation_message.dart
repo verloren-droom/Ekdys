@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -21,8 +20,8 @@ import 'plugin_media_preview.dart';
 
 typedef ConversationAttachmentPreview = ({
   ui.Image? image,
-  String? text,
-  Uint8List? media,
+  AttachmentText? text,
+  LocalMedia? media,
 });
 
 class ConversationMessage extends StatelessWidget {
@@ -197,6 +196,7 @@ class ConversationMessage extends StatelessWidget {
       maxWidth = 480;
       content = AttachmentTextPreview(
         text,
+        unavailable: strings.attachmentUnavailable,
         key: ValueKey('plugin-attachment-text-${item.id}'),
       );
     } else if (media != null) {
@@ -205,7 +205,7 @@ class ConversationMessage extends StatelessWidget {
           ? ClipRRect(
               borderRadius: radius,
               child: PluginMediaPreview(
-                bytes: media,
+                media: media,
                 format: mediaFormat!,
                 strings: strings,
                 loading: false,

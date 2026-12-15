@@ -62,8 +62,8 @@ final class RunnerTests: XCTestCase {
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: folder) }
     let file = folder.appendingPathComponent(name)
-    try AttachmentExport.write(Data([1]), to: file)
-    try AttachmentExport.write(Data([2]), to: file)
+    try AttachmentExport.createCopy(at: file) { try Data([1]).write(to: $0, options: .withoutOverwriting) }
+    try AttachmentExport.createCopy(at: file) { try Data([2]).write(to: $0, options: .withoutOverwriting) }
     XCTAssertEqual(try Data(contentsOf: file), Data([1]))
     let copies = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
       .filter { $0.lastPathComponent != name }
@@ -71,7 +71,9 @@ final class RunnerTests: XCTestCase {
     let copy = try XCTUnwrap(copies.first)
     XCTAssertEqual(copy.pathExtension, "json")
     XCTAssertEqual(try Data(contentsOf: copy), Data([2]))
-    XCTAssertThrowsError(try AttachmentExport.write(Data([3]), to: file.appendingPathComponent("missing")))
+    XCTAssertThrowsError(try AttachmentExport.createCopy(at: file.appendingPathComponent("missing")) {
+      try Data([3]).write(to: $0, options: .withoutOverwriting)
+    })
   }
 
   func testNativeAccountTransportCancelsAndAcceptsANewExchange() throws {

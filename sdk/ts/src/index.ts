@@ -76,9 +76,7 @@ export { createLanguageTable, languageMessages, languageAlternatives, formatMess
 
 export {
   WIDGET_ATTACHMENT_PART_CHARS,
-  MAX_WIDGET_ATTACHMENT_BYTES,
   MAX_WIDGET_ATTACHMENT_COUNT,
-  MAX_WIDGET_ATTACHMENT_PARTS,
   SMALL_WIDGET_ATTACHMENT_BYTES,
   WIDGET_ATTACHMENT_PAGE_PARTS,
   attachmentPageParts,

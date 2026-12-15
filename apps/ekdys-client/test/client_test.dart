@@ -290,14 +290,14 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
   @override
   Future<bool> sendAttachments(
     PluginView observed,
-    List<({Uint8List bytes, String? name})> files, {
+    List<({AttachmentContent content, String? name})> files, {
     required bool Function() current,
     void Function(AttachmentSendProgress)? onProgress,
     AttachmentTransferControl? control,
   }) async {
     if (!current() || !identical(view, observed)) return false;
     if (uploadGate != null) {
-      final total = files.first.bytes.length;
+      final total = files.first.content.size;
       control?.report(total ~/ 2);
       onProgress?.call((
         file: 1,
@@ -307,8 +307,7 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
         publishing: false,
       ));
       await uploadGate!.future;
-      if (control != null &&
-          !await control.ready(Stopwatch()..start(), current)) {
+      if (control != null && !await control.ready(current)) {
         return false;
       }
       control?.report(total, publishing: true);
@@ -324,7 +323,7 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
     for (final file in files) {
       sent.add((
         observed.navigation?.selected,
-        Uint8List.fromList(file.bytes),
+        Uint8List.fromList(file.content.bytes!),
         file.name,
       ));
     }
@@ -332,7 +331,7 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
   }
 
   @override
-  Future<Uint8List?> readAttachment(
+  Future<AttachmentContent?> readAttachment(
     PluginView observed,
     PluginListItem item, {
     required bool Function() current,
@@ -346,15 +345,14 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
     if (downloadGate case final gate?) {
       control?.report(data.length ~/ 2);
       await gate.future;
-      if (control != null &&
-          !await control.ready(Stopwatch()..start(), current)) {
+      if (control != null && !await control.ready(current)) {
         return null;
       }
     }
     if (!current()) return null;
     completedReads++;
     notifyListeners();
-    return Uint8List.fromList(data);
+    return AttachmentContent.memory(Uint8List.fromList(data));
   }
 }
 
@@ -618,7 +616,7 @@ class _NavigationShortcutConnection extends CliConnection {
           'read': 'read-attachment',
           'send': 'send-attachment',
           'label': 'Add attachment',
-          'maxBytes': maxPluginAttachmentBytes,
+          'maxBytes': null,
           'maxCount': maxPluginAttachmentCount,
           'pageUpload': true,
           'formats': ['png', 'jpeg', 'txt'],
@@ -4600,7 +4598,9 @@ void main() {
       expect(runtime.actions, ['file:0', 'Hello']);
       runtime.sendText.complete();
       expect(await sent, isTrue);
-      expect(await download, orderedEquals(runtime.bytes));
+      final result = (await download)!;
+      expect(result.bytes, orderedEquals(runtime.bytes));
+      await result.close();
       expect(runtime.actions, ['file:0', 'Hello', 'file:1']);
       expect(bridge.attachmentInProgress, isFalse);
     },
@@ -4627,11 +4627,11 @@ void main() {
     final copy = cache.reuse(key(0), firstPart)!;
     copy[0] = 9;
     cache.store(key(16), bytes);
-    expect(cache.reuse(key(1), firstPart), isNull);
+    expect(cache.reuse(key(1), firstPart), bytes);
     expect(cache.reuse(key(0), firstPart), bytes);
     expect(cache.reuse(key(0), Uint8List.fromList([9, 2])), isNull);
     expect(cache.reuse(key(0), firstPart), isNull);
-    final large = Uint8List(maxPluginAttachmentBytes);
+    final large = Uint8List(512 * 1024);
     cache.store(key(17), large);
     expect(cache.reuse(key(16), firstPart), bytes);
     expect(cache.reuse(key(17), Uint8List.fromList([0]))?.length, large.length);
@@ -5248,12 +5248,10 @@ void main() {
       final clipboard = (await AttachmentClipboard.detect())!;
       expect(clipboard.canCopy(reportedLimit), isTrue);
       expect(await clipboard.copy(null, Uint8List(reportedLimit + 1)), isFalse);
-      reportedLimit = 2 * maxPluginAttachmentBytes;
+      reportedLimit = 1024 * 1024;
       expect(
-        (await AttachmentClipboard.detect())!.canCopy(
-          maxPluginAttachmentBytes + 1,
-        ),
-        isFalse,
+        (await AttachmentClipboard.detect())!.canCopy(reportedLimit),
+        isTrue,
       );
       reportedLimit = 0;
       expect(await AttachmentClipboard.detect(), isNull);
@@ -6082,7 +6080,7 @@ void main() {
       await tester.runAsync(() async {
         final selected = await prepareAttachmentImage(
           source,
-          maxPluginAttachmentBytes,
+          null,
           sourceFormat: LocalImageFormat.png,
         );
         expect(selected.thumbnail, isNull);
@@ -6143,7 +6141,9 @@ void main() {
           ByteData.sublistView(params),
         ) as Map;
         expect(media['format'], 'video');
-        expect(media['bytes'], orderedEquals(clip));
+        expect(media['size'], clip.length);
+        expect(media['source'], startsWith('app.ekdys/media/source/'));
+        expect(media.containsKey('bytes'), isFalse);
         controls = MethodChannel('app.ekdys/media/${call.arguments['id']}');
         messenger.setMockMethodCallHandler(controls!, (request) async {
           playbackCommands.add(request.method);
@@ -6153,7 +6153,7 @@ void main() {
           if (request.method == 'seek') position = request.arguments as int;
           return {
             'status': 'ready',
-            'duration': 1000,
+            'duration': 7200000,
             'position': position,
             'playing': playing,
           };
@@ -6200,6 +6200,7 @@ void main() {
     final toggle = find.byKey(const ValueKey('toggle-media-playback'));
     expect(tester.widget<IconButton>(toggle).tooltip, 'Play');
     expect(playbackCommands, ['state']);
+    expect(find.text('0:00 / 2:00:00'), findsOneWidget);
     await captureWidgetScreenshot(tester, root, 'chat-video-preview-narrow');
     tester.view.physicalSize = const Size(1100, 700);
     await tester.pumpAndSettle();
@@ -6227,7 +6228,7 @@ void main() {
     await tester.tapAt(tester.getCenter(progress));
     await tester.pumpAndSettle();
     expect(playbackCommands.last, 'seek');
-    expect(position, inInclusiveRange(400, 600));
+    expect(position, inInclusiveRange(3500000, 3700000));
     final collapse = find.byKey(
       const ValueKey('plugin-attachment-collapse-clip'),
     );

@@ -252,7 +252,7 @@ globalThis.handle = ({event, granted}) => {
       messenger.setMockMethodCallHandler(picker, (call) async {
         expect(call.method, 'selectAttachmentFiles');
         expect(call.arguments['maxCount'], 1);
-        expect(call.arguments['maxBytes'], 1024);
+        expect(call.arguments['types'], contains('text/plain'));
         return choices[picks++];
       });
       await bridge.start(cli);

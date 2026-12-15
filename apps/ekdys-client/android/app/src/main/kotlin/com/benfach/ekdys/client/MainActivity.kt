@@ -26,6 +26,7 @@ import java.io.File
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
+    private val attachmentSources = AttachmentSources(this)
     private val attachmentExport = AttachmentExport(this)
     private val updateInstaller = ClientUpdateInstaller(this)
     private var devices: DeviceAccess? = null
@@ -56,7 +57,7 @@ class MainActivity : FlutterActivity() {
         PLUGIN_FILE("*/*", 10 * 1024 * 1024),
         SERVER_PROFILE("application/json", 128 * 1024),
         LOCAL_IMAGE("image/*", 2 * 1024 * 1024),
-        ATTACHMENT_FILE("*/*", LocalMediaPlayback.maximumBytes),
+        ATTACHMENT_FILE("*/*", 0),
         PLUGIN_FOLDER("*/*", 0),
         REVIEW("*/*", reviewedDocumentLimit),
     }
@@ -65,7 +66,6 @@ class MainActivity : FlutterActivity() {
         val document: Document,
         val result: MethodChannel.Result,
         val maxCount: Int,
-        val maxBytes: Int,
         val selectedManifest: Uri?,
     )
     private var pendingDocument: DocumentSelection? = null
@@ -93,6 +93,7 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ekdys/client")
             .setMethodCallHandler { call, result ->
+                if (attachmentSources.handle(call, result)) return@setMethodCallHandler
                 if (attachmentExport.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "notificationPermission" -> {
@@ -155,14 +156,12 @@ class MainActivity : FlutterActivity() {
                         val mimeTypes = args?.get("types") as? List<*>
                         val types = mimeTypes?.filterIsInstance<String>()
                         val maxCount = args?.get("maxCount") as? Int
-                        val maxBytes = args?.get("maxBytes") as? Int
-                        if (args?.size == 3 && !types.isNullOrEmpty() &&
+                        if (args?.size == 2 && !types.isNullOrEmpty() &&
                             types.size == mimeTypes.size && types.distinct().size == types.size &&
                             types.all { it in attachmentTypes || it == "image/png" || it == "image/jpeg" } &&
-                            maxCount != null && maxCount in 1..4 && maxBytes != null &&
-                            maxBytes in 1..Document.ATTACHMENT_FILE.limit) {
+                            maxCount != null && maxCount in 1..4) {
                             selectDocument(Document.ATTACHMENT_FILE, result, fileTypes = types.toTypedArray(),
-                                maxCount = maxCount, maxBytes = maxBytes)
+                                maxCount = maxCount)
                         } else result.error("local_attachment_invalid", null, null)
                         return@setMethodCallHandler
                     }
@@ -354,19 +353,13 @@ class MainActivity : FlutterActivity() {
             val type = try { contentResolver.getType(uri) } catch (_: Exception) { null }
             val image = type == "image/png" || type == "image/jpeg"
             val file = attachmentTypes.contains(type)
-            val name = if (image || file) displayName(uri) else null
-            val bytes = when {
-                image -> readDocumentBytes(uri, Document.LOCAL_IMAGE.limit)
-                name != null -> readDocumentBytes(uri, Document.ATTACHMENT_FILE.limit)
-                else -> null
-            }
+            val metadata = if (image || file) attachmentSources.describe(uri) else null
             runOnUiThread {
                 if (pendingAttachmentPaste === result) {
                     pendingAttachmentPaste = null
                     if (!hasWindowFocus() || (!image && !file)) result.success(null)
-                    else if (bytes == null) result.error("local_attachment_invalid", null, null)
-                    else if (name == null) result.success(mapOf("bytes" to bytes))
-                    else result.success(mapOf("bytes" to bytes, "name" to name))
+                    else if (metadata == null) result.error("local_attachment_invalid", null, null)
+                    else result.success(attachmentSources.register(uri, metadata))
                 }
             }
         }.start()
@@ -424,14 +417,13 @@ class MainActivity : FlutterActivity() {
         allowAnimation: Boolean = false,
         fileTypes: Array<String> = emptyArray(),
         maxCount: Int = 1,
-        maxBytes: Int = document.limit,
         selectedManifest: Uri? = null,
     ) {
         if (pendingDocument != null) {
             result.error("document_picker_busy", null, null)
             return
         }
-        pendingDocument = DocumentSelection(document, result, maxCount, maxBytes, selectedManifest)
+        pendingDocument = DocumentSelection(document, result, maxCount, selectedManifest)
         try {
             val intent = if (document == Document.PLUGIN_FOLDER) {
                 Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).also {
@@ -490,39 +482,14 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 Thread {
-                    val files = mutableListOf<Map<String, Any>>()
-                    fun clear() { files.forEach { (it["bytes"] as? ByteArray)?.fill(0) } }
-                    for (uri in uris) {
-                        val name = displayName(uri) ?: break
-                        val image = name.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in
-                            listOf("png", "jpg", "jpeg")
-                        val bytes = readDocumentBytes(uri,
-                            if (image) minOf(Document.LOCAL_IMAGE.limit, selection.maxBytes) else selection.maxBytes)
-                        if (bytes != null) {
-                            files.add(mapOf("bytes" to bytes, "name" to name))
-                        } else {
-                            val size = try {
-                                contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
-                                    if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { value -> value >= 0 }
-                                    else null
-                                }
-                            } catch (_: Exception) {
-                                null
-                            } ?: break
-                            files.add(mapOf("size" to size, "name" to name))
-                        }
-                    }
+                    val files = uris.map { attachmentSources.describe(it) }
                     runOnUiThread {
-                        if (pendingDocument !== selection) clear()
-                        else {
-                            pendingDocument = null
-                            try {
-                                if (files.size == uris.size) pending.success(files)
-                                else pending.error("local_attachment_invalid", null, null)
-                            } finally {
-                                clear()
-                            }
-                        }
+                        if (pendingDocument !== selection) return@runOnUiThread
+                        pendingDocument = null
+                        if (files.any { it == null }) pending.error("local_attachment_invalid", null, null)
+                        else pending.success(uris.mapIndexed { index, uri ->
+                            attachmentSources.register(uri, files[index]!!)
+                        })
                     }
                 }.start()
                 return
@@ -675,6 +642,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        attachmentSources.close()
         attachmentExport.close()
         updateInstaller.close()
         pendingAttachmentPaste?.success(null)

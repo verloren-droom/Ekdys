@@ -1,13 +1,13 @@
 /** Declarative plugin widgets. The SDK validates snapshots, the CLI authorizes
  * actions, and the graphical client renders accepted views. */
 import { isDeviceOperation, type Capability, type DeviceOperation } from "./manifest.js";
-import { MAX_WIDGET_ATTACHMENT_BYTES, MAX_WIDGET_ATTACHMENT_COUNT } from "./attachment.js";
+import { MAX_WIDGET_ATTACHMENT_COUNT } from "./attachment.js";
 import { parseJsonValue, type JsonValue } from "./json.js";
 import { MAX_HTTPS_ARGUMENT_BYTES, MAX_LOCALIZED_LANGUAGES, MAX_PLUGIN_INPUT_BYTES, boundedText, displayTitle, hasExactFields, isLanguageCode, shortIdentifier, utf8Bytes } from "./validation.js";
 
 export const WIDGET_VERSION = 1 as const;
 type ActionLabel = { id: string; label: string };
-export type WidgetAttachments = { pageUpload?: boolean; send: string; read: string; label: string; maxBytes: number; maxCount: number; formats: string[] };
+export type WidgetAttachments = { pageUpload?: boolean; send: string; read: string; label: string; maxBytes: number | null; maxCount: number; formats: string[] };
 const actionIcons = ["add", "personAdd", "groupAdd", "inbox", "refresh", "more", "search", "history", "latest", "bell", "bellOff", "terminal", "tune", "key", "globe"] as const;
 export type WidgetActionIcon = typeof actionIcons[number];
 export type WidgetAction = ActionLabel & { device?: Exclude<DeviceOperation, "client.https.request">; https?: string; icon?: WidgetActionIcon; destructive?: true };
@@ -246,10 +246,11 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
       [attachments.send, attachments.read].some(id => seen.has(id) || id === inputId) ||
       !displayTitle(attachments.label) || !Array.isArray(attachments.formats) || attachments.formats.length > 8 ||
       attachments.formats.some(value => typeof value !== "string" || !/^[a-z0-9]{1,8}$/u.test(value)) ||
-      new Set(attachments.formats).size !== attachments.formats.length || typeof attachments.maxBytes !== "number" ||
+      new Set(attachments.formats).size !== attachments.formats.length ||
       typeof attachments.maxCount !== "number" || !Number.isInteger(attachments.maxCount) ||
       attachments.maxCount < 1 || attachments.maxCount > MAX_WIDGET_ATTACHMENT_COUNT ||
-      !Number.isInteger(attachments.maxBytes) || attachments.maxBytes < 1 || attachments.maxBytes > MAX_WIDGET_ATTACHMENT_BYTES)) invalid();
+      (attachments.maxBytes !== null && (typeof attachments.maxBytes !== "number" ||
+        !Number.isSafeInteger(attachments.maxBytes) || attachments.maxBytes < 1)))) invalid();
   const isItemAction = (id: string) => menuIds.has(id) || quoteIds.has(id) || id === attachments?.send || id === attachments?.read;
   if (has("items")) {
     if (!Array.isArray(view.items) || view.items.length > 12) invalid();
@@ -275,8 +276,7 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
           item.attachmentName.startsWith(".") || item.attachmentName !== item.attachmentName.trim() ||
           /[\\/:*?"<>|\p{Cf}]/u.test(item.attachmentName))) invalid();
       if (fields.includes("attachmentBytes") && (attachments === undefined || item.text === null ||
-          typeof item.attachmentBytes !== "number" || !Number.isInteger(item.attachmentBytes) ||
-          item.attachmentBytes < 1 || item.attachmentBytes > MAX_WIDGET_ATTACHMENT_BYTES ||
+          typeof item.attachmentBytes !== "number" || !Number.isSafeInteger(item.attachmentBytes) || item.attachmentBytes < 1 ||
           typeof item.attachmentSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(item.attachmentSha256))) invalid();
       if (fields.includes("menuAction")) {
         const action = object(item.menuAction!, ["id", "label"]);

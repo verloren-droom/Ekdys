@@ -152,7 +152,7 @@ function verifyMessageDetails(result, expected) {
 }
 
 const originalMarker = "合成测试消息 🌿 s\u200bpam";
-const defaultAttachments = { formatMask: 191, maxBytes: 524288, maxCount: 4 };
+const defaultAttachments = { formatMask: 191, maxBytes: 2 ** 30, maxCount: 4 };
 const marker = "合成测试消息 🌿 *****";
 const originalGroupMessage = "Hello Ｓｐａｍ";
 const groupMessage = "Hello ****";

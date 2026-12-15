@@ -1,14 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../local_media.dart';
+import '../../media_surface.dart';
 import '../../strings.dart';
-
-bool get supportsLocalMediaPlayback =>
-    Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
 
 typedef _Playback = ({int duration, int position, bool playing});
 typedef _PlaybackRequest = ({String command, int? position});
@@ -16,14 +13,14 @@ typedef _PlaybackRequest = ({String command, int? position});
 class PluginMediaPreview extends StatefulWidget {
   const PluginMediaPreview({
     super.key,
-    required this.bytes,
+    required this.media,
     required this.format,
     required this.strings,
     required this.loading,
     this.failure,
   });
 
-  final Uint8List? bytes;
+  final LocalMedia? media;
   final LocalMediaFormat format;
   final ClientStrings strings;
   final bool loading;
@@ -77,14 +74,17 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   @override
   void didUpdateWidget(PluginMediaPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.bytes != null && !identical(oldWidget.bytes, widget.bytes)) {
+    if (!identical(oldWidget.media, widget.media)) {
       _resetPlayer();
     }
   }
 
-  void _connected(int id) {
-    if (!mounted || !_visible || widget.bytes == null) return;
-    _player = MethodChannel('app.ekdys/media/$id');
+  void _connected(MethodChannel? channel) {
+    if (channel == null) {
+      setState(() => _failed = true);
+      return;
+    }
+    _player = channel;
     _preparing = Stopwatch()..start();
     unawaited(_request('state'));
   }
@@ -112,10 +112,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
               'position': final int position,
               'playing': final bool playing,
             }
-            when duration > 0 &&
-                duration <= 30000 &&
-                position >= 0 &&
-                position <= duration:
+            when duration > 0 && position >= 0 && position <= duration:
           next = (duration: duration, position: position, playing: playing);
         case {'status': 'loading'}:
           failed = _preparing!.elapsed >= const Duration(seconds: 8);
@@ -155,41 +152,14 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     super.dispose();
   }
 
-  Widget? _surface() {
-    final bytes = widget.bytes;
-    if (bytes == null || !_visible || _failed) return null;
-    final params = {'format': widget.format.name, 'bytes': bytes};
-    const type = 'app.ekdys/media';
-    const codec = StandardMessageCodec();
-    if (Platform.isIOS) {
-      return UiKitView(
-        key: ObjectKey(bytes),
-        viewType: type,
-        creationParams: params,
-        creationParamsCodec: codec,
-        onPlatformViewCreated: _connected,
-      );
-    }
-    return Platform.isMacOS
-        ? AppKitView(
-            key: ObjectKey(bytes),
-            viewType: type,
-            creationParams: params,
-            creationParamsCodec: codec,
-            onPlatformViewCreated: _connected,
-          )
-        : AndroidView(
-            key: ObjectKey(bytes),
-            viewType: type,
-            creationParams: params,
-            creationParamsCodec: codec,
-            onPlatformViewCreated: _connected,
-          );
-  }
-
   String _time(int milliseconds) {
+    String padded(int value) => value.toString().padLeft(2, '0');
     final seconds = milliseconds ~/ 1000;
-    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final minutes = seconds ~/ 60;
+    final prefix = minutes < 60
+        ? minutes.toString()
+        : '${minutes ~/ 60}:${padded(minutes % 60)}';
+    return '$prefix:${padded(seconds % 60)}';
   }
 
   @override
@@ -203,7 +173,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
         (_failed ? widget.strings.attachmentPreviewUnsupported : null);
     final waiting =
         widget.loading ||
-        ((widget.bytes != null && _visible) &&
+        ((widget.media != null && _visible) &&
             playback == null &&
             failure == null);
     final playing = playback?.playing == true;
@@ -211,7 +181,14 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
       0,
       playback?.duration ?? 0,
     );
-    final surface = _surface();
+    final media = widget.media;
+    final surface = media != null && _visible && failure == null
+        ? MediaSurface(
+            key: ObjectKey(media),
+            media: media,
+            onConnected: _connected,
+          )
+        : null;
     final pendingOrError = switch (failure) {
       final text? => Padding(
         padding: const EdgeInsets.all(12),
@@ -243,14 +220,20 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (video)
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ?surface,
-                      if (pendingOrError != null) Center(child: pendingOrError),
-                    ],
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height,
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: media?.aspectRatio ?? 16 / 9,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ?surface,
+                        if (pendingOrError != null)
+                          Center(child: pendingOrError),
+                      ],
+                    ),
                   ),
                 )
               else if (failure != null)
@@ -293,10 +276,15 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                         },
                       ),
                     ),
-                    Text(
-                      '${_time(position)} / ${_time(playback?.duration ?? 0)}',
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: foreground),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${_time(position)} / ${_time(playback?.duration ?? 0)}',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: foreground),
+                        ),
+                      ),
                     ),
                   ],
                 ),

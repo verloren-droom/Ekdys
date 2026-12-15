@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:ekdys_client/attachment_content.dart';
+import 'package:ekdys_client/attachment_export.dart';
 import 'package:ekdys_client/file_export.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +12,84 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('desktop export only replaces the original after a complete authorized write', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ekdys-export-test-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/original.txt');
+    await file.writeAsString('original');
+    for (final action in ['fail', 'cancel', 'stale', 'success']) {
+      var active = true;
+      Stream<Uint8List> input() async* {
+        yield Uint8List.fromList([1, 2]);
+        expect(await file.readAsString(), 'original');
+        if (action == 'fail') throw const FileSystemException();
+        if (action == 'cancel') active = false;
+        yield Uint8List.fromList([3]);
+        if (action == 'stale') active = false;
+      }
+
+      final saved = writeSelectedBlocks(file, input(), () => active);
+      if (action == 'fail') {
+        await expectLater(saved, throwsA(isA<FileSystemException>()));
+      } else {
+        expect(await saved, action == 'success');
+      }
+      expect(
+        await file.readAsBytes(),
+        action == 'success' ? [1, 2, 3] : 'original'.codeUnits,
+      );
+      expect(directory.listSync().single.path, file.path);
+    }
+  });
+
+  test(
+    'mobile export releases the destination on interruption and can restart',
+    () async {
+      var active = true;
+      var sequence = 0;
+      final released = <int>[];
+      final writes = <(int, int, bool)>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'chooseAttachmentDestination':
+            return ++sequence;
+          case 'writeAttachment':
+            final fields = call.arguments as Map;
+            writes.add((
+              fields['token'],
+              (fields['bytes'] as Uint8List).length,
+              fields['more'] == true,
+            ));
+            if (sequence == 1) active = false;
+          case 'releaseAttachmentDestination':
+            released.add(call.arguments);
+        }
+        return null;
+      });
+      const block = AttachmentContent.blockBytes;
+      final content = await AttachmentContent.capture(
+        Stream.value(Uint8List(block + 9)),
+        length: null,
+        current: () => true,
+      );
+      addTearDown(content.close);
+      for (final borrowed in [true, false]) {
+        active = true;
+        await saveAttachmentAs(
+          'sample.txt',
+          current: () => active,
+          read: () async => content,
+          borrowed: borrowed,
+        );
+      }
+      expect(writes, [(1, block, true), (2, block, true), (2, 9, false)]);
+      expect(released, [1, 2]);
+      expect(() => content.digest, throwsStateError);
+    },
+  );
 
   for (final scenario in [
     'saved',

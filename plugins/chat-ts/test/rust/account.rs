@@ -104,7 +104,7 @@ fn exercise_chat(
             assert_eq!(
                 value(open, true),
                 json!({"messages":[],"nextBefore":null,"nextAfter":null,
-                    "latestSequence":null,"readThrough":0,"unreadCount":0,"formatMask":191,"maxBytes":524288,"maxCount":4})
+                    "latestSequence":null,"readThrough":0,"unreadCount":0,"formatMask":191,"maxBytes":1_073_741_824,"maxCount":4})
             );
             for (target, body) in [
                 (json!({"peer":peer}), TEXT.to_owned()),

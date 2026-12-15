@@ -95,10 +95,10 @@ Future<T> withLocalImageCodec<T>(
 /// Previews the original in place. The caller retains ownership of its bytes.
 Future<({Uint8List bytes, ui.Image? thumbnail})> prepareAttachmentImage(
   Uint8List source,
-  int maxBytes, {
+  int? maxBytes, {
   required LocalImageFormat sourceFormat,
 }) async {
-  if (source.length > maxBytes) {
+  if (maxBytes != null && source.length > maxBytes) {
     throw const FormatException('attachment_file_size');
   }
   final thumbnail = await tryAttachmentImagePreview(
@@ -117,7 +117,10 @@ Future<ui.Image?> tryAttachmentImagePreview(
   try {
     return await decodeAttachmentImage(bytes, format, side: side);
   } on FormatException catch (error) {
-    if (error.message != 'local_image_pixels') rethrow;
+    if (error.message != 'local_image_pixels' &&
+        error.message != 'local_image_size') {
+      rethrow;
+    }
     // The encoded original fits the transfer budget. It can be sent and saved
     // even when decoding its pixels would exceed the local preview budget.
     return null;

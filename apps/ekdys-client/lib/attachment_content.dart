@@ -1,0 +1,309 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+
+import 'sha256.dart';
+
+const attachmentPartBytes = 1152;
+const attachmentPageParts = 8;
+
+/// A snapshot belongs to the selection or the receiving view. Borrowers must
+/// finish using each block before advancing its stream.
+final class AttachmentContent {
+  AttachmentContent.memory(Uint8List bytes)
+    : _bytes = bytes,
+      _storage = null,
+      size = bytes.length;
+
+  AttachmentContent._(this._bytes, this._storage, this.size, this._digest);
+
+  final int size;
+  final Uint8List? _bytes;
+  final _EncryptedBlocks? _storage;
+  String? _digest;
+  Future<void>? _closing;
+  bool get _closed => _closing != null;
+  int _readers = 0;
+  Completer<void>? _idle;
+  Future<void>? _seek;
+  Uint8List? _lastBlock;
+  int _lastOffset = -1;
+
+  Uint8List? get bytes => _closed ? null : _bytes;
+  String get digest {
+    if (_closed) throw StateError('attachment_closed');
+    return _digest ??= (Sha256Accumulator()..add(_bytes!)).finish();
+  }
+
+  /// The length is a consistency check, never an allocation request.
+  static Future<AttachmentContent> capture(
+    Stream<Uint8List> chunks, {
+    required int? length,
+    int? limit,
+    required bool Function() current,
+  }) async {
+    if (!current()) throw const FormatException('attachment_expired');
+    if (length != null && (length < 1 || (limit != null && length > limit))) {
+      throw const FormatException('attachment_file_size');
+    }
+    final hash = Sha256Accumulator();
+    _EncryptedBlocks? storage;
+    var total = 0;
+    var used = 0;
+    final buffer = Uint8List(min(length ?? blockBytes, blockBytes));
+    var retained = false;
+    try {
+      await for (final chunk in chunks) {
+        if (!current()) throw const FormatException('attachment_expired');
+        if ((length != null && chunk.length > length - total) ||
+            (limit != null && chunk.length > limit - total)) {
+          throw const FormatException('attachment_file_size');
+        }
+        total += chunk.length;
+        var offset = 0;
+        while (offset < chunk.length) {
+          if (used == buffer.length) {
+            storage ??= await _EncryptedBlocks.create();
+            await storage.append(buffer);
+            if (!current()) throw const FormatException('attachment_expired');
+            used = 0;
+          }
+          final count = min(buffer.length - used, chunk.length - offset);
+          buffer.setRange(used, used + count, chunk, offset);
+          hash.add(Uint8List.sublistView(buffer, used, used + count));
+          offset += count;
+          used += count;
+        }
+      }
+      if (!current()) throw const FormatException('attachment_expired');
+      if (total == 0 || (length != null && total != length)) {
+        throw const FormatException('attachment_file_size');
+      }
+      final digest = hash.finish();
+      if (storage == null) {
+        retained = true;
+        return AttachmentContent._(
+          Uint8List.sublistView(buffer, 0, used),
+          null,
+          total,
+          digest,
+        );
+      }
+      await storage.append(Uint8List.sublistView(buffer, 0, used));
+      await storage.seal();
+      if (!current()) throw const FormatException('attachment_expired');
+      return AttachmentContent._(null, storage, total, digest);
+    } catch (_) {
+      await storage?.close();
+      rethrow;
+    } finally {
+      if (!retained) buffer.fillRange(0, buffer.length, 0);
+    }
+  }
+
+  // A multiple of both the upload page and the digest block size.
+  static const blockBytes = 8 * attachmentPageParts * attachmentPartBytes;
+
+  void _releaseReader() {
+    if (--_readers == 0) _idle?.complete();
+  }
+
+  Stream<Uint8List> blocks() async* {
+    if (_closed) throw StateError('attachment_closed');
+    _readers++;
+    try {
+      if (_bytes case final memory?) {
+        yield memory;
+        return;
+      }
+      final storage = _storage!;
+      final reader = await storage.file.open();
+      try {
+        for (var offset = 0; offset < size; offset += blockBytes) {
+          if (_closed) throw StateError('attachment_closed');
+          final block = await storage.read(
+            reader,
+            offset,
+            min(blockBytes, size - offset),
+          );
+          try {
+            if (_closed) throw StateError('attachment_closed');
+            yield block;
+          } finally {
+            block.fillRange(0, block.length, 0);
+          }
+        }
+      } finally {
+        await reader.close();
+      }
+    } finally {
+      _releaseReader();
+    }
+  }
+
+  /// A seek reads at most one authenticated block. The result belongs to the
+  /// caller. Adjacent decoder requests share the most recently opened block.
+  Future<Uint8List> readAt(int position, int requested) async {
+    if (_closed || position < 0 || position >= size || requested <= 0) {
+      throw const FormatException('attachment_range');
+    }
+    final offset = position - position % blockBytes;
+    final available = min(size, offset + blockBytes) - position;
+    final end = position + min<int>(requested, available);
+    if (_bytes case final memory?) return memory.sublist(position, end);
+    if (_lastOffset == offset) {
+      return _lastBlock!.sublist(position - offset, end - offset);
+    }
+    // Concurrent seeks share a single file cursor and one decrypted block.
+    final previous = _seek;
+    final done = Completer<void>();
+    _seek = done.future;
+    _readers++;
+    try {
+      if (previous != null) await previous;
+      if (_closed) throw StateError('attachment_closed');
+      if (_lastOffset != offset) {
+        final storage = _storage!;
+        final block = await storage.readAt(
+          offset,
+          min(blockBytes, size - offset),
+        );
+        if (_closed) {
+          block.fillRange(0, block.length, 0);
+          throw StateError('attachment_closed');
+        }
+        _lastBlock?.fillRange(0, _lastBlock!.length, 0);
+        _lastBlock = block;
+        _lastOffset = offset;
+      }
+      return _lastBlock!.sublist(position - offset, end - offset);
+    } finally {
+      if (identical(_seek, done.future)) _seek = null;
+      done.complete();
+      _releaseReader();
+    }
+  }
+
+  Future<Uint8List> copyBytes() async {
+    final result = Uint8List(size);
+    var offset = 0;
+    try {
+      await for (final block in blocks()) {
+        result.setRange(offset, offset + block.length, block);
+        offset += block.length;
+      }
+      return result;
+    } catch (_) {
+      result.fillRange(0, offset, 0);
+      rethrow;
+    }
+  }
+
+  Future<void> close() => _closing ??= _dispose();
+
+  Future<void> _dispose() async {
+    if (_readers != 0) await (_idle = Completer<void>()).future;
+    _lastBlock?.fillRange(0, _lastBlock!.length, 0);
+    _lastBlock = null;
+    _bytes?.fillRange(0, size, 0);
+    await _storage?.close();
+  }
+}
+
+/// One ephemeral key per snapshot. No names, digests or key material on disk.
+final class _EncryptedBlocks {
+  _EncryptedBlocks(this.file, this._key, this._writer);
+
+  static final _cipher = Xchacha20.poly1305Aead();
+  final File file;
+  final SecretKey _key;
+  RandomAccessFile? _writer;
+  RandomAccessFile? _reader;
+  int _offset = 0;
+
+  static Future<_EncryptedBlocks> create() async {
+    final key = await _cipher.newSecretKey();
+    Directory? directory;
+    try {
+      directory = await Directory.systemTemp.createTemp('ekdys-attachment-');
+      final file = File('${directory.path}/blocks');
+      await file.create(exclusive: true);
+      return _EncryptedBlocks(
+        file,
+        key,
+        await file.open(mode: FileMode.writeOnlyAppend),
+      );
+    } catch (_) {
+      key.destroy();
+      await directory?.delete(recursive: true);
+      rethrow;
+    }
+  }
+
+  Uint8List _position(int offset) =>
+      (ByteData(8)..setUint64(0, offset)).buffer.asUint8List();
+
+  Future<void> append(Uint8List bytes) async {
+    final box = await _cipher.encrypt(
+      bytes,
+      secretKey: _key,
+      aad: _position(_offset),
+    );
+    await _writer!.writeFrom(box.concatenation());
+    _offset += bytes.length;
+  }
+
+  Future<void> seal() async {
+    final writer = _writer;
+    _writer = null;
+    await writer?.close();
+  }
+
+  Future<Uint8List> readAt(int offset, int length) async {
+    final reader = _reader ??= await file.open();
+    final overhead = _cipher.nonceLength + _cipher.macAlgorithm.macLength;
+    await reader.setPosition(
+      offset + offset ~/ AttachmentContent.blockBytes * overhead,
+    );
+    return read(reader, offset, length);
+  }
+
+  Future<Uint8List> read(
+    RandomAccessFile reader,
+    int offset,
+    int length,
+  ) async {
+    final nonce = _cipher.nonceLength;
+    final mac = _cipher.macAlgorithm.macLength;
+    final expected = nonce + length + mac;
+    final data = await reader.read(expected);
+    if (data.length != expected) {
+      throw const FormatException('attachment_incomplete');
+    }
+    final box = SecretBox.fromConcatenation(
+      data,
+      nonceLength: nonce,
+      macLength: mac,
+      copy: false,
+    );
+    final plain = await _cipher.decrypt(
+      box,
+      secretKey: _key,
+      aad: _position(offset),
+    );
+    return plain is Uint8List ? plain : Uint8List.fromList(plain);
+  }
+
+  Future<void> close() async {
+    _key.destroy();
+    try {
+      await seal();
+      await _reader?.close();
+    } finally {
+      await file.parent.delete(recursive: true);
+    }
+  }
+}

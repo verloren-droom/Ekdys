@@ -44,6 +44,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   private var dropChannel: FlutterMethodChannel?
+  private let attachmentSources = AttachmentSources()
   private var dropRegions: [Int: DropRegion] = [:]
   private var highlightedDrops: Set<Int> = []
   private var readingDrop = false
@@ -304,8 +305,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         }
         return
       }
+      if self?.attachmentSources.handle(call, result: result) == true { return }
       if call.method == "attachmentClipboardLimit" {
-        result(self == nil ? nil : Self.fileLimit)
+        result(self == nil ? nil : AttachmentPayload.maximumBytes)
         return
       }
       if call.method == "pasteLocalAttachment" {
@@ -484,6 +486,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     guard let url = draggedFile(sender), let (id, region) = dropTarget(sender, matching: url)
     else { return false }
     readingDrop = true
+    if region.kind == .attachment {
+      attachmentSources.select([url]) { [weak self] files in
+        guard let self else { return }
+        self.readingDrop = false
+        guard let file = files.first, let token = file["source"] as? Int64 else { return }
+        let sources = self.attachmentSources
+        guard self.dropRegions[id] == region, self.isVisible, self.attachedSheet == nil,
+              let channel = self.dropChannel else { sources.release([token]); return }
+        channel.invokeMethod("drop", arguments: ["id": id, "files": file]) { _ in
+          sources.release([token])
+        }
+      }
+      return true
+    }
     if region.kind == .plugin {
       readPluginSelection(url) { [weak self] files, cancelled in
         guard let self else { return }
@@ -516,13 +532,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   private static let imageLimit = 2 * 1024 * 1024
-  private static let fileLimit = AttachmentPayload.maximumBytes
   private static let attachmentClipboardType = NSPasteboard.PasteboardType(AttachmentPayload.dataType)
   private static let attachmentNameClipboardType = NSPasteboard.PasteboardType(AttachmentPayload.nameType)
-
-  private static func isImageFile(_ url: URL) -> Bool {
-    ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased())
-  }
 
   private var attachmentClipboardWindow: NSWindow? {
     guard NSApp.isActive, let window = NSApp.keyWindow,
@@ -560,17 +571,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     if let urls = board.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
     ) as? [URL], urls.count == 1, let url = urls.first, DropKind.attachment.accepts(url) {
-      DispatchQueue.global(qos: .userInitiated).async {
-        let image = Self.isImageFile(url)
-        let data = Self.readFile(url, limit: image ? Self.imageLimit : Self.fileLimit)
-        DispatchQueue.main.async {
-          guard NSApp.keyWindow === window else { result(nil); return }
-          if let data {
-            result(["bytes": FlutterStandardTypedData(bytes: data), "name": url.lastPathComponent])
-          } else {
-            result(FlutterError(code: "local_attachment_invalid", message: nil, details: nil))
-          }
+      attachmentSources.select([url]) { files in
+        guard NSApp.keyWindow === window else {
+          self.attachmentSources.release(files.compactMap { $0["source"] as? Int64 })
+          result(nil)
+          return
         }
+        result(files.first)
       }
       return
     }
@@ -618,7 +625,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private static func readDroppedImport(_ url: URL, kind: DropKind) -> [String: Data]? {
     let name = url.lastPathComponent
     switch kind {
-    case .plugin:
+    case .plugin, .attachment:
       return nil
     case .theme:
       if name == "theme.json" {
@@ -627,9 +634,6 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       return readFile(url, limit: 4 * 1024 * 1024).map { ["file": $0] }
     case .serverProfile:
       return readFile(url, limit: 128 * 1024).map { ["file": $0] }
-    case .attachment:
-      guard kind.accepts(url) else { return nil }
-      return readFile(url, limit: isImageFile(url) ? imageLimit : fileLimit).map { ["file": $0] }
     }
   }
 

@@ -1,0 +1,187 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart'
+    show SecretBoxAuthenticationError;
+import 'package:ekdys_client/attachment_content.dart';
+import 'package:ekdys_client/local_attachment.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const block = AttachmentContent.blockBytes;
+
+Uint8List fixture(int length) =>
+    Uint8List.fromList(List.generate(length, (i) => i % 251));
+
+void main() {
+  late Directory temp;
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('ekdys-snapshot-test-');
+  });
+  tearDown(() async {
+    try {
+      expect(temp.listSync(), isEmpty);
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  });
+
+  Future<AttachmentContent> capture(
+    Stream<Uint8List> data, {
+    int? length,
+    int? limit,
+    bool Function()? current,
+  }) => IOOverrides.runZoned(
+    () => AttachmentContent.capture(
+      data,
+      length: length,
+      limit: limit,
+      current: current ?? () => true,
+    ),
+    getSystemTempDirectory: () => temp,
+  );
+
+  for (final size in [block - 1, block, block + 1, 2 * block, 1152001]) {
+    test('stream and seek across irregular chunks of $size bytes', () async {
+      final input = fixture(size);
+      final content = await capture(
+        Stream.fromIterable([
+          Uint8List.sublistView(input, 0, 27),
+          Uint8List(0),
+          Uint8List.sublistView(input, 27),
+        ]),
+        length: size.isEven ? size : null,
+      );
+      try {
+        expect(content.digest, sha256.convert(input).toString());
+        expect(content.bytes != null, size <= block);
+        final positions = [size - 1, 1, if (size > block) block, 0, block - 2];
+        final reads = await Future.wait(
+          positions.map((p) => content.readAt(p, 17)),
+        );
+        for (final (i, pos) in positions.indexed) {
+          final end = (pos + 17).clamp(
+            0,
+            ((pos ~/ block + 1) * block).clamp(0, size),
+          );
+          expect(reads[i], input.sublist(pos, end));
+        }
+        await expectLater(content.readAt(size, 1), throwsFormatException);
+        final digest = await sha256.bind(content.blocks()).single;
+        expect(digest.toString(), content.digest);
+      } finally {
+        await content.close();
+      }
+    });
+  }
+
+  test(
+    'UTF-8 pages retain split code points and validate the entire selection',
+    () async {
+      final input = '${'A' * (block - 1)}🎵${'B' * (block - 5)}中文';
+      final bytes = utf8.encode(input);
+      final content = await capture(Stream.value(bytes));
+      try {
+        await validateAttachmentFile('document.txt', content);
+        final preview = await attachmentTextPreview(content);
+        final last = await attachmentTextPage(preview.source!, 2);
+        final middle = await attachmentTextPage(preview.source!, 1);
+        expect(preview.first + middle + last, input);
+      } finally {
+        await content.close();
+      }
+      bytes.last = 0;
+      final broken = await capture(Stream.value(bytes));
+      try {
+        await expectLater(
+          validateAttachmentFile('document.csv', broken),
+          throwsFormatException,
+        );
+      } finally {
+        await broken.close();
+      }
+    },
+  );
+
+  test('invalid lengths, cancellation and stream failures release partial snapshots', () async {
+    final input = fixture(block + 3);
+    for (final length in [0, block, 9007199254740991]) {
+      await expectLater(
+        capture(Stream.value(input), length: length),
+        throwsFormatException,
+      );
+    }
+    await expectLater(capture(const Stream.empty()), throwsFormatException);
+    await expectLater(
+      capture(Stream.value(input), limit: block),
+      throwsFormatException,
+    );
+    var active = true;
+    Stream<Uint8List> interrupted(bool cancel) async* {
+      yield input;
+      if (!cancel) throw const FileSystemException();
+      active = false;
+      yield input;
+    }
+
+    await expectLater(
+      capture(interrupted(false)),
+      throwsA(isA<FileSystemException>()),
+    );
+    await expectLater(
+      capture(interrupted(true), current: () => active),
+      throwsFormatException,
+    );
+    expect(temp.listSync(), isEmpty);
+    await (await capture(Stream.value(input))).close();
+  });
+
+  test(
+    'closing waits for active readers and wipes the last borrowed block',
+    () async {
+      final content = await capture(Stream.value(fixture(block + 1)));
+      final iterator = StreamIterator(content.blocks());
+      expect(await iterator.moveNext(), isTrue);
+      final borrowed = iterator.current;
+      final closing = content.close();
+      expect(content.close(), same(closing));
+      expect(borrowed[1], 1);
+      await iterator.cancel();
+      await closing;
+      expect(borrowed.every((v) => v == 0), isTrue);
+      await expectLater(content.blocks().drain<void>(), throwsStateError);
+      await expectLater(content.readAt(0, 1), throwsFormatException);
+    },
+  );
+
+  test(
+    'swapped, corrupted and truncated encrypted blocks fail before delivery',
+    () async {
+      final input = fixture(2 * block);
+      final content = await capture(Stream.value(input));
+      try {
+        final file = temp.listSync(recursive: true).whereType<File>().single;
+        final encoded = await file.readAsBytes();
+        expect(encoded.sublist(0, 32), isNot(input.sublist(0, 32)));
+        final half = encoded.length ~/ 2;
+        await file.writeAsBytes(encoded.sublist(half));
+        await expectLater(
+          content.blocks().first,
+          throwsA(isA<SecretBoxAuthenticationError>()),
+        );
+        encoded[half - 1] ^= 1;
+        await file.writeAsBytes(encoded);
+        await expectLater(
+          content.readAt(0, 1),
+          throwsA(isA<SecretBoxAuthenticationError>()),
+        );
+        await file.writeAsBytes(encoded.sublist(0, half - 1));
+        await expectLater(content.readAt(0, 1), throwsFormatException);
+      } finally {
+        await content.close();
+      }
+    },
+  );
+}

@@ -1,10 +1,8 @@
-import { displayTitle, MAX_WIDGET_ATTACHMENT_BYTES, MAX_WIDGET_ATTACHMENT_COUNT, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { displayTitle, MAX_WIDGET_ATTACHMENT_COUNT, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { MAX_MESSAGES } from "./limits.js";
 
 export {
   MAX_WIDGET_ATTACHMENT_COUNT as MAX_ATTACHMENT_COUNT,
-  MAX_WIDGET_ATTACHMENT_BYTES as MAX_ATTACHMENT_BYTES,
-  MAX_WIDGET_ATTACHMENT_PARTS as MAX_ATTACHMENT_PARTS,
   SMALL_WIDGET_ATTACHMENT_BYTES as SMALL_ATTACHMENT_BYTES,
   attachmentPartCount, isAttachmentPart,
 } from "../../../../sdk/ts/dist/ekdys-sdk.js";
@@ -53,7 +51,7 @@ export function parseAttachmentFile(input: JsonValue | undefined): AttachmentFil
   if (input === undefined || input === null || typeof input !== "object" || Array.isArray(input)) return null;
   const { bytes, sha256, name } = input;
   if (Object.keys(input).length !== (name === undefined ? 2 : 3) ||
-      typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > MAX_WIDGET_ATTACHMENT_BYTES ||
+      typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1 ||
       !isAttachmentSha256(sha256) || (name !== undefined && !isAttachmentName(name))) return null;
   return { bytes, sha256, ...(name === undefined ? {} : { name }) };
 }

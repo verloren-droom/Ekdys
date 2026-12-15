@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../attachment_content.dart';
 import '../../local_attachment.dart';
 import '../../local_media.dart';
 import '../../strings.dart';
@@ -13,7 +13,7 @@ class PluginAttachmentDialog extends StatefulWidget {
   const PluginAttachmentDialog({
     super.key,
     required this.strings,
-    required this.load,
+    required this.content,
     required this.owner,
     required this.current,
     required this.fileName,
@@ -21,7 +21,7 @@ class PluginAttachmentDialog extends StatefulWidget {
   });
 
   final ClientStrings strings;
-  final Future<Uint8List?> Function(bool Function() current) load;
+  final AttachmentContent content;
   final Listenable owner;
   final bool Function() current;
   final String fileName;
@@ -32,8 +32,8 @@ class PluginAttachmentDialog extends StatefulWidget {
 }
 
 class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
-  ({String? text, int length})? _file;
-  Uint8List? _media;
+  ({AttachmentText? text, int length})? _file;
+  LocalMedia? _media;
   bool _loading = true;
   bool _invalidated = false;
 
@@ -59,15 +59,12 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
   bool _current() => mounted && !_invalidated && widget.current();
 
   void _clearMedia() {
-    final bytes = _media;
-    bytes?.fillRange(0, bytes.length, 0);
     _media = null;
   }
 
   Future<void> _load() async {
-    Uint8List? bytes;
-    Uint8List? media;
-    ({String? text, int length})? file;
+    LocalMedia? media;
+    ({AttachmentText? text, int length})? file;
     try {
       if (!_current()) {
         _checkOwner();
@@ -78,26 +75,17 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
       if (byteLength != null && !supportsFileAttachmentPreview(fileName)) {
         file = (text: null, length: byteLength);
       } else {
-        bytes = await widget.load(_current);
-        if (bytes != null && _current()) {
-          file = (
-            text: fileAttachmentPreview(fileName, bytes),
-            length: bytes.length,
-          );
-          if (attachmentMediaFormat(fileName) != null &&
-              supportsLocalMediaPlayback) {
-            media = bytes;
-            bytes = null;
-          }
+        if (attachmentMediaFormat(fileName) case final format?) {
+          media = await openLocalMedia(widget.content, format);
+        } else {
+          final text = await attachmentTextPreview(widget.content);
+          file = (text: text, length: widget.content.size);
         }
       }
-    } catch (_) {
+    } on Exception {
       // Present a local error without including attachment contents.
-    } finally {
-      bytes?.fillRange(0, bytes.length, 0);
     }
     if (!_current()) {
-      media?.fillRange(0, media.length, 0);
       if (mounted) _checkOwner();
       return;
     }
@@ -158,13 +146,16 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
     final fileName = widget.fileName;
     final strings = widget.strings;
     final mediaFormat = attachmentMediaFormat(fileName);
-    if (mediaFormat != null && supportsLocalMediaPlayback) {
+    if (mediaFormat != null) {
       return _mediaDialog(context, mediaFormat);
     }
     final content = switch (file) {
       (text: final text?, length: _) => ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 320),
-        child: AttachmentTextPreview(text),
+        child: AttachmentTextPreview(
+          text,
+          unavailable: strings.attachmentUnavailable,
+        ),
       ),
       (text: null, length: _) => Text(strings.attachmentPreviewUnsupported),
       _ when _loading => const SizedBox(
@@ -207,7 +198,7 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: PluginMediaPreview(
-                  bytes: _media,
+                  media: _media,
                   format: format,
                   strings: strings,
                   loading: _loading,

@@ -1065,12 +1065,10 @@ List<PluginListItem> _parseItems(
       throw const FormatException('gui_items_invalid');
     }
     if (item.containsKey('attachmentBytes') &&
-        (attachmentBytes is! int ||
+        (!validAttachmentLength(attachmentBytes) ||
             attachmentSha256 is! String ||
             !isAttachmentSha256(attachmentSha256) ||
             !hasAttachments ||
-            attachmentBytes < 1 ||
-            attachmentBytes > maxPluginAttachmentBytes ||
             text == null)) {
       throw const FormatException('gui_items_invalid');
     }

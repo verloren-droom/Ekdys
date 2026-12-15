@@ -456,6 +456,14 @@ export function checkAccountDeletion(source) {
   const retired = replace(batchKey, batch);
   assert.deepEqual(retired, { generation: 7 });
   const parent = { id: batchKey, value: JSON.stringify(batch) };
+  const privateParent = { ...parent, id: "batch:" + pairKey + ":32" };
+  const packed = "p:" + pairKey + ":" + (31 * 4).toString(36) + ":" + (1000000).toString(36);
+  const fragment = { generation: 7, owner: alice, parts: ["YWJj"] };
+  assert.deepEqual(erase(packed, fragment, privateParent), { operation: "delete" });
+  assert.deepEqual(erase(packed, { ...fragment, generation: 6, owner: bob }, privateParent), { operation: "keep" });
+  assert.throws(() => erase(packed, fragment, parent));
+  assert.throws(() => erase(packed, { ...fragment, owner: carol }, privateParent));
+  assert.throws(() => erase(packed.replace(/:([^:]+)$/u, ":0$1"), fragment, privateParent));
   assert.deepEqual(erase(batchKey + ":0:0", { generation: 7, owner: alice, parts: ["YWJj"] }, parent), { operation: "delete" });
   assert.deepEqual(erase(batchKey + ":0:1", { generation: 6, owner: bob, parts: ["YWJj"] }, parent), { operation: "keep" });
   assert.throws(() => erase(batchKey + ":0:0", { generation: 7, parts: ["YWJj"] }, parent));
@@ -509,6 +517,15 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
     })),
   }) } }));
   assert(Buffer.byteLength(privateSelection.records[0]) <= 64, "private attachment record exceeds key budget");
+  const lastPart = Math.ceil(Number.MAX_SAFE_INTEGER / 1152) - 1;
+  const pageKey = (slot, index, part) => JSON.parse(handle({ dataVersion: 1, request: {
+    action: "chat", source: "subject:" + worstCaller,
+    value: JSON.stringify({ operation: "attachment_write_part", peer: "user:" + worstPeer,
+      slot, index, token, part, data: "YQ==" }),
+  } })).record;
+  const keys = [pageKey(32, 0, lastPart), pageKey(31, 1, lastPart), pageKey(32, 0, lastPart - 4)];
+  assert(keys.every(key => key.length <= 64));
+  assert.equal(new Set(keys).size, keys.length);
 
   let fileTransferLimit;
   const call = (caller, operation, fields = {}) => {
@@ -801,4 +818,58 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   }
   assert.equal(call(a, "retract", { sequence: 2 }).status, "retracted");
   assert.throws(() => call(b, "attachment_read", { slot: 1, sequence: 2, part: 8 }));
+
+  const next = { slot: media.length + 1, token: "9".repeat(32) };
+  const layout = { ...next, pageParts: 8 };
+  const pageBytes = 8 * 1152;
+  const content = Buffer.alloc(1000 * 1152 + 1, 65);
+  for (let boundary = pageBytes, i = 0; boundary < content.length; boundary += pageBytes, i++) {
+    content.write("🎵", boundary - 1 - i % 3);
+  }
+  const files = [{ name: "large.txt", bytes: content.length,
+    sha256: createHash("sha256").update(content).digest("hex") }];
+  const stageText = (part, buffer) => call(a, "attachment_write_part", {
+    ...next, index: 0, part, page: true, data: buffer.toString("base64"),
+  });
+  const renew = (caller, part) => call(caller, "attachment_renew", { ...layout, index: 0, part });
+  fileTransferLimit = undefined;
+  // The earlier capacity fixture reused this conversation with empty history.
+  now += 120001;
+  assert.equal(call(a, "attachment_prepare", { ...layout, files }).status, "prepared");
+  assert.throws(() => renew(a, 7));
+  now += 120001;
+  assert.throws(() => stageText(0, content.subarray(0, pageBytes)));
+  assert.equal(call(a, "attachment_prepare", { ...layout, files }).status, "prepared");
+  for (let part = 0; part <= 1000; part += 8) {
+    const slice = content.subarray(part * 1152, (part + 8) * 1152);
+    if (part === 8) assert.throws(() => stageText(part, Buffer.alloc(pageBytes, 65)));
+    if (part === 16) {
+      for (const invalid of [[0], [0xc2, 0x80], [0xed, 0xa0, 0x80], [0xe0, 0x80, 0x80], [0xf4, 0x90, 0x80, 0x80]]) {
+        const broken = Buffer.from(slice);
+        broken.set(invalid, 5);
+        assert.throws(() => stageText(part, broken));
+      }
+    }
+    if (part === 1000) assert.throws(() => stageText(part, Buffer.from([0xe0])));
+    assert.equal(stageText(part, slice).status, "staged");
+    if (part === 0) {
+      now += 90000;
+      assert.throws(() => renew(b, 7));
+      fileTransferLimit = "1";
+      assert.equal(renew(a, 7).status, "attachment_too_large");
+      fileTransferLimit = undefined;
+      assert.equal(renew(a, 7).status, "renewed");
+      assert.throws(() => renew(a, 7));
+      now += 90000;
+    }
+  }
+  const published = call(a, "attachment_publish", { ...layout, index: 0, part: 1000 });
+  assert.equal(published.status, "sent");
+  const digest = createHash("sha256");
+  for (let part = 0; part <= 1000; part++) {
+    const receipt = call(b, "attachment_read", { slot: next.slot, sequence: published.receipts[0].sequence, part });
+    assert.equal(receipt.part, part);
+    digest.update(receipt.data, "base64");
+  }
+  assert.equal(digest.digest("hex"), files[0].sha256);
 }

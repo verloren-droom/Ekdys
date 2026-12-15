@@ -1,6 +1,6 @@
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, attachmentFormats, defaultAttachmentFormats, isAttachmentFormat, type AttachmentFormat } from "../shared/attachments.js";
+import { MAX_ATTACHMENT_COUNT, attachmentFormats, defaultAttachmentFormats, isAttachmentFormat, type AttachmentFormat } from "../shared/attachments.js";
 import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { account, exact, identifier, invalid, object, reply, select, type Fields } from "./records.js";
+import { account, exact, identifier, invalid, object, positiveSequence, reply, select, type Fields } from "./records.js";
 import { messageText, normalizeForMatch } from "../shared/text.js";
 
 export const MODERATION = "moderation";
@@ -23,9 +23,9 @@ function term(value: unknown): value is string {
 function policy(value: string | null): Policy {
   if (value === null) return { terms: [], muted: [], retractMinutes: DEFAULT_RETRACT_MINUTES, formats: [...defaultAttachmentFormats], maxCount: MAX_ATTACHMENT_COUNT };
   const stored = object(parseJsonValue(value));
-  const { terms, muted, retractMinutes = DEFAULT_RETRACT_MINUTES, formats = [...defaultAttachmentFormats], maxBytes = MAX_ATTACHMENT_BYTES, maxCount = MAX_ATTACHMENT_COUNT } = stored;
+  const { terms, muted, retractMinutes = DEFAULT_RETRACT_MINUTES, formats = [...defaultAttachmentFormats], maxBytes, maxCount = MAX_ATTACHMENT_COUNT } = stored;
   const keys = ["retractMinutes", "formats", "maxBytes", "maxCount"].filter(key => Object.hasOwn(stored, key));
-  if (!exact(stored, "terms", "muted", ...keys) || !validWindow(retractMinutes) || !validAttachmentLimit(maxBytes) || !validAttachmentCount(maxCount) ||
+  if (!exact(stored, "terms", "muted", ...keys) || !validWindow(retractMinutes) || (maxBytes !== undefined && !positiveSequence(maxBytes)) || !validAttachmentCount(maxCount) ||
       !Array.isArray(terms) || terms.length > LIMIT || !terms.every(term) ||
       !terms.every(word => normalizeForMatch(word) === word) || new Set(terms).size !== terms.length ||
       !Array.isArray(muted) || muted.length > LIMIT || !muted.every(identifier) ||
@@ -40,10 +40,6 @@ export function eraseMute(value: string, target: string): Policy | undefined {
   return muted.length === current.muted.length ? undefined : { ...current, muted };
 }
 
-function validAttachmentLimit(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_ATTACHMENT_BYTES;
-}
-
 function validAttachmentCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_ATTACHMENT_COUNT;
 }
@@ -51,9 +47,10 @@ function validAttachmentCount(value: unknown): value is number {
 export function attachmentPolicy(guard: NonNullable<DataInput["record"]> | undefined) {
   if (guard === undefined) invalid();
   const { formats, maxCount } = policy(guard.value);
-  // The widget's in-memory route has its own representation budget.
   const limit = guard.fileTransferLimit;
-  const maxBytes = limit === undefined ? MAX_ATTACHMENT_BYTES : Math.min(MAX_ATTACHMENT_BYTES, Number(limit));
+  if (limit !== undefined && !/^[1-9][0-9]*$/u.test(limit)) invalid();
+  // Larger u64 policies admit every length representable in a widget.
+  const maxBytes = limit === undefined || Number(limit) > Number.MAX_SAFE_INTEGER ? null : Number(limit);
   return { formats, maxBytes, maxCount };
 }
 

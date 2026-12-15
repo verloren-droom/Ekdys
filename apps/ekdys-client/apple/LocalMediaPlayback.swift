@@ -41,58 +41,68 @@ final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
     guard let arguments = args as? [String: Any],
           let format = arguments["format"] as? String,
           format == "video" || format == "audio",
-          let bytes = (arguments["bytes"] as? FlutterStandardTypedData)?.data,
-          !bytes.isEmpty, bytes.count <= AttachmentPayload.maximumBytes else { return LocalMediaView(frame: .zero) }
+          let name = arguments["source"] as? String, name.hasPrefix("app.ekdys/media/source/"),
+          let size = arguments["size"] as? Int64, size > 0 else { return LocalMediaView(frame: .zero) }
     let view = LocalMediaView(frame: .zero)
     let channel = FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger)
-    view.playback = MediaPlayback(data: bytes, video: format == "video", channel: channel)
+    let source = FlutterMethodChannel(name: name, binaryMessenger: messenger)
+    let bytes = MediaBytes(source, size: size, video: format == "video")
+    view.playback = MediaPlayback(bytes: bytes, channel: channel)
     return view
   }
 }
 
 private final class MediaBytes: NSObject, AVAssetResourceLoaderDelegate {
-  private var data: Data
+  private var source: FlutterMethodChannel?
+  private let size: Int64
   let url: URL
   private let type: UTType
 
-  init(_ data: Data, video: Bool) {
-    self.data = data
+  init(_ source: FlutterMethodChannel, size: Int64, video: Bool) {
+    self.source = source
+    self.size = size
     self.type = video ? .mpeg4Movie : .mpeg4Audio
-    self.url = URL(string: video ? "ekdys-media://memory/clip.mp4" : "ekdys-media://memory/clip.m4a")!
+    self.url = URL(string: video ? "ekdys-media://local/clip.mp4" : "ekdys-media://local/clip.m4a")!
   }
 
-  // Resource loader callbacks and destruction both run on the main queue.
-  func clear() {
-    data.resetBytes(in: data.startIndex..<data.endIndex)
-    data.removeAll()
-  }
+  func clear() { source = nil }
 
   func resourceLoader(
     _ resourceLoader: AVAssetResourceLoader,
     shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
   ) -> Bool {
-    guard request.request.url == url, !data.isEmpty else { return false }
+    guard request.request.url == url, source != nil else { return false }
     if let info = request.contentInformationRequest {
       info.contentType = type.identifier
-      info.contentLength = Int64(data.count)
+      info.contentLength = size
       info.isByteRangeAccessSupported = true
     }
-    if let input = request.dataRequest {
-      guard input.currentOffset >= input.requestedOffset,
-            let offset = Int(exactly: input.currentOffset),
-            offset >= 0, offset <= data.count,
-            let start = Int(exactly: input.requestedOffset),
-            start >= 0, input.requestedLength >= offset - start else {
-        request.finishLoading(with: CocoaError(.fileReadCorruptFile))
-        return true
-      }
-      let available = data.count - offset
-      let count = input.requestsAllDataToEndOfResource
-        ? available : min(available, input.requestedLength - (offset - start))
-      if count > 0 { input.respond(with: data.subdata(in: offset..<(offset + count))) }
-    }
-    request.finishLoading()
+    respond(to: request)
     return true
+  }
+
+  private func respond(to request: AVAssetResourceLoadingRequest) {
+    guard !request.isCancelled, !request.isFinished else { return }
+    guard let input = request.dataRequest else { request.finishLoading(); return }
+    let offset = input.currentOffset
+    guard let source, input.requestedOffset >= 0, offset >= input.requestedOffset,
+          offset <= size, input.requestedLength >= 0 else {
+      request.finishLoading(with: CocoaError(.fileReadCorruptFile))
+      return
+    }
+    let remaining = Int64(input.requestedLength) - (offset - input.requestedOffset)
+    let count = input.requestsAllDataToEndOfResource ? size - offset : min(size - offset, remaining)
+    guard count > 0 else { request.finishLoading(); return }
+    source.invokeMethod("read", arguments: [offset, count]) { [weak self] result in
+      guard !request.isCancelled, !request.isFinished else { return }
+      guard let self, self.source != nil, let bytes = result as? FlutterStandardTypedData,
+            !bytes.data.isEmpty, bytes.data.count <= count else {
+        request.finishLoading(with: CocoaError(.fileReadCorruptFile))
+        return
+      }
+      input.respond(with: bytes.data)
+      self.respond(to: request)
+    }
   }
 }
 
@@ -133,8 +143,7 @@ private final class MediaPlayback {
   private let channel: FlutterMethodChannel
   private var observation: NSKeyValueObservation?
 
-  init(data: Data, video: Bool, channel: FlutterMethodChannel) {
-    let bytes = MediaBytes(data, video: video)
+  init(bytes: MediaBytes, channel: FlutterMethodChannel) {
     self.bytes = bytes
     self.asset = AVURLAsset(url: bytes.url)
     self.channel = channel
@@ -163,12 +172,11 @@ private final class MediaPlayback {
         result(["status": "loading"])
         return
       }
-      guard seconds <= 30 else {
+      guard let duration = Int(exactly: (seconds * 1000).rounded()), duration > 0 else {
         self.releasePlayer()
         result(["status": "failed"])
         return
       }
-      let duration = Int((seconds * 1000).rounded())
       let time = player.currentTime().seconds
       var position = time.isFinite ? Int((max(0, min(time, seconds)) * 1000).rounded()) : 0
       switch call.method {
