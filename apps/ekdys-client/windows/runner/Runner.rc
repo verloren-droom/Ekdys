@@ -99,11 +99,10 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "app.ekdys" "\0"
             VALUE "FileDescription", "Ekdys" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "Ekdys" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 app.ekdys. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Ekdys contributors." "\0"
             VALUE "OriginalFilename", "Ekdys.exe" "\0"
             VALUE "ProductName", "Ekdys" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

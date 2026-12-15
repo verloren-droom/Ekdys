@@ -39,6 +39,8 @@ Linux 不能只写一个版本号：需要明确发行版、桌面环境、Wayla
 
 ### Windows x64 正式版验收
 
+Windows 客户端按产品名将用户数据保存在 `%APPDATA%\Ekdys` 下。界面偏好、服务器配置和主题使用此目录，随包 CLI 在其中管理 `plugin-library`。安装向导选择的目录只用于程序文件。旧目录中的数据留在原处，新版直接使用新目录。
+
 | 功能 | 当前状态及待验项 |
 | --- | --- |
 | 插件安装与运行 | 随包 CLI 接入核验、私有目录发布和读取已安装包的更新来源。原生 worker 使用 AppContainer 和 Job Object。共享插件库的安装、替换和卸载事务已通过 Windows x64 测试。客户端图形入口已连接受控请求通道，复用工作区锁和会话授权。安装后完整插件执行及持久授权保管待验。 [终端安装](../contracts/host/package-sources.md#终端使用) · [Windows 安装作业](https://github.com/verloren-droom/Ekdys/actions/runs/48243870977/job/148097385683) |

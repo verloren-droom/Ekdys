@@ -358,10 +358,12 @@ try {
     throw 'The initial Ekdys window extends outside its monitor work area.'
   }
   $childQuery = "ParentProcessId = $($app.Id) AND Name = 'ekdys-cli.exe'"
+  $packages = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Ekdys\plugin-library\packages'
   Wait-EkdysCondition {
     $children = @(Get-CimInstance Win32_Process -Filter $childQuery)
-    $children.Count -eq 1 -and $children[0].ExecutablePath -ieq $cli
-  } 'The installed client did not start its bundled CLI.'
+    $children.Count -eq 1 -and $children[0].ExecutablePath -ieq $cli -and
+      (Test-Path -LiteralPath $packages -PathType Container)
+  } 'The installed client did not start its bundled CLI with the plugin library under %APPDATA%\Ekdys.'
   $runtimeChild = Get-CimInstance Win32_Process -Filter $childQuery
   $runtime = Get-Process -Id $runtimeChild.ProcessId
   python -m scripts.checks.plugin_preview $executable
