@@ -245,6 +245,72 @@ fn public_account_remember_and_resume_use_the_same_protected_entry() {
 }
 
 #[test]
+fn installed_desktop_worker_confirms_management_and_revokes_the_admin_session() {
+    let Some(program) = std::env::var_os("EKDYS_TEST_ACCOUNT_WORKER") else {
+        return;
+    };
+    let pki = super::Pki::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (profile, reference) = account_profile(&listener, &pki, true);
+    thread::scope(|threads| {
+        let peer = threads.spawn(|| {
+            use management::Action;
+            for (action, revoke) in [
+                (Action::Status, false),
+                (Action::Stop, false),
+                (Action::Status, true),
+            ] {
+                serve(listener.try_clone()?, &pki, b"ekdys-peer/1", |session| {
+                    let selected = authenticate_subject(
+                        session,
+                        management::PASSWORD_SCOPE,
+                        |bytes| {
+                            if revoke {
+                                assert_eq!(bytes[0], 1);
+                                assert_eq!(&bytes[1..], RESUME);
+                            } else {
+                                assert_eq!(bytes, RESUME);
+                            }
+                        },
+                        management::identity,
+                    )?;
+                    let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
+                    assert_eq!(request.action, action);
+                    let hash = request.confirmation(&selected).unwrap();
+                    if action.changes_state() {
+                        send_peer_frame(session, &hash)?;
+                        assert_eq!(&*read_peer_frame(session)?, &hash);
+                    }
+                    let status = serde_json::json!({"state": "stopped", "generation": 1});
+                    send_peer_frame(session, &management::response(&hash, &status).unwrap())?;
+                    session.conn.send_close_notify();
+                    session.flush()?;
+                    assert_eq!(session.read(&mut [0; 1])?, 0);
+                    Ok(())
+                })?;
+            }
+            Ok::<(), io::Error>(())
+        });
+        let mut child = std::process::Command::new(program)
+            .args([reference["connectionSha256"].as_str().unwrap(), "admin"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "{}", reference["origin"].as_str().unwrap()).unwrap();
+        input.write_all(profile.as_bytes()).unwrap();
+        drop(input);
+        let result = finish(child);
+        assert!(
+            result.status.success(),
+            "administrator worker: {}",
+            result.status
+        );
+        peer.join().unwrap().unwrap();
+    });
+}
+
+#[test]
 fn installed_desktop_worker_drives_the_private_account_session() {
     let Some(program) = std::env::var_os("EKDYS_TEST_ACCOUNT_WORKER") else {
         return;

@@ -6,6 +6,8 @@
 
 ## 当前结论与下一步
 
+Windows 和 Linux 的共享账号工作线程接入管理员登录、恢复、管理与退出。macOS ARM64 上使用 GLib 传输、随包 CLI 和合成 TLS 服务，验证管理员恢复、拒绝错误配置摘要、停服确认及注销撤销。完整测试目录补齐 worker 后，14 项公开配置及会话集成回归和两项传输测试通过。原生窗口、系统保管及真实服务器管理联验待补。[账号入口](../contracts/host/client-ui.md#服务器配置与登录)
+
 iOS 接入管理员登录、恢复、服务器管理、设备目录和退出。Apple 两端共用管理入口、身份回执和动作校验。macOS ARM64 上的 Flutter 账号回归 37 项通过。iOS 27 ARM64 模拟器上的四项原生测试覆盖入口匹配、登录回执、管理失败回收和取消后新建通道。签名真机完整管理旅程和本地插件运行仍待验。[客户端矩阵](../clients/platforms.md#客户端目标矩阵)
 
 `v0.1.1` 客户端、CLI、SDK、服务端和两个插件的发布附件已按 `f1dd3a0` 覆盖。四份公开清单及附件摘要已核对。原 Git 标签仍对应初始源码，发布说明另列实际构建提交。SDK 从发行页下载后在仓库外验证了初始化、默认预览、按文件变化切换开发入口及正式导出。 [五端构建](https://github.com/verloren-droom/Ekdys/actions/runs/49504789699) · [客户端发行](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1)

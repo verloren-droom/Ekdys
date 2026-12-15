@@ -40,6 +40,7 @@ struct AccountRequest {
 
   std::string method, argument, profile, digest, origin, library, account, restore_user;
   std::string password, replacement;
+  bool administrator = false;
   std::vector<uint8_t> pixels;
   int64_t attempt = 0;
   int64_t switch_from = 0;
@@ -78,6 +79,8 @@ class AccountWorker {
   void Execute(AccountRequest& request, AccountReply& reply);
   std::unique_ptr<Session> Login(AccountRequest& request, AccountReply& reply);
   std::unique_ptr<SavedAccount> TakeRecent(std::string_view digest, std::string_view user);
+  bool Connect(Session& session, AccountReply& reply, std::string_view password);
+  bool Manage(Session& session, AccountReply& reply, AccountRequest& request);
   void Activate(std::unique_ptr<Session> next);
   bool Cancelled();
   void Interrupt();

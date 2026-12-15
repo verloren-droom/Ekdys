@@ -39,6 +39,10 @@ extern "C" {
 bool ekdys_account_protect();
 void ekdys_account_cli(void* context, void (*deliver)(void*, Bytes));
 bool ekdys_account_valid(Bytes value, bool secret);
+int32_t ekdys_account_route(Bytes account, Bytes management, Bytes selectors, Bytes user,
+                            Bytes origin, void* context, void (*selected)(void*, Bytes));
+bool ekdys_account_manage(const AccountChannel* channel, const Credentials* fields,
+                          Bytes argument, bool signing_in, bool revoke);
 FrontendSession* ekdys_account_login(const AccountChannel* channel, const Credentials* fields);
 void ekdys_account_command(const AccountChannel* channel, FrontendSession* session,
                            Bytes method, Bytes argument, Bytes pixels, Bytes current,

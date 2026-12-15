@@ -128,6 +128,28 @@ struct Selection {
   }
 };
 
+int Administrator(const Selection& selected) {
+  Driver driver;
+  auto login = selected.Login(1, 0);
+  login->administrator = true;
+  auto reply = driver.Call(std::move(login));
+  if (!reply.error.empty() || reply.json.find("administrator") == std::string::npos) return 30;
+  auto request = [&](std::string method, std::string argument, std::string digest) {
+    auto action = std::make_unique<AccountRequest>();
+    action->method = std::move(method);
+    action->attempt = 1;
+    action->digest = std::move(digest);
+    action->argument = std::move(argument);
+    return driver.Call(std::move(action));
+  };
+  if (request("manageAdministrator", R"("stop")", "wrong").error.empty()) return 31;
+  reply = request("manageAdministrator", R"("stop")", selected.digest);
+  if (!reply.error.empty() || reply.json.find("stopped") == std::string::npos) return 32;
+  reply = request("signOut", {}, selected.digest);
+  if (!reply.error.empty() || reply.ended != 1 || !removed) return 33;
+  return 0;
+}
+
 int Switch(const Selection& first, const Selection& second) {
   Driver driver;
   if (driver.Call(first.Login(1, 0)).json.empty()) return 20;
@@ -165,6 +187,7 @@ int main(int argc, char** argv) {
   if ((argc != 2 && argc != 3) || !AccountInputProtected()) return 1;
   if (!CheckForms()) return 16;
   const Selection first(argv[1]);
+  if (argc == 3 && std::string_view(argv[2]) == "admin") return Administrator(first);
   if (argc == 3) return Switch(first, Selection(argv[2]));
   Driver driver;
   auto result = driver.Call(first.Login(1, 0));

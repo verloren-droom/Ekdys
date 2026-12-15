@@ -71,7 +71,24 @@ class AccountChannel {
     if (!capabilities.contains(AccountCapability.jsonPayloads)) {
       return channel.invokeMethod<T>(method, argument);
     }
+    final route = argument is Map ? argument['management'] : null;
     final fields = switch (method) {
+      'signIn' when route is Map => {
+        for (final entry in (argument as Map).entries)
+          if (entry.key != 'management') entry.key: entry.value,
+        'managementProfile': route['profile'],
+        'managementDigest': route['digest'],
+        'managementSelectors': jsonEncode(route['selectors']),
+      },
+      'manageAdministrator' => {
+        'attempt': owner(),
+        'connectionSha256': (argument as Map)['connectionSha256'],
+        'argument': jsonEncode(argument['action']),
+      },
+      'signOut' when argument is Map => {
+        'attempt': owner(),
+        'connectionSha256': argument['connectionSha256'],
+      },
       'workspace' => {
         'attempt': (argument as Map)['attempt'],
         'argument': jsonEncode(argument['request']),
@@ -92,7 +109,16 @@ class AccountChannel {
       return (decodeBoundedObject(json, maxBytes: 4096)..['pixels'] = pixels)
           as T;
     }
-    if (reply is String) return decodeBoundedObject(reply, maxBytes: 4096) as T;
+    if (reply is String) {
+      // A sign-in result wraps the status frame with the authenticated identity.
+      final limit =
+          method == 'signInAdministrator' ||
+              method == 'resumeAdministrator' ||
+              route != null
+          ? 4352
+          : 4096;
+      return decodeBoundedObject(reply, maxBytes: limit) as T;
+    }
     throw const FormatException('account_response_invalid');
   }
 }

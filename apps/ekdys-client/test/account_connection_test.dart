@@ -60,6 +60,48 @@ void main() {
     },
   );
 
+  test('desktop management binds discovery, action and logout to the selected session', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channel = AccountChannel(const {
+      AccountCapability.jsonPayloads,
+    }, () => 3);
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    final digest = 'a' * 64;
+    final selectors = ['b' * 64];
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      final args = call.arguments as Map;
+      expect(args['attempt'], 3);
+      if (call.method == 'signIn') {
+        expect(args.containsKey('management'), isFalse);
+        expect(args['managementProfile'], 'admin');
+        expect(args['managementDigest'], digest);
+        expect(jsonDecode(args['managementSelectors']), selectors);
+        return jsonEncode({'role': 'administrator'});
+      }
+      expect(args['connectionSha256'], digest);
+      if (call.method == 'signOut') return null;
+      expect(call.method, 'manageAdministrator');
+      expect(jsonDecode(args['argument']), 'stop');
+      return jsonEncode({'state': 'stopped'});
+    });
+    final reply = await channel.invokeMethod<Map>('signIn', {
+      'attempt': 3,
+      'management': {
+        'profile': 'admin',
+        'digest': digest,
+        'selectors': selectors,
+      },
+    });
+    expect(reply?['role'], 'administrator');
+    final result = await channel.invokeMethod<Map>('manageAdministrator', {
+      'connectionSha256': digest,
+      'action': 'stop',
+    });
+    expect(result?['state'], 'stopped');
+    await channel.invokeMethod<void>('signOut', {'connectionSha256': digest});
+  });
+
   test(
     'desktop payloads bind commands to the session and keep avatars binary',
     () async {

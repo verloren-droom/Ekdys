@@ -27,6 +27,15 @@ bool Forget(std::string_view digest, std::string_view user) {
          SavedAccount::Remove();
 }
 
+std::unique_ptr<AccountTransport> Open(AccountTransport::Operation operation, const std::string& digest) {
+  std::string path;
+  ekdys_account_cli(&path, [](void* destination, Bytes value) {
+    static_cast<std::string*>(destination)->assign(value.text());
+  });
+  if (path.empty()) return {};
+  return AccountTransport::Open(path, operation, digest);
+}
+
 struct Exchange {
   AccountTransport& transport;
   AccountReply& reply;
@@ -70,6 +79,8 @@ bool AccountRequest::Prepare() {
     auto field = labels.extract(key);
     return field ? std::move(field.mapped()) : std::string{};
   };
+  administrator = method == "signInAdministrator" || method == "resumeAdministrator";
+  if (administrator) method = method == "signInAdministrator" ? "signIn" : "resume";
   if (method == "signIn" || method == "resume") {
     profile = take("publicProfile");
     digest = take("connectionSha256");
@@ -87,6 +98,7 @@ bool AccountRequest::Prepare() {
     return true;
   } else {
     argument = take("argument");
+    digest = take("connectionSha256");
     if (attempt <= 0 || argument.size() > 16384) return false;
   }
   if (method == "signIn" || method == "changePassword") {
@@ -99,12 +111,15 @@ bool AccountRequest::Prepare() {
     }
     return !labels[form.login ? "invalidAccount" : "passwordMismatch"].empty();
   }
-  return method == "resume" || method == "signOut" || method == "profile" ||
+  return method == "manageAdministrator" || method == "resume" || method == "signOut" || method == "profile" ||
          method == "checkSession" || method == "setAvatar" || method == "setNickname" ||
          method == "withdrawAvatar" || method == "workspace" || method == "announcement";
 }
 
-AccountRequest::~AccountRequest() { ClearPasswords(); }
+AccountRequest::~AccountRequest() {
+  ClearPasswords();
+  if (method == "manageAdministrator") Erase(argument);
+}
 
 AccountForm AccountRequest::Form() const {
   if (method == "signIn") {
@@ -134,6 +149,8 @@ const char* AccountRequest::Validate(std::string_view repeated) {
 
 struct AccountWorker::Session {
   int64_t attempt = 0;
+  bool administrator = false;
+  std::string profile, origin, library, digest, account;
   std::unique_ptr<SavedAccount> recovery;
   std::unique_ptr<AccountTransport> transport;
   std::unique_ptr<FrontendSession, decltype(&ekdys_account_release)> frontend{
@@ -203,13 +220,20 @@ void AccountWorker::Run() {
       Process(std::move(request));
       lock.lock();
       continue;
-    } else if (active_) {
+    } else if (active_ && active_->transport) {
       interruptible_ = active_->transport.get();
       lock.unlock();
       const bool work = active_->transport->WaitForWork();
       lock.lock();
       interruptible_ = nullptr;
       if (work || cancel_ || stop_) continue;
+      if (active_->administrator) {
+        lock.unlock();
+        active_->frontend.reset();
+        active_->transport.reset();
+        lock.lock();
+        continue;
+      }
       const auto ended = active_->attempt;
       lock.unlock();
       active_.reset();
@@ -309,37 +333,96 @@ std::unique_ptr<AccountWorker::Session> AccountWorker::Login(
     if (status == SavedAccount::Status::unavailable) reply.storage_unavailable = request.attempt;
     if (status != SavedAccount::Status::ready) return {};
   }
-  std::string path;
-  ekdys_account_cli(&path, [](void* destination, Bytes value) {
-    static_cast<std::string*>(destination)->assign(value.text());
-  });
-  if (path.empty() || Cancelled()) {
-    reply.error = kFailed;
+  next->profile = request.profile;
+  next->digest = request.digest;
+  next->origin = request.origin;
+  next->library = request.library;
+  next->account = resume ? std::string(record.user()) : request.account;
+  next->administrator = request.administrator;
+  if (!resume && !request.administrator && request.labels.count("managementProfile")) {
+    const auto& alternate = request.labels.at("managementProfile");
+    const auto route = ekdys_account_route(View(request.profile), View(alternate),
+        View(request.labels["managementSelectors"]), View(request.account), View(request.origin),
+        &next->origin, [](void* origin, Bytes value) {
+          static_cast<std::string*>(origin)->assign(value.text());
+        });
+    if (route < 0) {
+      reply.error = kFailed;
+      return {};
+    }
+    if (route == 1) {
+      next->administrator = true;
+      next->profile = alternate;
+      next->digest = request.labels["managementDigest"];
+    }
+  }
+  if (next->administrator) {
+    if (!Manage(*next, reply, request)) return {};
+    next->account = record.user();
+  } else if (!Connect(*next, reply, request.password)) {
     return {};
   }
-  next->transport = AccountTransport::Open(path, AccountTransport::Operation::login, request.digest);
-  if (!next->transport) {
-    reply.error = kFailed;
-    return {};
+  if (!next->administrator) {
+    next->profile = {};
+    next->library = {};
+    next->account = {};
+    next->origin = {};
   }
-  Exchange exchange{*next->transport, reply, &record, request.digest};
+  return next;
+}
+
+bool AccountWorker::Connect(Session& session, AccountReply& reply, std::string_view password) {
+  auto transport = Open(AccountTransport::Operation::login, session.digest);
+  if (!transport) {
+    reply.error = kFailed;
+    return false;
+  }
+  Exchange exchange{*transport, reply, session.recovery.get(), session.digest};
   const auto channel = exchange.Channel();
-  const Credentials fields{View(request.profile), View(request.digest), View(request.origin),
-                           resume ? View(record.user()) : View(request.account), View(request.password),
-                           resume ? View(record.token()) : Bytes{}, View(request.library)};
+  const Credentials fields{View(session.profile), View(session.digest), View(session.origin),
+                           View(session.account), View(password), password.empty() ? View(session.recovery->token()) : Bytes{},
+                           View(session.library)};
   {
     std::lock_guard lock(mutex_);
-    if (cancel_ || stop_) return {};
-    interruptible_ = next->transport.get();
+    if (cancel_ || stop_) return false;
+    interruptible_ = transport.get();
   }
-  next->frontend.reset(ekdys_account_login(&channel, &fields));
-  Erase(request.password);
+  session.frontend.reset(ekdys_account_login(&channel, &fields));
   {
     std::lock_guard lock(mutex_);
     interruptible_ = nullptr;
-    if (cancel_ || stop_ || !next->frontend || !reply.error.empty()) return {};
+    if (cancel_ || stop_ || !session.frontend || !reply.error.empty()) return false;
   }
-  return next;
+  session.transport = std::move(transport);
+  return true;
+}
+
+bool AccountWorker::Manage(Session& session, AccountReply& reply, AccountRequest& request) {
+  const bool login = request.method == "signIn" || request.method == "resume";
+  const bool revoke = request.method == "signOut";
+  auto transport = Open(AccountTransport::Operation::management, session.digest);
+  if (!transport) {
+    reply.error = kFailed;
+    return false;
+  }
+  Exchange exchange{*transport, reply, session.recovery.get(), session.digest};
+  const auto channel = exchange.Channel();
+  const Credentials fields{View(session.profile), View(session.digest), View(session.origin),
+                           View(session.account), View(request.password),
+                           request.password.empty() ? View(session.recovery->token()) : Bytes{}, {}};
+  {
+    std::lock_guard lock(mutex_);
+    if (cancel_ || stop_) return false;
+    interruptible_ = transport.get();
+  }
+  const bool changed = ekdys_account_manage(&channel, &fields, View(request.argument), login, revoke);
+  request.ClearPasswords();
+  if (reply.error.empty() && !transport->Finish(exchange.deadline)) {
+    reply.error = changed ? "account_management_unknown" : kFailed;
+  }
+  std::lock_guard lock(mutex_);
+  interruptible_ = nullptr;
+  return !cancel_ && !stop_ && reply.error.empty();
 }
 
 void AccountWorker::Execute(AccountRequest& request, AccountReply& reply) {
@@ -352,6 +435,32 @@ void AccountWorker::Execute(AccountRequest& request, AccountReply& reply) {
     return;
   }
   if (!active_ || active_->attempt != request.attempt) {
+    reply.error = kFailed;
+    return;
+  }
+  if (active_->administrator) {
+    if (method == "workspace") {
+      if (!active_->transport) {
+        AccountReply login;
+        if (!Connect(*active_, login, {})) {
+          reply.error = "account_workspace_unavailable";
+          return;
+        }
+      }
+    } else {
+      if ((method != "manageAdministrator" && method != "signOut") || request.digest != active_->digest) {
+        reply.error = kFailed;
+        return;
+      }
+      Manage(*active_, reply, request);
+      if (method == "signOut") {
+        reply.ended = active_->attempt;
+        if (!Forget(active_->digest, active_->account)) reply.error = kStorageFailed;
+        active_.reset();
+      }
+      return;
+    }
+  } else if (method == "manageAdministrator" || (method == "signOut" && !request.digest.empty())) {
     reply.error = kFailed;
     return;
   }
@@ -377,6 +486,11 @@ void AccountWorker::Execute(AccountRequest& request, AccountReply& reply) {
   }
   if (reply.error == "account_password_rejected" ||
       reply.error == "account_workspace_unavailable") return;
+  if (active_->administrator && !reply.error.empty()) {
+    active_->frontend.reset();
+    active_->transport.reset();
+    return;
+  }
   if (terminal || !reply.error.empty()) {
     reply.ended = active_->attempt;
     const auto& record = *active_->recovery;

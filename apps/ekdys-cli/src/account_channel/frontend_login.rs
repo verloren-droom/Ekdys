@@ -1,5 +1,7 @@
 //! Native login selection and identity receipt, independent of the window and IPC.
 
+mod management;
+
 use super::{
     FrontendFrames, FrontendSession, ReplyKind,
     server_frames::{parse_request, selected_public_profile},

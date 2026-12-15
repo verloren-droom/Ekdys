@@ -406,6 +406,18 @@ impl ServerProfile {
         }
     }
 
+    pub fn administrator_for(&self, account: &Self) -> bool {
+        self.administrator_profile()
+            && !account.administrator_profile()
+            && self.account_deployment == account.account_deployment
+            && self.address == account.address
+            && self.certificate == account.certificate
+            && self.crl_sha256 == account.crl_sha256
+            && self.roots == account.roots
+            && self.crls == account.crls
+            && matches!((self.endpoint(), account.endpoint()), (Ok((a, _)), Ok((b, _))) if a == b)
+    }
+
     pub fn administrator_profile(&self) -> bool {
         self.account_role.as_deref() == Some("administrator")
     }

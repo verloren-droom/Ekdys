@@ -34,6 +34,29 @@ struct Login<'a> {
 }
 
 impl Login<'_> {
+    fn new_token(&self) -> Result<Option<Zeroizing<String>>> {
+        if !self.resume.is_empty() {
+            return Ok(None);
+        }
+        let mut bytes = Zeroizing::new([0; 32]);
+        SystemRandom::new()
+            .fill(bytes.as_mut())
+            .map_err(|_| FAILED)?;
+        Ok(Some(Zeroizing::new(encode_hex(bytes.as_ref()))))
+    }
+
+    fn credential<'a>(&'a self, token: &'a Option<Zeroizing<String>>) -> FrontendCredential<'a> {
+        match token {
+            Some(token) => FrontendCredential::Password {
+                password: self.password,
+                remember: Some(token.as_str()),
+            },
+            None => FrontendCredential::Resume {
+                resume: self.resume,
+            },
+        }
+    }
+
     fn authenticate(
         &self,
         output: &mut impl Write,
@@ -43,22 +66,8 @@ impl Login<'_> {
         if selection.origin() != self.origin {
             return Err(FAILED);
         }
-        let mut token = None;
-        let credential = if self.resume.is_empty() {
-            let mut bytes = Zeroizing::new([0; 32]);
-            SystemRandom::new()
-                .fill(bytes.as_mut())
-                .map_err(|_| FAILED)?;
-            token = Some(Zeroizing::new(encode_hex(bytes.as_ref())));
-            FrontendCredential::Password {
-                password: self.password,
-                remember: token.as_ref().map(|value| value.as_str()),
-            }
-        } else {
-            FrontendCredential::Resume {
-                resume: self.resume,
-            }
-        };
+        let token = self.new_token()?;
+        let credential = self.credential(&token);
         let frames = FrontendFrames::begin(self.binding, output)?;
         let library = (!self.library.is_empty()).then_some(self.library);
         selection.send(&frames, output, self.account, credential, library)?;

@@ -3,9 +3,17 @@
 #![allow(unsafe_code)]
 
 use super::{FAILED, Login, Result, bundle, command};
-use ekdys_cli::{account_channel::FrontendSession, server_profile::MAX_PROFILE_BYTES};
+use ekdys_cli::{
+    account_channel::{FrontendLogin, FrontendSession},
+    server_profile::{MAX_PROFILE_BYTES, ServerProfile},
+};
 use ekdys_core::encoding::parse_user_id;
-use ekdys_peer::account::{avatar, email, password};
+use ekdys_peer::account::{
+    avatar, email,
+    management::{Action, MAX_BYTES},
+    password,
+    services::administrator_selector,
+};
 use serde_json::json;
 use std::{ffi::c_void, io, panic::AssertUnwindSafe, ptr, slice, str};
 
@@ -117,6 +125,152 @@ pub struct Credentials {
     library: Bytes,
 }
 
+impl Credentials {
+    fn login(&self) -> Result<Login<'_>> {
+        Ok(Login {
+            profile: self.profile.text(MAX_PROFILE_BYTES)?,
+            binding: self.binding.text(64)?,
+            origin: self.origin.text(267)?,
+            account: self.account.text(254)?,
+            password: self.password.text(password::MAX_USER_PASSWORD_BYTES)?,
+            resume: self.resume.text(64)?,
+            library: self.library.text(4096)?,
+        })
+    }
+}
+
+// Return a distinct failure for malformed discovery so a password never falls
+// back to the ordinary endpoint after an invalid route.
+#[unsafe(no_mangle)]
+pub extern "C" fn ekdys_account_route(
+    account: Bytes,
+    management: Bytes,
+    selectors: Bytes,
+    user: Bytes,
+    origin: Bytes,
+    context: *mut c_void,
+    selected: extern "C" fn(*mut c_void, Bytes),
+) -> i32 {
+    let select = || -> Result<i32> {
+        let account = ServerProfile::parse_public(account.read(MAX_PROFILE_BYTES)?)?;
+        let management = ServerProfile::parse_public(management.read(MAX_PROFILE_BYTES)?)?;
+        let (authority, _) = management.password_selection()?.ok_or(FAILED)?;
+        let selectors: Vec<&str> =
+            serde_json::from_slice(selectors.read(150)?).map_err(|_| FAILED)?;
+        if account.origin() != origin.text(267)?
+            || !management.administrator_for(&account)
+            || !(1..=2).contains(&selectors.len())
+            || selectors
+                .iter()
+                .any(|selector| ekdys_core::encoding::parse_hex::<32>(selector).is_none())
+        {
+            return Err(FAILED);
+        }
+        let selector = administrator_selector(authority, user.text(254)?);
+        if !selectors.contains(&selector.as_str()) {
+            return Ok(0);
+        }
+        selected(context, Bytes::from(management.origin().as_bytes()));
+        Ok(1)
+    };
+    std::panic::catch_unwind(select)
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ekdys_account_manage(
+    channel: &Channel,
+    fields: &Credentials,
+    argument: Bytes,
+    signing_in: bool,
+    revoke: bool,
+) -> bool {
+    channel
+        .run(|| {
+            let login = fields.login()?;
+            let selection = FrontendLogin::new(login.profile, login.binding)?;
+            if selection.origin() != login.origin {
+                return Err(FAILED);
+            }
+            let action = if signing_in || revoke {
+                Action::Status
+            } else {
+                let action =
+                    serde_json::from_slice(argument.read(MAX_BYTES)?).map_err(|_| FAILED)?;
+                match action {
+                    Action::Status
+                    | Action::Start
+                    | Action::Stop
+                    | Action::Restart
+                    | Action::CheckNativeUpdate
+                    | Action::ApplyNativeUpdate(_)
+                    | Action::PublishPackages(_)
+                    | Action::Maintenance(_)
+                    | Action::Registration(_)
+                    | Action::Users(_)
+                    | Action::UserDetails { .. }
+                    | Action::Announcement(_)
+                    | Action::ProfileModeration(_)
+                    | Action::FileTransferPolicy(_)
+                    | Action::NetworkPolicy(_)
+                    | Action::Plugin(_)
+                    | Action::ReviewPlugin(_)
+                    | Action::PluginLogo(_)
+                    | Action::ConfigurePlugin(_)
+                    | Action::PluginStorage(_) => action,
+                    _ => return Err(FAILED),
+                }
+            };
+            let token = login.new_token()?;
+            let mut value = selection.manage(
+                &mut &*channel,
+                &mut &*channel,
+                login.account,
+                login.credential(&token),
+                &action,
+                revoke,
+            )?;
+            if signing_in {
+                if !matches!(value["state"].as_str(), Some("ready" | "stopped"))
+                    || !value["generation"].is_u64()
+                {
+                    return Err(FAILED);
+                }
+                let subject = if email::valid_mailbox(login.account) {
+                    value
+                        .as_object_mut()
+                        .and_then(|status| status.remove("accountId"))
+                        .ok_or(FAILED)?
+                } else {
+                    json!(login.account)
+                };
+                let user = subject
+                    .as_str()
+                    .filter(|id| parse_user_id(id).is_some())
+                    .ok_or(FAILED)?;
+                if let Some(token) = token {
+                    (channel.remember)(
+                        channel.context,
+                        Bytes::from(user.as_bytes()),
+                        Bytes::from(token.as_bytes()),
+                    );
+                }
+                value = json!({"id":user, "role":"administrator", "status":value});
+            }
+            if !revoke {
+                (channel.deliver)(
+                    channel.context,
+                    Bytes::from(value.to_string().as_bytes()),
+                    Bytes::from(&[]),
+                );
+            }
+            Ok(action.changes_state())
+        })
+        .unwrap_or(false)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ekdys_account_login(
     channel: &Channel,
@@ -124,15 +278,7 @@ pub extern "C" fn ekdys_account_login(
 ) -> *mut FrontendSession {
     channel
         .run(|| {
-            let login = Login {
-                profile: fields.profile.text(MAX_PROFILE_BYTES)?,
-                binding: fields.binding.text(64)?,
-                origin: fields.origin.text(267)?,
-                account: fields.account.text(254)?,
-                password: fields.password.text(password::MAX_USER_PASSWORD_BYTES)?,
-                resume: fields.resume.text(64)?,
-                library: fields.library.text(4096)?,
-            };
+            let login = fields.login()?;
             let (session, token) = login.authenticate(&mut &*channel, &mut &*channel)?;
             let value = json!({"id": session.id(), "traffic": session.traffic()}).to_string();
             (channel.deliver)(
