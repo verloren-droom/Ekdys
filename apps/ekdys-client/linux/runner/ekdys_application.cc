@@ -14,11 +14,13 @@
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "launch_at_login.h"
+#include "workspace_windows.h"
 
 struct _EkdysApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   gboolean plugin_preview;
+  GtkWidget* main_window;
   DesktopTray* tray;
 };
 
@@ -61,12 +63,15 @@ static void on_first_frame(EkdysApplication*, FlView* view) {
 static void ekdys_application_activate(GApplication* application) {
   EkdysApplication* self = EKDYS_APPLICATION(application);
 
-  if (GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(application))) {
-    gtk_window_present(existing);
+  if (self->main_window) {
+    gtk_window_present(GTK_WINDOW(self->main_window));
     return;
   }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->main_window = GTK_WIDGET(window);
+  g_signal_connect(window, "destroy", G_CALLBACK(gtk_widget_destroyed),
+                   &self->main_window);
   if (self->plugin_preview) {
     gtk_window_set_default_size(window, 680, 580);
     gtk_widget_set_size_request(GTK_WIDGET(window), 320, 230);
@@ -112,6 +117,8 @@ static void ekdys_application_activate(GApplication* application) {
   g_autoptr(FlMethodChannel) client = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "app.ekdys/client", FL_METHOD_CODEC(codec));
   start_client_notifications(application);
+  register_file_drop(view);
+  register_workspace_windows(window, view);
   register_attachment_clipboard(client, window, [](GtkWindow* window, FlMethodCall* call) {
     auto* app = window ? gtk_window_get_application(window) : nullptr;
     if (handle_client_notification(app ? G_APPLICATION(app) : nullptr, call)) return;
@@ -143,7 +150,6 @@ static void ekdys_application_activate(GApplication* application) {
   });
   register_account_window(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   register_keyboard_presence(view);
-  register_file_drop(view);
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   delete self->tray;
   self->tray = new DesktopTray(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);

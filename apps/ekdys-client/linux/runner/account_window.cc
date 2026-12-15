@@ -1,4 +1,5 @@
 #include "account_window.h"
+#include "workspace_windows.h"
 
 #include "../../desktop/account_controller.h"
 #include "../../desktop/account_ffi.h"
@@ -229,7 +230,9 @@ class AccountWindow {
       gtk_widget_destroy(content_);
       gtk_widget_set_sensitive(dialog_, TRUE);
     } else {
-      dialog_ = gtk_dialog_new_with_buttons(labels.at("title").c_str(), window_, GTK_DIALOG_MODAL,
+      auto* parent = active_client_window(window_);
+      dialog_ = gtk_dialog_new_with_buttons(labels.at("title").c_str(),
+          parent ? parent : window_, GTK_DIALOG_MODAL,
           labels.at("cancel").c_str(), GTK_RESPONSE_CANCEL,
           labels.at("submit").c_str(), GTK_RESPONSE_OK, nullptr);
       gtk_window_set_resizable(GTK_WINDOW(dialog_), FALSE);

@@ -1,4 +1,5 @@
 #include "attachment_clipboard.h"
+#include "workspace_windows.h"
 
 #include <memory>
 #include <vector>
@@ -96,7 +97,7 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
                              : nullptr;
     if (g_str_equal(method, "copyLocalAttachment")) {
       g_autoptr(FlValue) value = fl_value_new_bool(
-          clipboard && Foreground(window) && Copy(clipboard, window, args));
+          clipboard && active_client_window(window) && Copy(clipboard, window, args));
       fl_method_call_respond_success(call, value, nullptr);
     } else if (g_str_equal(method, "pasteLocalAttachment") ||
                g_str_equal(method, "attachmentClipboardLimit")) {
@@ -107,7 +108,7 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
         g_autoptr(FlValue) value =
             clipboard ? fl_value_new_int(kAttachmentLimit) : nullptr;
         fl_method_call_respond_success(call, value, nullptr);
-      } else if (!clipboard || !Foreground(window) || pending_ ||
+      } else if (!clipboard || !active_client_window(window) || pending_ ||
                  outstanding_ >= 2) {
         fl_method_call_respond_success(call, nullptr, nullptr);
       } else {
@@ -140,11 +141,6 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
     bool attachment;
   };
 
-  static bool Foreground(GtkWindow* window) {
-    return window && gtk_window_is_active(window) &&
-           gtk_widget_get_visible(GTK_WIDGET(window));
-  }
-
   static gboolean Expire(gpointer data) {
     auto* self = static_cast<Clipboard*>(data);
     self->timeout_ = 0;
@@ -171,7 +167,7 @@ class Clipboard : public std::enable_shared_from_this<Clipboard> {
     --self->outstanding_;
     if (self->current_ != read.get()) return;
     g_autoptr(GtkWindow) window = GTK_WINDOW(g_weak_ref_get(&self->window_));
-    if (!Foreground(window) || g_get_monotonic_time() >= self->deadline_) {
+    if (!active_client_window(window) || g_get_monotonic_time() >= self->deadline_) {
       self->Finish();
       return;
     }
@@ -224,15 +220,7 @@ struct ClientMethods {
 void register_attachment_clipboard(FlMethodChannel* channel, GtkWindow* window,
                                    ClientMethodHandler fallback) {
   auto owner = std::make_shared<Clipboard>(window);
-  g_signal_connect_data(
-      window, "notify::is-active",
-      G_CALLBACK(+[](GtkWindow* source, GParamSpec*, gpointer data) {
-        if (!gtk_window_is_active(source))
-          (*static_cast<Owner*>(data))->Finish();
-      }),
-      new Owner(owner),
-      [](gpointer data, GClosure*) { delete static_cast<Owner*>(data); },
-      static_cast<GConnectFlags>(0));
+  on_client_blur(window, [owner] { owner->Finish(); });
   g_signal_connect_data(
       window, "destroy", G_CALLBACK(+[](GtkWidget* source, gpointer data) {
         (*static_cast<Owner*>(data))->Finish();

@@ -278,6 +278,13 @@ jobs:
           "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
             --concurrency=1 "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
             test/bridge_process_test.dart
+      - name: Exercise independent Linux workspaces on the same engine
+        if: matrix.platform == 'linux'
+        working-directory: apps/ekdys-client
+        run: |
+          "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics build linux \
+            --release --no-pub --target test/journeys/workspace_windows.dart
+          xvfb-run -a timeout 30s build/linux/x64/release/bundle/Ekdys
       - name: Verify Windows install, launch, and uninstall
         if: matrix.platform == 'windows'
         env:

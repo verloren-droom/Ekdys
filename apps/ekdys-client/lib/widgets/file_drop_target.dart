@@ -37,7 +37,7 @@ class _FileDropTargetState extends State<FileDropTarget> {
   int? _id;
   ModalRoute<dynamic>? _route;
   ScrollableState? _scrollable;
-  Rect? _region;
+  ({int view, FileDropKind kind, Rect rect})? _region;
   bool _highlighted = false;
   bool _usesPaths = false;
 
@@ -154,19 +154,22 @@ class _FileDropTargetState extends State<FileDropTarget> {
   }
 
   void _register(Rect? rect) {
-    if (_region == rect) return;
-    _region = rect;
+    final region = rect == null
+        ? null
+        : (view: View.of(context).viewId, kind: widget.kind, rect: rect);
+    if (_region == region) return;
+    _region = region;
     unawaited(
       _platform
           .invokeMethod<void>('region', [
             _id,
-            if (rect != null) ...[
-              widget.kind.name,
-              View.of(context).viewId,
-              rect.left,
-              rect.top,
-              rect.width,
-              rect.height,
+            if (region != null) ...[
+              region.kind.name,
+              region.view,
+              region.rect.left,
+              region.rect.top,
+              region.rect.width,
+              region.rect.height,
             ],
           ])
           .onError<MissingPluginException>((_, _) {}),

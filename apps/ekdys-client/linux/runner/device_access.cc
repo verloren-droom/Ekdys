@@ -1,6 +1,7 @@
 #include "device_access.h"
 
 #include "client_notifications.h"
+#include "workspace_windows.h"
 
 #include <cstring>
 #include <memory>
@@ -33,8 +34,7 @@ struct Clipboard {
   }
   bool foreground() {
     g_autoptr(GObject) owner = G_OBJECT(g_weak_ref_get(&window));
-    return owner && gtk_window_is_active(GTK_WINDOW(owner)) &&
-           gtk_widget_get_visible(GTK_WIDGET(owner));
+    return owner && active_client_window(GTK_WINDOW(owner));
   }
 };
 
@@ -73,14 +73,6 @@ gboolean expired(gpointer data) {
   state.timeout = 0;
   finish(state, "timeout");
   return G_SOURCE_REMOVE;
-}
-
-void focus_changed(GtkWindow* window, GParamSpec*, gpointer data) {
-  auto& state = **static_cast<Owner*>(data);
-  if (!state.foreground()) {
-    finish(state, "cancelled");
-    cancel_plugin_notification(window_application(window), nullptr);
-  }
 }
 
 void received(GtkClipboard*, GtkSelectionData* selection, gpointer data) {
@@ -198,8 +190,10 @@ void register_device_access(GtkWindow* window, FlBinaryMessenger* messenger) {
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   g_autoptr(FlMethodChannel) channel = fl_method_channel_new(messenger, "app.ekdys/device", FL_METHOD_CODEC(codec));
   auto owner = std::make_shared<Clipboard>(window);
-  g_signal_connect_data(window, "notify::is-active", G_CALLBACK(focus_changed), new Owner(owner),
-      [](gpointer data, GClosure*) { delete static_cast<Owner*>(data); }, static_cast<GConnectFlags>(0));
+  on_client_blur(window, [owner, window] {
+    finish(*owner, "cancelled");
+    cancel_plugin_notification(window_application(window), nullptr);
+  });
   fl_method_channel_set_method_call_handler(channel, handle, new Owner(owner),
       [](gpointer data) { delete static_cast<Owner*>(data); });
 }

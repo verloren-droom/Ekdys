@@ -11,8 +11,10 @@
 namespace {
 
 constexpr guint kDropTimeoutMs = 2000;
+constexpr char kFileDrop[] = "ekdys-file-drop";
 
 struct Region {
+  int64_t view;
   file_drop::Kind kind;
   double x, y, width, height;
 
@@ -23,7 +25,7 @@ struct Region {
 
 class FileDrop : public std::enable_shared_from_this<FileDrop> {
  public:
-  explicit FileDrop(FlView* view) : widget_(GTK_WIDGET(view)) {
+  explicit FileDrop(FlView* view) {
     g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
     auto* messenger = fl_engine_get_binary_messenger(fl_view_get_engine(view));
     channel_ = fl_method_channel_new(messenger, "app.ekdys/file-drop",
@@ -40,7 +42,20 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
     g_clear_object(&channel_);
     Finish(false);
     g_clear_object(&query_);
-    widget_ = nullptr;
+  }
+
+  void Detach(GtkWidget* widget) {
+    auto view = fl_view_get_id(FL_VIEW(widget));
+    g_signal_handlers_disconnect_by_data(widget, this);
+    if (widget_ == widget) Finish(false);
+    for (auto it = regions_.begin(); it != regions_.end();) {
+      if (it->second.view == view) {
+        if (it->first == highlight_) Highlight(0);
+        it = regions_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   static gboolean Motion(GtkWidget* widget, GdkDragContext* context, gint x,
@@ -63,6 +78,7 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
     const auto id = self.Target(widget, context, x, y);
     self.Highlight(0);
     if (!id) return FALSE;
+    self.widget_ = widget;
     self.context_ = GDK_DRAG_CONTEXT(g_object_ref(context));
     self.id_ = id;
     self.x_ = x;
@@ -73,11 +89,11 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
     return TRUE;
   }
 
-  static void Received(GtkWidget*, GdkDragContext* context, gint, gint,
+  static void Received(GtkWidget* widget, GdkDragContext* context, gint, gint,
                        GtkSelectionData* selection, guint, guint,
                        gpointer data) {
     auto& self = *static_cast<FileDrop*>(data);
-    if (self.context_ != context || self.query_) return;
+    if (self.widget_ != widget || self.context_ != context || self.query_) return;
     const gint size = gtk_selection_data_get_length(selection);
     if (size <= 0 || size > 128 * 1024 ||
         gtk_selection_data_get_data_type(selection) != self.uri_list_ ||
@@ -155,7 +171,15 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
     if (coordinates[2] <= 0 || coordinates[3] <= 0 ||
         (regions_.size() == 64 && regions_.count(id) == 0))
       return false;
-    regions_[id] = {kind, coordinates[0], coordinates[1], coordinates[2],
+    const auto view = fl_value_get_int(fl_value_get_list_value(args, 2));
+    if (view < 0) return false;
+    const auto previous = regions_.find(id);
+    if (previous != regions_.end() &&
+        (previous->second.view != view || previous->second.kind != kind)) {
+      if (highlight_ == id) Highlight(0);
+      if (id_ == id) Finish(false);
+    }
+    regions_[id] = {view, kind, coordinates[0], coordinates[1], coordinates[2],
                     coordinates[3]};
     return true;
   }
@@ -166,8 +190,9 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
         !(gdk_drag_context_get_actions(context) & GDK_ACTION_COPY) ||
         gtk_drag_dest_find_target(widget, context, nullptr) != uri_list_)
       return 0;
+    const auto view = fl_view_get_id(FL_VIEW(widget));
     for (auto it = regions_.rbegin(); it != regions_.rend(); ++it) {
-      if (it->second.Contains(x, y)) return it->first;
+      if (it->second.view == view && it->second.Contains(x, y)) return it->first;
     }
     return 0;
   }
@@ -205,6 +230,7 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
                           gtk_widget_is_drawable(self->widget_) &&
                           (directory || type == G_FILE_TYPE_REGULAR) &&
                           region != self->regions_.end() &&
+                          region->second.view == fl_view_get_id(FL_VIEW(self->widget_)) &&
                           region->second.Contains(self->x_, self->y_) &&
                           file_drop::Accepts(region->second.kind, self->path_,
                                              directory, '/');
@@ -230,10 +256,11 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
       gtk_drag_finish(drop, accepted, FALSE, time_);
     }
     path_.clear();
+    widget_ = nullptr;
     id_ = 0;
   }
 
-  GtkWidget* widget_;
+  GtkWidget* widget_ = nullptr;
   FlMethodChannel* channel_ = nullptr;
   const GdkAtom uri_list_ = gdk_atom_intern_static_string("text/uri-list");
   std::map<int64_t, Region> regions_;
@@ -250,7 +277,20 @@ class FileDrop : public std::enable_shared_from_this<FileDrop> {
 void register_file_drop(FlView* view) {
   using Owner = std::shared_ptr<FileDrop>;
   auto* owner = new Owner(std::make_shared<FileDrop>(view));
+  g_object_set_data_full(G_OBJECT(view), kFileDrop, owner,
+                         [](gpointer data) { delete static_cast<Owner*>(data); });
+  attach_file_drop(view, view);
+}
+
+void attach_file_drop(FlView* main, FlView* view) {
+  auto* owner = static_cast<std::shared_ptr<FileDrop>*>(
+      g_object_get_data(G_OBJECT(main), kFileDrop));
   auto* widget = GTK_WIDGET(view);
+  if (view != main) {
+    using Owner = std::shared_ptr<FileDrop>;
+    g_object_set_data_full(G_OBJECT(view), "ekdys-file-drop-owner", new Owner(*owner),
+                           [](gpointer data) { delete static_cast<Owner*>(data); });
+  }
   gchar target_name[] = "text/uri-list";
   GtkTargetEntry target{target_name, 0, 0};
   gtk_drag_dest_set(widget, static_cast<GtkDestDefaults>(0), &target, 1,
@@ -264,11 +304,10 @@ void register_file_drop(FlView* view) {
   g_signal_connect(widget, "drag-data-received", G_CALLBACK(FileDrop::Received),
                    owner->get());
   g_signal_connect(widget, "destroy",
-                   G_CALLBACK(+[](GtkWidget*, gpointer data) {
-                     static_cast<FileDrop*>(data)->Close();
+                   G_CALLBACK(+[](GtkWidget* source, gpointer data) {
+                     auto* drop = static_cast<FileDrop*>(data);
+                     drop->Detach(source);
+                     if (g_object_get_data(G_OBJECT(source), kFileDrop)) drop->Close();
                    }),
                    owner->get());
-  g_object_set_data_full(
-      G_OBJECT(widget), "ekdys-file-drop", owner,
-      [](gpointer data) { delete static_cast<Owner*>(data); });
 }
