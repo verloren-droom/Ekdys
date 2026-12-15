@@ -1,7 +1,7 @@
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, attachmentFormats, defaultAttachmentFormats, isAttachmentFormat, type AttachmentFormat } from "../shared/attachments.js";
 import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { account, exact, identifier, invalid, object, reply, select, type Fields } from "./records.js";
-import { messageText, normalizeForMatch } from "./text.js";
+import { messageText, normalizeForMatch } from "../shared/text.js";
 
 export const MODERATION = "moderation";
 const LIMIT = 16;

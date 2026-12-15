@@ -4,7 +4,7 @@ import { friendshipDirectory, FRIENDS_RECORD } from "./friends.js";
 
 import { groupSummary, readGroupMetadata } from "./groups.js";
 import { privateSummary, privateUnread } from "./private.js";
-import { messageText, normalizeForMatch } from "./text.js";
+import { messageText, normalizeForMatch } from "../shared/text.js";
 
 const MAX_CONVERSATIONS = 24;
 const PAGE_SIZE = 8;

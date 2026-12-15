@@ -8,7 +8,7 @@ import { mentionHighlights } from "../shared/mentions.js";
 import { messageExcerpt } from "../shared/message-excerpt.js";
 import { MAX_TEXT_BYTES } from "../shared/limits.js";
 import { groupAction, groupDetails, groupView, returnToChat, type GroupMessages, type GroupPanel } from "./group-details.js";
-import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
+import { closeSearch, previewSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
 
 declare const EKDYS_PREVIEW: boolean;
 
@@ -559,12 +559,7 @@ export function connected(
       ...(state.selected === target.key ? emptyHistory : {}),
     };
     else if (action === send) next = appendSent(state, projection, input.event, caller);
-    else if (action === "retract" && item) next = expired ? state : {
-      ...withdraw(state, item.id),
-      entries: state.entries.map(entry =>
-        entry.key === state!.selected && entry.lastMessageSequence === sequence
-          ? { ...entry, lastMessagePreview: null } : entry),
-    };
+    else if (action === "retract" && item) next = expired ? state : withdraw(state, item.id);
     else if (action === "mark-read") {
       next = { ...state, readThrough: number(projection.readThrough), entries: state.entries.map(entry =>
         entry.key === target.key ? { ...entry, unreadCount: number(projection.unreadCount) } : entry) };
@@ -594,8 +589,26 @@ export function previewConversation(input: WidgetInput, fallback: string, catalo
   };
   const entry = state.entries[0]!;
   const event = input.event;
-  if (!event) return state.options ? optionsView(state, entry, fallback, catalogs) :
-    conversationView(state, fallback, catalogs);
+  const rejected = { actionRejected: true as const };
+  if (!event) {
+    if (state.search) return { widgetVersion: 1 as const, state, view: searchView(state.search, fallback, catalogs) };
+    return state.options ? optionsView(state, entry, fallback, catalogs) : conversationView(state, fallback, catalogs);
+  }
+  if (state.search || event.action === startSearch) {
+    const { options, search, ...conversation } = state;
+    if (event.action === closeSearch || event.action === selectMatch &&
+        search?.matches.some(match => "m" + match.sequence === event.value)) {
+      return conversationView(conversation, fallback, catalogs);
+    }
+    let page: SearchState | undefined;
+    if (options && event.action === startSearch) page = searchPage("");
+    if (search && event.action === submitSearch && event.value) page = previewSearch(state.messages, event.value, null);
+    if (search?.before && event.action === selectMatch && event.value === "more") {
+      page = previewSearch(state.messages, search.query, search.before);
+    }
+    if (!page) return rejected;
+    return { widgetVersion: 1 as const, state: { ...conversation, search: page }, view: searchView(page, fallback, catalogs) };
+  }
   if (event.action === send && event.value?.trim()) {
     const sequence = sequenceOf(state.messages.at(-1)!) + 1;
     const sent = appendSent(state, {sequence}, event, caller);
@@ -611,8 +624,11 @@ export function previewConversation(input: WidgetInput, fallback: string, catalo
     const {options: _options, ...conversation} = state;
     return conversationView(conversation, fallback, catalogs);
   }
-  if (event.action === "retract" && event.value) return conversationView(withdraw(state, event.value), fallback, catalogs);
-  return {actionRejected: true as const};
+  if (event.action === "retract" && event.value &&
+      state.messages.some(item => item.id === event.value && item.side === "outgoing" && item.text != null)) {
+    return conversationView(withdraw(state, event.value), fallback, catalogs);
+  }
+  return rejected;
 }
 
 function optionsView(
@@ -625,7 +641,7 @@ function optionsView(
     ...(confirmingRemoval ? [
       { id: confirmRemoval, label: messages.removeFriend, destructive: true as const },
     ] : [
-      ...(EKDYS_PREVIEW ? [] : [{ id: startSearch, label: messages.searchHistory, icon: "search" as const }]),
+      { id: startSearch, label: messages.searchHistory, icon: "search" as const },
       ...(target.key.startsWith("group:") ? [{ id: groupDetails, label: messages.groupDetails }] : []),
       ...(target.friendship === undefined ? [] : [
         { id: removeFriendAction, label: messages.removeFriend, destructive: true as const },
@@ -788,7 +804,10 @@ function conversationView(
 }
 
 function withdraw(state: State, id: string): State {
-  return { ...state, messages: state.messages.map(item => {
+  const entries = state.entries.map(entry =>
+    entry.key === state.selected && "m" + entry.lastMessageSequence === id
+      ? { ...entry, lastMessagePreview: null } : entry);
+  return { ...state, entries, messages: state.messages.map(item => {
     if (item.side === undefined || item.text === null) return item;
     if (item.id === id) return { id, side: item.side, sender: item.sender!,
       ...(item.senderId === undefined ? {} : { senderId: item.senderId }), text: null,

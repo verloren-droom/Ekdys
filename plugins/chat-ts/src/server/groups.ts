@@ -4,7 +4,7 @@ import { displayTitle, parseJsonValue, type DataInput } from "../../../../sdk/ts
 import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { mentionedAccounts } from "../shared/mentions.js";
 import { canManageMember, isAssignableGroupRole, type AssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
-import { messageText } from "./text.js";
+import { messageText } from "../shared/text.js";
 import { account, cursor, exact, groupId, identifier, invalid, object, positiveSequence, reply, select, type Fields } from "./records.js";
 import { MODERATION, guardsMessage, messagePolicy, attachmentPolicy } from "./moderation.js";
 import { areFriends, FRIENDS_RECORD } from "./friends.js";

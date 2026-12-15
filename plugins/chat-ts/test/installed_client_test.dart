@@ -36,15 +36,21 @@ void main() {
         resources: await File.fromUri(server.resolve('resources.bin'))
             .readAsBytes(),
       );
-      final runtime = CliConnection(preview: true);
-      final bridge = ClientBridge(connection: runtime);
-      addTearDown(() async {
-        await bridge.close();
-        bridge.dispose();
-      });
-      await runtime.connect(cli);
-      await bridge.preview(package, reset: false, locale: 'en');
-      expect(bridge.error, isNull);
+      Future<ClientBridge> openPreview() async {
+        final runtime = CliConnection(preview: true);
+        final bridge = ClientBridge(connection: runtime);
+        addTearDown(() async {
+          await bridge.close();
+          bridge.dispose();
+        });
+        await runtime.connect(cli);
+        expect(runtime.capabilities, {'widget.echo', 'widget.preview'});
+        await bridge.preview(package, reset: false, locale: 'en');
+        expect(bridge.error, isNull);
+        return bridge;
+      }
+
+      final bridge = await openPreview();
       final initial = bridge.administration!;
       expect(initial.description['title'], 'Chat administration');
       Future<Map<String, Object?>> command(String operation, [String? value]) =>
@@ -58,6 +64,18 @@ void main() {
       await command('word_add', 'sample');
       await command('retract_window', '60');
       await command('set_max_count', '3');
+      final other = await openPreview();
+      final otherId = other.administration!.id;
+      Future<List> otherTerms() async =>
+          (await other.previewCommand(otherId, {
+                'operation': 'term_list',
+              }))['entries']
+              as List;
+      expect(await otherTerms(), isEmpty);
+      await other.previewCommand(otherId, {
+        'operation': 'word_add',
+        'value': 'separate',
+      });
       await bridge.preview(package, reset: false, locale: 'zh');
       expect(bridge.administration!.description['title'], '聊天管理');
       await expectLater(
@@ -75,6 +93,9 @@ void main() {
       expect((await command('window_status'))['retractMinutes'], 5);
       await bridge.stop();
       expect(bridge.administration, isNull);
+      expect(await otherTerms(), ['separate']);
+      await bridge.preview(package, reset: false, locale: 'en');
+      expect((await command('term_list'))['entries'], isEmpty);
     },
     skip: skip,
   );

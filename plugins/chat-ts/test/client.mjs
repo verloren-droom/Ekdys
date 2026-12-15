@@ -2,7 +2,37 @@ import assert from "node:assert/strict";
 import { parseWidgetSnapshot } from "../../../sdk/ts/dist/ekdys-sdk.js";
 import { loadHandler } from "./bundle.mjs";
 
+export function checkPreview(source) {
+  const run = loadHandler(source);
+  let state = null;
+  function render(action, value) {
+    const event = action ? { action, value } : null;
+    const { payload } = JSON.parse(run({ widgetVersion: 1, state, event, granted: [] }));
+    const next = parseWidgetSnapshot(JSON.stringify(payload));
+    if (state && !event) assert.deepEqual(next.state, state);
+    state = next.state;
+    return next.view;
+  }
+  assert.equal(render().items[0].text, "Hello!");
+  for (const value of ["Hello 2", "Hello 3", "Hello 4"]) render("send-message", value);
+  const withdrawn = render("retract", "m4");
+  assert.equal(withdrawn.items.at(-1).text, null);
+  assert.notEqual(withdrawn.navigation.items[0].detail, "Hello 4");
+  assert(render("conversation-options").actions.some(item => item.id === "search-history"));
+  render("search-history");
+  const found = render("search-text", "ＨＥＬＬＯ");
+  assert.deepEqual(found.navigation.items.map(item => item.id), ["m3", "m2", "more"]);
+  assert.deepEqual(render().navigation, found.navigation);
+  assert.deepEqual(render("search-match", "more").navigation.items.map(item => item.id), ["m1"]);
+  assert.equal(render("search-match", "m1").items[0].text, "Hello!");
+  render("conversation-options");
+  render("search-history");
+  assert.deepEqual(render("search-text", "Hello 4").navigation.items, []);
+  assert.equal(render("close-search").items.length, 4);
+}
+
 export function checkClient(source) {
+  assert.doesNotMatch(source, /Hello!|Alex/);
   const run = loadHandler(source);
   const granted = ["client.account.invoke", "client.notification.show"];
   const handle = input => run({ granted, ...input });

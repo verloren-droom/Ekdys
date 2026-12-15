@@ -1,14 +1,12 @@
 import { utf8Bytes, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { messageExcerpt, utf8Prefix } from "../shared/message-excerpt.js";
 import { account, cursor, exact, identifier, invalid, object, positiveSequence, type Fields } from "./records.js";
-import { messageText, normalizeForMatch } from "./text.js";
+import { messageText, normalizeForMatch, searchQuery } from "../shared/text.js";
 
 import { ATTACHMENT_MESSAGE, attachmentFormatMask, parseAttachmentReference, type AttachmentReference, type AttachmentFormat } from "../shared/attachments.js";
-import { MAX_MESSAGES, MAX_TEXT_BYTES } from "../shared/limits.js";
-const MAX_QUERY_BYTES = 96;
+import { MAX_MESSAGES, MAX_TEXT_BYTES, MESSAGE_PAGE_SIZE as PAGE_SIZE } from "../shared/limits.js";
 const MAX_QUOTE_BYTES = 96;
 
-const PAGE_SIZE = 2;
 const MAX_REPLY_BYTES = 2048;
 // Leave room in the host's 32 KiB record for the group roster and pending requests.
 const MAX_MESSAGE_HISTORY_BYTES = 28 * 1024;
@@ -123,10 +121,9 @@ export function messageCommand(fields: Fields, selector: "peer" | "group"): Mess
       const { query, sender } = fields;
       required.push("query");
       if (sender !== undefined) required.push("sender");
-      if (!exact(fields, ...required) || !messageText(query, MAX_QUERY_BYTES)) break;
-      const normalized = normalizeForMatch(query).trim();
-      const visible = normalized.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
-      if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(visible)) break;
+      if (!exact(fields, ...required)) break;
+      const normalized = searchQuery(query);
+      if (!normalized) break;
       return {
         operation, before, query: normalized,
         ...(sender === undefined ? {} : { sender: `user:${account(sender, "user:")}` }),

@@ -1,10 +1,15 @@
 import { readFile } from "node:fs/promises";
-import { checkClient } from "./client.mjs";
+import { fileURLToPath } from "node:url";
+import { compileTarget, readTarget } from "../../../sdk/ts/tools/build.mjs";
+import { checkClient, checkPreview } from "./client.mjs";
 import { checkAccountDeletion, checkAttachmentDelivery, checkServer } from "./server.mjs";
 
 export async function check({ target, script, languages, manifest }) {
   if (target === "client") {
     checkClient(script);
+    const project = fileURLToPath(new URL("../", import.meta.url));
+    const files = await readTarget(project, target);
+    checkPreview(await compileTarget(project, files, { preview: true }));
     return;
   }
   checkServer(script, languages, manifest);
