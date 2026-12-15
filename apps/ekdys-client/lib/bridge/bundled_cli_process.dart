@@ -35,8 +35,11 @@ class BundledCliProcess implements Process {
     }
   }
 
-  static Future<Process> start(String library) async {
-    final pid = await _channel.invokeMethod<int>('start', library);
+  static Future<Process> start(String? library) async {
+    final pid = await _channel.invokeMethod<int>(
+      library == null ? 'startPreview' : 'start',
+      library,
+    );
     if (pid == null || pid <= 0) throw StateError('gui_runtime_unavailable');
     return BundledCliProcess._(pid);
   }

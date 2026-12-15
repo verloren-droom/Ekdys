@@ -5,7 +5,9 @@ mod approvals;
 #[cfg(unix)]
 pub use approvals::SharedDecisions;
 mod device;
+mod preview;
 use crate::plugin_library as library;
+pub use preview::run_preview;
 pub mod request;
 mod updates;
 
@@ -66,6 +68,12 @@ pub struct WidgetAction {
     deny_unknown_fields
 )]
 enum Operation {
+    Preview {
+        manifest_bytes: usize,
+        source_bytes: usize,
+        resource_bytes: usize,
+        reset: bool,
+    },
     Open {
         directory: String,
     },
@@ -971,7 +979,7 @@ pub fn run(worker: &Path, library: Option<&Path>) -> Result<(), CallError> {
     let approvals = None::<SharedDecisions<'_>>;
     #[cfg(windows)]
     let approvals = None::<std::convert::Infallible>;
-    run_gui(Channel::stdio()?, worker, library, approvals)
+    run_gui(Channel::stdio()?, worker, library, approvals, false)
 }
 
 #[cfg(unix)]
@@ -983,7 +991,7 @@ pub fn run_shared(
     let channel = Channel::stdio()?;
     let remembered =
         SharedDecisions::new(library, keeper).map_err(|code| reject_startup(&channel, code))?;
-    run_gui(channel, worker, Some(library), Some(remembered))
+    run_gui(channel, worker, Some(library), Some(remembered), false)
 }
 
 fn reject_startup(channel: &Channel, code: &'static str) -> CallError {
@@ -1017,10 +1025,14 @@ fn run_gui(
     worker: &Path,
     path: Option<&Path>,
     remembered: Option<impl ApprovalStore>,
+    preview: bool,
 ) -> Result<(), CallError> {
     let library =
         open_library(path, remembered.is_some()).map_err(|code| reject_startup(&channel, code))?;
     let mut capabilities = vec!["widget.echo"];
+    if preview {
+        capabilities.push("widget.preview");
+    }
     if library.is_some() {
         capabilities.push("plugin.library");
     }
@@ -1065,6 +1077,11 @@ fn run_gui(
         };
         let input_deadline = started + REQUEST_TIMEOUT;
         let (operation, progress) = request(&text, &session, sequence)?;
+        if preview && !preview::allowed(&operation)
+            || !preview && matches!(operation, Operation::Preview { .. })
+        {
+            return Err("gui_operation_invalid".into());
+        }
         let closing = matches!(operation, Operation::Shutdown {});
         let network = matches!(
             operation,
@@ -1121,7 +1138,13 @@ fn run_gui(
                     )
                 })()
             }
-            Operation::OpenSelected {
+            Operation::Preview {
+                manifest_bytes,
+                source_bytes,
+                resource_bytes,
+                ..
+            }
+            | Operation::OpenSelected {
                 manifest_bytes,
                 source_bytes,
                 resource_bytes,
@@ -1141,7 +1164,11 @@ fn run_gui(
                 let manifest = channel.read_text(manifest_bytes, input_deadline)?;
                 let source = channel.read_text(source_bytes, input_deadline)?;
                 let resources = channel.read_bytes(resource_bytes, input_deadline)?;
-                if let Operation::PluginInstallSelected { sha256, .. } = operation {
+                if let Operation::Preview { reset, .. } = operation {
+                    Package::from_parts_with_resources(manifest, source, resources)
+                        .map_err(CallError::from)
+                        .and_then(|package| connection.preview(sequence, package, reset))
+                } else if let Operation::PluginInstallSelected { sha256, .. } = operation {
                     let control = package_control(input_deadline);
                     (|| {
                         connection.library()?;

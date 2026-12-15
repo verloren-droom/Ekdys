@@ -16,6 +16,9 @@ export 'languages/catalog.dart'
 final class ClientStrings {
   const ClientStrings(this.selectedLanguage);
   final ClientLanguage selectedLanguage;
+  String get pluginPreview => _text('pluginPreview');
+  String get previewReset => _text('previewReset');
+  String get previewBuildFailed => _text('previewBuildFailed');
 
   factory ClientStrings.resolve(Locale locale) {
     for (final language in clientLanguages) {

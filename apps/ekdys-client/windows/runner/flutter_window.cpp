@@ -9,8 +9,8 @@
 #include "device_access.h"
 #include "launch_at_login.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool preview)
+    : Win32Window(preview), project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -29,13 +29,21 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  plugin_runtime_ = std::make_unique<PluginRuntime>(
+      GetHandle(), flutter_controller_->engine()->messenger());
+  if (!preview_) RegisterClientServices();
+  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
+  flutter_controller_->ForceRedraw();
+  return true;
+}
+
+void FlutterWindow::RegisterClientServices() {
   RegisterPlugins(flutter_controller_->engine());
   account_ = std::make_unique<AccountWindow>(GetHandle(), flutter_controller_->engine()->messenger());
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
   devices_ = RegisterDeviceAccess(GetHandle(), *tray_, flutter_controller_->engine()->messenger());
-  plugin_runtime_ = std::make_unique<PluginRuntime>(
-      GetHandle(), flutter_controller_->engine()->messenger());
   client_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "app.ekdys/client",
@@ -95,20 +103,8 @@ bool FlutterWindow::OnCreate() {
     }
     result->Success();
   });
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
   file_drop_ = FileDrop::Register(flutter_controller_->view()->GetNativeWindow(),
                                   flutter_controller_->engine()->messenger());
-
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
-
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
-  flutter_controller_->ForceRedraw();
-
-  return true;
 }
 
 void FlutterWindow::OnDestroy() {

@@ -6,7 +6,13 @@ import UserNotifications
 /// A stale lock file is harmless: the kernel releases flock on process exit.
 @main
 enum EkdysMain {
+  static let pluginPreview = CommandLine.arguments.dropFirst().elementsEqual(["--plugin-preview"])
+
   static func main() {
+    if pluginPreview {
+      _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)
+      return
+    }
     do {
       let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: true)
@@ -191,6 +197,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   }
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if EkdysMain.pluginPreview { return .terminateNow }
     if finishing { return .terminateLater }
     guard let window = mainFlutterWindow as? MainFlutterWindow else {
       return super.applicationShouldTerminate(sender)

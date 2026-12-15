@@ -20,6 +20,7 @@ namespace {
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"EKDYS_MAIN_WINDOW";
+constexpr const wchar_t kPreviewClassName[] = L"EKDYS_PREVIEW_WINDOW";
 constexpr UINT kActivateMessage = WM_APP + 45;
 constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW;
 constexpr Win32Window::Size kMinimumContentSize{800, 520};
@@ -97,7 +98,7 @@ class WindowClassRegistrar {
 
   // Returns the name of the window class, registering the class if it hasn't
   // previously been registered.
-  const wchar_t* GetWindowClass();
+  const wchar_t* GetWindowClass(bool preview);
 
   // Unregisters the window class. Should only be called if there are no
   // instances of the window.
@@ -108,16 +109,16 @@ class WindowClassRegistrar {
 
   static WindowClassRegistrar* instance_;
 
-  bool class_registered_ = false;
+  const wchar_t* registered_class_ = nullptr;
 };
 
 WindowClassRegistrar* WindowClassRegistrar::instance_ = nullptr;
 
-const wchar_t* WindowClassRegistrar::GetWindowClass() {
-  if (!class_registered_) {
+const wchar_t* WindowClassRegistrar::GetWindowClass(bool preview) {
+  if (!registered_class_) {
     WNDCLASS window_class{};
     window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    window_class.lpszClassName = kWindowClassName;
+    window_class.lpszClassName = preview ? kPreviewClassName : kWindowClassName;
     window_class.style = CS_HREDRAW | CS_VREDRAW;
     window_class.cbClsExtra = 0;
     window_class.cbWndExtra = 0;
@@ -128,17 +129,17 @@ const wchar_t* WindowClassRegistrar::GetWindowClass() {
     window_class.lpszMenuName = nullptr;
     window_class.lpfnWndProc = Win32Window::WndProc;
     RegisterClass(&window_class);
-    class_registered_ = true;
+    registered_class_ = window_class.lpszClassName;
   }
-  return kWindowClassName;
+  return registered_class_;
 }
 
 void WindowClassRegistrar::UnregisterWindowClass() {
-  UnregisterClass(kWindowClassName, nullptr);
-  class_registered_ = false;
+  if (registered_class_) UnregisterClass(registered_class_, nullptr);
+  registered_class_ = nullptr;
 }
 
-Win32Window::Win32Window() {
+Win32Window::Win32Window(bool preview) : preview_(preview) {
   ++g_active_window_count;
 }
 
@@ -151,7 +152,7 @@ bool Win32Window::Create(const std::wstring& title, Size size) {
   Destroy();
 
   const wchar_t* window_class =
-      WindowClassRegistrar::GetInstance()->GetWindowClass();
+      WindowClassRegistrar::GetInstance()->GetWindowClass(preview_);
 
   const HWND foreground = GetForegroundWindow();
   const HMONITOR monitor = foreground
@@ -246,7 +247,7 @@ Win32Window::MessageHandler(HWND hwnd,
       const UINT dpi = GetDpiForWindow(hwnd);
       if (!dpi) return result;
       const SIZE minimum = FrameSize(
-          kMinimumContentSize,
+          preview_ ? Size{320, 230} : kMinimumContentSize,
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)),
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
       auto& track = reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize;

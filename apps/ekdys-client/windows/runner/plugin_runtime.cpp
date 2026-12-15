@@ -202,7 +202,8 @@ class Child {
       RuntimeDiagnostic("create wait resources", ERROR_NOT_ENOUGH_MEMORY);
       return false;
     }
-    const auto error = process.Launch(cli, L"gui " + QuotePath(root));
+    const auto error = process.Launch(
+        cli, root.empty() ? L"gui-preview" : L"gui " + QuotePath(root));
     if (!error) return true;
     RuntimeDiagnostic(error.operation, error.status);
     return false;
@@ -278,11 +279,12 @@ class PluginRuntime::State {
       return;
     }
     const auto* args = call.arguments();
-    if (method == "start") {
+    if (method == "start" || method == "startPreview") {
+      const bool preview = method == "startPreview";
       const auto* root = args ? std::get_if<std::string>(args) : nullptr;
-      const auto path = root ? LibraryPath(*root) : std::wstring{};
+      const auto path = !preview && root ? LibraryPath(*root) : std::wstring{};
       const auto cli = BundledCli();
-      if (path.empty() || cli.empty() ||
+      if ((!preview && path.empty()) || cli.empty() ||
           !RegularFile(cli.parent_path() / L"ekdys-worker.exe") ||
           (child_ && !child_->process.Exited())) {
         RuntimeDiagnostic("admit launch request", ERROR_INVALID_DATA);

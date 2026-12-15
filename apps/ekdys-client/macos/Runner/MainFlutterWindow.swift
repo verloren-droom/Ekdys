@@ -54,6 +54,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   var canRestoreFromTray: Bool { tray?.isAvailable == true }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if EkdysMain.pluginPreview { return true }
     if workspaceWindows.values.contains(where: { $0 === sender }) { return true }
     devices?.cancel()
     guard canRestoreFromTray else {
@@ -75,6 +76,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   override func awakeFromNib() {
+    if EkdysMain.pluginPreview {
+      contentViewController = FlutterViewController()
+      super.awakeFromNib()
+      delegate = self
+      contentMinSize = NSSize(width: 320, height: 230)
+      setContentSize(NSSize(width: 680, height: 580))
+      center()
+      return
+    }
     tray = DesktopTray(window: self)
     startInterface()
     super.awakeFromNib()
@@ -83,7 +93,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   func windowDidChangeScreen(_ notification: Notification) {
-    updateMinimumContentSize()
+    if !EkdysMain.pluginPreview { updateMinimumContentSize() }
   }
 
   private func updateMinimumContentSize() {

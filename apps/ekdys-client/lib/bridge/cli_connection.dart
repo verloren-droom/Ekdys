@@ -32,6 +32,7 @@ String cliErrorCode(Object? value) {
 /// Owns a direct CLI connection and its single in-flight framed request.
 class CliConnection extends ChangeNotifier {
   CliConnection({
+    this.preview = false,
     this.pluginDirectory,
     this.custody = PluginRuntimeCustody.none,
     this.verifyInstalledExecutable = false,
@@ -40,6 +41,7 @@ class CliConnection extends ChangeNotifier {
   });
 
   final PluginRuntimeCustody custody;
+  final bool preview;
   bool get systemCustody => custody != PluginRuntimeCustody.none;
   final bool verifyInstalledExecutable;
   final String? pluginDirectory;
@@ -166,13 +168,15 @@ class CliConnection extends ChangeNotifier {
       }
       final library = pluginDirectory;
       _launch = switch ((custody, library)) {
+        (PluginRuntimeCustody.owned, null) when preview =>
+          BundledCliProcess.start(null),
         (PluginRuntimeCustody.resumable, final String directory) =>
           BundledCliProcess.attach(directory),
         (PluginRuntimeCustody.owned, final String directory) =>
           BundledCliProcess.start(directory),
         (PluginRuntimeCustody.none, _) => Process.start(
           executable,
-          ['gui', ?library],
+          [preview ? 'gui-preview' : 'gui', ?library],
           includeParentEnvironment: false,
           environment: bundledCliEnvironment,
         ),
@@ -199,6 +203,7 @@ class CliConnection extends ChangeNotifier {
       final declared = hello['capabilities'];
       final expectedCapabilities = [
         'widget.echo',
+        if (preview) 'widget.preview',
         if (pluginDirectory != null) 'plugin.library',
       ];
       if (!exactFields(hello, {

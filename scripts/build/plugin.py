@@ -65,15 +65,26 @@ def verified_resource_bundle(directory, resources):
 
 def package_files(directory, *, built_entry=None, built_manifest=None, shared_resources=None):
     original = read_file(built_manifest or directory / "plugin.json", MANIFEST_BYTES)
+    manifest = parse_manifest(original)
+    entry = manifest["entry"]
+    script = read_file(built_entry if built_entry is not None else directory / entry, SOURCE_BYTES)
+    script.decode("utf-8")
+    files = {"plugin.json": original, entry: script}
+    add_resources(files, directory, shared_resources, manifest)
+    return files
+
+
+def parse_manifest(original):
     manifest = json.loads(original.decode("utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(manifest, dict):
         raise ValueError("expected a plugin manifest")
     entry = manifest.get("entry")
     if entry not in SCRIPT_ENTRIES:
         raise ValueError("unrecognized plugin script entry")
-    script = read_file(built_entry if built_entry is not None else directory / entry, SOURCE_BYTES)
-    script.decode("utf-8")
-    files = {"plugin.json": original, entry: script}
+    return manifest
+
+
+def add_resources(files, directory, shared_resources, manifest):
     resource_dirs = [directory / "resources"]
     if shared_resources is not None:
         resource_dirs.append(shared_resources)
@@ -86,7 +97,7 @@ def package_files(directory, *, built_entry=None, built_manifest=None, shared_re
         bundle = verified_resource_bundle(directory, manifest["resources"])
         if bundle:
             files["resources.bin"] = bundle
-        return files
+        return
     names = []
     for resource_dir in resource_dirs:
         with os.scandir(resource_dir) as entries:
@@ -110,15 +121,31 @@ def package_files(directory, *, built_entry=None, built_manifest=None, shared_re
         if len(text) > MANIFEST_BYTES:
             raise ValueError("generated plugin.json exceeds 16 KiB")
         files.update({"plugin.json": text, "resources.bin": bundle.getvalue()})
-    return files
+
+
+def prepare_resources(source, shared):
+    original = sys.stdin.buffer.read(MANIFEST_BYTES + 1)
+    if len(original) > MANIFEST_BYTES:
+        raise ValueError("plugin.json exceeds 16 KiB")
+    files = {"plugin.json": original}
+    add_resources(files, source, shared, parse_manifest(original))
+    metadata = files["plugin.json"]
+    sys.stdout.buffer.write(len(metadata).to_bytes(4, "big"))
+    sys.stdout.buffer.write(metadata)
+    sys.stdout.buffer.write(files.get("resources.bin", b""))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="package directory with optional source or built resources")
-    parser.add_argument("output", type=Path, help="new directory for the built files and archive")
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("output", type=Path, nargs="?", help="new directory for the built files and archive")
+    destination.add_argument("--prepare-resources", type=Path, metavar="SHARED", help="read manifest from stdin and stream the manifest and resources")
     args = parser.parse_args()
     try:
+        if args.prepare_resources is not None:
+            prepare_resources(args.source, args.prepare_resources)
+            return
         files = package_files(args.source)
         entry = next(name for name in SCRIPT_ENTRIES if name in files)
         package_digest = package_sha256(files["plugin.json"], files[entry])

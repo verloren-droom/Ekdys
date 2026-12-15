@@ -17,6 +17,7 @@
 struct _EkdysApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  gboolean plugin_preview;
   DesktopTray* tray;
 };
 
@@ -65,9 +66,14 @@ static void ekdys_application_activate(GApplication* application) {
   }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
-  gtk_window_set_default_size(window, 1280, 720);
-  update_minimum_size(GTK_WIDGET(window), nullptr, nullptr);
-  g_signal_connect(window, "configure-event", G_CALLBACK(update_minimum_size), nullptr);
+  if (self->plugin_preview) {
+    gtk_window_set_default_size(window, 680, 580);
+    gtk_widget_set_size_request(GTK_WIDGET(window), 320, 230);
+  } else {
+    gtk_window_set_default_size(window, 1280, 720);
+    update_minimum_size(GTK_WIDGET(window), nullptr, nullptr);
+    g_signal_connect(window, "configure-event", G_CALLBACK(update_minimum_size), nullptr);
+  }
 
   gtk_window_set_title(window, "Ekdys");
 
@@ -96,6 +102,10 @@ static void ekdys_application_activate(GApplication* application) {
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
 
+  if (self->plugin_preview) {
+    gtk_widget_grab_focus(GTK_WIDGET(view));
+    return;
+  }
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   g_autoptr(FlMethodChannel) client = fl_method_channel_new(
@@ -142,6 +152,11 @@ static gboolean ekdys_application_local_command_line(GApplication* application,
   EkdysApplication* self = EKDYS_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  self->plugin_preview = g_strv_length(self->dart_entrypoint_arguments) == 1 &&
+      g_str_equal(self->dart_entrypoint_arguments[0], "--plugin-preview");
+  if (self->plugin_preview) {
+    g_application_set_flags(application, G_APPLICATION_NON_UNIQUE);
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {

@@ -13,10 +13,24 @@ import 'theme/theme_assets.dart';
 import 'theme/theme_library.dart';
 import 'strings.dart';
 import 'presentation_preferences.dart';
+import 'preview.dart';
 import 'screen_privacy.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (arguments case ['--plugin-preview']
+      when Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
+    final (executable, custody) = await _localExecutable();
+    await runPluginPreview(
+      CliConnection(
+        preview: true,
+        custody: custody,
+        executable: executable,
+        verifyInstalledExecutable: true,
+      ),
+    );
+    return;
+  }
   final languages = loadClientLanguages();
   final support = _applicationSupport();
   final themes = support.then(

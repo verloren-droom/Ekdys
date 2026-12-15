@@ -15,7 +15,7 @@ npm install --save-dev ./ekdys-plugin-sdk-0.1.1.tgz
 npx --no-install ekdys-plugin init
 ```
 
-初始化创建 `src/client/`，其中包含权限列表为空的 `plugin.json`、待实现的 `plugin.ts`，以及空的 `resources/` 和 `languages/`。也可用 `--language js` 创建 JavaScript 入口。填写入口和所需权限后运行 `npx --no-install ekdys-plugin build`。已有项目可以直接运行构建命令。
+初始化创建 `src/client/`，其中包含已声明导航入口、权限列表为空的 `plugin.json`、待实现的 `plugin.ts`，以及空的 `resources/` 和 `languages/`。也可用 `--language js` 创建 JavaScript 入口。填写入口和所需权限后运行 `npx --no-install ekdys-plugin build`。已有项目可以直接运行构建命令。
 
 工具读取 `src/client/` 和 `src/server/` 中的 `plugin.json` 与 `plugin.ts` 或 `plugin.js`。本地开发无需配置仓库，默认输出 `dist/<插件ID>-v<版本>/<目标>/`，可直接作为本地安装目录。可用 `--output DIRECTORY` 自选路径，或用 `--replace` 在新构建成功后替换已有的构建目录。
 
@@ -28,6 +28,33 @@ npx --no-install ekdys-plugin init --id dev.yourname.hello --repository https://
 ```
 
 也可在已有项目的清单中填写 `"repository": "https://github.com/OWNER/REPO#release=hello"`。构建将生成 `dist/hello-v0.1.0/release/`，其中包含归档和 `checksums.json`。将这些文件上传到该仓库的 `plugin-hello-v0.1.0` Release，再将标签页面的完整链接提供给用户。后续版本更新 `plugin.json` 中的版本即可。Windows 使用 `py -3` 或 `python`，其他平台使用 `python3`。可以用 `EKDYS_PYTHON` 指定本机 Python 可执行文件。
+
+### 实时预览客户端插件
+
+安装支持插件预览的 Ekdys 桌面客户端后，在插件源码项目根目录运行 `npm run dev`。已有项目或已有其他 `dev` 脚本时可运行 `npx --no-install ekdys-plugin dev`。SDK 自动查找常见安装位置，自选目录可通过 `EKDYS_CLIENT` 指定客户端可执行文件的绝对路径。初始化和构建只需要 SDK 工具链。
+
+预览直接读取 `src/client/plugin.json` 和同目录的 `plugin.ts` 或 `plugin.js`，无需先执行 `build`。即使已有 `dist`，预览也只跟踪当前源码和依赖，导出文件由 `build` 管理。验收成品目录或压缩包时，请在客户端的插件管理中选择本地安装。
+
+预览窗口使用正式控件。修改脚本、清单、语言或资源后保存即可刷新。构建失败时查看终端提示，修复后再次保存。关闭窗口或按 Ctrl+C 结束。预览只使用本地临时状态，依赖必需账号或设备权限的插件需在客户端安装后验证。
+
+控件处理器首次收到 `state: null` 和 `event: null`。保存后的重绘会带回当前状态和 `event: null`，此时应原样返回该状态。状态结构变化后可在窗口中重置。以下代码可直接放进初始化的客户端入口。
+
+```ts
+import type { WidgetHandler } from "@ekdys/plugin-sdk";
+
+const handle: WidgetHandler = ({ state, event }) => {
+  const count = (typeof state === "number" ? state : 0) + (event?.action === "add" ? 1 : 0);
+  return {
+    capability: "host.echo",
+    payload: {
+      widgetVersion: 1,
+      state: count,
+      view: { text: String(count), actions: [{ id: "add", label: "+1" }] },
+    },
+  };
+};
+Object.assign(globalThis, { handle });
+```
 
 ### 插件入口
 

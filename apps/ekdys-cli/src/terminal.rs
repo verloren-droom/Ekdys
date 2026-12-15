@@ -377,6 +377,10 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
         return ekdys_windows_worker::prepare_worker_image(&execution::worker_path()?)
             .map_err(|_| "worker_installation_unavailable".into());
     }
+    #[cfg(any(unix, windows))]
+    if matches!(args, [command] if command == "gui-preview") {
+        return ekdys_cli::gui::run_preview(&execution::worker_path()?);
+    }
     #[cfg(unix)]
     if matches!(args, [command, help] if command == "gui" && help == "--help") {
         return write_stdout(format_args!("ekdys-cli gui [PRIVATE_LIBRARY_DIRECTORY [--protected-approvals]]\nIn protected mode stderr is a verified same-UID anonymous socketpair.\n")).map_err(CallError::from);

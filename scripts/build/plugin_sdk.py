@@ -72,6 +72,8 @@ def pack(output):
         run(["node", "probe.mjs"], consumer)
         tool = consumer / "node_modules/.bin/ekdys-plugin"
         run(["node", str(tool), "init"], consumer)
+        if json.loads((consumer / "package.json").read_text())["scripts"]["dev"] != "ekdys-plugin dev":
+            raise ValueError("Client plugin initialization omitted the preview command")
         run(["node", str(tool), "init", "--target", "server", "--language", "js"], consumer)
         run(["node", str(tool), "build"], consumer, expected=1)
         if (consumer / "dist").exists():
@@ -99,6 +101,8 @@ def pack(output):
         local = consumer / "dist/dev.example.my-plugin-v0.1.0"
         if set(path.name for path in local.iterdir()) != {"client", "server"}:
             raise ValueError("local export should produce two installable target directories")
+        # A finished package is for installation. Reject it before launching a desktop client.
+        run(["node", str(tool), "dev", "--project", str(local / "client")], consumer, expected=1)
         run(["node", str(tool), "build", "--replace", "--output", "src"], consumer, expected=1)
         for target in ("client", "server"):
             path = consumer / "src" / target / "plugin.json"

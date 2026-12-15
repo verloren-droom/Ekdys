@@ -1544,11 +1544,23 @@ impl WidgetSession {
         plugin_id: &str,
         evaluate: impl FnOnce(&str) -> Result<String, CallError>,
     ) -> Result<Self, CallError> {
+        Self::mount_with_state(host, plugin_id, None, evaluate)
+    }
+
+    pub(crate) fn mount_with_state(
+        host: &Host,
+        plugin_id: &str,
+        state: Option<&Value>,
+        evaluate: impl FnOnce(&str) -> Result<String, CallError>,
+    ) -> Result<Self, CallError> {
         let mount_ticket = host
             .begin_call(plugin_id, Capability::Echo)
             .map_err(|e| e.code())?;
-        let input = widget_input(host, plugin_id, &Value::Null, None)?;
+        let input = widget_input(host, plugin_id, state.unwrap_or(&Value::Null), None)?;
         let snapshot = WidgetSnapshot::parse(&evaluate(&input)?)?;
+        if state.is_some_and(|old| old != snapshot.state()) {
+            return Err("widget_redraw_state_changed".into());
+        }
         host.validate_call(plugin_id, &mount_ticket, Capability::Echo)
             .map_err(|e| e.code())?;
         Ok(Self {

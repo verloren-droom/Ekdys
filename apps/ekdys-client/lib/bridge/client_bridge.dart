@@ -22,6 +22,12 @@ enum BridgeStatus { disconnected, connecting, consent, active, revoked, failed }
 
 enum PluginConnectionIssue { denied, packageNotSelected, serviceUnavailable }
 
+typedef PreviewPackage = ({
+  Uint8List manifest,
+  Uint8List source,
+  Uint8List resources,
+});
+
 typedef _AccountWorkspace = ({AccountConnection account, int session});
 
 /// Presents one current widget; the shared connection owns the CLI process.
@@ -98,6 +104,7 @@ class ClientBridge extends ChangeNotifier {
   int _generation = 0;
   int get widgetGeneration => _generation;
   bool _busy = false;
+  Completer<void>? _previewIdle;
   bool _attachmentBusy = false;
   bool _attachmentReadPaused = false;
   final _attachmentCache = PluginAttachmentCache();
@@ -135,6 +142,11 @@ class ClientBridge extends ChangeNotifier {
   String? error;
 
   void _changed() {
+    if (_previewIdle != null &&
+        (!busy || runtime.status != RuntimeStatus.ready)) {
+      _previewIdle!.complete();
+      _previewIdle = null;
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -301,6 +313,66 @@ class ClientBridge extends ChangeNotifier {
         _fail('gui_permission_expired');
       }
     });
+  }
+
+  Future<void> preview(PreviewPackage package, {required bool reset}) async {
+    if (!runtime.preview) return;
+    while (busy && !_disposed && runtime.status == RuntimeStatus.ready) {
+      await (_previewIdle ??= Completer<void>()).future;
+    }
+    if (_disposed || runtime.status != RuntimeStatus.ready) return;
+    final generation = _generation;
+    _busy = true;
+    try {
+      final response = await _request(
+        'preview',
+        {
+          'manifestBytes': package.manifest.length,
+          'sourceBytes': package.source.length,
+          'resourceBytes': package.resources.length,
+          'reset': reset,
+        },
+        body: [package.manifest, package.source, package.resources],
+      );
+      if (_disposed || generation != _generation) return;
+      final resumed = response['resumed'];
+      final lifetime = response['lifetimeSeconds'];
+      if (!exactFields(response, {
+            'sequence',
+            'status',
+            'widgetId',
+            'plugin',
+            'revision',
+            'view',
+            'lifetimeSeconds',
+            'resumed',
+          }) ||
+          response['status'] != 'view' ||
+          response['widgetId'] != response['sequence'] ||
+          !isPluginId(response['plugin']) ||
+          resumed is! bool ||
+          (resumed && (reset || plugin != response['plugin'])) ||
+          lifetime is! int ||
+          lifetime < 3 ||
+          lifetime > 1800) {
+        throw const FormatException('gui_widget_invalid');
+      }
+      final next = PluginView.parse(response);
+      if (!resumed) _clear();
+      _widgetId = response['widgetId'] as int;
+      plugin = response['plugin'] as String;
+      view = next;
+      error = null;
+      status = BridgeStatus.active;
+      _watchExpiry(lifetime);
+    } on CliOperationError catch (failure) {
+      if (generation == _generation) error = failure.code;
+    } on FormatException {
+      await runtime.abort('gui_widget_invalid');
+    } finally {
+      if (generation == _generation) _busy = false;
+      _changed();
+    }
   }
 
   Future<void> open(String directory) =>
@@ -1313,6 +1385,8 @@ class ClientBridge extends ChangeNotifier {
           // account and library available for another explicit attempt.
           _clear();
           _fail(error.code);
+        } else if (runtime.preview && operation == 'action') {
+          this.error = error.code;
         } else if (workspace != null) {
           await stop();
           if (_generation == generation + 1) _fail(error.code);
@@ -1807,6 +1881,8 @@ class ClientBridge extends ChangeNotifier {
   void dispose() {
     _clear();
     _disposed = true;
+    _previewIdle?.complete();
+    _previewIdle = null;
     runtime.removeListener(_runtimeChanged);
     if (_sharedLibrary == null) {
       library.dispose();

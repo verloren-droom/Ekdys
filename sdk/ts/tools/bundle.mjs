@@ -1,4 +1,4 @@
-export async function bundleScript(options) {
+export async function bundleScript(options, onInputs) {
   const { rolldown } = await import("rolldown").catch(error => {
     if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
     throw new Error("The Rolldown build dependency is missing. Run npm install in the plugin project.");
@@ -13,6 +13,7 @@ export async function bundleScript(options) {
         entry.imports.length !== 0 || entry.dynamicImports.length !== 0) {
       throw new Error("Expected a single self-contained plugin script");
     }
+    if (onInputs) onInputs(await build.watchFiles);
     return entry.code;
   } finally {
     await build.close();

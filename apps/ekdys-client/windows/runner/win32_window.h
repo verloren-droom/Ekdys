@@ -17,7 +17,7 @@ class Win32Window {
     int height;
   };
 
-  Win32Window();
+  explicit Win32Window(bool preview = false);
   virtual ~Win32Window();
 
   // Centers a hidden window on the current monitor using the requested logical
@@ -50,6 +50,8 @@ class Win32Window {
   RECT GetClientArea();
 
  protected:
+  const bool preview_;
+
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
   // inheriting classes can handle.

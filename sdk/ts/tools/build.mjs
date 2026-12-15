@@ -7,7 +7,7 @@ import { parseManifest } from "../dist/ekdys-sdk.js";
 import { bundleScript } from "./bundle.mjs";
 import { fileInfo, loadLanguages, localizeNavigation, readJson } from "./languages.mjs";
 
-async function readTarget(project, target) {
+export async function locateTarget(project, target) {
   const directory = join(project, "src", target);
   const manifestPath = join(directory, "plugin.json");
   const ts = join(directory, "plugin.ts");
@@ -19,8 +19,14 @@ async function readTarget(project, target) {
     throw new Error(`${directory}: provide exactly one plugin.ts or plugin.js entry`);
   }
   const input = typescript ? ts : js;
-  if (!(typescript ?? javascript).size) throw new Error(`${input}: implement the entry before building`);
+  return { directory, manifestPath, input, size: (typescript ?? javascript).size };
+}
 
+export async function readTarget(project, target) {
+  const files = await locateTarget(project, target);
+  if (!files) return undefined;
+  const { directory, manifestPath, input, size } = files;
+  if (!size) throw new Error(`${input}: implement the entry before building`);
   const manifest = await readJson(manifestPath);
   const languages = await loadLanguages(join(directory, "languages"));
   localizeNavigation(manifest, languages);
@@ -30,6 +36,13 @@ async function readTarget(project, target) {
     throw new Error(`${manifestPath}: expected target ${target} and plugin.js entry`);
   }
   return { directory, rendered, parsed, input, languages };
+}
+
+export function compileTarget(project, { input, languages }, onInputs) {
+  return bundleScript({
+    input, cwd: project, platform: "neutral",
+    ...(languages && { transform: { define: { EKDYS_LANGUAGES: JSON.stringify(languages) } } }),
+  }, onInputs);
 }
 
 export async function buildPlugin(project, {
@@ -64,10 +77,7 @@ export async function buildPlugin(project, {
     const argumentsForTargets = [];
     for (const { directory, rendered, parsed, input, languages } of targets) {
       const { target } = parsed;
-      const code = await bundleScript({
-        input, cwd: project, platform: "neutral",
-        ...(languages && { transform: { define: { EKDYS_LANGUAGES: JSON.stringify(languages) } } }),
-      });
+      const code = await compileTarget(project, { input, languages });
       await check?.({ target, script: code, languages, manifest: parsed });
       const script = join(scratch, `${target}.js`);
       const selectedManifest = join(scratch, `${target}.json`);
@@ -82,16 +92,24 @@ export async function buildPlugin(project, {
 }
 
 function exportArchives(packager, destination, targets, replace) {
+  const args = ["scripts.build.plugin_release", destination, ...targets];
+  if (replace) args.push("--replace");
+  runPython(packager, args);
+}
+
+export function runPython(packager, args, input) {
   const explicit = process.env.EKDYS_PYTHON;
   const launchers = explicit ? [[explicit]] : process.platform === "win32" ? [["py", "-3"], ["python"]] : [["python3"]];
-  const args = ["-E", "-B", "-m", "scripts.build.plugin_release", destination, ...targets];
-  if (replace) args.push("--replace");
   for (const [program, ...flags] of launchers) {
-    const result = spawnSync(program, [...flags, ...args], { cwd: packager, stdio: "inherit", windowsHide: true });
+    const result = spawnSync(program, [...flags, "-E", "-B", "-m", ...args], {
+      cwd: packager, windowsHide: true, input,
+      stdio: input === undefined ? "inherit" : ["pipe", "pipe", "inherit"],
+      maxBuffer: 4 + 16 * 1024 + 8 * 1024 * 1024,
+    });
     if (result.error?.code === "ENOENT") continue;
     if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error("Plugin export failed.");
-    return;
+    if (result.status !== 0) throw new Error("Plugin packaging failed.");
+    return result.stdout;
   }
-  throw new Error("Python 3.11 or later is required to export a plugin archive.");
+  throw new Error("Plugin packaging requires Python 3.11 or later.");
 }

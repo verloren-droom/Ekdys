@@ -22,6 +22,78 @@ void main() {
       ? false
       : 'Requires explicitly selected CLI and built test package.';
 
+  test('preview serializes saves with actions and keeps the last accepted instance', () async {
+    final runtime = CliConnection(preview: true);
+    final bridge = ClientBridge(connection: runtime);
+    addTearDown(() async {
+      await bridge.close();
+      bridge.dispose();
+    });
+    await runtime.connect(cli);
+    expect(runtime.capabilities, {'widget.echo', 'widget.preview'});
+    final manifest =
+        jsonDecode(await File('$package/plugin.json').readAsString()) as Map;
+    manifest['target'] = 'client';
+    manifest['permissions'] = [];
+    manifest['contributions'] = [
+      {'type': 'ui.navigation', 'label': 'Counter'},
+    ];
+    final script = await File('$package/plugin.js').readAsString();
+    Future<void> save(String source, {bool reset = false}) => bridge.preview((
+      manifest: utf8.encode(jsonEncode(manifest)),
+      source: utf8.encode(source),
+      resources: Uint8List(0),
+    ), reset: reset);
+    await save(script);
+    expect(bridge.view?.text, 'Count: 0');
+    final generation = bridge.widgetGeneration;
+    final first = bridge.view!;
+    final clicking = bridge.dispatch(first.actions.first);
+    final updated = script.replaceFirst('"Increment"', '"Add another"');
+    await Future.wait([clicking, save(updated)]);
+    expect(bridge.view?.text, 'Count: 1');
+    expect(bridge.view?.actions.first.label, 'Add another');
+    expect(bridge.widgetGeneration, generation);
+    final accepted = bridge.view!;
+    await bridge.dispatch(first.actions.first, observedView: first);
+    expect(bridge.view, same(accepted));
+    await save(script.replaceFirst('count = state.count;', 'count = 0;'));
+    expect(bridge.error, 'widget_redraw_state_changed');
+    expect(bridge.view, same(accepted));
+    await save('invalid syntax');
+    expect(bridge.error, 'script_execution');
+    expect(bridge.view, same(accepted));
+    await bridge.dispatch(accepted.actions.first);
+    expect(bridge.view?.text, 'Count: 2');
+    await save(
+      script.replaceFirst('count = state.count + 1;', 'throw Error();'),
+    );
+    await bridge.dispatch(bridge.view!.actions.first);
+    expect(bridge.error, 'script_execution');
+    expect(bridge.view?.text, 'Count: 2');
+    await save(script);
+    expect(bridge.error, isNull);
+    expect(bridge.view?.text, 'Count: 2');
+    await save(script, reset: true);
+    expect(bridge.error, isNull);
+    expect(bridge.view?.text, 'Count: 0');
+    expect(bridge.widgetGeneration, isNot(generation));
+    manifest['permissions'] = [
+      {
+        'capability': 'client.account.invoke',
+        'scope': 'self',
+        'purpose': 'Fetch synthetic messages',
+        'required': true,
+      },
+    ];
+    manifest['contributions'].add({'type': 'ui.server-connection'});
+    await save(script);
+    expect(bridge.error, 'gui_required_permission_missing');
+    expect(bridge.view?.text, 'Count: 0');
+    await bridge.close();
+    expect(runtime.processId, isNull);
+  }, skip: skip);
+
   test(
     'a rejected library reports its startup error and allows a fresh launch',
     () async {

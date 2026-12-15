@@ -19,7 +19,7 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  FlutterWindow(const flutter::DartProject& project, bool preview);
   virtual ~FlutterWindow();
   bool HandleDialog(MSG* message) const { return account_ && account_->HandleDialog(message); }
 
@@ -31,6 +31,8 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void RegisterClientServices();
+
   // The project to run.
   flutter::DartProject project_;
 

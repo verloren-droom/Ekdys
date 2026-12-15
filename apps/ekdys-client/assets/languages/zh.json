@@ -2,6 +2,9 @@
   "locale": "zh",
   "name": "简体中文",
   "messages": {
+    "pluginPreview": "插件预览",
+    "previewReset": "重置插件状态",
+    "previewBuildFailed": "构建失败，请查看终端提示，修正后保存。",
     "serverNetworkPolicy": "网络访问控制",
     "serverNetworkHint": "每行一个 IPv4 地址或 CIDR 网段，每份名单最多 32 项。黑名单优先。白名单留空时允许其他地址。",
     "serverNetworkAllow": "IP 白名单",

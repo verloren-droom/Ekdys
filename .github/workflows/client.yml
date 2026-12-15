@@ -37,6 +37,8 @@ jobs:
       - name: Test and build the macOS app
         shell: bash
         run: python3 -u -m scripts.build.client_ci macos 2>&1 | tee client-build.log
+      - name: Check packaged plugin preview
+        run: python3 -m scripts.checks.plugin_preview apps/ekdys-client/build/macos/Build/Products/Release/Ekdys.app/Contents/MacOS/Ekdys
       - name: Upload the macOS app and receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -197,7 +199,7 @@ jobs:
               apt-get "${apt_options[@]}" --error-on=any update
             printf '%s Installing Linux client build dependencies\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             sudo timeout --verbose --signal=TERM --kill-after=30s 8m \
-              apt-get "${apt_options[@]}" install -y --no-install-recommends clang cmake dbus-daemon gnome-keyring libclang-dev libgtk-3-dev libsecret-1-dev libstdc++-12-dev ninja-build pkg-config
+              apt-get "${apt_options[@]}" install -y --no-install-recommends clang cmake dbus-daemon gnome-keyring libclang-dev libgtk-3-dev libsecret-1-dev libstdc++-12-dev ninja-build pkg-config xauth xvfb
           ) 2>&1 | tee client-build.log
       - name: Prepare the Windows installer compiler
         if: matrix.platform == 'windows'
@@ -235,6 +237,9 @@ jobs:
           print(f"file={PREVIEW_ASSETS[platform]}")
           print(f"artifact={preview_artifact_name(platform)}")
           PY
+      - name: Check packaged Linux plugin preview
+        if: matrix.platform == 'linux'
+        run: xvfb-run -a python3 -m scripts.checks.plugin_preview apps/ekdys-client/build/linux/x64/release/bundle/Ekdys
       - name: Verify the native Linux account transport and credential storage
         if: matrix.platform == 'linux'
         shell: bash

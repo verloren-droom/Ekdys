@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 #include "flutter_window.h"
 #include "utf8.h"
@@ -97,15 +98,15 @@ bool AdoptPreviousSettings() {
          has_current_directory();
 }
 
-int RunClient() {
+int RunClient(const std::vector<std::string>& arguments, bool preview) {
   ekdys::AccountInputProtected();
-  AttachDiagnosticConsole();
+  if (!preview) AttachDiagnosticConsole();
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   if (FAILED(OleInitialize(nullptr))) return EXIT_FAILURE;
 
-  if (!AdoptPreviousSettings()) {
+  if (!preview && !AdoptPreviousSettings()) {
     MessageBoxW(nullptr, L"Ekdys could not open your existing settings. Check the permissions of your application data folder and try again.",
                 L"Ekdys", MB_OK | MB_ICONERROR);
     OleUninitialize();
@@ -116,10 +117,12 @@ int RunClient() {
 
   flutter::DartProject project(L"data");
 
-  project.set_dart_entrypoint_arguments(ReadFlutterEntrypointArguments());
+  project.set_dart_entrypoint_arguments(arguments);
 
-  FlutterWindow window(project);
-  if (!window.Create(L"Ekdys", {1280, 720})) {
+  FlutterWindow window(project, preview);
+  const Win32Window::Size size = preview ? Win32Window::Size{680, 580}
+                                         : Win32Window::Size{1280, 720};
+  if (!window.Create(L"Ekdys", size)) {
     window.Destroy();
     OleUninitialize();
     return EXIT_FAILURE;
@@ -142,6 +145,10 @@ int RunClient() {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                      _In_ wchar_t* command_line, _In_ int show_command) {
+  const auto arguments = ReadFlutterEntrypointArguments();
+  if (arguments.size() == 1 && arguments.front() == "--plugin-preview") {
+    return RunClient(arguments, true);
+  }
   const std::unique_ptr<void, decltype(&CloseHandle)> mutex(
       CreateMutexW(nullptr, FALSE, L"Local\\app.ekdys.client"), CloseHandle);
   if (!mutex) return EXIT_FAILURE;
@@ -153,7 +160,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     case InstanceResult::acquired:
       break;
   }
-  const int result = RunClient();
+  const int result = RunClient(arguments, false);
   ReleaseMutex(mutex.get());
   return result;
 }

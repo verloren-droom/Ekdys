@@ -2,6 +2,9 @@
   "locale": "en",
   "name": "English",
   "messages": {
+    "pluginPreview": "Plugin preview",
+    "previewReset": "Reset plugin state",
+    "previewBuildFailed": "Build failed. Check the terminal and save to retry.",
     "serverNetworkPolicy": "Network access control",
     "serverNetworkHint": "Enter one IPv4 address or CIDR network per line, up to 32 per list. The blocklist takes priority. An empty allowlist admits other addresses.",
     "serverNetworkAllow": "IP allowlist",

@@ -12,6 +12,16 @@
 
 请求包含`session`、从1连续递增且不超过JS安全整数的`sequence`、`operation`。所有响应回显`sequence`并含`status`。`status:error` 仅额外携带稳定 `code`。错误回执不交付原始输出、异常或输入。`open`成功返回`status:consent`、以该次请求序号为身份的`widgetId`、plugin、permissions（清单逐项能力、范围、用途及必需标记）、confirmationSeconds:60及lifetimeSeconds:1800。后续插件请求须同时绑定该标识；同一进程中新打开相同插件也不能复用旧动作或同意。
 
+## 独立开发预览
+
+开发预览以插件项目的 `src/client` 源码为入口。SDK 在启动窗口前定位源码，保存时按需转译脚本、整理资源和语言。已有 `dist` 时仍读取源码。成品目录和压缩包使用客户端安装流程验收。
+
+SDK 启动本机桌面客户端 `--plugin-preview`。该进程仅创建独立工作区窗口，使用私有标准流，不参与主窗口的单实例、托盘、账号和插件库。它启动随包 `ekdys-cli gui-preview`，复用上述帧和序号，握手能力为 `widget.echo` 和 `widget.preview`。该连接仅允许 `preview`、普通 `action`、`close` 和 `shutdown`。正式 GUI 拒绝预览请求。
+
+客户端就绪后输出一行 `ekdys-preview-v1`。SDK 每次发送三个大端 uint32 长度及对应的清单、脚本、资源字节，长度限制同 `open_selected`。三个长度均为零代表构建失败。窗口等当前操作完成后转交 CLI，成功时输出一行 `preview-ready`，构建失败或拒绝时输出 `preview-error`。SDK 在收到回执前合并后续保存。窗口只保留最后一次构建供手动重置。源码目录由 SDK 独占，窗口无需项目文件访问权限。
+
+`preview` 携带与 `open_selected` 相同的包长度和正文，另有布尔值 `reset`。CLI 校验客户端包和导航入口，仅授予内部绘制能力。需要外部权限的插件拒绝挂载。候选实例按[重绘契约](widgets.md)使用同一 ID、发布者和权限范围的有效合成状态。重置、身份切换或过期时从初始状态挂载。完整响应通过帧大小检查后返回普通视图及 `plugin`、`lifetimeSeconds`、`resumed`，使用新 `widgetId`。仅 `resumed` 为真时窗口沿用同一输入对象的草稿。失败保留仍有效的旧实例。预览内容通过内存传递。关闭窗口或终端中断时结束会话，释放文件监听和子进程。
+
 ## 交互与失效
 
 插件管理页共用空列表、导航和添加弹窗布局。插件库可用时提供「添加插件」。运行时不可用且支持本地检查时，空列表的操作打开同一个来源选择弹窗，显示目录和归档选项。检查只展示读取结果，插件库仍按原运行时状态管理。

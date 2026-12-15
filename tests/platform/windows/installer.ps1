@@ -341,6 +341,8 @@ try {
   } 'The installed client did not start its bundled CLI.'
   $runtimeChild = Get-CimInstance Win32_Process -Filter $childQuery
   $runtime = Get-Process -Id $runtimeChild.ProcessId
+  python -m scripts.checks.plugin_preview $executable
+  if ($LASTEXITCODE -ne 0) { throw 'The independent preview failed while the main window was open.' }
   # Exercise the native minimized state and the hidden state used by the tray.
   foreach ($command in 6, 0) {
     if (![EkdysWindow]::ShowWindowAsync($window, $command)) {

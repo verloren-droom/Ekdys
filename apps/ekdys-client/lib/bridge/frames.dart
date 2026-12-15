@@ -12,12 +12,13 @@ final class FrameReader {
   int _offset = 0;
   bool get atFrameBoundary => _offset == _chunk.length;
 
-  Future<Uint8List> _read(int length) async {
+  Future<Uint8List> readBytes(int length, {bool allowEnd = false}) async {
     final result = Uint8List(length);
     var filled = 0;
     while (filled < length) {
       if (_offset == _chunk.length) {
         if (!await _chunks.moveNext()) {
+          if (allowEnd && filled == 0) return Uint8List(0);
           throw const FormatException('gui_channel_closed');
         }
         _chunk = _chunks.current;
@@ -35,14 +36,14 @@ final class FrameReader {
   }
 
   Future<Map<String, dynamic>> read({bool catalog = false}) async {
-    final header = await _read(4);
+    final header = await readBytes(4);
     final length = ByteData.sublistView(header).getUint32(0);
     final maxBytes = catalog ? 32768 : 16384;
     if (length == 0 || length > maxBytes) {
       throw const FormatException('gui_frame_too_large');
     }
     return decodeBoundedObject(
-      utf8.decode(await _read(length)),
+      utf8.decode(await readBytes(length)),
       maxBytes: maxBytes,
     );
   }
