@@ -506,9 +506,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   private static let imageLimit = 2 * 1024 * 1024
-  private static let fileLimit = LocalMediaPlayback.maximumBytes
-  private static let attachmentClipboardType = NSPasteboard.PasteboardType("app.ekdys.attachment")
-  private static let attachmentNameClipboardType = NSPasteboard.PasteboardType("app.ekdys.attachment-name")
+  private static let fileLimit = AttachmentPayload.maximumBytes
+  private static let attachmentClipboardType = NSPasteboard.PasteboardType(AttachmentPayload.dataType)
+  private static let attachmentNameClipboardType = NSPasteboard.PasteboardType(AttachmentPayload.nameType)
 
   private static func isImageFile(_ url: URL) -> Bool {
     ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased())
@@ -522,16 +522,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   private func copyAttachment(_ arguments: Any?) -> Bool {
-    guard attachmentClipboardWindow != nil,
-          let arguments = arguments as? [String: Any], arguments.count == 2,
-          let bytes = arguments["bytes"] as? FlutterStandardTypedData,
-          (1...Self.fileLimit).contains(bytes.data.count),
-          let rawName = arguments["name"], rawName is NSNull || rawName is String else { return false }
+    guard attachmentClipboardWindow != nil, let payload = AttachmentPayload(arguments) else { return false }
     let item = NSPasteboardItem()
-    guard item.setData(bytes.data, forType: Self.attachmentClipboardType) else { return false }
-    if let name = rawName as? String {
-      guard (1...64).contains(name.utf8.count),
-            item.setString(name, forType: Self.attachmentNameClipboardType) else { return false }
+    guard item.setData(payload.bytes, forType: Self.attachmentClipboardType) else { return false }
+    if let name = payload.name {
+      guard item.setString(name, forType: Self.attachmentNameClipboardType) else { return false }
     }
     let board = NSPasteboard.general
     board.clearContents()
@@ -545,14 +540,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     if item.types.contains(Self.attachmentClipboardType) {
       let name = item.string(forType: Self.attachmentNameClipboardType)
       guard let bytes = item.data(forType: Self.attachmentClipboardType),
-            (1...Self.fileLimit).contains(bytes.count),
-            name.map({ (1...64).contains($0.utf8.count) }) ?? true else {
+            let payload = AttachmentPayload(bytes: bytes, name: name) else {
         result(FlutterError(code: "local_attachment_invalid", message: nil, details: nil))
         return
       }
-      var attachment: [String: Any] = ["bytes": FlutterStandardTypedData(bytes: bytes)]
-      if let name { attachment["name"] = name }
-      result(attachment)
+      result(payload.value)
       return
     }
     if let urls = board.readObjects(

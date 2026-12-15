@@ -17,7 +17,7 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
     switch call.method {
     case "chooseAttachmentDestination":
       guard pending == nil, destination == nil, token < Int64.max,
-            let name = call.arguments as? String, Self.validName(name),
+            let name = call.arguments as? String, AttachmentPayload.validName(name),
             let presenter = DevicePlatform.presenter else { result(unavailable); return }
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
       picker.delegate = self
@@ -26,7 +26,7 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
     case "writeAttachment":
       guard let fields = call.arguments as? [String: Any], fields["token"] as? Int64 == token,
             let target = destination, let bytes = fields["bytes"] as? FlutterStandardTypedData,
-            (1...LocalMediaPlayback.maximumBytes).contains(bytes.data.count) else { result(unavailable); return }
+            (1...AttachmentPayload.maximumBytes).contains(bytes.data.count) else { result(unavailable); return }
       destination = nil
       io.async {
         let saved = Self.save(bytes.data, to: target.folder, name: target.name)
@@ -40,12 +40,6 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
     default:
       result(FlutterMethodNotImplemented)
     }
-  }
-
-  static func validName(_ name: String) -> Bool {
-    !name.isEmpty && name.utf8.count <= 64 && !name.hasPrefix(".") &&
-      name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
-      name.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "\\/:*?\"<>|"))) == nil
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

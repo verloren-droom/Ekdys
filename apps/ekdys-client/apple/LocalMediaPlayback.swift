@@ -10,7 +10,6 @@ import UIKit
 #endif
 
 final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
-  static let maximumBytes = 512 * 1024
   private let messenger: FlutterBinaryMessenger
 
   init(messenger: FlutterBinaryMessenger) {
@@ -43,7 +42,7 @@ final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
           let format = arguments["format"] as? String,
           format == "video" || format == "audio",
           let bytes = (arguments["bytes"] as? FlutterStandardTypedData)?.data,
-          !bytes.isEmpty, bytes.count <= Self.maximumBytes else { return LocalMediaView(frame: .zero) }
+          !bytes.isEmpty, bytes.count <= AttachmentPayload.maximumBytes else { return LocalMediaView(frame: .zero) }
     let view = LocalMediaView(frame: .zero)
     let channel = FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger)
     view.playback = MediaPlayback(data: bytes, video: format == "video", channel: channel)

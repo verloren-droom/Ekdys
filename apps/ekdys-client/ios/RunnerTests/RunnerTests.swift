@@ -7,10 +7,10 @@ import XCTest
 final class RunnerTests: XCTestCase {
   func testFileExportPreservesExistingFilesAndRejectsPaths() throws {
     for name in ["", ".", "..", ".hidden", "dir/file", "a\\b", "a:b", "a\n", String(repeating: "文", count: 22)] {
-      XCTAssertFalse(AttachmentExport.validName(name))
+      XCTAssertFalse(AttachmentPayload.validName(name))
     }
     let name = "server-login.json"
-    XCTAssertTrue(AttachmentExport.validName(name))
+    XCTAssertTrue(AttachmentPayload.validName(name))
     let files = FileManager.default
     let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -145,6 +145,30 @@ final class RunnerTests: XCTestCase {
       let value = await call("inspect", request)
       XCTAssertEqual((value as? FlutterError)?.code, "server_request_invalid")
     }
+  }
+
+  @MainActor
+  func testAttachmentClipboardKeepsOneBoundedLocalItem() throws {
+    let board = UIPasteboard.withUniqueName()
+    defer { UIPasteboard.remove(withName: board.name) }
+    let data = Data([0, 255, 1])
+    let name = "报告.pdf"
+    let payload = try XCTUnwrap(AttachmentPayload(bytes: data, name: name))
+    payload.copy(to: board)
+    let saved = try XCTUnwrap(AttachmentPayload.paste(from: board) as? [String: Any])
+    XCTAssertEqual(saved["name"] as? String, name)
+    XCTAssertEqual((saved["bytes"] as? FlutterStandardTypedData)?.data, data)
+    XCTAssertEqual(DevicePlatform.clipboard("client.clipboard.read", text: nil, board: board).0, "unavailable")
+    board.string = "plain text"
+    XCTAssertNil(AttachmentPayload.paste(from: board))
+    let item = [AttachmentPayload.dataType: data]
+    board.items = [item, item]
+    XCTAssertNil(AttachmentPayload.paste(from: board))
+    board.items = [[AttachmentPayload.dataType: data, AttachmentPayload.nameType: Data("../x".utf8)]]
+    XCTAssertTrue(AttachmentPayload.paste(from: board) is FlutterError)
+    XCTAssertNil(AttachmentPayload(bytes: Data(), name: nil))
+    XCTAssertNil(AttachmentPayload(bytes: Data(count: AttachmentPayload.maximumBytes + 1), name: nil))
+    XCTAssertNotNil(AttachmentPayload(bytes: Data(count: AttachmentPayload.maximumBytes), name: nil))
   }
 
   @MainActor

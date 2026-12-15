@@ -41,23 +41,34 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
     self.exports = exports
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self, weak exports] call, result in
-        if call.method == "screenPrivacyCoverage" {
+        switch call.method {
+        case "attachmentClipboardLimit":
+          result(AttachmentPayload.maximumBytes)
+        case "copyLocalAttachment":
+          guard DevicePlatform.presenter != nil, let payload = AttachmentPayload(call.arguments)
+          else { result(false); return }
+          payload.copy(to: .general)
+          result(true)
+        case "pasteLocalAttachment":
+          guard call.arguments == nil, DevicePlatform.presenter != nil else { result(nil); return }
+          let payload = AttachmentPayload.paste(from: .general)
+          result(DevicePlatform.presenter == nil ? nil : payload)
+        case "screenPrivacyCoverage":
           result(self == nil ? nil : "scene")
-          return
-        }
-        guard call.method == "setScreenPrivacy" else {
+        case "setScreenPrivacy":
+          guard let self, let enabled = call.arguments as? Bool else {
+            result(FlutterError(code: "screen_privacy_invalid", message: nil, details: nil))
+            return
+          }
+          self.screenPrivacyEnabled = enabled
+          for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            (scene.delegate as? SceneDelegate)?.refreshPrivacyCover()
+          }
+          result(nil)
+        default:
           guard let exports else { result(FlutterMethodNotImplemented); return }
-          return exports.handle(call, result: result)
+          exports.handle(call, result: result)
         }
-        guard let self, let enabled = call.arguments as? Bool else {
-          result(FlutterError(code: "screen_privacy_invalid", message: nil, details: nil))
-          return
-        }
-        self.screenPrivacyEnabled = enabled
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-          (scene.delegate as? SceneDelegate)?.refreshPrivacyCover()
-        }
-        result(nil)
       }
   }
 
