@@ -12,7 +12,6 @@ pub struct DeviceBinding {
     pub(crate) key: [u8; 32],
     pub(crate) revision: u64,
     pub(crate) certificate: [u8; 32],
-    #[cfg(unix)]
     pub(crate) proof: [u8; 64],
 }
 #[derive(Serialize)]
@@ -68,7 +67,6 @@ impl DeviceBinding {
             key,
             revision,
             certificate,
-            #[cfg(unix)]
             proof,
         })
     }
@@ -84,7 +82,6 @@ impl DeviceBinding {
         }
         Ok(())
     }
-    #[cfg(unix)]
     pub(crate) fn successor(&self, next: Option<&Self>) -> Result<(), &'static str> {
         let next = next.ok_or("peer_device_required")?;
         if next.key != self.key {

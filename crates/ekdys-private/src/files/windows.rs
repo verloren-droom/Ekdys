@@ -290,6 +290,15 @@ pub fn has_private_access(file: &File) -> bool {
     PrivateSecurity::current_user().is_ok_and(|security| security.owns(file))
 }
 
+pub fn file_identity(file: &File) -> io::Result<(u64, u64)> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), index))
+}
+
 pub fn has_single_link(file: &File) -> bool {
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
     (unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) }) != 0
@@ -471,6 +480,24 @@ pub fn open_private_file(path: &Path, security: &PrivateSecurity) -> io::Result<
 }
 
 pub fn rename_owned(file: &File, destination: &Path, replace: bool) -> io::Result<()> {
+    rename(file, destination, FileRenameInfo, u32::from(replace))
+}
+
+// A record keeps the old handle alive until the new contents are verified.
+pub(crate) fn replace_open_record(file: &File, destination: &Path) -> io::Result<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+    };
+    use windows_sys::Win32::Storage::FileSystem::FileRenameInfoEx;
+    rename(
+        file,
+        destination,
+        FileRenameInfoEx,
+        FILE_RENAME_POSIX_SEMANTICS | FILE_RENAME_REPLACE_IF_EXISTS,
+    )
+}
+
+fn rename(file: &File, destination: &Path, class: i32, flags: u32) -> io::Result<()> {
     let name = wide_path(destination)?;
     const NAME_OFFSET: usize = offset_of!(FILE_RENAME_INFO, FileName);
     let name_bytes = name.len() * size_of::<u16>();
@@ -481,7 +508,7 @@ pub fn rename_owned(file: &File, destination: &Path, replace: bool) -> io::Resul
     // FileNameLength excludes the terminator. The already-owned DELETE handle
     // identifies the source without reopening a candidate by its pathname.
     let moved = unsafe {
-        (*info).Anonymous.ReplaceIfExists = replace;
+        (*info).Anonymous.Flags = flags;
         (*info).FileNameLength = (name_bytes - size_of::<u16>()) as u32;
         storage
             .as_mut_ptr()
@@ -489,12 +516,7 @@ pub fn rename_owned(file: &File, destination: &Path, replace: bool) -> io::Resul
             .add(NAME_OFFSET)
             .cast::<u16>()
             .copy_from_nonoverlapping(name.as_ptr(), name.len());
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileRenameInfo,
-            info.cast(),
-            size as u32,
-        )
+        SetFileInformationByHandle(file.as_raw_handle(), class, info.cast(), size as u32)
     };
     if moved == 0 {
         return Err(io::Error::last_os_error());

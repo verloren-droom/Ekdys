@@ -33,9 +33,20 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    PrivateSecurity, delete_owned, has_private_access, has_single_link, local_ntfs_path,
-    open_directory, open_directory_lease, open_private_file, remove_private_file, rename_owned,
+    PrivateSecurity, delete_owned, file_identity, has_private_access, has_single_link,
+    local_ntfs_path, open_directory, open_directory_lease, open_private_file, remove_private_file,
+    rename_owned,
 };
+
+#[cfg(windows)]
+pub(crate) use windows::replace_open_record;
+
+#[cfg(unix)]
+pub fn file_identity(file: &File) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
 
 /// Open a public regular file with no final symbolic link or reparse point.
 /// The caller owns the read budget and any verification of the bytes.

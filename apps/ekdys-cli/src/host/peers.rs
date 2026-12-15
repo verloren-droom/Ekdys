@@ -1,6 +1,5 @@
 //! Plugin-owned requests, Host-owned one-use approval, CLI-owned peer transport.
 //! Wire data cannot select identity, endpoint, credentials, grant or another app.
-#[cfg(unix)]
 pub mod record;
 mod selection;
 pub use selection::Selection;

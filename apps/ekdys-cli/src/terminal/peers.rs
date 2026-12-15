@@ -3,7 +3,6 @@ mod events;
 #[cfg(unix)]
 mod file;
 mod material;
-#[cfg(unix)]
 mod records;
 use super::private_channel::{self, LocalChannel};
 use ekdys_cli::host::{
@@ -34,6 +33,14 @@ account input: device certificate signature64, then original TLS/input fields; c
 events: p2p events APP_DIR EXT_DIR_OR_- IPV4:PORT PEER_CERT_SHA256 CRL_SHA256 COUNT\n\
 plugin approval: 4+metadata_len(u32be)+metadata_json+challenge32; verify actual body hash before echo\n\
 plugin result: 5+json_len(u32be)+peer_result_json; client plugin body limit 16384\n\
+pairing: p2p pair RECORD PROFILE PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
+pairing update: p2p update RECORD PROFILE CURRENT_SHA256 PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
+device pairing: p2p pair-device RECORD PROFILE DEVICE_PUBLIC_KEY CERT_REVISION PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
+device update: p2p update-device RECORD PROFILE CURRENT_SHA256 DEVICE_PUBLIC_KEY CERT_REVISION PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
+device input: record root32, device signature64, then original four lengths and TLS material\n\
+pairing revocation: p2p revoke RECORD PROFILE CURRENT_SHA256\n\
+paired plugin: p2p paired PACKAGE_DIR connect|listen IPV4:PORT RECORD PROFILE CURRENT_SHA256\n\
+paired async SDK: replace paired with paired-sdk; payload is PeerRequest JSON\n\
 fixed 15s total\n\
 input: roots_len,crls_len,chain_len,key_len,payload_len (u32be), then bounded PEM roots/crls/chain/key and payload\n\
 approval: receive 1+challenge32, independently confirm peer and payload, echo challenge32\n\
@@ -43,15 +50,7 @@ no key/payload files, argv, env or public output; no persistent plugin grants\n"
 
 #[cfg(unix)]
 const PLATFORM_USAGE: &str = "stdin: verified same-UID anonymous AF_UNIX stream socketpair\n\
-bulk transfer: p2p file (send|forward) IPV4:PORT TLS_NAME PEER_CERT_SHA256 | p2p file (receive|resume-receive|repair-receive) IPV4:PORT PEER_CERT_SHA256 [--compress] [--progress]\n\
-pairing: p2p pair RECORD PROFILE PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
-pairing update: p2p update RECORD PROFILE CURRENT_SHA256 PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
-device pairing: p2p pair-device RECORD PROFILE DEVICE_PUBLIC_KEY CERT_REVISION PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
-device update: p2p update-device RECORD PROFILE CURRENT_SHA256 DEVICE_PUBLIC_KEY CERT_REVISION PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
-device input: record root32, device signature64, then original four lengths and TLS material\n\
-pairing revocation: p2p revoke RECORD PROFILE CURRENT_SHA256\n\
-paired plugin: p2p paired PACKAGE_DIR connect|listen IPV4:PORT RECORD PROFILE CURRENT_SHA256\n\
-paired async SDK: replace paired with paired-sdk; payload is PeerRequest JSON\n";
+bulk transfer: p2p file (send|forward) IPV4:PORT TLS_NAME PEER_CERT_SHA256 | p2p file (receive|resume-receive|repair-receive) IPV4:PORT PEER_CERT_SHA256 [--compress] [--progress]\n";
 #[cfg(windows)]
 const PLATFORM_USAGE: &str = "stdin/stdout: private overlapped pipes from the direct parent\n";
 
@@ -82,7 +81,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if args.first().is_some_and(|value| value == "events") {
         return events::run(args);
     }
-    #[cfg(unix)]
     if matches!(
         args.first().and_then(|value| value.to_str()),
         Some(

@@ -15,7 +15,6 @@ use serde::Serialize;
 use std::{
     fs::File,
     net::SocketAddrV4,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -76,8 +75,7 @@ pub struct RecordMaterial<'a> {
     pub private_key: Zeroizing<Vec<u8>>,
 }
 fn stamp(file: &File) -> Result<(u64, u64), &'static str> {
-    let m = file.metadata().map_err(|_| "peer_pairing_unavailable")?;
-    Ok((m.dev(), m.ino()))
+    ekdys_private::files::file_identity(file).map_err(|_| "peer_pairing_unavailable")
 }
 fn hash(bytes: &[u8]) -> [u8; 32] {
     digest(&SHA256, bytes).as_ref().try_into().expect("SHA256")
