@@ -65,14 +65,14 @@ struct Items {
 
 class Store {
  public:
-  Store() {
+  explicit Store(const char* slot = kRemembered) {
     service_ = secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr,
                                         SECRET_SERVICE_NONE, deadline(), nullptr);
     if (!service_) return;
     collection = secret_collection_for_alias_sync(service_, SECRET_COLLECTION_DEFAULT,
                                                    SECRET_COLLECTION_NONE, deadline(), nullptr);
     if (!collection || secret_collection_get_locked(collection)) return;
-    attributes = secret_attributes_build(&kSchema, kAttribute, kRemembered, nullptr);
+    attributes = secret_attributes_build(&kSchema, kAttribute, slot, nullptr);
     g_autoptr(GError) error = nullptr;
     items.list = secret_collection_search_sync(collection, &kSchema, attributes,
                                                SECRET_SEARCH_ALL, deadline(), &error);
@@ -107,6 +107,25 @@ class Store {
 };
 
 }  // namespace
+
+bool RegistrationKey::LoadOrCreate() {
+  Store store("registration-applicant");
+  if (!store.ready) return false;
+  if (!store.items.list) {
+    g_autoptr(SecretValue) key = secret_value_new(
+        reinterpret_cast<const char*>(bytes.data()), bytes.size(), "application/octet-stream");
+    g_autoptr(SecretItem) item = secret_item_create_sync(
+        store.collection, &kSchema, store.attributes, "Ekdys registration", key,
+        SECRET_ITEM_CREATE_NONE, store.deadline(), nullptr);
+    return item != nullptr;
+  }
+  g_autoptr(SecretValue) key = store.Read();
+  gsize size = 0;
+  const auto* data = key ? secret_value_get(key, &size) : nullptr;
+  if (!data || size != bytes.size()) return false;
+  std::copy_n(data, size, bytes.begin());
+  return true;
+}
 
 SavedAccount::Status SavedAccount::Read(std::string_view digest, SavedAccount& result) {
   result.Clear();
@@ -157,6 +176,8 @@ bool SavedAccount::Remove() {
 #else
 
 namespace ekdys {
+
+bool RegistrationKey::LoadOrCreate() { return false; }
 
 SavedAccount::Status SavedAccount::Read(std::string_view, SavedAccount& result) {
   result.Clear();

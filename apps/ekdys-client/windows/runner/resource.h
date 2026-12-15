@@ -16,6 +16,10 @@
 #define IDC_ACCOUNT_SECOND_TOGGLE       1009
 #define IDC_ACCOUNT_THIRD_TOGGLE        1010
 #define IDC_ACCOUNT_MESSAGE             1011
+#define IDC_ACCOUNT_LOGIN               1012
+#define IDC_ACCOUNT_REGISTER            1013
+#define IDC_ACCOUNT_RECOVER             1014
+#define IDC_ACCOUNT_COUNTDOWN           1015
 
 // Next default values for new objects
 //
@@ -23,7 +27,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        103
 #define _APS_NEXT_COMMAND_VALUE         40001
-#define _APS_NEXT_CONTROL_VALUE         1012
+#define _APS_NEXT_CONTROL_VALUE         1016
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

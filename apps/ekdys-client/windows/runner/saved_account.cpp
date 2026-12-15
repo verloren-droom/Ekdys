@@ -8,8 +8,10 @@ namespace {
 
 #ifdef EKDYS_TEST_ACCOUNT_STORE_SUFFIX
 wchar_t kTarget[] = L"app.ekdys.account.test/remembered-session" EKDYS_TEST_ACCOUNT_STORE_SUFFIX;
+wchar_t kApplicant[] = L"app.ekdys.registration.test/applicant" EKDYS_TEST_ACCOUNT_STORE_SUFFIX;
 #else
 wchar_t kTarget[] = L"app.ekdys.account/remembered-session";
+wchar_t kApplicant[] = L"app.ekdys.registration/applicant";
 #endif
 static_assert(SavedAccount::kBytes <= CRED_MAX_CREDENTIAL_BLOB_SIZE);
 
@@ -25,6 +27,26 @@ struct CredentialOwner {
 };
 
 }  // namespace
+
+bool RegistrationKey::LoadOrCreate() {
+  CredentialOwner credential;
+  if (!CredReadW(kApplicant, CRED_TYPE_GENERIC, 0, &credential.value)) {
+    if (GetLastError() != ERROR_NOT_FOUND) return false;
+    CREDENTIALW record{};
+    record.Type = CRED_TYPE_GENERIC;
+    record.TargetName = kApplicant;
+    record.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    record.CredentialBlob = bytes.data();
+    record.CredentialBlobSize = static_cast<DWORD>(bytes.size());
+    if (!CredWriteW(&record, 0) ||
+        !CredReadW(kApplicant, CRED_TYPE_GENERIC, 0, &credential.value)) return false;
+  }
+  const auto& record = *credential.value;
+  if (record.Persist != CRED_PERSIST_LOCAL_MACHINE || !record.CredentialBlob ||
+      record.CredentialBlobSize != bytes.size()) return false;
+  std::copy_n(record.CredentialBlob, bytes.size(), bytes.begin());
+  return true;
+}
 
 SavedAccount::Status SavedAccount::Read(std::string_view digest, SavedAccount& result) {
   result.Clear();

@@ -8,7 +8,7 @@
 namespace ekdys {
 
 inline constexpr const char* kAccountCapabilities[] = {
-    "ordinarySignIn", "jsonPayloads", "accountWorkspace", "administratorSignIn"};
+    "ordinarySignIn", "jsonPayloads", "accountWorkspace", "administratorSignIn", "accountEmail"};
 
 // Only the UI thread touches platform callbacks or a form. The worker signals
 // the window without retaining a Flutter reply or calling into the engine.
@@ -37,7 +37,7 @@ class AccountController {
   AccountRequest& form() const { return *form_; }
 
   void Submit() {
-    if (form_->method == "signIn" && form_->restore_user.empty()) {
+    if (form_->method == "signIn" && form_->restore_user.empty() && !form_->email.active()) {
       event_("accountSubmitted", form_->attempt, form_->account);
     }
     if (!worker_.Submit(std::move(form_))) {
@@ -48,6 +48,10 @@ class AccountController {
   }
 
   void Dismiss() {
+    if (form_ && form_->email.verifying()) {
+      form_->method = "dismissEmail";
+      return Submit();
+    }
     form_.reset();
     Complete({});
   }

@@ -26,7 +26,7 @@ bool CheckForms() {
   if (!login.Prepare() || login.origin.size() != 267 || login.library != "test library" ||
       login.labels.count("pluginLibrary")) return false;
   const auto fields = login.Form();
-  if (!fields.login || fields.size() != 2 || fields.focus != 0 ||
+  if (!fields.public_first || fields.size() != 2 || fields.focus != 0 ||
       fields.secret(0) || !fields.secret(1)) return false;
   login.account = kUser;
   if (login.Form().focus != 1) return false;
@@ -34,6 +34,31 @@ bool CheckForms() {
   if (!login.Validate({}) || !login.password.empty()) return false;
   login.password.assign(AccountForm::kPasswordLimit - 1, 'a');
   if (login.Validate({}) || login.password.empty()) return false;
+  login.ClearPasswords();
+  auto& mail = login.email;
+  mail.Select(AccountEmail::Page::registration);
+  if (mail.can_submit() || !login.Validate({})) return false;
+  mail.available = true;
+  mail.Edit("person@example.test");
+  if (!login.Validate({})) return false;
+  mail.approval_required = true;
+  if (login.Validate({})) return false;
+  mail.Receive("pending-approval");
+  mail.poll = {};
+  if (mail.due(false) || !mail.due(true) || mail.can_submit()) return false;
+  mail.Edit("other@example.test");
+  if (mail.waiting() || mail.due(true)) return false;
+  mail.Edit("person@example.test");
+  if (!mail.waiting()) return false;
+  mail.Select(AccountEmail::Page::recovery);
+  if (mail.waiting()) return false;
+  mail.expires = std::chrono::steady_clock::now();
+  if (!mail.due(false) || !mail.Countdown("{time}").empty()) return false;
+  login.password = "0123456789012345";
+  login.replacement = "test-passphrase";
+  if (!login.Validate("test-passphrase") || !login.password.empty() || !login.replacement.empty()) return false;
+  mail.Receive("account_email_unknown");
+  if (mail.verifying() || mail.notice != "recoveryUnknown" || !mail.recovery()) return false;
 
   AccountRequest change;
   change.method = "changePassword";
@@ -46,7 +71,7 @@ bool CheckForms() {
   change.labels["repeatPassword"] = "Repeat";
   if (!change.Prepare()) return false;
   const auto passwords = change.Form();
-  if (passwords.login || passwords.size() != 3 || passwords.focus != 0) return false;
+  if (passwords.public_first || passwords.size() != 3 || passwords.focus != 0) return false;
   for (int i = 0; i < passwords.size(); ++i) {
     if (!passwords.secret(i)) return false;
   }
@@ -128,6 +153,40 @@ struct Selection {
   }
 };
 
+int Email(const Selection& selected) {
+  Driver driver;
+  auto form = selected.Login(1, 0);
+  form->method = "signIn";
+  auto& email = form->email;
+  email.enabled = email.available = email.configured = email.approval_required = true;
+  email.Select(AccountEmail::Page::registration);
+  email.Edit("Fixture@EXAMPLE.test");
+  auto submit = [&](std::string_view expected) {
+    form = driver.Call(std::move(form)).form;
+    return form && form->email.notice == expected && form->password.empty() && form->replacement.empty();
+  };
+  if (form->Validate({}) || !submit("pending-approval") || !email.waiting()) return 41;
+  if (!submit("approved") || email.waiting()) return 42;
+  if (!submit("registrationSent") || !email.verifying()) return 43;
+  const auto expires = email.expires;
+  for (auto code : {"00000000", "12345678"}) {
+    form->password = code;
+    form->replacement = "test-passphrase";
+    if (form->Validate("test-passphrase")) return 44;
+    if (code[0] == '0') {
+      if (!submit("verificationRetry") || expires != email.expires) return 45;
+    } else if (!submit("created") || email.active() || form->account != "Fixture@example.test") {
+      return 46;
+    }
+  }
+  email.Select(AccountEmail::Page::recovery);
+  if (!submit("recoveryDelivery") || !email.verifying()) return 47;
+  form->password = "abcdefgh23456789";
+  form->replacement = "test-passphrase";
+  if (form->Validate("test-passphrase") || !submit("recovered") || email.active()) return 48;
+  return 0;
+}
+
 int Administrator(const Selection& selected) {
   Driver driver;
   auto login = selected.Login(1, 0);
@@ -172,6 +231,10 @@ int Switch(const Selection& first, const Selection& second) {
 }  // namespace
 
 namespace ekdys {
+bool RegistrationKey::LoadOrCreate() {
+  bytes.fill(9);
+  return true;
+}
 SavedAccount::Status SavedAccount::Read(std::string_view digest, SavedAccount& record) {
   return record.Assign(digest, kUser, "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")
       ? Status::ready : Status::unavailable;
@@ -187,6 +250,7 @@ int main(int argc, char** argv) {
   if ((argc != 2 && argc != 3) || !AccountInputProtected()) return 1;
   if (!CheckForms()) return 16;
   const Selection first(argv[1]);
+  if (argc == 3 && std::string_view(argv[2]) == "email") return Email(first);
   if (argc == 3 && std::string_view(argv[2]) == "admin") return Administrator(first);
   if (argc == 3) return Switch(first, Selection(argv[2]));
   Driver driver;

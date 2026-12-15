@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "ekdys_application.cc"
   "../../desktop/account_worker.cc"
+  "../../desktop/account_email.cc"
   "account_window.cc"
   "account_transport.cc"
   "attachment_clipboard.cc"

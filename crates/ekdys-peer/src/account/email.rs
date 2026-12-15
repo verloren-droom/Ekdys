@@ -274,7 +274,8 @@ pub enum Receipt {
 
 pub struct Completed(Zeroizing<Vec<u8>>);
 impl Receipt {
-    fn parse(
+    /// Check a completion against the candidate before accepting it over a local channel.
+    pub fn parse(
         bytes: Zeroizing<Vec<u8>>,
         candidate: &Candidate,
         user: Option<&str>,

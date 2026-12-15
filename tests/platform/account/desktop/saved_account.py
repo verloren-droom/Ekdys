@@ -32,13 +32,14 @@ def linux_session(executable, directory):
             subprocess.run([
                 "gdbus", "wait", "--session", "--timeout", "4", "org.freedesktop.secrets",
             ], check=True, timeout=5)
-            test_account(executable, "write", "read", "replace", "read-replacement", "remove", "write")
+            test_account(executable, "create-key", "write", "read", "replace", "read-replacement",
+                         "remove", "read-key", "write")
             alias = gdbus("ReadAlias", "default")
             collection = re.search(r"objectpath '(/org/freedesktop/secrets/collection/\w+)'", alias)
             if collection is None:
                 raise RuntimeError("Test service did not return its persistent collection")
             gdbus("Lock", f"['{collection[1]}']")
-            test_account(executable, "unavailable")
+            test_account(executable, "unavailable", "locked-key")
         finally:
             daemon.terminate()
             try:
@@ -62,7 +63,7 @@ def main():
                 "DBUS_SESSION_BUS_ADDRESS": f"unix:path={Path(directory) / 'absent'}",
             })
             env.pop("GNOME_KEYRING_CONTROL", None)
-            test_account(executable, "unavailable", env=env)
+            test_account(executable, "unavailable", "locked-key", env=env)
             env.pop("DBUS_SESSION_BUS_ADDRESS")
             subprocess.run([
                 "dbus-run-session", "--", sys.executable, __file__,
@@ -70,9 +71,10 @@ def main():
             ], check=True, timeout=30, env=env)
     elif mode == "windows":
         try:
-            test_account(executable, "write", "read", "replace", "read-replacement")
+            test_account(executable, "create-key", "write", "read", "replace", "read-replacement",
+                         "remove", "read-key")
         finally:
-            test_account(executable, "remove")
+            test_account(executable, "remove", "remove-key")
     else:
         raise ValueError(f"Unknown test mode: {mode}")
 

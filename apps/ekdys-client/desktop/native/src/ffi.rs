@@ -2,6 +2,8 @@
 //! The opaque session is uniquely owned by the runner until release.
 #![allow(unsafe_code)]
 
+mod registration;
+
 use super::{FAILED, Login, Result, bundle, command};
 use ekdys_cli::{
     account_channel::{FrontendLogin, FrontendSession},

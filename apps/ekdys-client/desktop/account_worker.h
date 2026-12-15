@@ -19,17 +19,43 @@ namespace ekdys {
 
 class SavedAccount;
 
+struct AccountEmail {
+  enum class Page { login, registration, recovery };
+  static constexpr const char* tabs[] = {"submit", "register", "forgotPassword"};
+  Page page = Page::login;
+  bool enabled = false, available = false, configured = false, approval_required = false;
+  std::string mailbox, applicant, status, notice;
+  AccountTransport::Deadline expires{}, poll{};
+  int poll_seconds = 8;
+
+  bool active() const { return page != Page::login; }
+  bool recovery() const { return page == Page::recovery; }
+  bool verifying() const { return expires != AccountTransport::Deadline{}; }
+  bool waiting() const;
+  bool can_submit() const { return !active() || (available && !waiting()); }
+  bool due(bool visible) const {
+    const auto now = std::chrono::steady_clock::now();
+    return (verifying() && now >= expires) || (visible && waiting() && now >= poll);
+  }
+  const char* Action() const;
+  const char* Primary() const;
+  void Edit(std::string value);
+  void Select(Page selected);
+  void Receive(std::string state);
+  std::string Countdown(std::string text) const;
+};
+
 struct AccountForm {
   // Allow one excess character so an overlong paste fails validation.
   static constexpr int kNameLimit = 255;
   static constexpr int kPasswordLimit = 65;
 
-  bool login;
+  bool public_first;
   std::array<const char*, 3> labels;
   int focus;
 
-  int size() const { return login ? 2 : 3; }
-  bool secret(int index) const { return !login || index != 0; }
+  int size() const { return labels[2] ? 3 : labels[1] ? 2 : 1; }
+  bool secret(int index) const { return !public_first || index != 0; }
 };
 
 struct AccountRequest {
@@ -41,6 +67,8 @@ struct AccountRequest {
   std::string method, argument, profile, digest, origin, library, account, restore_user;
   std::string password, replacement;
   bool administrator = false;
+  AccountEmail email;
+  std::map<std::string, std::string> email_labels;
   std::vector<uint8_t> pixels;
   int64_t attempt = 0;
   int64_t switch_from = 0;
@@ -48,6 +76,7 @@ struct AccountRequest {
 
   bool Prepare();
   AccountForm Form() const;
+  const std::string& Text(const std::string& key) const;
   void ClearPasswords();
   const char* Validate(std::string_view repeated);
 };
@@ -74,9 +103,11 @@ class AccountWorker {
 
  private:
   struct Session;
+  struct Registration;
   void Run();
   void Process(std::unique_ptr<AccountRequest> request);
   void Execute(AccountRequest& request, AccountReply& reply);
+  void Register(AccountRequest& request);
   std::unique_ptr<Session> Login(AccountRequest& request, AccountReply& reply);
   std::unique_ptr<SavedAccount> TakeRecent(std::string_view digest, std::string_view user);
   bool Connect(Session& session, AccountReply& reply, std::string_view password);
@@ -93,6 +124,7 @@ class AccountWorker {
   AccountReply reply_;
   AccountTransport* interruptible_ = nullptr;
   std::unique_ptr<Session> active_;
+  std::unique_ptr<Registration> registration_;
   std::vector<std::unique_ptr<SavedAccount>> recent_;
   std::thread worker_;
 };

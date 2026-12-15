@@ -35,10 +35,17 @@ struct Credentials {
 };
 
 struct FrontendSession;
+struct FrontendRegistration;
 extern "C" {
 bool ekdys_account_protect();
 void ekdys_account_cli(void* context, void (*deliver)(void*, Bytes));
 bool ekdys_account_valid(Bytes value, bool secret);
+bool ekdys_email_valid(Bytes value, bool code, bool recovery);
+bool ekdys_email_random(uint8_t* output);
+FrontendRegistration* ekdys_email_start(const AccountChannel* channel, Bytes profile, Bytes digest,
+                                        Bytes mailbox, Bytes action, Bytes root, uint32_t* remaining_ms);
+void ekdys_email_answer(const AccountChannel* channel, FrontendRegistration* flow, Bytes code, Bytes password);
+void ekdys_email_release(FrontendRegistration* flow);
 int32_t ekdys_account_route(Bytes account, Bytes management, Bytes selectors, Bytes user,
                             Bytes origin, void* context, void (*selected)(void*, Bytes));
 bool ekdys_account_manage(const AccountChannel* channel, const Credentials* fields,

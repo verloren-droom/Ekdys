@@ -3,6 +3,11 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <wincred.h>
+#endif
+
 namespace {
 
 using ekdys::SavedAccount;
@@ -13,6 +18,19 @@ const std::string kUser = "user:" + std::string(32, 'c');
 const std::string kToken(SavedAccount::kTokenBytes, 'd');
 
 bool Check(std::string_view operation) {
+  if (operation == "create-key" || operation == "read-key" || operation == "locked-key") {
+    ekdys::RegistrationKey key;
+    key.bytes.fill(operation == "create-key" ? 9 : 7);
+    if (operation == "locked-key") return !key.LoadOrCreate();
+    return key.LoadOrCreate() && std::all_of(key.bytes.begin(), key.bytes.end(),
+                                            [](uint8_t byte) { return byte == 9; });
+  }
+#ifdef _WIN32
+  if (operation == "remove-key") {
+    return CredDeleteW(L"app.ekdys.registration.test/applicant" EKDYS_TEST_ACCOUNT_STORE_SUFFIX,
+                       CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND;
+  }
+#endif
   SavedAccount account;
   SavedAccount result;
   if (account.Assign(kDigest, kUser, std::string(SavedAccount::kTokenBytes, '0'))) {

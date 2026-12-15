@@ -109,7 +109,23 @@ bool AccountRequest::Prepare() {
     for (int i = 0; i < form.size(); ++i) {
       if (labels[form.labels[i]].empty()) return false;
     }
-    return !labels[form.login ? "invalidAccount" : "passwordMismatch"].empty();
+    if (labels[form.public_first ? "invalidAccount" : "passwordMismatch"].empty()) return false;
+    if (email_labels.empty()) return true;
+    if (administrator || method != "signIn" || labels["register"].empty() ||
+        labels["forgotPassword"].empty()) return false;
+    for (auto key : {"mailbox", "registrationCode", "recoveryCode", "send", "sendApplication",
+                     "approvalRetry", "codeExpires", "deliveryUnknown", "recoveryDelivery",
+                     "verificationRetry", "registrationEnded", "recoveryEnded", "registrationFailed",
+                     "recoveryFailed", "registrationUnknown", "recoveryUnknown", "registrationSent",
+                     "created", "recovered", "pending-approval", "waitingApproval", "approved",
+                     "rejected", "not-submitted", "email-unavailable", "mail-not-configured",
+                     "email-route-unavailable", "mailbox-in-use", "invalid", "confirm", "newPassword",
+                     "repeatPassword", "invalidPassword", "passwordMismatch"}) {
+      if (email_labels[key].empty()) return false;
+    }
+    email.enabled = true;
+    if (ekdys_email_valid(View(account), false, false)) email.Edit(account);
+    return true;
   }
   return method == "manageAdministrator" || method == "resume" || method == "signOut" || method == "profile" ||
          method == "checkSession" || method == "setAvatar" || method == "setNickname" ||
@@ -121,31 +137,16 @@ AccountRequest::~AccountRequest() {
   if (method == "manageAdministrator") Erase(argument);
 }
 
-AccountForm AccountRequest::Form() const {
-  if (method == "signIn") {
-    return {true, {"id", "password"}, account.empty() ? 0 : 1};
-  }
-  return {false, {"currentPassword", "newPassword", "repeatPassword"}, 0};
-}
-
 void AccountRequest::ClearPasswords() {
   Erase(password);
   Erase(replacement);
 }
 
-const char* AccountRequest::Validate(std::string_view repeated) {
-  const char* error = nullptr;
-  if (method == "signIn" && !ekdys_account_valid(View(account), false)) {
-    error = "invalidAccount";
-  } else if (!ekdys_account_valid(View(password), true) ||
-             (method == "changePassword" && !ekdys_account_valid(View(replacement), true))) {
-    error = "invalidPassword";
-  } else if (method == "changePassword" && repeated != replacement) {
-    error = "passwordMismatch";
-  }
-  if (error) ClearPasswords();
-  return error;
-}
+struct AccountWorker::Registration {
+  std::unique_ptr<AccountTransport> transport;
+  std::unique_ptr<FrontendRegistration, decltype(&ekdys_email_release)> flow{
+      nullptr, ekdys_email_release};
+};
 
 struct AccountWorker::Session {
   int64_t attempt = 0;
@@ -209,6 +210,7 @@ void AccountWorker::Run() {
     if (cancel_) {
       pending_.reset();
       lock.unlock();
+      registration_.reset();
       active_.reset();
       lock.lock();
       cancel_ = busy_ = false;
@@ -248,6 +250,7 @@ void AccountWorker::Run() {
     lock.lock();
   }
   lock.unlock();
+  registration_.reset();
   active_.reset();
 }
 
@@ -255,7 +258,12 @@ void AccountWorker::Process(std::unique_ptr<AccountRequest> request) {
   AccountReply result;
   std::unique_ptr<Session> next;
   const bool sign_in = request->method == "signIn";
-  if (sign_in || request->method == "resume") {
+  if (request->method == "dismissEmail") {
+    registration_.reset();
+  } else if (sign_in && request->email.active()) {
+    Register(*request);
+    result.form = std::move(request);
+  } else if (sign_in || request->method == "resume") {
     if (request->switch_from != (active_ ? active_->attempt : 0)) {
       result.error = kFailed;
     } else {
@@ -295,6 +303,71 @@ void AccountWorker::Process(std::unique_ptr<AccountRequest> request) {
     lock.unlock();
     notify_();
   }
+}
+
+void AccountWorker::Register(AccountRequest& request) {
+  using Clock = std::chrono::steady_clock;
+  auto& email = request.email;
+  auto flow = std::move(registration_);
+  if (request.switch_from != (active_ ? active_->attempt : 0)) {
+    request.ClearPasswords();
+    return email.Receive({});
+  }
+  RegistrationKey key;
+  if (email.verifying()) {
+    if (!flow || Clock::now() >= email.expires) {
+      request.ClearPasswords();
+      return email.Receive("verification-ended");
+    }
+  } else {
+    if (!ekdys_email_random(key.bytes.data()) || !key.LoadOrCreate()) return email.Receive({});
+    flow = std::make_unique<Registration>();
+    flow->transport = Open(AccountTransport::Operation::registration, request.digest);
+    if (!flow->transport) return email.Receive({});
+  }
+  {
+    std::lock_guard lock(mutex_);
+    if (cancel_ || stop_) return;
+    interruptible_ = flow->transport.get();
+  }
+  AccountReply result;
+  const auto limit = Clock::now() + std::chrono::seconds(15);
+  Exchange exchange{*flow->transport, result, nullptr, {}, email.verifying() ?
+                    std::min(limit, email.expires) : limit};
+  auto channel = exchange.Channel();
+  uint32_t remaining = 0;
+  if (email.verifying()) {
+    ekdys_email_answer(&channel, flow->flow.get(), View(request.password), View(request.replacement));
+    request.ClearPasswords();
+  } else {
+    flow->flow.reset(ekdys_email_start(&channel, View(request.profile), View(request.digest),
+        View(email.mailbox), View(email.Action()), {key.bytes.data(), key.bytes.size()}, &remaining));
+  }
+  const bool challenge = remaining || result.json == "verificationRetry";
+  if (!challenge && result.error.empty() && !flow->transport->Finish(exchange.deadline)) {
+    if (result.json == "completed") result.error = "account_email_unknown";
+    result.json.clear();
+  }
+  {
+    std::lock_guard lock(mutex_);
+    interruptible_ = nullptr;
+    if (cancel_ || stop_) return;
+  }
+  if (challenge) {
+    if (remaining) {
+      email.expires = Clock::now() + std::chrono::milliseconds(remaining);
+      if (!email.recovery()) {
+        email.applicant = email.mailbox;
+        email.status = "approved";
+      }
+    }
+    email.notice = remaining && email.recovery() ? "recoveryDelivery" : result.json;
+    registration_ = std::move(flow);
+    return;
+  }
+  if (result.json == "completed") request.account = email.mailbox;
+  if (result.error == "account_email_unknown") result.json = result.error;
+  email.Receive(std::move(result.json));
 }
 
 std::unique_ptr<SavedAccount> AccountWorker::TakeRecent(

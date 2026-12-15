@@ -141,6 +141,136 @@ fn registration_status_keeps_the_selected_tls_service_and_private_channel() {
 }
 
 #[test]
+fn installed_desktop_worker_registers_and_recovers_over_the_private_channel() {
+    use email::Operation;
+    use std::time::Instant;
+    let Some(program) = std::env::var_os("EKDYS_TEST_ACCOUNT_WORKER") else {
+        return;
+    };
+    let pki = super::Pki::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut selected = profile(&listener, &pki);
+    selected["account_authority"] = encode_hex(&INSTANCE).into();
+    selected["account_deployment"] = encode_hex(&DEPLOYMENT).into();
+    selected["registration_authority"] = "03".repeat(32).into();
+    selected["registration_port"] = listener.local_addr().unwrap().port().to_string().into();
+    let profile = selected.to_string();
+    let reference = ekdys_cli::server_profile::ServerProfile::parse_public(profile.as_bytes())
+        .unwrap()
+        .connection_reference();
+    thread::scope(|threads| {
+        let peer = threads.spawn(|| {
+            let flow = [7; 16];
+            let mut proof = None;
+            let mut exchange = |handle: &dyn Fn(&[u8]) -> Vec<u8>| {
+                serve(listener.try_clone()?, &pki, b"ekdys-peer/1", |session| {
+                    let scope = email::REGISTRATION_SCOPE.as_bytes();
+                    let mut preface = b"EkdysPeer\x01".to_vec();
+                    preface.push(scope.len() as u8);
+                    preface.extend_from_slice(scope);
+                    let mut offered = vec![0; preface.len()];
+                    session.read_exact(&mut offered)?;
+                    assert_eq!(offered, preface);
+                    session.write_all(&preface)?;
+                    session.flush()?;
+                    let body = read_peer_frame(session)?;
+                    let (key, request) = body.split_at(email::REGISTRATION_PROOF_BYTES);
+                    assert_ne!(key, &[0; 32]);
+                    assert_eq!(key, proof.get_or_insert_with(|| key.to_vec()).as_slice());
+                    send_peer_frame(session, &handle(request))?;
+                    session.conn.send_close_notify();
+                    session.flush()?;
+                    assert_eq!(session.read(&mut [0; 1])?, 0);
+                    Ok(())
+                })
+            };
+            for operation in [
+                Operation::RegistrationApplication,
+                Operation::RegistrationStatus,
+                Operation::Register,
+                Operation::Recover,
+            ] {
+                exchange(&|body| {
+                    let request = email::Request::parse(body).unwrap();
+                    assert!(request.operation == operation);
+                    assert_eq!(request.email, "Fixture@example.test");
+                    match operation {
+                        Operation::RegistrationApplication => {
+                            email::registration_status(&flow, Status::PendingApproval).to_vec()
+                        }
+                        Operation::RegistrationStatus => {
+                            email::registration_status(&flow, Status::Approved).to_vec()
+                        }
+                        _ => email::issued(
+                            &flow,
+                            email::Submission::Accepted,
+                            Instant::now() + email::LIFETIME,
+                        )
+                        .unwrap()
+                        .to_vec(),
+                    }
+                })?;
+                let recovery = operation == Operation::Recover;
+                if operation == Operation::Register {
+                    exchange(&|body| {
+                        assert_eq!(
+                            email::step(body, &flow, 2, 23).unwrap(),
+                            b"00000000test-passphrase"
+                        );
+                        email::CodeRejection::Retry.reply(&flow).to_vec()
+                    })?;
+                } else if !recovery {
+                    continue;
+                }
+                let candidate = ekdys_peer::account::Candidate {
+                    hash: [4; 32],
+                    revision: 3,
+                };
+                exchange(&|body| {
+                    let code = if recovery {
+                        "ABCDEFGH23456789"
+                    } else {
+                        "12345678"
+                    };
+                    let answer = format!("{code}test-passphrase");
+                    assert_eq!(
+                        email::step(body, &flow, 2, answer.len()).unwrap(),
+                        answer.as_bytes()
+                    );
+                    candidate.bytes().unwrap()
+                })?;
+                exchange(&|body| {
+                    assert_eq!(email::step(body, &flow, 3, 32).unwrap(), &candidate.hash);
+                    let mut record = json!({"id":format!("user:{}", "07".repeat(16)), "role":"user",
+                        "recordHash":encode_hex(&candidate.hash), "revision":candidate.revision});
+                    if recovery {
+                        record["password"] = password::user_password("test-passphrase")
+                            .unwrap()
+                            .as_str()
+                            .into();
+                    }
+                    serde_json::to_vec(&record).unwrap()
+                })?;
+            }
+            Ok::<_, io::Error>(())
+        });
+        let mut child = std::process::Command::new(program)
+            .arg(reference["connectionSha256"].as_str().unwrap())
+            .arg("email")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "{}", selected["origin"].as_str().unwrap()).unwrap();
+        input.write_all(profile.as_bytes()).unwrap();
+        drop(input);
+        let output = finish(child);
+        assert!(output.status.success(), "desktop email: {}", output.status);
+        peer.join().unwrap().unwrap();
+    });
+}
+
+#[test]
 fn administrator_status_uses_verified_private_channel_and_selected_tls_service() {
     let pki = super::Pki::new();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

@@ -4,9 +4,24 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace ekdys {
+
+struct RegistrationKey {
+  std::array<uint8_t, 32> bytes{};
+  RegistrationKey() = default;
+  RegistrationKey(const RegistrationKey&) = delete;
+  RegistrationKey& operator=(const RegistrationKey&) = delete;
+  ~RegistrationKey() {
+    volatile uint8_t* data = bytes.data();
+    for (size_t i = 0; i < bytes.size(); ++i) data[i] = 0;
+  }
+
+  // The caller supplies random material only for first use.
+  bool LoadOrCreate();
+};
 
 class SavedAccount {
  public:
