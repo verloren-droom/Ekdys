@@ -1159,12 +1159,24 @@ class ClientBridge extends ChangeNotifier {
       bool canContinue() =>
           current() && widgetGeneration == owner && control?.cancelled != true;
       Future<Uint8List?> receive(int offset) async {
-        if (!canContinue() ||
-            (control != null &&
-                control.progress.paused &&
-                !await _waitForAttachmentRead(control, canContinue))) {
-          return null;
+        if (control != null && control.progress.paused) {
+          await _waitForAttachmentRead(control, canContinue);
+          // Text actions may have selected a different conversation or file.
+          final resumed = view;
+          if (resumed == null ||
+              resumed.navigation?.id != key.navigation ||
+              resumed.navigation?.selected != key.conversation ||
+              resumed.attachments?.read != attachments.read ||
+              !resumed.items.any(
+                (entry) =>
+                    entry.id == key.message &&
+                    entry.attachmentSha256 == key.digest &&
+                    entry.attachmentBytes == length,
+              )) {
+            return null;
+          }
         }
+        if (!canContinue()) return null;
         Uint8List? part;
         final received = await _attachmentAction(
           attachments.read,
@@ -1237,7 +1249,7 @@ class ClientBridge extends ChangeNotifier {
     });
   }
 
-  Future<bool> _waitForAttachmentRead(
+  Future<void> _waitForAttachmentRead(
     AttachmentTransferControl control,
     bool Function() current,
   ) async {
@@ -1245,15 +1257,11 @@ class ClientBridge extends ChangeNotifier {
     _attachmentReadPaused = true;
     _changed();
     try {
-      while (await control.ready(current)) {
-        if (!_commandBusy) return current();
-        // A text action that started during the pause owns its current call.
-        // Wait for that response before requesting another attachment fragment.
+      bool waiting() => current() && (control.progress.paused || _commandBusy);
+      while (waiting()) {
         final idle = Completer<void>();
         void observe() {
-          if (!idle.isCompleted && (!_commandBusy || !current())) {
-            idle.complete();
-          }
+          if (!idle.isCompleted && !waiting()) idle.complete();
         }
 
         addListener(observe);
@@ -1265,7 +1273,6 @@ class ClientBridge extends ChangeNotifier {
           removeListener(observe);
         }
       }
-      return false;
     } finally {
       if (widgetGeneration == owner) {
         _attachmentReadPaused = false;

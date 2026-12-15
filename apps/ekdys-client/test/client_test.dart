@@ -465,6 +465,7 @@ class _AttachmentPauseConnection extends CliConnection {
   final sendingText = Completer<void>();
   final sendText = Completer<void>();
   final actions = <String>[];
+  String conversation = 'alice';
 
   Map<String, dynamic> _view(int revision) => {
     'sequence': revision,
@@ -488,9 +489,10 @@ class _AttachmentPauseConnection extends CliConnection {
         'id': 'choose',
         'label': 'Conversations',
         'emptyText': 'Empty',
-        'selected': 'alice',
+        'selected': conversation,
         'items': [
           {'id': 'alice', 'label': 'Alice'},
+          {'id': 'bob', 'label': 'Bob'},
         ],
       },
       'items': [
@@ -4553,14 +4555,13 @@ void main() {
     },
   );
 
-  test(
-    'a paused download yields to text and resumes from its next fragment',
-    () async {
+  for (final outcome in ['resume', 'cancel', 'dispose', 'switch']) {
+    test('a paused download yields to text then handles $outcome', () async {
       final runtime = _AttachmentPauseConnection();
       final bridge = ClientBridge(connection: runtime);
       final control = AttachmentTransferControl();
       addTearDown(bridge.dispose);
-      addTearDown(control.dispose);
+      if (outcome != 'dispose') addTearDown(control.dispose);
       await bridge.enable(
         InstalledPlugin('dev.example.fixture', '0.1.1', 'a' * 64, true),
       );
@@ -4594,17 +4595,30 @@ void main() {
       final sent = bridge.submit(view, 'Hello');
       await runtime.sendingText.future.timeout(const Duration(seconds: 2));
       control.togglePause();
+      if (outcome == 'dispose') control.dispose();
       await Future<void>.delayed(Duration.zero);
       expect(runtime.actions, ['file:0', 'Hello']);
+      if (outcome == 'cancel') control.cancel();
+      if (outcome == 'switch') runtime.conversation = 'bob';
+      if (outcome == 'cancel' || outcome == 'dispose') {
+        expect(await download.timeout(const Duration(seconds: 2)), isNull);
+        expect(bridge.attachmentInProgress, isFalse);
+        expect(bridge.busy, isTrue);
+      }
       runtime.sendText.complete();
       expect(await sent, isTrue);
-      final result = (await download)!;
-      expect(result.bytes, orderedEquals(runtime.bytes));
-      await result.close();
-      expect(runtime.actions, ['file:0', 'Hello', 'file:1']);
+      final result = await download;
+      if (outcome == 'resume') {
+        expect(result!.bytes, orderedEquals(runtime.bytes));
+        await result.close();
+        expect(runtime.actions, ['file:0', 'Hello', 'file:1']);
+      } else {
+        expect(result, isNull);
+        expect(runtime.actions, ['file:0', 'Hello']);
+      }
       expect(bridge.attachmentInProgress, isFalse);
-    },
-  );
+    });
+  }
 
   test('image cache retains bounded copies only for matching contexts', () {
     expect(decodePluginAttachmentPart('AQI='), [1, 2]);
