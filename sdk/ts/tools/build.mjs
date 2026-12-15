@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { runPython } from "./python.mjs";
 import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -98,22 +98,5 @@ export async function buildPlugin(project, {
 function exportArchives(packager, destination, targets, replace) {
   const args = ["scripts.build.plugin_release", destination, ...targets];
   if (replace) args.push("--replace");
-  runPython(packager, args);
-}
-
-export function runPython(packager, args, input) {
-  const explicit = process.env.EKDYS_PYTHON;
-  const launchers = explicit ? [[explicit]] : process.platform === "win32" ? [["py", "-3"], ["python"]] : [["python3"]];
-  for (const [program, ...flags] of launchers) {
-    const result = spawnSync(program, [...flags, "-E", "-B", "-m", ...args], {
-      cwd: packager, windowsHide: true, input,
-      stdio: input === undefined ? "inherit" : ["pipe", "pipe", "inherit"],
-      maxBuffer: 4 + 16 * 1024 + 8 * 1024 * 1024,
-    });
-    if (result.error?.code === "ENOENT") continue;
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error("Plugin packaging failed.");
-    return result.stdout;
-  }
-  throw new Error("Plugin packaging requires Python 3.11 or later.");
+  runPython(["-E", "-B", "-m", ...args], { cwd: packager, stdio: "inherit" });
 }

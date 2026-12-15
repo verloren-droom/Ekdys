@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { compileTarget, locateTarget, readTarget, runPython } from "./build.mjs";
+import { compileTarget, locateTarget, readTarget } from "./build.mjs";
+import { runPython } from "./python.mjs";
 import { findClient, previewProtocol } from "./client.mjs";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
@@ -37,9 +38,9 @@ async function build(project, target, cached, onInputs, packager) {
     administration ? item.type === "ui.administration" : item.type.startsWith("ui."));
   const metadata = parsed.permissions.length || contributions?.length !== parsed.contributions?.length
     ? JSON.stringify({ ...parsed, permissions: [], contributions }) : rendered;
-  const data = runPython(packager, [
-    "scripts.build.plugin", directory, "--prepare-resources", join(project, "resources"),
-  ], metadata);
+  const data = runPython([
+    "-E", "-B", "-m", "scripts.build.plugin", directory, "--prepare-resources", join(project, "resources"),
+  ], { cwd: packager, input: metadata, maxBuffer: 4 + 16 * 1024 + 8 * 1024 * 1024 });
   const end = 4 + data.readUInt32BE(0);
   return { files, source, manifest: data.subarray(4, end), resources: data.subarray(end) };
 }

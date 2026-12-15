@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { runPython } from "./python.mjs";
 
 export const previewProtocol = "ekdys-preview-v2";
 const mac = process.platform === "darwin";
@@ -17,16 +18,16 @@ function registeredLocations() {
       { encoding: "utf8", timeout: 2000 });
     if (result.status === 0) return JSON.parse(result.stdout);
   }
-  if (windows && process.env.SystemRoot) {
-    const shell = join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
-    const key = `HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${entry}`;
-    const query = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
-      `[Console]::Write([string][Microsoft.Win32.Registry]::GetValue('${key}', '', ''))`;
-    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query],
-      { encoding: "utf8", windowsHide: true, timeout: 2000 });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error("Cannot read the Windows App Paths registration for Ekdys.");
-    return [result.stdout];
+  if (windows) {
+    const key = `Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${entry}`;
+    const query = `import sys, winreg
+try:
+    path = winreg.QueryValue(winreg.HKEY_CURRENT_USER, sys.argv[1])
+except FileNotFoundError:
+    path = ""
+sys.stdout.buffer.write(path.encode("utf-8"))`;
+    const path = runPython(["-I", "-S", "-c", query, key], { timeout: 2000 });
+    return [path.toString("utf8")];
   }
   return [];
 }
