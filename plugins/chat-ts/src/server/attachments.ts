@@ -1,4 +1,4 @@
-import { parseJsonValue, utf8Bytes, type DataInput, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, utf8Bytes, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentReference, MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, isAttachmentSha256, isAttachmentName } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import type { Message } from "./message.js";
@@ -10,7 +10,7 @@ import { attachmentKey, expired, storedAttachment, type StoredAttachment, type S
 import { attachmentRejection, itemToken, nextAttachmentSlot, publishAttachments } from "./attachment_message.js";
 
 type RecordInput = NonNullable<DataInput["record"]>;
-type ReadAttachment = { operation: "attachment_read"; sequence: number; slot: number; part: number };
+type ReadAttachment = { operation: "attachment_read"; sequence: number; slot: number; part: number; page: boolean };
 type AttachmentCommand =
   | { operation: "attachment_slot"; count: number }
   | { operation: "attachment_append"; slot: number; token: string; count: number; index: number; part: number; bytes: number; data: string; sha256: string; name?: string }
@@ -45,8 +45,11 @@ export function attachmentCommand(fields: Fields, selector: "group" | "peer"): A
       }
       break;
     case "attachment_read":
-      if (exact(fields, ...keys, "sequence", "slot", "part") && positiveSequence(sequence, MAX_MESSAGES) &&
-          positiveSequence(slot, MAX_MESSAGES) && cursor(part)) return { operation, sequence, slot, part };
+      if (exact(fields, ...keys, "sequence", "slot", "part", ...(fields.page === true ? ["page"] : [])) &&
+          positiveSequence(sequence, MAX_MESSAGES) && positiveSequence(slot, MAX_MESSAGES) && cursor(part) &&
+          (fields.page !== true || part % WIDGET_ATTACHMENT_PAGE_PARTS === 0)) {
+        return { operation, sequence, slot, part, page: fields.page === true };
+      }
       break;
     default: return undefined;
   }
@@ -77,7 +80,7 @@ export function selectAttachmentPart<Sender extends string>(
   if (sequence <= joinedThrough || message?.text == null || !ref ||
       (ref.batchSlot ?? ref.slot) !== slot || part >= attachmentPartCount(ref.bytes)) invalid();
   if (fileTransferLimit !== undefined && ref.bytes > Number(fileTransferLimit)) return reply({ status: "attachment_too_large" });
-  if (ref.paged) return selectBatchPart(conversation, part, senderId(message.from), message.token, ref);
+  if (ref.paged) return selectBatchPart(conversation, command, senderId(message.from), message.token, ref);
   return {
     dataVersion: 1 as const,
     records: [attachmentKey(conversation, slot)],
@@ -93,7 +96,7 @@ export function readAttachmentPart(fields: Fields, projection: NonNullable<DataI
   const { slot, part } = command;
   if (!identifier(sender) || !identifier(token) || !ref ||
       (ref.batchSlot ?? ref.slot) !== slot) invalid();
-  if (ref.paged) return readBatchPart(projection, ref, sender, token, part);
+  if (ref.paged) return readBatchPart(projection, ref, sender, token, command);
   if (projection.values.length !== 1) invalid();
   const stored = storedAttachment({ value: projection.values[0]! });
   if (!stored || stored.sender !== sender) invalid();
@@ -102,7 +105,7 @@ export function readAttachmentPart(fields: Fields, projection: NonNullable<DataI
   if (!file || token !== itemToken(stored.token, index) ||
       ref.bytes !== file.bytes || ref.sha256 !== file.sha256 || ref.name !== file.name ||
       file.parts.length !== attachmentPartCount(file.bytes) || part >= file.parts.length) invalid();
-  return reply({ part, data: file.parts[part]! });
+  return reply({ part, data: command.page ? file.parts.join("") : file.parts[part]! });
 }
 
 /** The enclosing conversation has already verified the live caller's membership. */

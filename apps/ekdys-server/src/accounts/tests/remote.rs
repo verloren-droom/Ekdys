@@ -139,6 +139,7 @@ fn management_lost_result_is_unknown_without_replay() {
 }
 #[test]
 fn password_management_handles_receipt_disconnect_without_retiring_listener() {
+    use ekdys_peer::account::password::{Credential, LoginName};
     use ekdys_peer::{PasswordClient, PasswordServer, Revocations, Service};
     use std::time::Duration;
 
@@ -191,10 +192,19 @@ fn password_management_handles_receipt_disconnect_without_retiring_listener() {
             Revocations::new(&crate::test_support::peer_pki::hash(&pki.crls), &pki.crls).unwrap(),
         )
         .unwrap();
+        let key = Zeroizing::new([51; 32]);
+        let page = "a".repeat(12 * 1024);
+        let read = management::Action::Participant(management::Participant::Call {
+            package: "ab".repeat(32),
+            generation: 1,
+            value: "read".into(),
+            attachment: true,
+        });
         for (action, failure) in [
             (management::Action::Restart, Some("peer_transport_failed")),
             (management::Action::Status, Some("peer_payload_too_large")),
             (management::Action::Status, None),
+            (read.clone(), None),
         ] {
             let request = management::Request::new(action.clone()).unwrap();
             std::thread::scope(|scope| {
@@ -202,10 +212,18 @@ fn password_management_handles_receipt_disconnect_without_retiring_listener() {
                     let confirmation = management::Confirmation::default();
                     let network = Control::new(Instant::now(), &|| false);
                     let result = client.converse(address, "peer.ekdys.test", &network, |wire| {
-                        management::execute(
+                        let credential = if action == read {
+                            Credential::Resume(management::participant_key(&key))
+                        } else {
+                            Credential::Remember(
+                                Zeroizing::new(original["password"].as_str().unwrap().to_owned()),
+                                key.clone(),
+                            )
+                        };
+                        management::execute_public(
                             wire,
-                            &user,
-                            Zeroizing::new(original["password"].as_str().unwrap().to_owned()),
+                            &LoginName::Subject(user.clone()),
+                            credential,
                             &request,
                             |hash| Ok(*hash),
                             &confirmation,
@@ -221,6 +239,8 @@ fn password_management_handles_receipt_disconnect_without_retiring_listener() {
                         assert_eq!(actual, action);
                         if let Some(code) = failure {
                             Err(code)
+                        } else if actual == read {
+                            Ok(serde_json::json!({"state":"read","value":page}))
                         } else {
                             Ok(serde_json::json!({"state":"ready"}))
                         }
@@ -237,7 +257,11 @@ fn password_management_handles_receipt_disconnect_without_retiring_listener() {
                     );
                 } else {
                     outcome.unwrap();
-                    assert!(remote.join().unwrap().is_ok());
+                    let result = remote.join().unwrap().unwrap();
+                    if action == read {
+                        let reply: serde_json::Value = serde_json::from_slice(&result).unwrap();
+                        assert_eq!(reply["value"], page);
+                    }
                 }
                 assert!(owner.is_some());
             });

@@ -987,7 +987,8 @@ class ClientBridge extends ChangeNotifier {
                   'name': ?file.name,
                 },
             ];
-            final page = paged && attachments.pageUpload && _workspace != null;
+            final page =
+                paged && attachments.pageTransfer && _workspace != null;
             if (paged) {
               if (!await ready() ||
                   !await send([
@@ -1152,6 +1153,9 @@ class ClientBridge extends ChangeNotifier {
     }
     final attachments = observed.attachments!;
     final length = item.attachmentBytes!;
+    final page =
+        !cacheOnly && attachments.pageTransfer && length > attachmentPartBytes;
+    final chunkBytes = attachmentPartBytes * (page ? attachmentPageParts : 1);
     return await _withAttachmentTransfer(observed, control, () async {
       final owner = widgetGeneration;
       final elapsed = Stopwatch()..start();
@@ -1167,6 +1171,7 @@ class ClientBridge extends ChangeNotifier {
               resumed.navigation?.id != key.navigation ||
               resumed.navigation?.selected != key.conversation ||
               resumed.attachments?.read != attachments.read ||
+              (page && resumed.attachments?.pageTransfer != true) ||
               !resumed.items.any(
                 (entry) =>
                     entry.id == key.message &&
@@ -1180,14 +1185,14 @@ class ClientBridge extends ChangeNotifier {
         Uint8List? part;
         final received = await _attachmentAction(
           attachments.read,
-          '${item.id}:${offset ~/ attachmentPartBytes}',
+          '${item.id}:${offset ~/ attachmentPartBytes}${page ? ':page' : ''}',
           onAttachmentPart: (value) => part = value,
         );
         final decoded = part;
         if (!received ||
             !canContinue() ||
             decoded == null ||
-            decoded.length != min(attachmentPartBytes, length - offset)) {
+            decoded.length != min(chunkBytes, length - offset)) {
           decoded?.fillRange(0, decoded.length, 0);
           return null;
         }

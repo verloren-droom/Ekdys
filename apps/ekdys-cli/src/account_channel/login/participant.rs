@@ -151,6 +151,7 @@ impl PluginConnection for ParticipantSession<'_> {
         package: &[u8; 32],
         lease: &[u8; 32],
         value: &str,
+        attachment: bool,
     ) -> Result<CallReply, &'static str> {
         let Some((digest, id, generation)) = &self.attached else {
             return Ok(CallReply::Denied);
@@ -158,21 +159,24 @@ impl PluginConnection for ParticipantSession<'_> {
         if digest != package || &**id != lease {
             return Ok(CallReply::Denied);
         }
+        let attachment = attachment && self.supports_attachment_pages();
         let reply = self
             .request(Participant::Call {
                 package: encode_hex(package),
                 generation: *generation,
                 value: value.into(),
+                attachment,
             })
             .map_err(|_| "account_plugin_call_unknown")?;
         match reply["state"].as_str() {
             Some("denied") => Ok(CallReply::Denied),
             Some("rejected") => Ok(CallReply::Rejected),
             Some(state @ ("read" | "committed")) => {
+                let limit = ekdys_peer::account::plugins::reply_limit(attachment, state == "read");
                 let value = Zeroizing::new(
                     reply["value"]
                         .as_str()
-                        .filter(|s| s.len() <= ekdys_peer::account::plugins::MAX_REPLY_BYTES)
+                        .filter(|s| s.len() <= limit)
                         .ok_or("account_plugin_call_unknown")?
                         .to_owned(),
                 );

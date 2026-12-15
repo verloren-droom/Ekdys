@@ -1,4 +1,4 @@
-import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import {
   attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentFile,
   MAX_ATTACHMENT_COUNT, type AttachmentFile, type AttachmentReference,
@@ -240,26 +240,37 @@ export function commitBatch<Sender extends string>(
   return publishAttachments(batch.files, slot, token, guards?.[0], messages, sender, caller, displaySender, joinedThrough, known, first, undefined, batch.pageParts);
 }
 
-export function selectBatchPart(conversation: string, part: number, sender: string, token: string, ref: AttachmentReference) {
+type ReadRange = { part: number; page: boolean };
+
+export function selectBatchPart(conversation: string, { part, page }: ReadRange, sender: string, token: string, ref: AttachmentReference) {
   const slot = ref.batchSlot ?? ref.slot;
+  const stride = ref.paged === 8 ? 8 : 4;
+  const records = [batchRecord(conversation, slot)];
+  const end = Math.min(attachmentPartCount(ref.bytes), part + (page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1));
+  for (let start = part; start < end; start += stride) {
+    records.push(partRecord(conversation, slot, ref.slot - slot, start, stride));
+  }
   return {
     dataVersion: 1 as const,
-    records: [batchRecord(conversation, slot), partRecord(conversation, slot, ref.slot - slot, part, ref.paged === 8 ? 8 : 4)],
+    records,
     context: JSON.stringify({ sender, token, ref }),
   };
 }
 
 export function readBatchPart(
-  projection: NonNullable<DataInput["projection"]>, ref: AttachmentReference, sender: string, token: string, part: number,
+  projection: NonNullable<DataInput["projection"]>, ref: AttachmentReference, sender: string, token: string, { part, page }: ReadRange,
 ) {
-  if (projection.values.length !== 2) invalid();
-  const [storage, page] = projection.values;
+  const [storage, ...records] = projection.values;
   const batch = getBatch({ value: storage! });
   const index = ref.slot - (ref.batchSlot ?? ref.slot);
   const file = batch?.files[index];
   if (!batch || !file || batch.sender !== sender || (batch.pageParts ?? true) !== ref.paged || token !== itemToken(batch.token, index) ||
       file.bytes !== ref.bytes || file.sha256 !== ref.sha256 || file.name !== ref.name) invalid();
-  const data = readPage({ value: page! }, batch, file, part)[part % (batch.pageParts ?? 4)];
-  if (data === undefined) invalid();
+  const stride = batch.pageParts ?? 4;
+  const count = Math.min(page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1, attachmentPartCount(file.bytes) - part);
+  if (count < 1 || records.length !== Math.ceil(count / stride)) invalid();
+  const parts = records.flatMap((value, offset) => readPage({ value }, batch, file, part + offset * stride));
+  const data = page ? parts.join("") : parts[part % stride];
+  if (data === undefined || (page && parts.length !== count)) invalid();
   return reply({ part, data });
 }

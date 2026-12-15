@@ -153,7 +153,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
           current?.navigation?.id == observed.navigation?.id &&
           current?.navigation?.selected == selected &&
           policy?.send == attachments?.send &&
-          policy?.pageUpload == attachments?.pageUpload &&
+          policy?.pageTransfer == attachments?.pageTransfer &&
           policy?.read == attachments?.read &&
           policy?.maxBytes == attachments?.maxBytes &&
           policy?.maxCount == attachments?.maxCount &&

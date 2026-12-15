@@ -1154,7 +1154,7 @@ impl BackgroundThreads {
                 }
                 #[cfg(all(feature = "sqlcipher", unix))]
                 if let Some(account) = command.strip_prefix("account-input ") {
-                    use ekdys_peer::account::plugins::validate_attachment_call;
+                    use ekdys_peer::account::plugins::validate_call;
                     let action = state
                         .participant_action
                         .as_ref()
@@ -1175,7 +1175,7 @@ impl BackgroundThreads {
                     }
                     let value =
                         std::str::from_utf8(&bytes).map_err(|_| "account_plugin_call_invalid")?;
-                    validate_attachment_call(value)?;
+                    validate_call(value, true)?;
                     let response = actor_response(
                         ControlAction::Participant {
                             account: account.into(),

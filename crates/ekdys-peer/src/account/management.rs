@@ -147,6 +147,8 @@ pub enum Participant {
         package: String,
         generation: u64,
         value: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        attachment: bool,
     },
 }
 
@@ -484,11 +486,12 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
                     package,
                     generation,
                     value,
+                    attachment,
                 } => {
                     if *generation == 0 {
                         return Err("account_plugin_protocol");
                     }
-                    super::plugins::validate_attachment_call(value)?;
+                    super::plugins::validate_call(value, *attachment)?;
                     package
                 }
             };
@@ -600,8 +603,14 @@ impl Request {
         validate_action(&value.action)?;
         Ok(value)
     }
-    fn size_limit(&self) -> usize {
-        if matches!(self.action, Action::Participant(Participant::Call { .. })) {
+    pub fn size_limit(&self) -> usize {
+        if matches!(
+            self.action,
+            Action::Participant(Participant::Call {
+                attachment: true,
+                ..
+            })
+        ) {
             super::plugins::MAX_ATTACHMENT_FRAME_BYTES
         } else {
             MAX_BYTES
@@ -626,9 +635,9 @@ fn confirmation_digest(selected: &UserSelection, request: &[u8]) -> Result<[u8; 
 pub fn response(
     confirmation: &[u8; 32],
     result: &serde_json::Value,
+    limit: usize,
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    super::json_frame(confirmation, result, MAX_BYTES)
-        .map_err(|_| "account_management_result_invalid")
+    super::json_frame(confirmation, result, limit).map_err(|_| "account_management_result_invalid")
 }
 pub fn identity(selected: &UserSelection) -> Result<Vec<u8>, &'static str> {
     password::identity_for(selected, 2)
@@ -714,8 +723,8 @@ pub fn execute_public(
         conversation.send(&frame)?;
     }
     drop(credential);
-    let response = conversation.receive()?;
-    if response.len() < 33 || response[..32] != expected || response.len() > MAX_BYTES {
+    let response = conversation.receive_bounded(request.size_limit())?;
+    if response.len() < 33 || response[..32] != expected {
         return Err("peer_management_protocol");
     }
     let raw = std::str::from_utf8(&response[32..]).map_err(|_| "peer_management_protocol")?;
@@ -740,11 +749,36 @@ mod response_tests {
     use super::*;
 
     #[test]
+    fn participant_pages_use_the_attachment_budget_in_both_directions() {
+        let call = |attachment, value| {
+            Request::new(Action::Participant(Participant::Call {
+                package: "ab".repeat(32),
+                generation: 1,
+                attachment,
+                value,
+            }))
+        };
+        let page = "a".repeat(12 * 1024);
+        let upload = call(true, page.clone()).unwrap();
+        assert!(Request::parse(&upload.bytes().unwrap()).is_ok());
+        assert!(call(false, page.clone()).is_err());
+        let reply = serde_json::json!({"state":"read","value":page});
+        for attachment in [false, true] {
+            let read = call(attachment, "read".into()).unwrap();
+            let received = Request::parse(&read.bytes().unwrap()).unwrap();
+            assert_eq!(
+                response(&[7; 32], &reply, received.size_limit()).is_ok(),
+                attachment
+            );
+        }
+    }
+
+    #[test]
     fn response_budget_includes_confirmation_and_json_escaping() {
         let prefix = [7; 32];
         let text = "\n".repeat((MAX_BYTES - prefix.len() - 2) / 2);
         let value = serde_json::Value::String(text.clone());
-        let frame = response(&prefix, &value).unwrap();
+        let frame = response(&prefix, &value, MAX_BYTES).unwrap();
         assert_eq!(frame.len(), MAX_BYTES);
         assert_eq!(frame[..prefix.len()], prefix);
         assert_eq!(
@@ -752,7 +786,7 @@ mod response_tests {
             value
         );
         assert_eq!(
-            response(&prefix, &serde_json::Value::String(text + "x")).unwrap_err(),
+            response(&prefix, &serde_json::Value::String(text + "x"), MAX_BYTES).unwrap_err(),
             "account_management_result_invalid"
         );
     }

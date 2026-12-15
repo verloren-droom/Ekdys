@@ -722,6 +722,7 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   for (const [part, data] of chunks.entries()) {
     assert.equal(call(a, "attachment_read", { slot: 1, sequence: 4, part }).data, data);
   }
+  assert.equal(call(a, "attachment_read", { slot: 1, sequence: 4, part: 0, page: true }).data, largest.toString("base64"));
 
   // Verify a single item at the previous large-history boundary as well.
   groupState.messages = JSON.parse(records.get(groupKey)).messages.slice(4);
@@ -815,6 +816,10 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
     const received = parts.map((_, part) =>
       call(b, "attachment_read", { slot: 1, sequence: index + 1, part }).data);
     assert.deepEqual(received, parts);
+    for (let part = 0; part < parts.length; part += 8) {
+      const page = call(b, "attachment_read", { slot: 1, sequence: index + 1, part, page: true });
+      assert.equal(page.data, parts.slice(part, part + 8).join(""));
+    }
   }
   assert.equal(call(a, "retract", { sequence: 2 }).status, "retracted");
   assert.throws(() => call(b, "attachment_read", { slot: 1, sequence: 2, part: 8 }));
@@ -865,6 +870,11 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   }
   const published = call(a, "attachment_publish", { ...layout, index: 0, part: 1000 });
   assert.equal(published.status, "sent");
+  const readPage = part => call(b, "attachment_read", { slot: next.slot, sequence: published.receipts[0].sequence, part, page: true });
+  assert.throws(() => readPage(1));
+  const pageDigest = createHash("sha256");
+  for (let part = 0; part <= 1000; part += 8) pageDigest.update(readPage(part).data, "base64");
+  assert.equal(pageDigest.digest("hex"), files[0].sha256);
   const digest = createHash("sha256");
   for (let part = 0; part <= 1000; part++) {
     const receipt = call(b, "attachment_read", { slot: next.slot, sequence: published.receipts[0].sequence, part });

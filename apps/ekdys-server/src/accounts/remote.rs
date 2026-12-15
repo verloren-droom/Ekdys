@@ -211,6 +211,7 @@ impl AdministratorOwner {
                 current()?;
                 exchange.authenticated.set(true);
                 exchange.submitted.set(request.action.changes_state());
+                let frame_limit = request.size_limit();
                 let mut result = match request.action {
                     protocol::Action::Participant(protocol::Participant::Presence {
                         platform,
@@ -255,9 +256,9 @@ impl AdministratorOwner {
                 if let Some(mailbox) = mailbox {
                     fields.insert("accountMailbox".into(), mailbox.as_str().into());
                 }
-                let response = protocol::response(&confirmation, &result)?;
+                let response = protocol::response(&confirmation, &result, frame_limit)?;
                 current()?;
-                conversation.send(&response)?;
+                conversation.send_management_response(&response)?;
                 current()
             })
         })();

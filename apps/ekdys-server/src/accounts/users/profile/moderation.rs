@@ -820,7 +820,7 @@ mod tests {
                     .unwrap(),
                 chunk
             );
-            assert!(management::response(&[7; 32], &receipt).is_ok());
+            assert!(management::response(&[7; 32], &receipt, management::MAX_BYTES).is_ok());
         }
         decide(second, true).unwrap();
         assert!(queue()["items"].as_array().unwrap().is_empty());

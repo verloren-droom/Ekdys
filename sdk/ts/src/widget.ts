@@ -7,7 +7,7 @@ import { MAX_HTTPS_ARGUMENT_BYTES, MAX_LOCALIZED_LANGUAGES, MAX_PLUGIN_INPUT_BYT
 
 export const WIDGET_VERSION = 1 as const;
 type ActionLabel = { id: string; label: string };
-export type WidgetAttachments = { pageUpload?: boolean; send: string; read: string; label: string; maxBytes: number | null; maxCount: number; formats: string[] };
+export type WidgetAttachments = { pageTransfer?: boolean; send: string; read: string; label: string; maxBytes: number | null; maxCount: number; formats: string[] };
 const actionIcons = ["add", "personAdd", "groupAdd", "inbox", "refresh", "more", "search", "history", "latest", "bell", "bellOff", "terminal", "tune", "key", "globe"] as const;
 export type WidgetActionIcon = typeof actionIcons[number];
 export type WidgetAction = ActionLabel & { device?: Exclude<DeviceOperation, "client.https.request">; https?: string; icon?: WidgetActionIcon; destructive?: true };
@@ -239,9 +239,9 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
   const menuIds = new Set<string>();
   const quoteIds = new Set<string>();
   const rawAttachments = view.attachments;
-  const pageUpload = rawAttachments !== null && typeof rawAttachments === "object" && Object.hasOwn(rawAttachments, "pageUpload");
-  const attachments = has("attachments") ? object(view.attachments!, ["send", "read", "label", "maxBytes", "maxCount", "formats", ...(pageUpload ? ["pageUpload"] : [])]) : undefined;
-  if (attachments !== undefined && (!conversation || inputId === undefined || (pageUpload && typeof attachments.pageUpload !== "boolean") ||
+  const pageTransfer = rawAttachments !== null && typeof rawAttachments === "object" && Object.hasOwn(rawAttachments, "pageTransfer");
+  const attachments = has("attachments") ? object(view.attachments!, ["send", "read", "label", "maxBytes", "maxCount", "formats", ...(pageTransfer ? ["pageTransfer"] : [])]) : undefined;
+  if (attachments !== undefined && (!conversation || inputId === undefined || (pageTransfer && typeof attachments.pageTransfer !== "boolean") ||
       !shortIdentifier(attachments.send) || !shortIdentifier(attachments.read) || attachments.send === attachments.read ||
       [attachments.send, attachments.read].some(id => seen.has(id) || id === inputId) ||
       !displayTitle(attachments.label) || !Array.isArray(attachments.formats) || attachments.formats.length > 8 ||

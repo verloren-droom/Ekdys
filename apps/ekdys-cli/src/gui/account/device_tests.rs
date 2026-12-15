@@ -28,6 +28,7 @@ impl PluginConnection for NoNetwork {
         _: &[u8; 32],
         _: &[u8; 32],
         _: &str,
+        _: bool,
     ) -> Result<CallReply, &'static str> {
         panic!("device authorization must not send data to a server")
     }

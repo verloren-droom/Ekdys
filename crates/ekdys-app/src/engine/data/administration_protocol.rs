@@ -1,5 +1,4 @@
 //! Shared wire types for the server and the isolated settings preview.
-use super::MAX_DATA_BYTES;
 use crate::engine::protocol::one;
 use ekdys_core::{JsonObject, MAX_JSON_BYTES};
 use serde::{Deserialize, de};
@@ -46,7 +45,7 @@ pub struct TransformOutput {
     _data_version: u8,
     #[serde(deserialize_with = "replacement")]
     pub value: Option<Zeroizing<String>>,
-    #[serde(deserialize_with = "super::action::bounded::<_, MAX_DATA_BYTES>")]
+    #[serde(deserialize_with = "super::action::bounded::<_, { ekdys_core::MAX_ATTACHMENT_INPUT_BYTES }>")]
     pub response: Zeroizing<String>,
 }
 

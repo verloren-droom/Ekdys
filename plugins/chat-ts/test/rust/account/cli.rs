@@ -526,7 +526,7 @@ fn exercise_workspace(paged: bool) {
                 let token = "de".repeat(16);
                 let upload = Instant::now();
                 send_file(json!(["start", token, 1]));
-                assert_eq!(file_sent["view"]["attachments"]["pageUpload"], true);
+                assert_eq!(file_sent["view"]["attachments"]["pageTransfer"], true);
                 let (prepare, write, parts) = if paged {
                     ("prepare-pages", "write-page", 8)
                 } else {
@@ -547,6 +547,16 @@ fn exercise_workspace(paged: bool) {
                 assert_eq!(media["attachmentName"], "playback.mp4");
                 assert_eq!(media["attachmentSha256"], clip_digest);
                 let revision = &media_sent["revision"];
+                if paged {
+                    let mut received = Vec::new();
+                    for part in (0..clip.len().div_ceil(1152)).step_by(8) {
+                        let page = act(revision, "read-attachment", Some(&format!("m6:{part}:page")));
+                        assert_eq!(page["status"], "attachment_part", "page {part}: {}", page["code"]);
+                        received.extend(data_encoding::BASE64.decode(page["value"].as_str().unwrap().as_bytes()).unwrap());
+                    }
+                    assert_eq!(received.len(), clip.len());
+                    assert_eq!(received, clip);
+                }
                 assert_eq!(
                     act(revision, "read-attachment", Some("m6:999"))["status"],
                     "action_rejected"
@@ -680,11 +690,16 @@ fn exercise_workspace(paged: bool) {
                                 assert_eq!(loaded, expected.as_bytes());
                             }
                             let clip = large_playback_fixture();
+                            let page = json!({"operation":"attachment_read","peer":peer,"sequence":6,"slot":4,"part":0,"page":true});
+                            assert!(matches!(call(page)?, plugins::CallReply::Rejected));
                             let mut received = Vec::new();
                             let download = Instant::now();
-                            for part in 0..clip.len().div_ceil(1152) {
+                            for part in (0..clip.len().div_ceil(1152)).step_by(if paged { 8 } else { 1 }) {
                                 lifetime.step();
-                                let request = json!({"operation":"attachment_read","peer":peer,"sequence":6,"slot":4,"part":part});
+                                let mut request = json!({"operation":"attachment_read","peer":peer,"sequence":6,"slot":4,"part":part});
+                                if paged {
+                                    request["page"] = true.into();
+                                }
                                 let result = session.call_attachment(&package_sha256, &lease, &request.to_string())?;
                                 assert!(matches!(result, plugins::CallReply::Read(_)), "attachment read rejected at part {part}");
                                 let segment = value(result, false);

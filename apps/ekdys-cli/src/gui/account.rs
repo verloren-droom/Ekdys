@@ -103,28 +103,13 @@ pub trait PluginConnection {
         package: &[u8; 32],
         lease: &[u8; 32],
         value: &str,
+        attachment: bool,
     ) -> Result<CallReply, &'static str>;
-    fn call_attachment(
-        &mut self,
-        package: &[u8; 32],
-        lease: &[u8; 32],
-        value: &str,
-    ) -> Result<CallReply, &'static str> {
-        self.call_plugin(package, lease, value)
-    }
 }
 
 impl PluginConnection for AccountSession<'_, '_, '_> {
     fn supports_attachment_pages(&self) -> bool {
         AccountSession::supports_attachment_pages(self)
-    }
-    fn call_attachment(
-        &mut self,
-        package: &[u8; 32],
-        lease: &[u8; 32],
-        value: &str,
-    ) -> Result<CallReply, &'static str> {
-        AccountSession::call_attachment(self, package, lease, value)
     }
     fn device_presence(
         &mut self,
@@ -153,8 +138,13 @@ impl PluginConnection for AccountSession<'_, '_, '_> {
         package: &[u8; 32],
         lease: &[u8; 32],
         value: &str,
+        attachment: bool,
     ) -> Result<CallReply, &'static str> {
-        AccountSession::call_plugin(self, package, lease, value)
+        if attachment {
+            self.call_attachment(package, lease, value)
+        } else {
+            AccountSession::call_plugin(self, package, lease, value)
+        }
     }
 }
 
@@ -227,7 +217,7 @@ impl Outcome {
                 .and_then(|view| view.get_mut("attachments"))
                 .and_then(Value::as_object_mut)
         {
-            attachments.remove("pageUpload");
+            attachments.remove("pageTransfer");
         }
         reply["sequence"] = sequence.into();
         if account.traffic.is_some()
@@ -793,12 +783,7 @@ fn evaluate(
         .filter(|value| {
             result.as_object().is_some_and(|fields| {
                 fields.len() == 1 + usize::from(expected.is_some() || read_part.is_some())
-            }) && (if account.attachment {
-                ekdys_peer::account::plugins::validate_attachment_call(value)
-            } else {
-                validate_call(value)
-            })
-            .is_ok()
+            }) && validate_call(value, account.attachment).is_ok()
                 && !value.starts_with(ekdys_core::PLUGIN_API_REQUEST_PREFIX)
         })
         .ok_or("account_workspace_request")?;
@@ -821,18 +806,16 @@ fn evaluate(
         if let Some(traffic) = account.traffic {
             traffic.restart();
         }
-        let reply = if account.attachment {
-            account.session.call_attachment(digest, id, value)
-        } else {
-            account.session.call_plugin(digest, id, value)
-        }
-        .map_err(|code| {
-            if code == "account_plugin_call_unknown" {
-                code
-            } else {
-                "account_workspace_transport"
-            }
-        })?;
+        let reply = account
+            .session
+            .call_plugin(digest, id, value, account.attachment)
+            .map_err(|code| {
+                if code == "account_plugin_call_unknown" {
+                    code
+                } else {
+                    "account_workspace_transport"
+                }
+            })?;
         account.sample = account.traffic.map(Traffic::take_sample);
         reply
     } else {

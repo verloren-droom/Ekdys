@@ -1,4 +1,4 @@
-import { attachmentPageParts, parseJsonValue, type JsonValue, type WidgetInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { attachmentPageParts, parseJsonValue, WIDGET_ATTACHMENT_PAGE_PARTS, type JsonValue, type WidgetInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import {
   MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, attachmentPartCount, isAttachmentPart,
   parseAttachmentFile, parseAttachmentReference, type AttachmentFile,
@@ -39,19 +39,21 @@ export function attachmentAction(
     return { actionRejected: "file_transfer_too_large" as const };
   }
   if (event.action === readAttachment) {
-    const match = /^(m[1-9][0-9]*):(0|[1-9][0-9]*)$/u.exec(event.value);
+    const match = /^(m[1-9][0-9]*):(0|[1-9][0-9]*)(:page)?$/u.exec(event.value);
     if (!match) return null;
     const id = match[1]!;
     const part = Number(match[2]);
+    const page = match[3] !== undefined;
+    if (page && part % WIDGET_ATTACHMENT_PAGE_PARTS !== 0) return null;
     const attachment = attachmentFor(id);
     if (!attachment || !Number.isSafeInteger(part) || part >= attachmentPartCount(attachment.bytes)) return null;
     if (result === undefined) {
-      return { ...request("attachment_read", { sequence: Number(id.slice(1)), slot: attachment.slot, part }),
+      return { ...request("attachment_read", { sequence: Number(id.slice(1)), slot: attachment.slot, part, ...(page ? { page } : {}) }),
         ...(input.account?.readAttachmentPart ? { readPart: part } : {}) };
     }
     const data = body?.data;
-    if (result.status !== "read" || body?.part !== part ||
-        !isAttachmentPart(data, attachment.bytes, part)) return null;
+    if (result.status !== "read" || body?.part !== part || typeof data !== "string") return null;
+    if (page ? !attachmentPageParts(data, attachment.bytes, part) : !isAttachmentPart(data, attachment.bytes, part)) return null;
     return { attachmentPart: data };
   }
 

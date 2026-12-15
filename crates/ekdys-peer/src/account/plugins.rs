@@ -11,6 +11,7 @@ pub const PROFILE: u8 = 12;
 pub const MAX_CALL_BYTES: usize = ekdys_core::MAX_PLUGIN_INPUT_BYTES;
 pub const MAX_ATTACHMENT_FRAME_BYTES: usize = 14 * 1024;
 pub const MAX_REPLY_BYTES: usize = 3072;
+
 pub const MAX_ACCOUNT_PROJECTION_REFS: usize = 20;
 pub const DELETED_ACCOUNT_IDS: &str = "deletedAccountIds";
 
@@ -21,6 +22,21 @@ const SESSION_BYTES: usize = PACKAGE_DIGEST_BYTES + SESSION_ID_BYTES;
 
 pub type PackageDigest = [u8; PACKAGE_DIGEST_BYTES];
 pub type SessionId = [u8; SESSION_ID_BYTES];
+
+pub fn reply_limit(attachment: bool, read: bool) -> usize {
+    if attachment && read {
+        ekdys_core::MAX_ATTACHMENT_INPUT_BYTES
+    } else {
+        MAX_REPLY_BYTES
+    }
+}
+
+fn frame_reply_limit(prefix: &[u8], status: u8) -> usize {
+    reply_limit(
+        prefix.len() == super::session::ATTACHMENT_COMMAND_BYTES,
+        status == 1,
+    )
+}
 
 pub enum OpenReply<T> {
     Denied,
@@ -88,11 +104,7 @@ pub(crate) fn call_payload(
     id: &SessionId,
     value: &str,
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    if prefix.is_empty() {
-        validate_call(value)?;
-    } else {
-        validate_attachment_call(value)?;
-    }
+    validate_call(value, !prefix.is_empty())?;
     let mut body = Zeroizing::new(Vec::with_capacity(
         prefix.len() + SESSION_BYTES + value.len(),
     ));
@@ -115,23 +127,16 @@ pub fn parse_account_call(
     let (session, payload) = body.split_at_checked(SESSION_BYTES).ok_or(invalid)?;
     let (package, id) = parse_session(session).map_err(|_| invalid)?;
     let value = std::str::from_utf8(payload).map_err(|_| invalid)?;
-    if attachment {
-        validate_attachment_call(value)?;
-    } else {
-        validate_call(value)?;
-    }
+    validate_call(value, attachment)?;
     Ok((package, id, value))
 }
 
-pub fn validate_call(value: &str) -> Result<(), &'static str> {
-    validate_call_size(value, MAX_CALL_BYTES)
-}
-
-pub fn validate_attachment_call(value: &str) -> Result<(), &'static str> {
-    validate_call_size(value, ekdys_core::MAX_ATTACHMENT_INPUT_BYTES)
-}
-
-fn validate_call_size(value: &str, limit: usize) -> Result<(), &'static str> {
+pub fn validate_call(value: &str, attachment: bool) -> Result<(), &'static str> {
+    let limit = if attachment {
+        ekdys_core::MAX_ATTACHMENT_INPUT_BYTES
+    } else {
+        MAX_CALL_BYTES
+    };
     if value.len() > limit
         || value.trim().is_empty()
         || value
@@ -161,10 +166,10 @@ impl CallReply {
             Self::Rejected => (3, ""),
             Self::Unknown => (4, ""),
         };
-        if payload.len() > MAX_REPLY_BYTES {
+        let prefix = prefix.as_ref();
+        if payload.len() > frame_reply_limit(prefix, status) {
             return Err("account_plugin_reply_invalid");
         }
-        let prefix = prefix.as_ref();
         let mut frame = Zeroizing::new(Vec::with_capacity(prefix.len() + 1 + payload.len()));
         frame.extend_from_slice(prefix);
         frame.push(status);
@@ -180,7 +185,7 @@ impl CallReply {
         else {
             return Err(invalid);
         };
-        if payload.len() > MAX_REPLY_BYTES {
+        if payload.len() > frame_reply_limit(prefix.as_ref(), status) {
             return Err(invalid);
         }
         match (status, payload) {
@@ -206,6 +211,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_attachment_reads_carry_full_pages() {
+        let prefix = [0, 0, 0, 0, 0, 0, 0, 0, 1, CALL];
+        let page = Zeroizing::new("a".repeat(ekdys_core::MAX_ATTACHMENT_INPUT_BYTES));
+        let read = CallReply::Read(page.clone());
+        let mut frame = read.encode(prefix).unwrap();
+        assert!(
+            matches!(CallReply::parse(&frame, prefix), Ok(CallReply::Read(data)) if data == page)
+        );
+        assert!(read.encode([1, CALL]).is_err());
+        assert!(CallReply::parse(&frame[prefix.len() - 2..], [1, CALL]).is_err());
+        assert!(CallReply::Committed(page).encode(prefix).is_err());
+        frame[prefix.len()] = 2;
+        assert!(CallReply::parse(&frame, prefix).is_err());
+        frame[prefix.len()] = 1;
+        frame.push(b'a');
+        assert!(CallReply::parse(&frame, prefix).is_err());
+    }
+
+    #[test]
     fn call_frames_preserve_byte_limits_and_results() {
         let value = "é".repeat(MAX_CALL_BYTES / 2);
         let package = [1; PACKAGE_DIGEST_BYTES];
@@ -222,9 +246,9 @@ mod tests {
         assert_eq!(parse_call(&call), Ok((&package, &id, value.as_str())));
         assert!(parse_session(&call).is_err());
         assert!(parse_call(&call[..SESSION_BYTES - 1]).is_err());
-        assert!(validate_call(&format!("{value}a")).is_err());
+        assert!(validate_call(&format!("{value}a"), false).is_err());
         for value in ["", "  ", "a\nb", "a\u{2028}b"] {
-            assert!(validate_call(value).is_err());
+            assert!(validate_call(value, false).is_err());
         }
         let prefix = [1, CALL];
         let text = "é".repeat(MAX_REPLY_BYTES / 2);

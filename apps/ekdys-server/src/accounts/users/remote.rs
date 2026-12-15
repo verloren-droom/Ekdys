@@ -1022,6 +1022,11 @@ impl DirectoryAccess<'_> {
                                         current,
                                         application.as_mut(),
                                     );
+                                    if !attachment && matches!(&reply, CallReply::Read(value)
+                                        if value.len() > ekdys_peer::account::plugins::MAX_REPLY_BYTES)
+                                    {
+                                        return Ok(CallReply::Rejected);
+                                    }
                                     if let CallReply::Read(value) | CallReply::Committed(value) =
                                         &mut reply
                                         && super::profile::project_profiles(

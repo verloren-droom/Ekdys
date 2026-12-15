@@ -728,7 +728,7 @@ export function conversationView(
           ...(menuAction ? { menuAction } : {}), ...(item.quote ? { quoteAction: "locate-quote" } : {}) };
       }),
       ...(attachments ? {
-        attachments: { pageUpload: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? null, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
+        attachments: { pageTransfer: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? null, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
       } : {}),
       ...(next.selected === null ? {} : {
         input: { id: send, label: messages.writeMessage, maxBytes: MAX_TEXT_BYTES,

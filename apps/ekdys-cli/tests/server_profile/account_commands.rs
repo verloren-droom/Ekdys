@@ -319,8 +319,12 @@ fn administrator_status_uses_verified_private_channel_and_selected_tls_service()
                 let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
                 assert_eq!(request.action, management::Action::Status);
                 let hash = request.confirmation(&selected).unwrap();
-                let response =
-                    management::response(&hash, &serde_json::json!({"state":"running"})).unwrap();
+                let response = management::response(
+                    &hash,
+                    &serde_json::json!({"state":"running"}),
+                    management::MAX_BYTES,
+                )
+                .unwrap();
                 send_peer_frame(session, &response)?;
                 session.conn.send_close_notify();
                 session.flush()?;
@@ -412,7 +416,10 @@ fn installed_desktop_worker_confirms_management_and_revokes_the_admin_session() 
                         assert_eq!(&*read_peer_frame(session)?, &hash);
                     }
                     let status = serde_json::json!({"state": "stopped", "generation": 1});
-                    send_peer_frame(session, &management::response(&hash, &status).unwrap())?;
+                    send_peer_frame(
+                        session,
+                        &management::response(&hash, &status, management::MAX_BYTES).unwrap(),
+                    )?;
                     session.conn.send_close_notify();
                     session.flush()?;
                     assert_eq!(session.read(&mut [0; 1])?, 0);
@@ -581,7 +588,7 @@ fn administrator_devices_work_without_a_plugin_library() {
                     let request = management::Request::parse(&read_peer_frame(session)?).unwrap();
                     assert_eq!(request.action, management::Action::Participant(action));
                     let hash = request.confirmation(&selected).unwrap();
-                    send_peer_frame(session, &management::response(&hash, &reply).unwrap())?;
+                    send_peer_frame(session, &management::response(&hash, &reply, management::MAX_BYTES).unwrap())?;
                     session.conn.send_close_notify();
                     session.flush()?;
                     assert_eq!(session.read(&mut [0; 1])?, 0);

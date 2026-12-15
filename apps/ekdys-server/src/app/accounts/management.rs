@@ -821,7 +821,7 @@ impl Supervisor {
             return Ok(denied());
         };
         let selected = args.get(4).ok_or("management_plan_invalid")?;
-        let (generation, value) = match request {
+        let (generation, value, attachment) = match request {
             Participant::Open { package } => {
                 return Ok(if &package == selected {
                     json!({"state":"opened","generation":self.generation})
@@ -833,7 +833,8 @@ impl Supervisor {
                 package,
                 generation,
                 value,
-            } if &package == selected => (generation, value),
+                attachment,
+            } if &package == selected => (generation, value, attachment),
             _ => return Ok(denied()),
         };
         if generation != self.generation {
@@ -860,7 +861,12 @@ impl Supervisor {
         match reply["status"].as_str() {
             Some(state @ ("read" | "committed")) => {
                 let value = reply["value"].as_str().unwrap_or("");
-                if value.len() > ekdys_peer::account::plugins::MAX_REPLY_BYTES {
+                if value.len()
+                    > ekdys_peer::account::plugins::reply_limit(attachment, state == "read")
+                {
+                    if state == "read" {
+                        return Ok(json!({"state":"rejected"}));
+                    }
                     return Err("account_plugin_call_unknown");
                 }
                 Ok(json!({"state":state,"value":value}))

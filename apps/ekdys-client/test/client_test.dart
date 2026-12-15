@@ -454,18 +454,21 @@ class _SettingsBridge extends ClientBridge {
 }
 
 class _AttachmentPauseConnection extends CliConnection {
-  _AttachmentPauseConnection() {
+  _AttachmentPauseConnection({this.paged = false}) {
     status = RuntimeStatus.ready;
     capabilities = {'widget.echo'};
   }
 
-  final bytes = Uint8List.fromList(List.filled(attachmentPartBytes + 4, 65));
+  final bool paged;
+  int get chunkBytes => attachmentPartBytes * (paged ? attachmentPageParts : 1);
+  late final bytes = Uint8List.fromList(List.filled(chunkBytes + 4, 65));
   final firstReadStarted = Completer<void>();
   final firstRead = Completer<void>();
   final sendingText = Completer<void>();
   final sendText = Completer<void>();
   final actions = <String>[];
   String conversation = 'alice';
+  bool pagesRevoked = false;
 
   Map<String, dynamic> _view(int revision) => {
     'sequence': revision,
@@ -481,8 +484,9 @@ class _AttachmentPauseConnection extends CliConnection {
         'send': 'upload',
         'read': 'download',
         'label': 'Attach',
+        'pageTransfer': paged && !pagesRevoked,
         'maxCount': 2,
-        'maxBytes': 4096,
+        'maxBytes': bytes.length,
         'formats': ['txt'],
       },
       'navigation': {
@@ -530,7 +534,8 @@ class _AttachmentPauseConnection extends CliConnection {
       await sendText.future;
       return _view(2);
     }
-    final first = value == 'file:0';
+    final cacheCheck = paged && value == 'file:0';
+    final first = value == (paged ? 'file:0:page' : 'file:0');
     expect(fields['revision'], first ? 1 : 2);
     if (first) {
       firstReadStarted.complete();
@@ -542,9 +547,11 @@ class _AttachmentPauseConnection extends CliConnection {
       'widgetId': 1,
       'revision': first ? 1 : 2,
       'value': base64Encode(
-        first
+        cacheCheck
             ? bytes.sublist(0, attachmentPartBytes)
-            : bytes.sublist(attachmentPartBytes),
+            : first
+            ? bytes.sublist(0, chunkBytes)
+            : bytes.sublist(chunkBytes),
       ),
     };
   }
@@ -620,7 +627,7 @@ class _NavigationShortcutConnection extends CliConnection {
           'label': 'Add attachment',
           'maxBytes': null,
           'maxCount': maxPluginAttachmentCount,
-          'pageUpload': true,
+          'pageTransfer': true,
           'formats': ['png', 'jpeg', 'txt'],
         },
       },
@@ -4133,7 +4140,7 @@ void main() {
           label: 'Send image',
           maxBytes: 4608,
           maxCount: 4,
-          pageUpload: false,
+          pageTransfer: false,
           formats: ['png', 'txt', 'csv', 'json'],
         ),
       );
@@ -4555,9 +4562,19 @@ void main() {
     },
   );
 
-  for (final outcome in ['resume', 'cancel', 'dispose', 'switch']) {
+  for (final outcome in [
+    'resume',
+    'page',
+    'revoke',
+    'cancel',
+    'dispose',
+    'switch',
+  ]) {
     test('a paused download yields to text then handles $outcome', () async {
-      final runtime = _AttachmentPauseConnection();
+      final runtime = _AttachmentPauseConnection(
+        paged: outcome == 'page' || outcome == 'revoke',
+      );
+      final first = runtime.paged ? 'file:0:page' : 'file:0';
       final bridge = ClientBridge(connection: runtime);
       final control = AttachmentTransferControl();
       addTearDown(bridge.dispose);
@@ -4583,7 +4600,7 @@ void main() {
       control.togglePause();
       runtime.firstRead.complete();
       await idle.future.timeout(const Duration(seconds: 2));
-      expect(control.progress.bytes, attachmentPartBytes);
+      expect(control.progress.bytes, runtime.chunkBytes);
       expect(
         await bridge.readAttachment(
           view,
@@ -4597,9 +4614,10 @@ void main() {
       control.togglePause();
       if (outcome == 'dispose') control.dispose();
       await Future<void>.delayed(Duration.zero);
-      expect(runtime.actions, ['file:0', 'Hello']);
+      expect(runtime.actions, [first, 'Hello']);
       if (outcome == 'cancel') control.cancel();
       if (outcome == 'switch') runtime.conversation = 'bob';
+      if (outcome == 'revoke') runtime.pagesRevoked = true;
       if (outcome == 'cancel' || outcome == 'dispose') {
         expect(await download.timeout(const Duration(seconds: 2)), isNull);
         expect(bridge.attachmentInProgress, isFalse);
@@ -4608,13 +4626,29 @@ void main() {
       runtime.sendText.complete();
       expect(await sent, isTrue);
       final result = await download;
-      if (outcome == 'resume') {
+      if (outcome == 'resume' || outcome == 'page') {
         expect(result!.bytes, orderedEquals(runtime.bytes));
         await result.close();
-        expect(runtime.actions, ['file:0', 'Hello', 'file:1']);
+        expect(runtime.actions, [
+          first,
+          'Hello',
+          runtime.paged ? 'file:8:page' : 'file:1',
+        ]);
+        if (runtime.paged) {
+          final resumed = bridge.view!;
+          final cached = await bridge.readAttachment(
+            resumed,
+            resumed.items.single,
+            current: () => true,
+            cacheOnly: true,
+          );
+          expect(cached!.bytes, orderedEquals(runtime.bytes));
+          await cached.close();
+          expect(runtime.actions.last, 'file:0');
+        }
       } else {
         expect(result, isNull);
-        expect(runtime.actions, ['file:0', 'Hello']);
+        expect(runtime.actions, [first, 'Hello']);
       }
       expect(bridge.attachmentInProgress, isFalse);
     });
@@ -4702,7 +4736,7 @@ void main() {
           label: 'Send image',
           maxBytes: 8192,
           maxCount: 4,
-          pageUpload: false,
+          pageTransfer: false,
           formats: ['png', 'jpeg', 'txt', 'csv', 'json'],
         ),
         items: [
@@ -4936,7 +4970,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4608,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['txt', 'pdf'],
       ),
       items: [
@@ -5063,7 +5097,7 @@ void main() {
         maxBytes: 4096,
         maxCount: 4,
         formats: ['txt'],
-        pageUpload: false,
+        pageTransfer: false,
       );
       final item = PluginListItem(
         'notes',
@@ -5181,7 +5215,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4608,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['pdf'],
       ),
       items: [
@@ -5284,7 +5318,7 @@ void main() {
       label: 'Add attachment',
       maxBytes: 4608,
       maxCount: 4,
-      pageUpload: false,
+      pageTransfer: false,
       formats: ['txt'],
     );
     final item = PluginListItem(
@@ -5428,7 +5462,7 @@ void main() {
       label: 'Send image',
       maxBytes: 4608,
       maxCount: 4,
-      pageUpload: false,
+      pageTransfer: false,
       formats: ['png', 'txt', 'csv', 'json'],
     );
     await loadScreenshotFonts(tester);
@@ -5625,7 +5659,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4608,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['png', 'txt', 'pdf'],
       );
       const imagesOnly = (
@@ -5634,7 +5668,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4608,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['png'],
       );
       final bridge = _ImageWorkspaceBridge(bytes);
@@ -5741,7 +5775,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4096,
         maxCount: 1,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['txt'],
       );
       final bridge = _ImageWorkspaceBridge(bytes, imageControls: policy);
@@ -5846,7 +5880,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 4608,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['jpeg', 'txt', 'pdf', 'json'],
       );
       final bridge = _ImageWorkspaceBridge(image);
@@ -6123,7 +6157,7 @@ void main() {
         label: 'Add attachment',
         maxBytes: 128 * 1024,
         maxCount: 4,
-        pageUpload: false,
+        pageTransfer: false,
         formats: ['m4a', 'mp4'],
       ),
       items: [

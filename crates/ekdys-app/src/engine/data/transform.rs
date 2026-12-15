@@ -156,6 +156,13 @@ impl Engine {
         read_only: bool,
     ) -> Result<DataResult, &'static str> {
         let output = TransformOutput::parse(raw)?;
+        if output.response.len() > MAX_DATA_BYTES
+            && (pending.projected.is_empty()
+                || pending.file_limit.is_none()
+                || self.view()?["input"]["attachmentPages"] != true)
+        {
+            return Err("invalid_storage_action");
+        }
         if self.storage_generation != pending.storage_generation {
             return Err("storage_revision_conflict");
         }

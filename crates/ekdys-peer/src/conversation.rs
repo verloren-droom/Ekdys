@@ -68,14 +68,14 @@ impl Conversation<'_, '_> {
         request: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.write_frame(request, account::plugins::MAX_ATTACHMENT_FRAME_BYTES)?;
-        self.read_frame(FRAME_BYTES)
+        self.read_frame(account::plugins::MAX_ATTACHMENT_FRAME_BYTES)
     }
 
     pub fn send_attachment_reply(&mut self, body: &[u8]) -> Result<(), &'static str> {
         if !self.supports_attachment_calls() {
             return Err("peer_scope_mismatch");
         }
-        self.write_frame(body, FRAME_BYTES)
+        self.write_frame(body, account::plugins::MAX_ATTACHMENT_FRAME_BYTES)
     }
     pub fn receive(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.receive_bounded(FRAME_BYTES)
@@ -83,7 +83,13 @@ impl Conversation<'_, '_> {
     pub fn receive_management_request(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.receive_bounded(account::plugins::MAX_ATTACHMENT_FRAME_BYTES)
     }
-    fn receive_bounded(&mut self, maximum: usize) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    pub fn send_management_response(&mut self, body: &[u8]) -> Result<(), &'static str> {
+        self.send_bounded(body, account::plugins::MAX_ATTACHMENT_FRAME_BYTES)
+    }
+    pub(crate) fn receive_bounded(
+        &mut self,
+        maximum: usize,
+    ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.frame()?;
         self.read_frame(maximum)
     }

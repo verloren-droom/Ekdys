@@ -105,7 +105,7 @@ final class AttachmentTransferControl extends ChangeNotifier {
 }
 
 typedef PluginAttachments = ({
-  bool pageUpload,
+  bool pageTransfer,
   String send,
   String read,
   String label,
@@ -126,9 +126,9 @@ PluginAttachments parsePluginAttachments(
         'maxBytes',
         'maxCount',
         'formats',
-        if (value.containsKey('pageUpload')) 'pageUpload',
+        if (value.containsKey('pageTransfer')) 'pageTransfer',
       }) ||
-      (value.containsKey('pageUpload') && value['pageUpload'] is! bool) ||
+      (value.containsKey('pageTransfer') && value['pageTransfer'] is! bool) ||
       value['maxCount'] is! int ||
       (value['maxCount'] as int) < 1 ||
       (value['maxCount'] as int) > maxPluginAttachmentCount ||
@@ -145,7 +145,7 @@ PluginAttachments parsePluginAttachments(
     throw const FormatException('gui_view_invalid');
   }
   return (
-    pageUpload: value['pageUpload'] == true,
+    pageTransfer: value['pageTransfer'] == true,
     formats: List<String>.unmodifiable(formats),
     send: id(value['send']),
     read: id(value['read']),
@@ -233,7 +233,9 @@ final class PluginAttachmentCache {
 }
 
 Uint8List decodePluginAttachmentPart(Object? value) {
-  if (value is! String || value.isEmpty || value.length > attachmentPartChars) {
+  if (value is! String ||
+      value.isEmpty ||
+      value.length > attachmentPartChars * attachmentPageParts) {
     throw const FormatException('gui_view_invalid');
   }
   final bytes = base64Decode(value);

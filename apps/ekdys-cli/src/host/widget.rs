@@ -29,6 +29,7 @@ const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_ITEM_TEXT_BYTES: usize = 512;
 const MAX_ITEMS: usize = 12;
 const ATTACHMENT_PART_CHARS: usize = 1536;
+const ATTACHMENT_PAGE_PARTS: u64 = 8;
 const MAX_ATTACHMENT_COUNT: usize = 4;
 const MAX_QUOTE_BYTES: usize = 96;
 const MAX_LIST_VIEW_BYTES: usize = 15 * 1024;
@@ -1363,7 +1364,7 @@ impl WidgetSnapshot {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WidgetAttachments {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    page_upload: bool,
+    page_transfer: bool,
     send: String,
     read: String,
     label: String,
@@ -1376,8 +1377,16 @@ struct WidgetAttachments {
 impl WidgetView {
     fn attachment_part_length(&self, value: &str) -> Option<usize> {
         let (id, index) = value.split_once(':')?;
+        let (index, parts) = if let Some(start) = index.strip_suffix(":page") {
+            if !self.attachments.as_ref()?.page_transfer {
+                return None;
+            }
+            (start, ATTACHMENT_PAGE_PARTS)
+        } else {
+            (index, 1)
+        };
         let part = index.parse::<u64>().ok()?;
-        if part.to_string() != index {
+        if part.to_string() != index || !part.is_multiple_of(parts) {
             return None;
         }
         let part_bytes = (ATTACHMENT_PART_CHARS / 4 * 3) as u64;
@@ -1387,7 +1396,7 @@ impl WidgetView {
             .find(|item| item.id == id)?
             .attachment_bytes?;
         let remaining = size.checked_sub(part.checked_mul(part_bytes)?)?;
-        (remaining != 0).then_some(part_bytes.min(remaining) as usize)
+        (remaining != 0).then_some((part_bytes * parts).min(remaining) as usize)
     }
 
     pub(crate) fn attachment_action(&self, id: &str) -> bool {
@@ -1662,7 +1671,7 @@ impl WidgetSession {
                     .attachments
                     .as_ref()
                     .expect("matched attachment action");
-                let maximum = if attachments.page_upload && id == attachments.send {
+                let maximum = if attachments.page_transfer && id == attachments.send {
                     ekdys_core::MAX_ATTACHMENT_INPUT_BYTES
                 } else {
                     ekdys_core::MAX_PLUGIN_INPUT_BYTES

@@ -32,7 +32,7 @@ pub fn valid_record_id(value: &str) -> bool {
 
 /// Byte ceiling for a declared plugin input and its UTF-8 event value.
 pub const MAX_PLUGIN_INPUT_BYTES: usize = 2048;
-/// Upload one storage page, including its bounded request metadata.
+/// One attachment page including request or read-receipt metadata.
 pub const MAX_ATTACHMENT_INPUT_BYTES: usize = 13 * 1024;
 pub const MAX_HTTPS_ARGUMENT_BYTES: usize = 2048;
 /// UTF-8 byte ceiling shared by package admission and worker execution.

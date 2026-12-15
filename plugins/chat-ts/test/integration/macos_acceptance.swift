@@ -389,7 +389,7 @@ extension AccountGuiProbe {
           let token = UUID().uuidString.replacingOccurrences(of:"-", with:"").lowercased()
           try attachment(["start", token, 1])
           let policy = try currentView()["attachments"] as? [String:Any]
-          let page = !singleParts && policy?["pageUpload"] as? Bool == true
+          let page = !singleParts && policy?["pageTransfer"] as? Bool == true
           try attachment([page ? "prepare-pages" : "prepare", token, [["bytes":bytes.count, "sha256":hash, "name":name]]])
           let staging = ProcessInfo.processInfo.systemUptime
           let strideBytes = page ? 9216 : 1152
@@ -418,13 +418,18 @@ extension AccountGuiProbe {
           throw AccountSessionError.invalid
         }
         if mode == "image-pair-read" {
-          var received = Data()
-          for start in stride(from:0,to:bytes.count,by:1152) {
+          let policy = try currentView()["attachments"] as? [String:Any]
+          let page = !singleParts && policy?["pageTransfer"] as? Bool == true
+          let strideBytes = page ? 9216 : 1152
+          var received = Data(capacity: bytes.count)
+          for start in stride(from:0,to:bytes.count,by:strideBytes) {
             step = "read-image"
+            let value = "\(id):\(start / 1152)" + (page ? ":page" : "")
             let ack = try workspace(["operation":"action","widgetId":widget,"revision":response["revision"]!,
-                                      "action":"read-attachment","value":"\(id):\(start / 1152)"])
+                                      "action":"read-attachment","value":value])
             guard ack["status"] as? String == "attachment_part", let encoded = ack["value"] as? String,
-                  let part = Data(base64Encoded:encoded) else { throw AccountSessionError.invalid }
+                  let part = Data(base64Encoded:encoded), part.count == min(strideBytes, bytes.count - start)
+                  else { throw AccountSessionError.invalid }
             received.append(part)
           }
           guard received == bytes else { throw AccountSessionError.invalid }
