@@ -13,6 +13,9 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		D96A00010000000000000003 /* AttachmentPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000003 /* AttachmentPayload.swift */; };
 		D96A00010000000000000002 /* LocalMediaPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000002 /* LocalMediaPlayback.swift */; };
+		D96A00010000000000000004 /* DocumentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000004 /* DocumentPicker.swift */; };
+		D96A00010000000000000005 /* ReviewedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000005 /* ReviewedDocument.swift */; };
+		D96A00010000000000000006 /* ReviewedDocumentAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000006 /* ReviewedDocumentAccess.swift */; };
 		D96A00010000000000000001 /* AttachmentExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000001 /* AttachmentExport.swift */; };
 		B85600010000000000000001 /* ServerProfileChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000001 /* ServerProfileChannel.swift */; };
 		B85600010000000000000002 /* AccountTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600020000000000000002 /* AccountTransport.swift */; };
@@ -71,6 +74,9 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		D96A00020000000000000003 /* AttachmentPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/AttachmentPayload.swift"; sourceTree = "<group>"; };
 		D96A00020000000000000002 /* LocalMediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/LocalMediaPlayback.swift"; sourceTree = "<group>"; };
+		D96A00020000000000000004 /* DocumentPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPicker.swift; sourceTree = "<group>"; };
+		D96A00020000000000000005 /* ReviewedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocument.swift; sourceTree = "<group>"; };
+		D96A00020000000000000006 /* ReviewedDocumentAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocumentAccess.swift; sourceTree = "<group>"; };
 		D96A00020000000000000001 /* AttachmentExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentExport.swift; sourceTree = "<group>"; };
 		B85600020000000000000001 /* ServerProfileChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfileChannel.swift; sourceTree = "<group>"; };
 		B85600020000000000000002 /* AccountTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountTransport.swift; sourceTree = "<group>"; };
@@ -164,6 +170,9 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				D96A00020000000000000003 /* AttachmentPayload.swift */,
 				D96A00020000000000000002 /* LocalMediaPlayback.swift */,
+				D96A00020000000000000004 /* DocumentPicker.swift */,
+				D96A00020000000000000005 /* ReviewedDocument.swift */,
+				D96A00020000000000000006 /* ReviewedDocumentAccess.swift */,
 				D96A00020000000000000001 /* AttachmentExport.swift */,
 				B85600020000000000000001 /* ServerProfileChannel.swift */,
 				B85600020000000000000002 /* AccountTransport.swift */,
@@ -356,6 +365,9 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				D96A00010000000000000003 /* AttachmentPayload.swift in Sources */,
 				D96A00010000000000000002 /* LocalMediaPlayback.swift in Sources */,
+				D96A00010000000000000004 /* DocumentPicker.swift in Sources */,
+				D96A00010000000000000005 /* ReviewedDocument.swift in Sources */,
+				D96A00010000000000000006 /* ReviewedDocumentAccess.swift in Sources */,
 				D96A00010000000000000001 /* AttachmentExport.swift in Sources */,
 				B85600010000000000000001 /* ServerProfileChannel.swift in Sources */,
 				B85600010000000000000002 /* AccountTransport.swift in Sources */,

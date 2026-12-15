@@ -113,8 +113,8 @@
 		E1D100022000000000000004 /* ApprovalCustody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCustody.swift; sourceTree = "<group>"; };
 		E1D100022000000000000005 /* PluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRuntime.swift; sourceTree = "<group>"; };
 		E1D100022000000000000006 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
-		E1D1000220000000000000C9 /* ReviewedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewedDocument.swift; sourceTree = "<group>"; };
-		E1D1000220000000000000CA /* ReviewedDocumentAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewedDocumentAccess.swift; sourceTree = "<group>"; };
+		E1D1000220000000000000C9 /* ReviewedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocument.swift; sourceTree = "<group>"; };
+		E1D1000220000000000000CA /* ReviewedDocumentAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocumentAccess.swift; sourceTree = "<group>"; };
 		E1DC00022000000000000001 /* ../../../ekdys-cli/platform/macos/Clipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../../ekdys-cli/platform/macos/Clipboard.swift"; sourceTree = "<group>"; };
 		E1DD00022000000000000001 /* ../../apple/DeviceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/DeviceCapture.swift; sourceTree = "<group>"; };
 		E1DF00022000000000000001 /* ../../apple/DeviceAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/DeviceAccess.swift; sourceTree = "<group>"; };

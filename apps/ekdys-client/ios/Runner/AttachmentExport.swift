@@ -3,11 +3,13 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The selected folder belongs to one export. Only its token crosses the channel.
-final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
-  private var pending: (picker: UIDocumentPickerViewController, name: String, result: FlutterResult)?
+final class AttachmentExport {
+  private let picker: DocumentPicker
   private var destination: (folder: URL, name: String)?
   private var token: Int64 = 0
   private let io = DispatchQueue(label: "app.ekdys.export", qos: .userInitiated)
+
+  init(picker: DocumentPicker) { self.picker = picker }
 
   private var unavailable: FlutterError {
     FlutterError(code: "attachment_save_unavailable", message: nil, details: nil)
@@ -16,13 +18,15 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "chooseAttachmentDestination":
-      guard pending == nil, destination == nil, token < Int64.max,
-            let name = call.arguments as? String, AttachmentPayload.validName(name),
-            let presenter = DevicePlatform.presenter else { result(unavailable); return }
-      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-      picker.delegate = self
-      pending = (picker, name, result)
-      presenter.present(picker, animated: true)
+      guard destination == nil, token < Int64.max, let name = call.arguments as? String,
+            AttachmentPayload.validName(name) else { result(unavailable); return }
+      let started = picker.choose(.folder) { [weak self] folder in
+        guard let self, let folder else { result(nil); return }
+        self.token += 1
+        self.destination = (folder, name)
+        result(self.token)
+      }
+      if !started { result(unavailable) }
     case "writeAttachment":
       guard let fields = call.arguments as? [String: Any], fields["token"] as? Int64 == token,
             let target = destination, let bytes = fields["bytes"] as? FlutterStandardTypedData,
@@ -40,27 +44,6 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
     default:
       result(FlutterMethodNotImplemented)
     }
-  }
-
-  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    guard let selection = pending, selection.picker === controller else { return }
-    pending = nil
-    guard let folder = urls.first, folder.isFileURL else { selection.result(nil); return }
-    token += 1
-    destination = (folder, selection.name)
-    selection.result(token)
-  }
-
-  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    documentPicker(controller, didPickDocumentsAt: [])
-  }
-
-  func close() {
-    destination = nil
-    guard let selection = pending else { return }
-    pending = nil
-    selection.picker.dismiss(animated: false)
-    selection.result(nil)
   }
 
   private static func save(_ data: Data, to folder: URL, name: String) -> Bool {

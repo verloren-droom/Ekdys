@@ -13,9 +13,9 @@ struct ReviewProbe {
     let changed = Data("width=640\r\ngap=8\r\n".utf8)
     try original.write(to:file)
     try manager.setAttributes([.posixPermissions:0o640], ofItemAtPath:file.path)
-    let base = try ReviewedDocument.read(file)
+    let base = try ReviewedDocument.openSnapshot(file)
     let applied = try ReviewedDocument.save(file, revision:base.revision, data:changed)
-    let verified = try ReviewedDocument.read(file)
+    let verified = try ReviewedDocument.openSnapshot(file)
     precondition(verified.data == changed && verified.revision == applied)
     let permissions = try manager.attributesOfItem(atPath:file.path)[.posixPermissions] as? NSNumber
     precondition(permissions?.intValue == 0o640)
@@ -32,11 +32,11 @@ struct ReviewProbe {
     precondition(retained == external)
     let alias = dir.appendingPathComponent("alias")
     try manager.createSymbolicLink(at:alias,withDestinationURL:file)
-    do { _ = try ReviewedDocument.read(alias); fatalError("followed symbolic link") }
+    do { _ = try ReviewedDocument.openSnapshot(alias); fatalError("followed symbolic link") }
     catch ReviewedDocument.Failure.unsupported {}
     try manager.removeItem(at:alias)
     try manager.linkItem(at:file,to:alias)
-    do { _ = try ReviewedDocument.read(file); fatalError("accepted hard link") }
+    do { _ = try ReviewedDocument.openSnapshot(file); fatalError("accepted hard link") }
     catch ReviewedDocument.Failure.unsupported {}
     print("Non-Git document apply, undo, permissions, external-change and link checks passed.")
   }

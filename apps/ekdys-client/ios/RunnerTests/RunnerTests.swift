@@ -5,6 +5,52 @@ import XCTest
 @testable import Ekdys
 
 final class RunnerTests: XCTestCase {
+  @MainActor
+  func testReviewRequiresCurrentSelectionAndRevision() async throws {
+    let access = ReviewedDocumentAccess()
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {
+      access.close()
+      try? FileManager.default.removeItem(at: file)
+    }
+    func call(_ method: String, _ args: Any? = nil, select: URL? = nil) async -> Any? {
+      await withCheckedContinuation { continuation in
+        access.handle(FlutterMethodCall(methodName: method, arguments: args), result: {
+          continuation.resume(returning: $0)
+        }) { selected in
+          selected(select)
+          return true
+        }
+      }
+    }
+    let cancelled = await call("chooseReviewedDocument")
+    XCTAssertNil(cancelled)
+    let original = Data("base".utf8)
+    try original.write(to: file)
+    let opened = await call("chooseReviewedDocument", select: file)
+    let snapshot = try XCTUnwrap(opened as? [String: Any])
+    let token = try XCTUnwrap(snapshot["token"] as? String)
+    let revision = try XCTUnwrap(snapshot["revision"] as? String)
+    XCTAssertEqual((snapshot["data"] as? FlutterStandardTypedData)?.data, original)
+    var fields: [String: Any] = ["token": token, "revision": revision,
+                                 "data": FlutterStandardTypedData(bytes: Data([0xff]))]
+    let invalid = await call("saveReviewedDocument", fields)
+    XCTAssertEqual((invalid as? FlutterError)?.code, "document_unavailable")
+    XCTAssertEqual(try Data(contentsOf: file), original)
+    let edited = Data("edited".utf8)
+    fields["data"] = FlutterStandardTypedData(bytes: edited)
+    let saved = await call("saveReviewedDocument", fields)
+    fields["revision"] = try XCTUnwrap(saved as? String)
+    XCTAssertEqual(try Data(contentsOf: file), edited)
+    try original.write(to: file)
+    let stale = await call("saveReviewedDocument", fields)
+    XCTAssertEqual((stale as? FlutterError)?.code, "document_changed")
+    _ = await call("releaseReviewedDocument", token)
+    let retired = await call("saveReviewedDocument", fields)
+    XCTAssertEqual((retired as? FlutterError)?.code, "document_unavailable")
+    XCTAssertEqual(try Data(contentsOf: file), original)
+  }
+
   func testFileExportPreservesExistingFilesAndRejectsPaths() throws {
     for name in ["", ".", "..", ".hidden", "dir/file", "a\\b", "a:b", "a\n", String(repeating: "文", count: 22)] {
       XCTAssertFalse(AttachmentPayload.validName(name))

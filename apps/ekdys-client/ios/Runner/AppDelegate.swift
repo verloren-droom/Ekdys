@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 private final class PluginNotifications: NSObject, UNUserNotificationCenterDelegate {
@@ -15,6 +16,8 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
   private(set) var devices: DeviceAccess?
   private var keyboard: KeyboardPresence?
   private var exports: AttachmentExport?
+  private let documentPicker = DocumentPicker()
+  private let reviewedDocuments = ReviewedDocumentAccess()
   private(set) var serverProfiles: ServerProfileChannel?
   private(set) var accounts: AccountLogin?
   private(set) var screenPrivacyEnabled = false
@@ -36,12 +39,23 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
     serverProfiles = ServerProfileChannel(messenger: messenger)
     accounts?.close()
     accounts = AccountLogin(messenger: messenger)
-    exports?.close()
-    let exports = AttachmentExport()
+    documentPicker.close()
+    reviewedDocuments.close()
+    let exports = AttachmentExport(picker: documentPicker)
     self.exports = exports
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self, weak exports] call, result in
+        guard let self, let exports, self.exports === exports else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
         switch call.method {
+        case "supportsReviewedDocument":
+          result(true)
+        case "chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument":
+          self.reviewedDocuments.handle(call, result: result) { selected in
+            self.documentPicker.choose(.data, selected: selected)
+          }
         case "attachmentClipboardLimit":
           result(AttachmentPayload.maximumBytes)
         case "copyLocalAttachment":
@@ -54,9 +68,9 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
           let payload = AttachmentPayload.paste(from: .general)
           result(DevicePlatform.presenter == nil ? nil : payload)
         case "screenPrivacyCoverage":
-          result(self == nil ? nil : "scene")
+          result("scene")
         case "setScreenPrivacy":
-          guard let self, let enabled = call.arguments as? Bool else {
+          guard let enabled = call.arguments as? Bool else {
             result(FlutterError(code: "screen_privacy_invalid", message: nil, details: nil))
             return
           }
@@ -66,7 +80,6 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
           }
           result(nil)
         default:
-          guard let exports else { result(FlutterMethodNotImplemented); return }
           exports.handle(call, result: result)
         }
       }
@@ -74,6 +87,7 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
 
   deinit {
     keyboard?.close()
-    exports?.close()
+    documentPicker.close()
+    reviewedDocuments.close()
   }
 }

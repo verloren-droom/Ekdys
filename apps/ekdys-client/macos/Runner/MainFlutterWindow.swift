@@ -290,8 +290,17 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       }
       if ["chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument"].contains(call.method) {
         guard let self else { result(nil); return }
-        self.reviewedDocuments.handle(call, window: self.workspaceWindows.values.first(where: { $0.isKeyWindow }) ?? self,
-                                      privateScreen: self.screenPrivacyEnabled, result: result)
+        self.reviewedDocuments.handle(call, result: result) { selected in
+          let window = self.workspaceWindows.values.first(where: { $0.isKeyWindow }) ?? self
+          guard window.attachedSheet == nil else { return false }
+          let panel = NSOpenPanel()
+          panel.allowsMultipleSelection = false
+          panel.canChooseDirectories = false
+          panel.resolvesAliases = false
+          if self.screenPrivacyEnabled { panel.sharingType = .none }
+          panel.beginSheetModal(for: window) { selected($0 == .OK ? panel.url : nil) }
+          return true
+        }
         return
       }
       if call.method == "attachmentClipboardLimit" {

@@ -12,6 +12,16 @@ enum ReviewedDocument {
     let revision: String
   }
 
+  static func openSnapshot(_ url: URL) throws -> Snapshot {
+    var error: NSError?
+    var outcome: Result<Snapshot, Error> = .failure(Failure.unsupported)
+    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { target in
+      outcome = Result { try read(target) }
+    }
+    if let error { throw error }
+    return try outcome.get()
+  }
+
   static func read(_ url: URL) throws -> Snapshot {
     let fd = url.withUnsafeFileSystemRepresentation { path in
       path.map { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) } ?? -1
@@ -33,7 +43,7 @@ enum ReviewedDocument {
       throw Failure.unsupported
     }
     var coordination: NSError?
-    var outcome: Result<String,Error> = .failure(Failure.changed)
+    var outcome: Result<String, Error>?
     NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { target in
       outcome = Result {
         guard try read(target).revision == revision else { throw Failure.changed }
@@ -57,7 +67,8 @@ enum ReviewedDocument {
         } catch { throw Failure.unknown }
       }
     }
-    if let error = coordination { throw error }
+    guard let outcome else { throw Failure.unsupported }
+    if coordination != nil { throw Failure.unknown }
     return try outcome.get()
   }
 }

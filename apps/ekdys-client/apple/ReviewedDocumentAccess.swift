@@ -1,5 +1,9 @@
-import Cocoa
+import Foundation
+#if os(macOS)
 import FlutterMacOS
+#else
+import Flutter
+#endif
 
 /// Main-thread owner of security-scoped URLs. Flutter receives opaque IDs and the selected document.
 final class ReviewedDocumentAccess {
@@ -25,25 +29,21 @@ final class ReviewedDocumentAccess {
     files.removeAll()
   }
 
-  func handle(_ call: FlutterMethodCall, window: NSWindow, privateScreen: Bool, result: @escaping FlutterResult) {
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult,
+              choose: (@escaping (URL?) -> Void) -> Bool) {
     if call.method == "chooseReviewedDocument" {
-      guard call.arguments == nil, files.count < 8, window.attachedSheet == nil else {
+      guard call.arguments == nil, files.count < 8 else {
         result(Self.error("document_unavailable")); return
       }
       let generation = self.generation
-      let panel = NSOpenPanel()
-      panel.allowsMultipleSelection = false
-      panel.canChooseDirectories = false
-      panel.resolvesAliases = false
-      if privateScreen { panel.sharingType = .none }
-      panel.beginSheetModal(for: window) { response in
-        guard response == .OK, let url = panel.url, self.generation == generation else { result(nil); return }
+      let started = choose { url in
+        guard let url, self.generation == generation else { result(nil); return }
         guard self.files.count < 8 else { result(Self.error("document_unavailable")); return }
         let entry = Entry(url)
         let token = UUID().uuidString
         self.files[token] = entry
         DispatchQueue.global(qos: .userInitiated).async {
-          let opened = Result { try ReviewedDocument.read(url) }
+          let opened = Result { try ReviewedDocument.openSnapshot(url) }
           DispatchQueue.main.async {
             guard self.files[token] === entry else { result(nil); return }
             switch opened {
@@ -57,13 +57,15 @@ final class ReviewedDocumentAccess {
           }
         }
       }
+      if !started { result(Self.error("document_unavailable")) }
       return
     }
     if call.method == "releaseReviewedDocument" {
       if let token = call.arguments as? String { files.removeValue(forKey:token) }
       result(nil); return
     }
-    guard let args = call.arguments as? [String:Any], let token = args["token"] as? String,
+    guard call.method == "saveReviewedDocument",
+          let args = call.arguments as? [String:Any], let token = args["token"] as? String,
           let entry = files[token], !entry.saving, let revision = args["revision"] as? String,
           let data = (args["data"] as? FlutterStandardTypedData)?.data else {
       result(Self.error("document_unavailable")); return
