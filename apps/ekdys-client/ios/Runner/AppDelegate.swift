@@ -28,6 +28,8 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    engineBridge.pluginRegistry.registrar(forPlugin: "LocalMediaPlayback")?
+      .register(LocalMediaPlayback(messenger: messenger), withId: "app.ekdys/media")
     devices = DeviceAccess(messenger: messenger, notificationAction: notifications.deliverPluginNotification)
     keyboard?.close()
     keyboard = KeyboardPresence(messenger: messenger, active: UIApplication.didBecomeActiveNotification)

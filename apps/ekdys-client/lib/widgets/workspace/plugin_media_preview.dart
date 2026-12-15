@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../local_media.dart';
 import '../../strings.dart';
 
-bool get supportsLocalMediaPlayback => Platform.isMacOS || Platform.isAndroid;
+bool get supportsLocalMediaPlayback =>
+    Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
 
 typedef _Playback = ({int duration, int position, bool playing});
 typedef _PlaybackRequest = ({String command, int? position});
@@ -160,6 +161,15 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     final params = {'format': widget.format.name, 'bytes': bytes};
     const type = 'app.ekdys/media';
     const codec = StandardMessageCodec();
+    if (Platform.isIOS) {
+      return UiKitView(
+        key: ObjectKey(bytes),
+        viewType: type,
+        creationParams: params,
+        creationParamsCodec: codec,
+        onPlatformViewCreated: _connected,
+      );
+    }
     return Platform.isMacOS
         ? AppKitView(
             key: ObjectKey(bytes),

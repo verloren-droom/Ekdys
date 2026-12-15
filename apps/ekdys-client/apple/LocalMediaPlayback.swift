@@ -1,8 +1,13 @@
-import AppKit
 import AVFoundation
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
 import AVKit
 import FlutterMacOS
-import UniformTypeIdentifiers
+#else
+import Flutter
+import UIKit
+#endif
 
 final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
   static let maximumBytes = 512 * 1024
@@ -12,18 +17,36 @@ final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
     self.messenger = messenger
   }
 
+  #if os(macOS)
   func createArgsCodec() -> (any FlutterMessageCodec & NSObjectProtocol)? {
     FlutterStandardMessageCodec.sharedInstance()
   }
 
   func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    makeView(viewId, args: args)
+  }
+  #else
+  func createArgsCodec() -> any FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64,
+              arguments args: Any?) -> FlutterPlatformView {
+    let view = makeView(viewId, args: args)
+    view.frame = frame
+    return view
+  }
+  #endif
+
+  private func makeView(_ viewId: Int64, args: Any?) -> LocalMediaView {
     guard let arguments = args as? [String: Any],
           let format = arguments["format"] as? String,
           format == "video" || format == "audio",
           let bytes = (arguments["bytes"] as? FlutterStandardTypedData)?.data,
-          !bytes.isEmpty, bytes.count <= Self.maximumBytes else { return NSView() }
-    let view = LocalMediaView(data: bytes, video: format == "video")
-    view.bind(FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger))
+          !bytes.isEmpty, bytes.count <= Self.maximumBytes else { return LocalMediaView(frame: .zero) }
+    let view = LocalMediaView(frame: .zero)
+    let channel = FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger)
+    view.playback = MediaPlayback(data: bytes, video: format == "video", channel: channel)
     return view
   }
 }
@@ -74,46 +97,68 @@ private final class MediaBytes: NSObject, AVAssetResourceLoaderDelegate {
   }
 }
 
-final class LocalMediaView: NSView {
-  private let bytes: MediaBytes
-  private let asset: AVURLAsset
-  private let playback = AVPlayerView()
-  private var channel: FlutterMethodChannel?
-  private var observation: NSKeyValueObservation?
-
-  init(data: Data, video: Bool) {
-    let bytes = MediaBytes(data, video: video)
-    self.bytes = bytes
-    self.asset = AVURLAsset(url: bytes.url)
-    super.init(frame: .zero)
-    asset.resourceLoader.setDelegate(bytes, queue: .main)
-    let item = AVPlayerItem(asset: asset)
-    playback.player = AVPlayer(playerItem: item)
-    playback.controlsStyle = .none
-    playback.frame = bounds
-    playback.autoresizingMask = [.width, .height]
-    addSubview(playback)
-    observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-      DispatchQueue.main.async {
-        guard let self, self.playback.player?.currentItem === item else { return }
-        if item.status == .failed {
-          self.releasePlayer()
-        } else if item.status == .readyToPlay {
-          self.playback.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-      }
+#if os(macOS)
+private final class LocalMediaView: AVPlayerView {
+  var playback: MediaPlayback? {
+    didSet {
+      controlsStyle = .none
+      player = playback?.player
     }
   }
 
-  required init?(coder: NSCoder) { nil }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { playback = nil }
+  }
+}
+#else
+private final class LocalMediaView: UIView, FlutterPlatformView {
+  override class var layerClass: AnyClass { AVPlayerLayer.self }
+  var playback: MediaPlayback? {
+    didSet { (layer as? AVPlayerLayer)?.player = playback?.player }
+  }
 
-  func bind(_ channel: FlutterMethodChannel) {
+  func view() -> UIView { self }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { playback = nil }
+  }
+}
+#endif
+
+private final class MediaPlayback {
+  private let bytes: MediaBytes
+  private let asset: AVURLAsset
+  let player: AVPlayer
+  private let channel: FlutterMethodChannel
+  private var observation: NSKeyValueObservation?
+
+  init(data: Data, video: Bool, channel: FlutterMethodChannel) {
+    let bytes = MediaBytes(data, video: video)
+    self.bytes = bytes
+    self.asset = AVURLAsset(url: bytes.url)
     self.channel = channel
+    asset.resourceLoader.setDelegate(bytes, queue: .main)
+    let item = AVPlayerItem(asset: asset)
+    player = AVPlayer(playerItem: item)
+    player.allowsExternalPlayback = false
+    observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player.currentItem === item else { return }
+        if item.status == .failed {
+          self.releasePlayer()
+        } else if item.status == .readyToPlay {
+          self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+      }
+    }
     channel.setMethodCallHandler { [weak self] call, result in
-      guard let self, let player = self.playback.player, let item = player.currentItem else {
+      guard let self, let item = self.player.currentItem else {
         result(["status": "failed"])
         return
       }
+      let player = self.player
       let seconds = item.duration.seconds
       guard item.status == .readyToPlay, seconds.isFinite, seconds > 0 else {
         result(["status": "loading"])
@@ -151,27 +196,18 @@ final class LocalMediaView: NSView {
     }
   }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if window == nil { close() }
-  }
-
   private func releasePlayer() {
     observation?.invalidate()
     observation = nil
-    playback.player?.pause()
-    playback.player?.replaceCurrentItem(with: nil)
-    playback.player = nil
+    player.pause()
+    player.replaceCurrentItem(with: nil)
     asset.resourceLoader.setDelegate(nil, queue: nil)
     asset.cancelLoading()
     bytes.clear()
   }
 
-  private func close() {
-    channel?.setMethodCallHandler(nil)
-    channel = nil
+  deinit {
+    channel.setMethodCallHandler(nil)
     releasePlayer()
   }
-
-  deinit { close() }
 }

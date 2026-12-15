@@ -26,7 +26,7 @@ final class AttachmentExport: NSObject, UIDocumentPickerDelegate {
     case "writeAttachment":
       guard let fields = call.arguments as? [String: Any], fields["token"] as? Int64 == token,
             let target = destination, let bytes = fields["bytes"] as? FlutterStandardTypedData,
-            (1...512 * 1024).contains(bytes.data.count) else { result(unavailable); return }
+            (1...LocalMediaPlayback.maximumBytes).contains(bytes.data.count) else { result(unavailable); return }
       destination = nil
       io.async {
         let saved = Self.save(bytes.data, to: target.folder, name: target.name)
