@@ -767,6 +767,13 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   assert.throws(() => write(0, 4));
   assert.throws(() => write(1, 0));
   assert.throws(publish);
+  const firstClip = Buffer.from(segments[0][0], "base64");
+  for (const length of [12, 17, firstClip.length + 4, 0xfffffffc]) {
+    firstClip.writeUInt32BE(length);
+    assert.throws(() => call(a, "attachment_write_part", {
+      ...uploadCommand, index: 0, part: 0, data: firstClip.toString("base64"),
+    }));
+  }
   assert.equal(write(0, 0).status, "staged");
   const firstPage = `batch:${groupKey}:1:0:0`;
   const page = JSON.parse(records.get(firstPage));

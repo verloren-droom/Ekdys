@@ -212,15 +212,16 @@ export function stageBatch(
     if (parts[offset + i] !== incoming[i]) invalid();
   }
   if (offset + incoming.length <= parts.length) return reply(receipt);
-  const added = incoming.slice(parts.length - offset);
+  const added = parts.length ? incoming.slice(parts.length - offset) : incoming;
   const format = attachmentFormat(file.name);
   const complete = part + incoming.length === attachmentPartCount(file.bytes);
-  if (format === "txt" || format === "csv") {
-    checkText(added, parts.at(-1) ?? previousPart, complete);
-  } else if (format === "json" ? complete : part === 0) {
-    checkFile({ ...file, parts: parts.concat(added) });
-  }
+  const prior = parts.at(-1) ?? previousPart;
   parts.push(...added);
+  if (format === "txt" || format === "csv") {
+    checkText(added, prior, complete);
+  } else if (format === "json" ? complete : part === 0) {
+    checkFile({ ...file, parts });
+  }
   return reply(receipt, { generation: batch.generation, owner: sender, parts });
 }
 
