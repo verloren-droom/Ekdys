@@ -8,7 +8,7 @@ use super::{
 use ekdys_core::encoding::encode_hex;
 use serde_json::Value;
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4},
     path::Path,
     process::{Child, Output, Stdio},
@@ -123,7 +123,16 @@ impl Peer {
 
     fn close(mut self) -> Output {
         let result = finish(self.child.take().unwrap());
-        assert_eq!(self.output.read(&mut [0]).unwrap(), 0);
+        match self.output.read(&mut [0]) {
+            Ok(0) => {}
+            // The worker observes cancellation without consuming the byte.
+            // Closing a Unix socket with unread input can reset the peer.
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => {
+                assert!(!result.status.success());
+                assert!(result.stderr.ends_with(b"worker_cancelled\n"));
+            }
+            other => panic!("unexpected peer channel termination: {other:?}"),
+        }
         assert!(result.stdout.is_empty());
         result
     }
