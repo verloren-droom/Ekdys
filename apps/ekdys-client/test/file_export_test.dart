@@ -29,7 +29,10 @@ void main() {
             current = scenario != 'stale selection';
             return scenario == 'cancelled' ? null : 1;
           case 'writeAttachment':
-            expect(call.arguments, {'token': 1, 'bytes': [1, 2]});
+            expect(call.arguments, {
+              'token': 1,
+              'bytes': [1, 2],
+            });
             if (scenario == 'write failure') {
               throw PlatformException(code: 'attachment_save_failed');
             }
@@ -62,7 +65,8 @@ void main() {
       expect(events, [
         'chooseAttachmentDestination',
         if (read) 'read',
-        if (scenario == 'saved' || scenario == 'write failure') 'writeAttachment',
+        if (scenario == 'saved' || scenario == 'write failure')
+          'writeAttachment',
         if (scenario != 'cancelled') 'releaseAttachmentDestination',
       ]);
       expect(bytes, read ? [0, 0] : [1, 2]);
