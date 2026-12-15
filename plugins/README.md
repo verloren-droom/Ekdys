@@ -29,7 +29,24 @@
 
 可填写预期插件包摘要 `sha256`。安装归档时，还可同时核对归档摘要 `archiveSha256`。已安装的插件可从其导航入口打开工作区。启用时须同意全部必选权限，可选项按需授予。 [来源与完整性校验](../docs/contracts/host/package-sources.md#图形客户端安装) · [启用与授权](../docs/contracts/host/client-ui.md#交互与失效)
 
-开发预览应配套使用同一源码快照构建的应用、CLI、worker 和插件包。应用使用自己的内置 CLI 校验清单。更新预览前，可用原应用卸载已装的旧开发插件，再使用新应用导入当次构建的包。GitHub 安装使用对应插件 Release 标签下的构建归档。本地构建完成后可直接选择输出目录或归档。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [第一方插件发布流程](../.github/workflows/plugin-packages.yml)
+## 实时预览
+
+准备 Node.js 24.22.2、Python 3.11+ 和支持预览的 Ekdys 桌面客户端。首次在仓库根目录安装共享依赖。
+
+```sh
+npm ci --prefix sdk/ts --ignore-scripts
+```
+
+进入 `plugins/chat-ts` 或 `plugins/ai-agent`，运行 `npm run dev`。也可从仓库根目录任选一条命令。
+
+```sh
+npm --prefix plugins/chat-ts run dev
+npm --prefix plugins/ai-agent run dev
+```
+
+看到 `Preview ready` 后，修改客户端源码、导入的模块、语言、清单或资源并保存。输出变化时原窗口自动更新。关闭窗口或按 Ctrl+C 结束。预览使用本地示例数据，真实账号和网络功能通过安装包验证。
+
+首次启动自动构建缺失的 SDK。可用 `EKDYS_CLIENT` 指定客户端可执行文件的绝对路径。默认依次查找仓库内的桌面 Debug、Release 构建和系统安装位置。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [SDK 预览说明](../sdk/ts/README.md#实时预览客户端插件)
 
 ## 开发插件
 

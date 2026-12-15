@@ -10,6 +10,8 @@ import { MAX_TEXT_BYTES } from "../shared/limits.js";
 import { groupAction, groupDetails, groupView, returnToChat, type GroupMessages, type GroupPanel } from "./group-details.js";
 import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
 
+declare const EKDYS_PREVIEW: boolean;
+
 export type ConnectionMessages = SearchMessages & GroupMessages & Record<
   "title" | "navigationLabel" | "emptyDirectory" | "chooseConversation" |
   "retract" | "markRead" | "retractExpired" | "pin" | "removeFriend" | "createGroup" | "deletedAccount" |
@@ -578,6 +580,41 @@ export function connected(
     projection === null ? "requestFailed" : sentOutsideHistory ? "sentOutsideHistory" : undefined);
 }
 
+// The preview owns only a synthetic conversation. Use the normal projection
+// and rendering functions so a save also refreshes the currently open menu.
+export function previewConversation(input: WidgetInput, fallback: string, catalogs: Record<string, ConnectionMessages>) {
+  const caller = "a".repeat(32);
+  const peer = "b".repeat(32);
+  const key = "peer:" + peer;
+  const state: State = (input.state as State | null) ?? {
+    ...emptyHistory, incoming: 0, nextAfter: null, selected: key,
+    entries: [{key, name: "Alex", muted: false, pinned: false}],
+    messages: [{id: "m1", side: "incoming", sender: "Alex", senderId: "user:" + peer, text: "Hello!"}],
+    readThrough: 1,
+  };
+  const entry = state.entries[0]!;
+  const event = input.event;
+  if (!event) return state.options ? optionsView(state, entry, fallback, catalogs) :
+    conversationView(state, fallback, catalogs);
+  if (event.action === send && event.value?.trim()) {
+    const sequence = sequenceOf(state.messages.at(-1)!) + 1;
+    const sent = appendSent(state, {sequence}, event, caller);
+    return conversationView({...sent, nextBefore: null}, fallback, catalogs);
+  }
+  const change = preferenceChange(event.action, event.value);
+  if (change) {
+    const updated = {...entry, ...change};
+    return optionsView({...state, entries: [updated]}, updated, fallback, catalogs);
+  }
+  if (event.action === optionsAction) return optionsView({...state, options: "menu"}, entry, fallback, catalogs);
+  if (event.action === returnToChat || event.action === conversationAction) {
+    const {options: _options, ...conversation} = state;
+    return conversationView(conversation, fallback, catalogs);
+  }
+  if (event.action === "retract" && event.value) return conversationView(withdraw(state, event.value), fallback, catalogs);
+  return {actionRejected: true as const};
+}
+
 function optionsView(
   state: State, target: Entry, fallback: string, catalogs: Record<string, ConnectionMessages>,
   notice?: "conversationLimit",
@@ -588,7 +625,7 @@ function optionsView(
     ...(confirmingRemoval ? [
       { id: confirmRemoval, label: messages.removeFriend, destructive: true as const },
     ] : [
-      { id: startSearch, label: messages.searchHistory, icon: "search" as const },
+      ...(EKDYS_PREVIEW ? [] : [{ id: startSearch, label: messages.searchHistory, icon: "search" as const }]),
       ...(target.key.startsWith("group:") ? [{ id: groupDetails, label: messages.groupDetails }] : []),
       ...(target.friendship === undefined ? [] : [
         { id: removeFriendAction, label: messages.removeFriend, destructive: true as const },
@@ -631,7 +668,7 @@ function conversationView(
 ): WidgetSnapshot {
   const group = next.selected?.startsWith("group:");
   const selected = next.entries.find(entry => entry.key === next.selected);
-  const directoryCommands = [
+  const directoryCommands = EKDYS_PREVIEW ? [] : [
     ["create-group", "createGroup", "groupAdd"],
     ["add-contacts", "addContacts", "personAdd"],
     ["requests", "requests", "inbox"],
@@ -699,7 +736,7 @@ function conversationView(
       text: defaultText.text,
       trayLabel: defaultText.trayLabel,
       layout: "conversation",
-      syncAction: syncConversation,
+      ...(EKDYS_PREVIEW ? {} : { syncAction: syncConversation, shortcutActions: ["create-group", "requests"] }),
       ...(notification ? { notificationAction: notifyMessages } : {}),
       ...(next.incoming>0 ? {statusItems:[{id:"requests",label:messages.requests,icon:"inbox",count:next.incoming,action:"requests"}]} : {}),
       actions: [
@@ -717,7 +754,6 @@ function conversationView(
           { id: optionsAction, label: messages.conversationOptions, icon: "more" as const },
         ]),
       ],
-      shortcutActions: ["create-group", "requests"],
       items: next.messages.map(({ attachmentSlot: _slot, senderDeleted: _deleted, quoteAuthorDeleted: _quoted, ...item }) => {
         if (item.text === null || item.side === undefined) return item;
         const menuAction = item.side === "outgoing" ? { id: "retract", label: messages.retract } :
@@ -726,8 +762,10 @@ function conversationView(
           ...(item.attachmentBytes === undefined ? {} : { text: item.attachmentName ?? messages.imageMessage }),
           ...(menuAction ? { menuAction } : {}), ...(item.quote ? { quoteAction: "locate-quote" } : {}) };
       }),
-      ...(next.selected === null ? {} : {
+      ...(next.selected === null || EKDYS_PREVIEW ? {} : {
         attachments: { pageUpload: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? MAX_ATTACHMENT_BYTES, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
+      }),
+      ...(next.selected === null ? {} : {
         input: { id: send, label: messages.writeMessage, maxBytes: MAX_TEXT_BYTES,
           ...(next.selected.startsWith("group:") && next.members?.length ? { suggestions: next.members.map(({ id, name }) => ({ label: name, value: "@" + id })) } : {}) },
       }),

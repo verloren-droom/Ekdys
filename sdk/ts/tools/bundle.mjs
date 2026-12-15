@@ -13,9 +13,13 @@ export async function bundleScript(options, onInputs) {
         entry.imports.length !== 0 || entry.dynamicImports.length !== 0) {
       throw new Error("Expected a single self-contained plugin script");
     }
-    if (onInputs) onInputs(await build.watchFiles);
     return entry.code;
   } finally {
-    await build.close();
+    try {
+      // Even an initial parse failure can identify imported files to watch.
+      if (onInputs) onInputs(await build.watchFiles);
+    } finally {
+      await build.close();
+    }
   }
 }

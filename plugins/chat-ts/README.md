@@ -46,6 +46,8 @@
 
 ## 从源码构建
 
+在 `plugins/chat-ts` 运行 `npm run dev` 可打开本地示例会话，试用发送、引用、撤回、置顶和静音。保存客户端源码后，预览窗口会保留当前会话并更新。 [首次准备](../README.md#实时预览)
+
 从 Ekdys 仓库根目录运行。两端清单和处理器检查通过后，构建分别写入 `plugins/chat-ts/dist/client` 和 `plugins/chat-ts/dist/server`。 [SDK 构建指南](../../sdk/ts/GUIDE.md#在仓库中构建与测试)
 
 ```sh

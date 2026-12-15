@@ -144,6 +144,11 @@ def pack(output):
         run(["node", "--input-type=module", "-e",
              "await import(process.argv[1]); if (globalThis.handle() !== '任务') process.exit(1)",
              script.as_uri()], consumer)
+        window = consumer / "preview_client.py"
+        shutil.copyfile(ROOT / "tests/fixtures/plugins/test/preview_client.py", window)
+        window.chmod(0o700)
+        env["EKDYS_CLIENT"] = str(window)
+        run(["npm", "run", "dev"], consumer)
         return archive.replace(output / archive.name)
 
 

@@ -38,10 +38,13 @@ export async function readTarget(project, target) {
   return { directory, rendered, parsed, input, languages };
 }
 
-export function compileTarget(project, { input, languages }, onInputs) {
+export function compileTarget(project, { input, languages }, { preview = false, onInputs } = {}) {
   return bundleScript({
     input, cwd: project, platform: "neutral",
-    ...(languages && { transform: { define: { EKDYS_LANGUAGES: JSON.stringify(languages) } } }),
+    transform: { define: {
+      EKDYS_PREVIEW: preview ? "true" : "false",
+      ...(languages && { EKDYS_LANGUAGES: JSON.stringify(languages) }),
+    } },
   }, onInputs);
 }
 
@@ -75,9 +78,10 @@ export async function buildPlugin(project, {
   const scratch = await mkdtemp(join(tmpdir(), "ekdys-plugin-"));
   try {
     const argumentsForTargets = [];
-    for (const { directory, rendered, parsed, input, languages } of targets) {
+    for (const files of targets) {
+      const { directory, rendered, parsed, languages } = files;
       const { target } = parsed;
-      const code = await compileTarget(project, { input, languages });
+      const code = await compileTarget(project, files);
       await check?.({ target, script: code, languages, manifest: parsed });
       const script = join(scratch, `${target}.js`);
       const selectedManifest = join(scratch, `${target}.json`);

@@ -35,7 +35,9 @@ npx --no-install ekdys-plugin init --id dev.yourname.hello --repository https://
 
 预览直接读取 `src/client/plugin.json` 和同目录的 `plugin.ts` 或 `plugin.js`，无需先执行 `build`。即使已有 `dist`，预览也只跟踪当前源码和依赖，导出文件由 `build` 管理。验收成品目录或压缩包时，请在客户端的插件管理中选择本地安装。
 
-预览窗口使用正式控件。修改脚本、清单、语言或资源后保存即可刷新。构建失败时查看终端提示，修复后再次保存。关闭窗口或按 Ctrl+C 结束。预览只使用本地临时状态，依赖必需账号或设备权限的插件需在客户端安装后验证。
+看到 `Preview ready` 后即可操作窗口。SDK 监听文件变更，合并连续保存，脚本、清单或资源的输出发生变化时自动重绘。重复保存相同内容会保留原画面。构建失败时查看终端提示，修复后保存即可恢复。关闭窗口或按 Ctrl+C 结束。
+
+预览在本地使用临时状态和空授权。需要账号、网络或设备的插件可在入口用编译期布尔常量 `EKDYS_PREVIEW` 选择示例数据。TypeScript 中可声明 `declare const EKDYS_PREVIEW: boolean;`。预览时该值为 `true`，正式构建时为 `false`。真实授权和系统交互通过安装插件验证。
 
 控件处理器首次收到 `state: null` 和 `event: null`。保存后的重绘会带回当前状态和 `event: null`，此时应原样返回该状态。状态结构变化后可在窗口中重置。以下代码可直接放进初始化的客户端入口。
 

@@ -30,8 +30,10 @@ function clientLocations() {
   }
 }
 
-async function findClient() {
-  for (const path of clientLocations()) {
+async function findClient(localClient) {
+  const locations = clientLocations();
+  if (localClient && !process.env.EKDYS_CLIENT) locations.unshift(localClient);
+  for (const path of locations) {
     try {
       await access(path, constants.X_OK);
       if ((await stat(path)).isFile()) return path;
@@ -42,16 +44,19 @@ async function findClient() {
   throw new Error("Install the Ekdys desktop client or set EKDYS_CLIENT to its executable path.");
 }
 
-async function build(project, cached, onInputs) {
+async function build(project, cached, onInputs, packager) {
   const client = cached?.client ?? await readTarget(project, "client");
   if (!client) throw new Error("Preview requires src/client/plugin.json and a client entry.");
-  const source = Buffer.from(await compileTarget(project, client, onInputs));
+  const source = Buffer.from(await compileTarget(project, client, { preview: true, onInputs }));
   if (!source.length || source.length > 1024 * 1024) throw new Error("Expected a nonempty script of at most 1 MiB.");
   if (cached) return { ...cached, source };
 
-  const data = runPython(sdk, [
+  // Validate the complete source manifest first. Only the temporary copy has zero grants.
+  const metadata = client.parsed.permissions.length
+    ? JSON.stringify({ ...client.parsed, permissions: [] }) : client.rendered;
+  const data = runPython(packager, [
     "scripts.build.plugin", client.directory, "--prepare-resources", join(project, "resources"),
-  ], client.rendered);
+  ], metadata);
   const end = 4 + data.readUInt32BE(0);
   return { client, source, manifest: data.subarray(4, end), resources: data.subarray(end) };
 }
@@ -72,11 +77,11 @@ function send(stream, result) {
   if (resources.length) stream.write(resources);
 }
 
-export async function previewPlugin(project) {
+export async function previewPlugin(project, { packager = sdk, localClient } = {}) {
   if (!await locateTarget(project, "client")) {
     throw new Error("Run dev from a plugin source project with src/client/plugin.json and plugin.ts or plugin.js. Install exported packages in Ekdys.");
   }
-  const executable = await findClient();
+  const executable = await findClient(localClient);
   const child = spawn(executable, ["--plugin-preview"], {
     cwd: dirname(executable), stdio: ["pipe", "pipe", "inherit"], detached: process.platform !== "win32",
   });
@@ -87,10 +92,12 @@ export async function previewPlugin(project) {
   const shared = join(project, "resources");
   let external = new Map();
   let cached;
+  let reloadMetadata = true;
   let building;
   let timer;
   let revision = 0;
   let started = false;
+  let displayed = false;
   let ready = false;
   let dirty = true;
   let stopping = false;
@@ -116,7 +123,7 @@ export async function previewPlugin(project) {
     if (!file || !/\.[cm]?[jt]sx?$/i.test(file) ||
         file.startsWith(join(source, "client", "resources") + sep) || file.startsWith(shared + sep) ||
         (["plugin.js", "plugin.ts"].includes(basename(file)) && file !== cached?.client.input)) {
-      cached = undefined;
+      reloadMetadata = true;
     }
     revision++;
     clearTimeout(timer);
@@ -169,7 +176,7 @@ export async function previewPlugin(project) {
     const current = revision;
     let result;
     try {
-      result = await build(project, cached, inputs);
+      result = await build(project, reloadMetadata ? undefined : cached, inputs, packager);
     } catch (error) {
       console.error(error.message);
     }
@@ -179,7 +186,16 @@ export async function previewPlugin(project) {
       refresh();
       return;
     }
+    // Editors can report several writes or replace a file with identical content.
+    // Keep the updated dependency graph even when the rendered build is unchanged.
+    const previous = cached;
     cached = result;
+    reloadMetadata = false;
+    if (previous && result && result.source.equals(previous.source) &&
+        result.manifest.equals(previous.manifest) && result.resources.equals(previous.resources)) {
+      ready = true;
+      return;
+    }
     send(child.stdin, result);
   }
 
@@ -210,7 +226,12 @@ export async function previewPlugin(project) {
         stop(error);
         return;
       }
-    } else if (line !== "preview-ready" && line !== "preview-error") return;
+    } else if (line === "preview-ready") {
+      console.log(displayed ? "Preview refreshed." : "Preview ready. Save to refresh. Press Ctrl+C to stop.");
+      displayed = true;
+    } else if (line === "preview-error") {
+      cached = undefined;
+    } else return;
     ready = true;
     refresh();
   });

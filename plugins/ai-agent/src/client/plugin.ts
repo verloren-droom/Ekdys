@@ -9,6 +9,7 @@ import {
 } from "./providers.js";
 type Messages = (typeof import("./languages/en.json"))["messages"];
 declare const EKDYS_LANGUAGES: LanguageTable<Messages>;
+declare const EKDYS_PREVIEW: boolean;
 type Notice = keyof Messages;
 type Stage = "offline" | "workspace" | "history" | "record" | "settings" | "endpoint" | "credential" | "models";
 type Turn = {question: string; answer: string; model: Model};
@@ -230,9 +231,24 @@ function viewLocalization(base: WidgetView, translated: WidgetView): WidgetLocal
 
 function snapshot(state: State, notice?: Notice): WidgetSnapshot {
   const view = renderView(state, languageMessages(EKDYS_LANGUAGES), notice);
+  if (EKDYS_PREVIEW) {
+    for (const action of view.actions) delete action.https;
+    if (view.input) delete view.input.https;
+  }
   view.localizations = languageAlternatives(EKDYS_LANGUAGES, messages =>
     viewLocalization(view, renderView(state, messages, notice)));
   return {widgetVersion: 1, state, view};
+}
+
+function modelCatalog(provider: Provider, result?: DeviceResult): Catalog | null {
+  if (EKDYS_PREVIEW) return {models: ["preview-small", "preview-large"], more: false};
+  return readCatalog(provider, result);
+}
+
+function modelReply(model: Model, question: string, result?: DeviceResult) {
+  if (EKDYS_PREVIEW) return {answer: `${model.model} · ${question}`};
+  const response = readResponse(result);
+  return response && readReply(model.provider, response);
 }
 
 function failure(result?: DeviceResult, catalog = false): Notice {
@@ -269,10 +285,10 @@ const handle: WidgetHandler = input => {
   const respond = (state: State, notice?: Notice) => ({capability: "host.echo" as const, payload: snapshot(state, notice)});
   const reject = () => ({capability: "host.echo" as const, payload: {actionRejected: true as const}});
   if (input.widgetVersion !== 1) throw new Error("invalid_widget_input");
-  if (!input.granted.includes("client.https.request")) return respond({...initial, stage: "offline"});
-  if (input.event === null && input.state === null) return respond(initial);
+  if (!EKDYS_PREVIEW && !input.granted.includes("client.https.request")) return respond({...initial, stage: "offline"});
+  if (input.event === null) return respond((input.state as State | null) ?? initial);
   const old = input.state as State, event = input.event;
-  if (!old || !event) throw new Error("invalid_agent_event");
+  if (!old) throw new Error("invalid_agent_event");
   const state = {...old};
   const id = event.action, value = event.value?.trim() ?? "", result = event.deviceResult;
   const recordIndex = state.stage === "history" ? state.turns.findIndex((_, index) => recordActionId(index) === id) : -1;
@@ -308,9 +324,9 @@ const handle: WidgetHandler = input => {
     state.draftUrl = value;
     state.stage = "credential";
   } else if (provider || (state.stage === "credential" && id === "configure" && state.draftUrl)) {
-    if (result?.status !== "ok") return respond(state, failure(result, true));
+    if (!EKDYS_PREVIEW && result?.status !== "ok") return respond(state, failure(result, true));
     const connection: Connection = provider ? {provider} : {provider: "custom", url: state.draftUrl!};
-    const catalog = readCatalog(connection.provider, result);
+    const catalog = modelCatalog(connection.provider, result);
     // The host commits the candidate key only after the widget accepts the action.
     if (!catalog) return reject();
     state.connection = connection;
@@ -330,8 +346,8 @@ const handle: WidgetHandler = input => {
   } else if (id === "back-to-models" && search) {
     delete state.modelSearch;
   } else if (id === "refresh-models" && modelList && !search && state.connection) {
-    if (result?.status !== "ok") return respond(state, failure(result, true));
-    const catalog = readCatalog(state.connection.provider, result);
+    if (!EKDYS_PREVIEW && result?.status !== "ok") return respond(state, failure(result, true));
+    const catalog = modelCatalog(state.connection.provider, result);
     if (!catalog) return respond(state, "invalidCatalog");
     const position = state.model === null ? 0 : catalog.models.indexOf(state.model);
     state.catalog = catalog;
@@ -343,7 +359,7 @@ const handle: WidgetHandler = input => {
     if (search) state.modelSearch = {...search, page: search.page + step};
     else state.modelPage += step;
   } else if (selectedModel) {
-    if (result?.status !== "ok") return respond(state, failure(result));
+    if (!EKDYS_PREVIEW && result?.status !== "ok") return respond(state, failure(result));
     if (state.model !== selectedModel) {
       state.showLatest = false;
       state.inputTokens = null;
@@ -352,14 +368,14 @@ const handle: WidgetHandler = input => {
     state.stage = "workspace";
     delete state.modelSearch;
   } else if (state.stage === "workspace" && state.connection && state.model && id === "ask") {
-    if (result?.status !== "ok") return respond(state, failure(result));
-    const response = readResponse(result);
-    if (!response) return reject();
+    if (!EKDYS_PREVIEW && result?.status !== "ok") return respond(state, failure(result));
     if (!value || !validUnicode(value) || utf8Bytes(value) > QUESTION_BYTES ||
         /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) return reject();
-    const reply = readReply(state.connection.provider, response);
+    const model = {provider: state.connection.provider, model: state.model};
+    const reply = modelReply(model, value, result);
+    if (!reply) return reject();
     if (typeof reply === "string") return respond(state, reply);
-    const turn = {question: value, answer: reply.answer, model: {provider: state.connection.provider, model: state.model}};
+    const turn = {question: value, answer: reply.answer, model};
     state.turns = [turn, ...state.turns].slice(0, MAX_TURNS);
     state.showLatest = true;
     state.inputTokens = reply.inputTokens ?? null;
