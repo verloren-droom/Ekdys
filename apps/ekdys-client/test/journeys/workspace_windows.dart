@@ -61,6 +61,7 @@ Future<void> main() async {
     if (!await windows.available()) throw StateError('Missing window support');
     final first = await open('First workspace');
     final second = await open('Second workspace');
+    stdout.writeln('Both workspace views opened');
     await windows.focus(first);
     await windows.close(first);
     await waitFor(() => closed.isNotEmpty);
@@ -68,9 +69,11 @@ Future<void> main() async {
       throw StateError('Closing the first workspace affected the second');
     }
     await windows.close(first);
+    await windows.focus(first);
     await windows.focusMain();
     await windows.focus(second);
     await windows.close(second);
+    stdout.writeln('Both close requests returned');
     await waitFor(
       () => binding.platformDispatcher.views.length == 1 && closed.length >= 2,
     );

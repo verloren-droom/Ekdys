@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
@@ -44,11 +45,33 @@ final class WorkspaceWindow {
   Future<void> close(int id) => _channel.invokeMethod<void>('close', id);
 
   Future<void> _handle(MethodCall call) async {
-    if (call case MethodCall(method: 'closed', arguments: final int id)) {
-      onClosed(id);
-    } else {
+    final id = call.arguments;
+    if (id is! int || (call.method != 'closed' && call.method != 'detach')) {
       throw MissingPluginException();
     }
+    onClosed(id);
+    if (call.method == 'detach') await _waitForRemoval();
+  }
+
+  // endOfFrame only confirms submission. GTK must also wait for the raster
+  // thread to finish the last frame that contained the departing view.
+  Future<void> _waitForRemoval() async {
+    final binding = WidgetsBinding.instance;
+    final rendered = Completer<void>();
+    int? target;
+    void onTimings(List<FrameTiming> timings) {
+      final frame = target;
+      if (frame != null && timings.any((t) => t.frameNumber >= frame)) {
+        binding.removeTimingsCallback(onTimings);
+        rendered.complete();
+      }
+    }
+
+    binding.addTimingsCallback(onTimings);
+    binding.scheduleForcedFrame();
+    await binding.endOfFrame;
+    target = binding.platformDispatcher.frameData.frameNumber;
+    await rendered.future;
   }
 
   void dispose() {

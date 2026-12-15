@@ -12,6 +12,7 @@
 
 namespace {
 constexpr char kWindows[] = "ekdys-workspace-windows";
+constexpr char kClosing[] = "ekdys-workspace-closing";
 
 // GTK on X11 leaves a GLX context current after painting. Flutter sets up
 // and retires its view compositor with EGL on this same platform thread.
@@ -92,6 +93,7 @@ class WorkspaceWindows {
   static void Visibility(GtkWidget* main, gpointer data) {
     auto& self = *static_cast<WorkspaceWindows*>(data);
     for (const auto& entry : self.children_) {
+      if (g_object_get_data(G_OBJECT(entry.second), kClosing)) continue;
       gtk_widget_set_visible(GTK_WIDGET(entry.second), gtk_widget_get_visible(main));
     }
   }
@@ -102,16 +104,38 @@ class WorkspaceWindows {
     self.Blur(window);
     auto it = std::find_if(self.children_.begin(), self.children_.end(),
                            [window](const auto& entry) { return entry.second == window; });
-    g_autoptr(FlValue) value = fl_value_new_int(it->first);
+    if (it == self.children_.end()) return;
+    const auto id = it->first;
     self.children_.erase(it);
-    fl_method_channel_invoke_method(self.channel_, "closed", value, nullptr,
-                                    nullptr, nullptr);
-    if (gtk_widget_get_visible(GTK_WIDGET(self.main_)))
-      gtk_window_present(self.main_);
+    if (!g_object_get_data(G_OBJECT(window), kClosing)) {
+      g_autoptr(FlValue) value = fl_value_new_int(id);
+      fl_method_channel_invoke_method(self.channel_, "closed", value, nullptr,
+                                      nullptr, nullptr);
+    }
   }
 
-  static gboolean CloseRequested(GtkWindow* window, GdkEvent*, gpointer) {
-    destroy_workspace(window);
+  // GTK destroys the renderer even if Flutter is still compositing a frame.
+  // Hide immediately, but keep the view alive until Dart retires that frame.
+  void Close(GtkWindow* window) {
+    if (g_object_get_data(G_OBJECT(window), kClosing)) return;
+    g_object_set_data(G_OBJECT(window), kClosing, GINT_TO_POINTER(1));
+    auto* view = FL_VIEW(gtk_bin_get_child(GTK_BIN(window)));
+    g_autoptr(FlValue) value = fl_value_new_int(fl_view_get_id(view));
+    gtk_widget_hide(GTK_WIDGET(window));
+    if (gtk_widget_get_visible(GTK_WIDGET(main_))) gtk_window_present(main_);
+    fl_method_channel_invoke_method(channel_, "detach", value, nullptr,
+                                    Detached, g_object_ref(window));
+  }
+
+  static void Detached(GObject* channel, GAsyncResult* result, gpointer data) {
+    g_autoptr(GtkWindow) window = GTK_WINDOW(data);
+    g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
+        FL_METHOD_CHANNEL(channel), result, nullptr);
+    if (gtk_widget_get_realized(GTK_WIDGET(window))) destroy_workspace(window);
+  }
+
+  static gboolean CloseRequested(GtkWindow* window, GdkEvent*, gpointer data) {
+    static_cast<WorkspaceWindows*>(data)->Close(window);
     return TRUE;
   }
 
@@ -161,9 +185,10 @@ class WorkspaceWindows {
     } else if (g_str_equal(method, "focus") || g_str_equal(method, "close")) {
       if (args && fl_value_get_type(args) == FL_VALUE_TYPE_INT) {
         auto it = self.children_.find(fl_value_get_int(args));
-        if (it != self.children_.end()) {
+        if (it != self.children_.end() &&
+            !g_object_get_data(G_OBJECT(it->second), kClosing)) {
           if (g_str_equal(method, "close"))
-            destroy_workspace(it->second);
+            self.Close(it->second);
           else if (gtk_widget_get_visible(GTK_WIDGET(self.main_)))
             gtk_window_present(it->second);
         }
