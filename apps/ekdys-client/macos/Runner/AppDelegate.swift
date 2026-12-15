@@ -55,21 +55,12 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     }
   }
 
-  private let clientNotifications = [
-    "announcement": "app.ekdys.server-announcement",
-    "registration": "app.ekdys.registration-applications",
-    "avatarReview": "app.ekdys.avatar-review",
-  ]
+  let clientNotifications = ClientNotifications()
   private var trayTimer: Timer?
   private var trayGeneration = 0
-  private var interfaceGeneration = 0
   private var finishing = false
   private weak var notifiedSession: AccountSession?
   private var notifiedOffer: String?
-
-  func interfaceWillDetach() {
-    interfaceGeneration += 1
-  }
 
   func stopTrayAnnouncements() {
     trayGeneration += 1
@@ -81,10 +72,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     stopTrayAnnouncements()
     notifiedSession = nil
     notifiedOffer = nil
-    guard let identifier = clientNotifications["announcement"] else { return }
-    let center = UNUserNotificationCenter.current()
-    center.removePendingNotificationRequests(withIdentifiers: [identifier])
-    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+    clientNotifications.clear(ClientNotifications.announcement)
   }
 
   func startTrayAnnouncements(_ account: AccountLogin, labels: [String]) {
@@ -105,11 +93,10 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         guard let self, let account, let session, generation == self.trayGeneration,
               account.announcementSession === session else { return }
         if let offer {
-          guard !self.wasTrayAnnouncementNotified(offer, session: session),
-                let identifier = self.clientNotifications["announcement"] else { return }
+          guard !self.wasTrayAnnouncementNotified(offer, session: session) else { return }
           self.notifiedOffer = offer
           self.notifiedSession = session
-          self.postNotification(identifier, labels) { [weak self] posted in
+          self.clientNotifications.post(ClientNotifications.announcement, labels: labels, delegate: self) { [weak self] posted in
             guard let self, !posted, self.notifiedSession === session,
                   self.notifiedOffer == offer else { return }
             self.notifiedSession = nil
@@ -129,59 +116,14 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     }
   }
 
-  private func ownsNotification(_ identifier: String) -> Bool {
-    identifier == pluginNotificationIdentifier || clientNotifications.values.contains(identifier)
-  }
-
-  func handleClientNotification(_ call: FlutterMethodCall, result: @escaping FlutterResult) -> Bool {
-    switch call.method {
-    case "notificationPermission":
-      guard let request = call.arguments as? Bool else { result(false); return true }
-      allowsNotifications(request) { result($0) }
-    case "canPostClientNotification":
-      guard let kind = call.arguments as? String, clientNotifications[kind] != nil else {
-        result(false)
-        return true
-      }
-      allowsNotifications(false) { result($0) }
-    case "showClientNotification":
-      guard let values = call.arguments as? [String], values.count == 3,
-            let identifier = clientNotifications[values[0]],
-            values.dropFirst().allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else {
-        result(false)
-        return true
-      }
-      let generation = interfaceGeneration
-      allowsNotifications(false) { [weak self] allowed in
-        guard let self, allowed, generation == self.interfaceGeneration else {
-          result(false)
-          return
-        }
-        self.postNotification(identifier, Array(values.dropFirst())) { result($0) }
-      }
-    case "clearClientNotification":
-      guard let kind = call.arguments as? String, let identifier = clientNotifications[kind] else {
-        result(nil)
-        return true
-      }
-      let center = UNUserNotificationCenter.current()
-      center.removePendingNotificationRequests(withIdentifiers: [identifier])
-      center.removeDeliveredNotifications(withIdentifiers: [identifier])
-      result(nil)
-    default:
-      return false
-    }
-    return true
-  }
-
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                               withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    completionHandler(ownsNotification(notification.request.identifier) ? [.banner, .list] : [])
+    completionHandler(ClientNotifications.owns(notification.request.identifier) ? [.banner, .list] : [])
   }
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
-    guard ownsNotification(response.notification.request.identifier),
+    guard ClientNotifications.owns(response.notification.request.identifier),
           response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
       completionHandler()
       return

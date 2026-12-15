@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <string_view>
 
 #include "resource.h"
 #include "win32_window.h"
@@ -18,6 +19,14 @@ constexpr const char* kActions[] = {"plugins", "settings", "account", "quit"};
 constexpr size_t kActionCount = std::size(kActions);
 constexpr UINT kSwitchAccountCommand = kActionCount + 1;
 constexpr UINT kFirstPluginCommand = kSwitchAccountCommand + 1;
+
+const std::string* NotificationKind(const flutter::EncodableValue* value) {
+  const auto* kind = value ? std::get_if<std::string>(value) : nullptr;
+  if (kind && (*kind == "announcement" || *kind == "registration" || *kind == "avatarReview")) {
+    return kind;
+  }
+  return nullptr;
+}
 
 template <size_t N>
 bool CopyPrompt(const std::string& value, wchar_t (&target)[N]) {
@@ -211,7 +220,8 @@ bool DesktopTray::CanNotify() const {
          state == QUNS_ACCEPTS_NOTIFICATIONS;
 }
 
-const char* DesktopTray::Notify(const std::string& title, const std::string& body) const {
+const char* DesktopTray::Notify(const std::string& title, const std::string& body,
+                                const std::string& kind) {
   NOTIFYICONDATAW icon{};
   if (!CopyPrompt(title, icon.szInfoTitle) || !CopyPrompt(body, icon.szInfo)) return "failed";
   if (!CanNotify()) return "unavailable";
@@ -220,7 +230,46 @@ const char* DesktopTray::Notify(const std::string& title, const std::string& bod
   icon.uID = kTrayId;
   icon.uFlags = NIF_INFO | NIF_REALTIME;
   icon.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
-  return Shell_NotifyIconW(NIM_MODIFY, &icon) ? "ok" : "unknown";
+  if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) return "unknown";
+  notification_kind_ = kind;
+  return "ok";
+}
+
+bool DesktopTray::HandleNotification(const flutter::MethodCall<flutter::EncodableValue>& call,
+                                     flutter::MethodResult<flutter::EncodableValue>& result) {
+  using Value = flutter::EncodableValue;
+  const auto& method = call.method_name();
+  const auto* args = call.arguments();
+  if (method == "notificationPermission") {
+    result.Success(Value(args && std::holds_alternative<bool>(*args) && CanNotify()));
+  } else if (method == "canPostClientNotification") {
+    result.Success(Value(NotificationKind(args) && CanNotify()));
+  } else if (method == "showClientNotification") {
+    const auto* labels = args ? std::get_if<flutter::EncodableList>(args) : nullptr;
+    if (!labels || labels->size() != 3) {
+      result.Success(Value(false));
+      return true;
+    }
+    const auto* kind = NotificationKind(&labels->front());
+    const auto* title = std::get_if<std::string>(&(*labels)[1]);
+    const auto* body = std::get_if<std::string>(&labels->back());
+    result.Success(Value(kind && title && body &&
+                         std::string_view(Notify(*title, *body, *kind)) == "ok"));
+  } else if (method == "clearClientNotification") {
+    const auto* kind = NotificationKind(args);
+    if (visible_ && kind && notification_kind_ == *kind) {
+      NOTIFYICONDATAW icon{};
+      icon.cbSize = sizeof(icon);
+      icon.hWnd = window_;
+      icon.uID = kTrayId;
+      icon.uFlags = NIF_INFO;
+      if (Shell_NotifyIconW(NIM_MODIFY, &icon)) notification_kind_.clear();
+    }
+    result.Success();
+  } else {
+    return false;
+  }
+  return true;
 }
 
 void DesktopTray::RemoveIcon() {
@@ -230,6 +279,7 @@ void DesktopTray::RemoveIcon() {
   icon.hWnd = window_;
   icon.uID = kTrayId;
   Shell_NotifyIconW(NIM_DELETE, &icon);
+  notification_kind_.clear();
   visible_ = false;
 }
 
@@ -300,6 +350,7 @@ void DesktopTray::OpenMenu() {
 bool DesktopTray::HandleMessage(UINT message, LPARAM lparam) {
   if (taskbar_created_ && message == taskbar_created_ && !labels_[0].empty()) {
     visible_ = false;
+    notification_kind_.clear();
     if (!AddIcon() && !IsWindowVisible(window_)) ShowWindow(window_, SW_SHOW);
     return true;
   }

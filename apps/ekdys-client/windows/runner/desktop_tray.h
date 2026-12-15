@@ -15,7 +15,10 @@ class DesktopTray {
   ~DesktopTray();
   bool HandleMessage(UINT message, LPARAM lparam);
   bool CanNotify() const;
-  const char* Notify(const std::string& title, const std::string& body) const;
+  const char* Notify(const std::string& title, const std::string& body,
+                     const std::string& kind = {});
+  bool HandleNotification(const flutter::MethodCall<flutter::EncodableValue>& call,
+                          flutter::MethodResult<flutter::EncodableValue>& result);
 
  private:
   void RemoveIcon();
@@ -27,6 +30,7 @@ class DesktopTray {
   UINT taskbar_created_;
   bool visible_ = false;
   bool quit_requested_ = false;
+  std::string notification_kind_;
   std::wstring labels_[4];
   std::wstring entries_label_;
   std::wstring account_label_;

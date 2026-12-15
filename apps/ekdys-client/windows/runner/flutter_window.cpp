@@ -50,6 +50,7 @@ void FlutterWindow::RegisterClientServices() {
           &flutter::StandardMethodCodec::GetInstance());
   client_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (HandleAttachmentClipboard(GetHandle(), call, *result)) return;
+    if (tray_->HandleNotification(call, *result)) return;
     if (call.method_name() == "reviewedDocumentMode") {
       result->Success(flutter::EncodableValue("copy"));
       return;

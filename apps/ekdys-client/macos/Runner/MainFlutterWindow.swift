@@ -167,7 +167,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
           return
         }
         let app = NSApp.delegate as? AppDelegate
-        app?.interfaceWillDetach()
+        app?.clientNotifications.detach()
         self.orderOut(nil)
         Array(self.workspaceWindows.values).forEach { $0.close() }
         self.setHighlightedDrops([])
@@ -267,7 +267,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         result(notified)
         return
       }
-      if (NSApp.delegate as? AppDelegate)?.handleClientNotification(call, result: result) == true { return }
+      if let app = NSApp.delegate as? AppDelegate,
+         app.clientNotifications.handle(call, delegate: app, result: result) { return }
       if call.method == "screenPrivacyCoverage" {
         result(self == nil ? nil : "window")
         return

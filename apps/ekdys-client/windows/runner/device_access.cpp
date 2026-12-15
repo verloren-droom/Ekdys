@@ -36,7 +36,7 @@ Value Respond(const char* status) {
   return Value(Fields{{Value("status"), Value(status)}});
 }
 
-Value Execute(HWND window, const DesktopTray& tray, const Fields& fields, bool authorize) {
+Value Execute(HWND window, DesktopTray& tray, const Fields& fields, bool authorize) {
   const auto* operation = Field<std::string>(fields, "capability");
   const auto* request = Field<std::string>(fields, "request");
   const auto* timeout = Field<int32_t>(fields, "timeoutMs");

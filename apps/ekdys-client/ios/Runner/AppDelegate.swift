@@ -3,16 +3,17 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
-private final class PluginNotifications: NSObject, UNUserNotificationCenterDelegate {
+private final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                               withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    completionHandler(notification.request.identifier == pluginNotificationIdentifier ? [.banner, .list] : [])
+    completionHandler(ClientNotifications.owns(notification.request.identifier) ? [.banner, .list] : [])
   }
 }
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  private let notifications = PluginNotifications()
+  private let notifications = NotificationDelegate()
+  private let clientNotifications = ClientNotifications()
   private(set) var devices: DeviceAccess?
   private var keyboard: KeyboardPresence?
   private var exports: AttachmentExport?
@@ -41,6 +42,7 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
     accounts = AccountLogin(messenger: messenger)
     documentPicker.close()
     reviewedDocuments.close()
+    clientNotifications.detach()
     let exports = AttachmentExport(picker: documentPicker)
     self.exports = exports
     FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
@@ -49,6 +51,7 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
           result(FlutterMethodNotImplemented)
           return
         }
+        if self.clientNotifications.handle(call, delegate: self.notifications, result: result) { return }
         switch call.method {
         case "reviewedDocumentMode":
           result("inPlace")
@@ -86,6 +89,7 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
   }
 
   deinit {
+    clientNotifications.detach()
     keyboard?.close()
     documentPicker.close()
     reviewedDocuments.close()
