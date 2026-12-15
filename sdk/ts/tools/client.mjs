@@ -19,12 +19,14 @@ function registeredLocations() {
   }
   if (windows && process.env.SystemRoot) {
     const shell = join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
-    const key = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${applicationId}_is1`;
-    const query = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
-      `Get-ItemPropertyValue -LiteralPath '${key}' -Name InstallLocation -ErrorAction SilentlyContinue`;
+    const key = `HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${entry}`;
+    const query = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
+      `[Console]::Write([string][Microsoft.Win32.Registry]::GetValue('${key}', '', ''))`;
     const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query],
       { encoding: "utf8", windowsHide: true, timeout: 2000 });
-    if (result.status === 0) return [result.stdout.trim()];
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error("Cannot read the Windows App Paths registration for Ekdys.");
+    return [result.stdout];
   }
   return [];
 }

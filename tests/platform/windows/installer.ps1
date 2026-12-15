@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $installer = (Resolve-Path -LiteralPath (Join-Path 'client-artifact' $env:INSTALLER_FILE)).Path
 $installDir = Join-Path $env:RUNNER_TEMP 'Ekdys 安装检查'
 $executable = Join-Path $installDir 'Ekdys.exe'
+$appKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\Ekdys.exe'
 $startupKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $startupName = 'app.ekdys.client'
 $startupCommand = '"' + $executable + '"'
@@ -43,7 +44,20 @@ if ($null -ne (Get-EkdysStartupCommand)) {
   throw 'The Windows runner already has an Ekdys startup entry.'
 }
 Invoke-EkdysInstaller 'install' $installer $installArgs
-node --input-type=module -e 'import {findClient} from "./sdk/ts/tools/client.mjs"; import {realpath} from "node:fs/promises"; if (await findClient() !== await realpath(process.argv[1])) throw Error("Unexpected registered Ekdys client");' $executable
+if ([Microsoft.Win32.Registry]::GetValue($appKey, '', $null) -ne $executable) {
+  Write-Host '::error::Ekdys installation did not register the executable in App Paths.'
+  throw 'Missing Windows app registration.'
+}
+@'
+import { findClient } from "./sdk/ts/tools/client.mjs";
+import { realpath } from "node:fs/promises";
+try {
+  if (await findClient() !== await realpath(process.argv[2])) throw Error("Unexpected registered Ekdys client");
+} catch (error) {
+  console.error("::error::Windows preview discovery failed: " + error.message);
+  process.exitCode = 1;
+}
+'@ | node --input-type=module - $executable
 if ($LASTEXITCODE -ne 0) { throw 'Could not discover the installed Ekdys client for preview.' }
 if ($null -ne (Get-EkdysStartupCommand)) {
   throw 'Installation enabled startup without user action.'
@@ -387,6 +401,9 @@ try {
     !(Test-Path -LiteralPath $cli) -and
     !(Test-Path -LiteralPath $worker)
   } 'Ekdys uninstall did not remove the installed executables.'
+  if ($null -ne [Microsoft.Win32.Registry]::GetValue($appKey, '', $null)) {
+    throw 'Uninstall left the Ekdys App Paths entry.'
+  }
   if ($null -ne (Get-EkdysStartupCommand)) {
     throw 'Uninstall left the startup entry for the removed executable.'
   }
