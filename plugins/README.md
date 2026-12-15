@@ -41,12 +41,13 @@ npm ci --prefix sdk/ts --ignore-scripts
 
 ```sh
 npm --prefix plugins/chat-ts run dev
+npm --prefix plugins/chat-ts run dev -- --target server
 npm --prefix plugins/ai-agent run dev
 ```
 
-看到 `Preview ready` 后，修改客户端源码、导入的模块、语言、清单或资源并保存。输出变化时原窗口自动更新。关闭窗口或按 Ctrl+C 结束。预览使用本地示例数据，真实账号和网络功能通过安装包验证。
+聊天插件默认显示会话，加 `--target server` 可打开管理员设置。在设置中修改禁言状态、词条或撤回时间，结果只写入当前窗口的临时记录。看到 `Preview ready` 后，修改所选目标的源码、导入的模块、语言、清单或资源并保存。输出变化时原窗口自动更新。关闭窗口或按 Ctrl+C 结束。真实账号和网络功能通过安装包验证。
 
-首次启动自动构建缺失的 SDK。默认依次检查仓库内的桌面 Debug、Release 构建和系统登记的客户端，跳过缺少预览协议的版本。使用便携版时可用 `EKDYS_CLIENT` 指定应用目录或可执行文件。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [SDK 预览说明](../sdk/ts/README.md#实时预览客户端插件)
+首次启动自动构建缺失的 SDK。默认依次检查仓库内的桌面 Debug、Release 构建和系统登记的客户端，跳过缺少预览协议的版本。使用便携版时可用 `EKDYS_CLIENT` 指定应用目录或可执行文件。 [客户端构建](../apps/ekdys-client/README.md#构建与检查) · [SDK 预览说明](../sdk/ts/README.md#实时预览插件)
 
 ## 开发插件
 

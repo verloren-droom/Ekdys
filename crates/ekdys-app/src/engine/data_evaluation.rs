@@ -18,7 +18,7 @@ use ekdys_core::{CallTicket, Capability};
 use zeroize::Zeroizing;
 
 const MANAGEMENT_SOURCE: &str = "administrator";
-const MANAGEMENT_VALUE_BYTES: usize = 176;
+use super::administration::MANAGEMENT_VALUE_BYTES;
 
 /// An admitted data request is either complete or has one pure evaluator job.
 pub enum PreparedData {

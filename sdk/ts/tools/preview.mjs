@@ -3,27 +3,45 @@ import { once } from "node:events";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { compileTarget, locateTarget, readTarget, runPython } from "./build.mjs";
 import { findClient, previewProtocol } from "./client.mjs";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
 
-async function build(project, cached, onInputs, packager) {
-  const client = cached?.client ?? await readTarget(project, "client");
-  if (!client) throw new Error("Preview requires src/client/plugin.json and a client entry.");
-  const source = Buffer.from(await compileTarget(project, client, { preview: true, onInputs }));
+export function previewOptions(args) {
+  const { values } = parseArgs({ args, options: {
+    target: { type: "string" }, project: { type: "string" },
+  } });
+  if (values.target !== undefined && !["client", "server"].includes(values.target)) {
+    throw new Error("Choose --target client or server.");
+  }
+  return values;
+}
+
+async function build(project, target, cached, onInputs, packager) {
+  const files = cached?.files ?? await readTarget(project, target);
+  if (!files) throw new Error(`Preview requires src/${target}/plugin.json and a plugin entry.`);
+  const { parsed, rendered, directory } = files;
+  const administration = target === "server";
+  if (administration && !parsed.contributions?.some(item => item.type === "ui.administration")) {
+    throw new Error("Server settings preview requires ui.administration in src/server/plugin.json.");
+  }
+  const source = Buffer.from(await compileTarget(project, files, { preview: true, onInputs }));
   if (!source.length || source.length > 1024 * 1024) throw new Error("Expected a nonempty script of at most 1 MiB.");
   if (cached) return { ...cached, source };
 
   // Validate the complete source manifest first. Only the temporary copy has zero grants.
-  const metadata = client.parsed.permissions.length
-    ? JSON.stringify({ ...client.parsed, permissions: [] }) : client.rendered;
+  const contributions = parsed.contributions?.filter(item =>
+    administration ? item.type === "ui.administration" : item.type.startsWith("ui."));
+  const metadata = parsed.permissions.length || contributions?.length !== parsed.contributions?.length
+    ? JSON.stringify({ ...parsed, permissions: [], contributions }) : rendered;
   const data = runPython(packager, [
-    "scripts.build.plugin", client.directory, "--prepare-resources", join(project, "resources"),
+    "scripts.build.plugin", directory, "--prepare-resources", join(project, "resources"),
   ], metadata);
   const end = 4 + data.readUInt32BE(0);
-  return { client, source, manifest: data.subarray(4, end), resources: data.subarray(end) };
+  return { files, source, manifest: data.subarray(4, end), resources: data.subarray(end) };
 }
 
 function send(stream, result) {
@@ -42,12 +60,20 @@ function send(stream, result) {
   if (resources.length) stream.write(resources);
 }
 
-export async function previewPlugin(project, { packager = sdk, buildDirectory } = {}) {
-  if (!await locateTarget(project, "client")) {
-    throw new Error("Run dev from a plugin source project with src/client/plugin.json and plugin.ts or plugin.js. Install exported packages in Ekdys.");
+export async function previewPlugin(project, { packager = sdk, buildDirectory, target: selected } = {}) {
+  let target;
+  const candidates = selected ? [selected] : ["client", "server"];
+  for (const candidate of candidates) {
+    if (await locateTarget(project, candidate)) {
+      target = candidate;
+      break;
+    }
+  }
+  if (!target) {
+    throw new Error(`Run dev from a plugin source project with a ${candidates.join(" or ")} entry.`);
   }
   const executable = await findClient(buildDirectory);
-  console.log(`Preview client: ${executable}`);
+  console.log(`Previewing src/${target} with ${executable}`);
   const child = spawn(executable, ["--plugin-preview"], {
     cwd: dirname(executable), stdio: ["pipe", "pipe", "inherit"], detached: process.platform !== "win32",
   });
@@ -56,6 +82,8 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory } 
   const watchers = new Map();
   const source = join(project, "src");
   const shared = join(project, "resources");
+  const other = target === "client" ? "server" : "client";
+  let imported = new Set();
   let external = new Map();
   let cached;
   let reloadMetadata = true;
@@ -87,8 +115,8 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory } 
   function schedule(file) {
     if (stopping) return;
     if (!file || !/\.[cm]?[jt]sx?$/i.test(file) ||
-        file.startsWith(join(source, "client", "resources") + sep) || file.startsWith(shared + sep) ||
-        (["plugin.js", "plugin.ts"].includes(basename(file)) && file !== cached?.client.input)) {
+        file.startsWith(join(source, target, "resources") + sep) || file.startsWith(shared + sep) ||
+        (["plugin.js", "plugin.ts"].includes(basename(file)) && file !== cached?.files.input)) {
       reloadMetadata = true;
     }
     revision++;
@@ -119,6 +147,7 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory } 
 
   function inputs(files) {
     if (stopping) return;
+    imported = new Set(files);
     const next = new Map();
     for (const file of files) {
       if (!isAbsolute(file) || file.startsWith(source + sep) || file.startsWith(shared + sep)) continue;
@@ -142,7 +171,7 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory } 
     const current = revision;
     let result;
     try {
-      result = await build(project, reloadMetadata ? undefined : cached, inputs, packager);
+      result = await build(project, target, reloadMetadata ? undefined : cached, inputs, packager);
     } catch (error) {
       console.error(error.message);
     }
@@ -179,7 +208,7 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory } 
       started = true;
       clearTimeout(startup);
       try {
-        observe(source, true, name => name.split(sep)[0] !== "server");
+        observe(source, true, name => name.split(sep)[0] !== other || imported.has(join(source, name)));
         observe(project, false, name => {
           if (name === "resources") {
             try { watchResources(); } catch (error) { stop(error); }

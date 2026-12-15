@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ekdys_client/app.dart';
@@ -14,12 +15,74 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadClientLanguages);
 
+  const cli = String.fromEnvironment('EKDYS_TEST_CLI');
+  const chat = String.fromEnvironment('EKDYS_TEST_CHAT_PACKAGE');
+  const skip = cli == '' || chat == '';
+
+  test(
+    'admin preview keeps local changes only for the current chat session',
+    () async {
+      final server = Directory(chat).parent.uri.resolve('server/');
+      final manifest = jsonDecode(
+        await File.fromUri(server.resolve('plugin.json')).readAsString(),
+      ) as Map;
+      manifest['permissions'] = [];
+      manifest['contributions'] = [
+        {'type': 'ui.administration'},
+      ];
+      final package = (
+        manifest: utf8.encode(jsonEncode(manifest)),
+        source: await File.fromUri(server.resolve('plugin.js')).readAsBytes(),
+        resources: await File.fromUri(server.resolve('resources.bin'))
+            .readAsBytes(),
+      );
+      final runtime = CliConnection(preview: true);
+      final bridge = ClientBridge(connection: runtime);
+      addTearDown(() async {
+        await bridge.close();
+        bridge.dispose();
+      });
+      await runtime.connect(cli);
+      await bridge.preview(package, reset: false, locale: 'en');
+      expect(bridge.error, isNull);
+      final initial = bridge.administration!;
+      expect(initial.description['title'], 'Chat administration');
+      Future<Map<String, Object?>> command(String operation, [String? value]) =>
+          bridge.previewCommand(bridge.administration!.id, {
+            'operation': operation,
+            'value': ?value,
+          });
+      final accounts = (await command('account_list'))['entries'] as List;
+      final user = accounts.first as String;
+      await command('mute', user);
+      await command('word_add', 'sample');
+      await command('retract_window', '60');
+      await command('set_max_count', '3');
+      await bridge.preview(package, reset: false, locale: 'zh');
+      expect(bridge.administration!.description['title'], '聊天管理');
+      await expectLater(
+        bridge.previewCommand(initial.id, {'operation': 'account_list'}),
+        throwsA(isA<CliOperationError>()),
+      );
+      expect((await command('mute_states'))['active'], [user]);
+      expect((await command('term_list'))['entries'], ['sample']);
+      expect((await command('window_status'))['retractMinutes'], 60);
+      expect((await command('attachment_rules'))['maxCount'], 3);
+      await command('unmute', user);
+      expect((await command('mute_states'))['active'], isEmpty);
+      await bridge.preview(package, reset: true, locale: 'zh');
+      expect((await command('term_list'))['entries'], isEmpty);
+      expect((await command('window_status'))['retractMinutes'], 5);
+      await bridge.stop();
+      expect(bridge.administration, isNull);
+    },
+    skip: skip,
+  );
+
   testWidgets(
     'chat keeps its navigation entry when required permission is denied',
     (tester) async {
       mockKeyboardPresence(false);
-      const cli = String.fromEnvironment('EKDYS_TEST_CLI'),
-          chat = String.fromEnvironment('EKDYS_TEST_CHAT_PACKAGE');
       const id = 'dev.ekdys.chat-ts';
       final navigation = find.byKey(const ValueKey('navigation-$id'));
       tester.view.devicePixelRatio = 1;
@@ -102,8 +165,6 @@ void main() {
         directory.deleteSync(recursive: true);
       }
     },
-    skip:
-        const String.fromEnvironment('EKDYS_TEST_CLI') == '' ||
-        const String.fromEnvironment('EKDYS_TEST_CHAT_PACKAGE') == '',
+    skip: skip,
   );
 }

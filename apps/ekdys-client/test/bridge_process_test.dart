@@ -39,11 +39,15 @@ void main() {
       {'type': 'ui.navigation', 'label': 'Counter'},
     ];
     final script = await File('$package/plugin.js').readAsString();
-    Future<void> save(String source, {bool reset = false}) => bridge.preview((
-      manifest: utf8.encode(jsonEncode(manifest)),
-      source: utf8.encode(source),
-      resources: Uint8List(0),
-    ), reset: reset);
+    Future<void> save(String source, {bool reset = false}) => bridge.preview(
+      (
+        manifest: utf8.encode(jsonEncode(manifest)),
+        source: utf8.encode(source),
+        resources: Uint8List(0),
+      ),
+      reset: reset,
+      locale: 'en',
+    );
     await save(script);
     expect(bridge.view?.text, 'Count: 0');
     final generation = bridge.widgetGeneration;

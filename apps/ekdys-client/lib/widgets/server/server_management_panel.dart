@@ -33,6 +33,31 @@ import 'server_plugin_administration.dart';
 import 'server_registration_panel.dart';
 import 'server_user_list.dart';
 
+typedef AdministrationTarget = ({ServerPluginPackage package, int generation});
+
+AdministrationTarget? administrationTarget(AccountConnection connection) {
+  if (!connection.administrator) return null;
+  final status = connection.management?.status;
+  if (status case {
+    'state': 'ready',
+    'generation': final int generation,
+    'plugins': {
+      'application': {
+        'id': final String id,
+        'state': 'enabled',
+        'administration': true,
+      },
+    },
+    'packageSelection': final Object selection,
+  }) {
+    final package = ServerPluginSelection.parse(selection).application;
+    if (package != null && package.id == id) {
+      return (package: package, generation: generation);
+    }
+  }
+  return null;
+}
+
 enum _PluginAction {
   about,
   checkUpdate,
@@ -335,6 +360,27 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     }
   });
 
+  Widget _administration(AdministrationTarget target) {
+    final connection = widget.connection;
+    final session = connection.session;
+    final strings = widget.strings;
+    return ServerPluginAdministration(
+      key: ValueKey((session, target, strings.selectedLanguage.locale)),
+      current: () =>
+          connection.session == session &&
+          administrationTarget(connection) == target,
+      command: (command) async => connection.management?.pluginCommand(
+        plugin: target.package.id,
+        command: command,
+      ),
+      busy: connection.busy,
+      allowImport: true,
+      strings: strings,
+      showDetails: widget.page == ClientPage.serverPluginDetails,
+      onOpenDetails: () => widget.onOpen(ClientPage.serverPluginDetails),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final connection = widget.connection;
@@ -475,20 +521,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                 ClientPage.serverPluginSettings ||
                 ClientPage.serverPluginDetails => [
                   if (administrationTarget(connection) case final target?)
-                    ServerPluginAdministration(
-                      key: ValueKey((
-                        connection.session,
-                        target,
-                        s.selectedLanguage.locale,
-                      )),
-                      target: target,
-                      connection: connection,
-                      strings: s,
-                      showDetails:
-                          widget.page == ClientPage.serverPluginDetails,
-                      onOpenDetails: () =>
-                          widget.onOpen(ClientPage.serverPluginDetails),
-                    )
+                    _administration(target)
                   else
                     Text(s.pluginSettingsUnavailable),
                 ],

@@ -35,8 +35,21 @@ async def check(executable):
     metadata = json.dumps(manifest).encode()
     source = (fixture / "plugin.js").read_bytes()
 
-    def frame(script):
-        return struct.pack(">III", len(metadata), len(script), 0) + metadata + script
+    settings = json.dumps({**manifest, "target": "server",
+                           "contributions": [{"type": "ui.administration"}]}).encode()
+    administration = b"""
+    globalThis.handle = ({request, record}) => {
+      if (request.action !== "admin" || request.source !== "administrator") throw Error();
+      if (!record) return {dataVersion: 1, operation: "transform", record: "test:settings"};
+      const describe = JSON.parse(request.value).operation === "describe";
+      const page = {title: "Test", labels: {}, operations: [{id: "list", label: "List"}],
+        sections: [{label: "Users", icon: "people", actions: ["list"], rows: []}]};
+      return {dataVersion: 1, value: null, response: JSON.stringify(describe ? page : {entries: []})};
+    };
+    """
+
+    def frame(script, header=metadata):
+        return struct.pack(">III", len(header), len(script), 0) + header + script
 
     child = await asyncio.create_subprocess_exec(
         executable, "--plugin-preview", cwd=executable.parent,
@@ -44,16 +57,22 @@ async def check(executable):
     )
     errors = asyncio.create_task(diagnostics(child.stderr))
     phase = "launch"
-    expected = b"ekdys-preview-v1"
+    expected = b"ekdys-preview-v2"
     actual = None
     try:
         async with asyncio.timeout(30):
             for phase, build, expected in (
-                ("launch", None, b"ekdys-preview-v1"),
+                ("launch", None, b"ekdys-preview-v2"),
                 ("initial render", frame(source), b"preview-ready"),
                 ("build failure", bytes(12), b"preview-error"),
                 ("script failure", frame(b"invalid syntax"), b"preview-error"),
                 ("reload", frame(source.replace(b"Increment", b"Add")), b"preview-ready"),
+                ("administration", frame(administration, settings), b"preview-ready"),
+                ("read-only description", frame(administration.replace(b"value: null", b'value: "write"'),
+                                                settings), b"preview-error"),
+                ("invalid list", frame(administration.replace(b"entries: []", b"entries: 0"),
+                                       settings), b"preview-error"),
+                ("settings recovery", frame(administration, settings), b"preview-ready"),
             ):
                 actual = None
                 if build is not None:

@@ -28,6 +28,8 @@ typedef PreviewPackage = ({
   Uint8List resources,
 });
 
+typedef PreviewAdministration = ({int id, Map<String, Object?> description});
+
 typedef _AccountWorkspace = ({AccountConnection account, int session});
 
 /// Presents one current widget; the shared connection owns the CLI process.
@@ -122,6 +124,7 @@ class ClientBridge extends ChangeNotifier {
       _starting || _busy || runtime.busy || _workspace?.account.busy == true;
   BridgeStatus status = BridgeStatus.disconnected;
   PluginView? view;
+  PreviewAdministration? administration;
   bool pluginConnected = false;
   PluginConnectionIssue? pluginConnectionIssue;
   PluginTraffic? pluginTraffic;
@@ -161,6 +164,7 @@ class ClientBridge extends ChangeNotifier {
     _startupStage = null;
     _separated = false;
     view = null;
+    administration = null;
     for (final avatar in _accountAvatars.values) {
       unawaited(avatar.image.evict());
     }
@@ -315,7 +319,28 @@ class ClientBridge extends ChangeNotifier {
     });
   }
 
-  Future<void> preview(PreviewPackage package, {required bool reset}) async {
+  Future<Map<String, Object?>> previewCommand(
+    int id,
+    Map<String, String> command,
+  ) async {
+    if (!runtime.preview || administration?.id != id || busy) {
+      throw const CliOperationError('gui_widget_stale');
+    }
+    final response = await _request('preview_command', {
+      'widgetId': id,
+      'command': jsonEncode(command),
+    });
+    if (administration?.id != id) {
+      throw const CliOperationError('gui_widget_stale');
+    }
+    return decodePluginCommand(response);
+  }
+
+  Future<void> preview(
+    PreviewPackage package, {
+    required bool reset,
+    required String locale,
+  }) async {
     if (!runtime.preview) return;
     while (busy && !_disposed && runtime.status == RuntimeStatus.ready) {
       await (_previewIdle ??= Completer<void>()).future;
@@ -331,10 +356,12 @@ class ClientBridge extends ChangeNotifier {
           'sourceBytes': package.source.length,
           'resourceBytes': package.resources.length,
           'reset': reset,
+          'locale': locale,
         },
         body: [package.manifest, package.source, package.resources],
       );
       if (_disposed || generation != _generation) return;
+      final server = response['status'] == 'administration';
       final resumed = response['resumed'];
       final lifetime = response['lifetimeSeconds'];
       if (!exactFields(response, {
@@ -342,12 +369,12 @@ class ClientBridge extends ChangeNotifier {
             'status',
             'widgetId',
             'plugin',
-            'revision',
-            'view',
+            if (server) 'description' else ...['revision', 'view'],
             'lifetimeSeconds',
             'resumed',
           }) ||
-          response['status'] != 'view' ||
+          (!server && response['status'] != 'view') ||
+          (server && response['description'] is! String) ||
           response['widgetId'] != response['sequence'] ||
           !isPluginId(response['plugin']) ||
           resumed is! bool ||
@@ -357,11 +384,23 @@ class ClientBridge extends ChangeNotifier {
           lifetime > 1800) {
         throw const FormatException('gui_widget_invalid');
       }
-      final next = PluginView.parse(response);
+      final id = response['widgetId'] as int;
+      final next = server ? null : PluginView.parse(response);
+      final settings = server
+          ? (
+              id: id,
+              description: decodeBoundedObject(
+                response['description'] as String,
+                maxBytes: 3072,
+                maxDepth: 12,
+              ),
+            )
+          : null;
       if (!resumed) _clear();
-      _widgetId = response['widgetId'] as int;
+      _widgetId = id;
       plugin = response['plugin'] as String;
       view = next;
+      administration = settings;
       error = null;
       status = BridgeStatus.active;
       _watchExpiry(lifetime);

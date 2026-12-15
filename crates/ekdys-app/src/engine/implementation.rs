@@ -40,7 +40,7 @@ mod storage;
 #[path = "upload.rs"]
 mod upload;
 
-pub use data::{DataResult, DispatchResult, Outcome as DataOutcome};
+pub use data::{DataResult, DispatchResult, Outcome as DataOutcome, administration};
 #[cfg(feature = "sqlcipher")]
 pub use data_evaluation::AccountList;
 pub use data_evaluation::{PendingData, PreparedData, PreparedDataDispatch};

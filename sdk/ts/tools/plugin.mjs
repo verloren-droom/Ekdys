@@ -5,14 +5,14 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseManifest } from "../dist/ekdys-sdk.js";
 import { buildPlugin } from "./build.mjs";
-import { previewPlugin } from "./preview.mjs";
+import { previewOptions, previewPlugin } from "./preview.mjs";
 
 const usage = `Usage
   ekdys-plugin init [--target client|server] [--language ts|js] [--id ID] [--repository URL] [--slug SLUG] [--project DIRECTORY]
-  ekdys-plugin dev [--project DIRECTORY]
+  ekdys-plugin dev [--target client|server] [--project DIRECTORY]
   ekdys-plugin build [--output DIRECTORY] [--replace] [--project DIRECTORY]
 
-Dev previews the client source in src/client. Save changes to refresh the desktop window.
+Dev previews client widgets or server administration settings. Save changes to refresh the desktop window.
 Build reads src/client and src/server, each with plugin.json and plugin.ts or plugin.js.
 A GitHub release selector in the manifest enables Release attachments.`;
 
@@ -62,23 +62,23 @@ async function initialize(project, options) {
     await writeFile(join(source, `plugin.${language}`), "", { flag: "wx" });
     await mkdir(join(source, "resources"));
     await mkdir(join(source, "languages"));
-    if (target === "client") {
-      const command = await addDevCommand(project);
-      console.log(`Created ${source}. Implement plugin.${language}, then run ${command}.`);
-      return;
-    }
+    const command = await addDevCommand(project);
+    const next = target === "client" ? command : "ekdys-plugin build";
+    console.log(`Created ${source}. Implement plugin.${language}, then run ${next}.`);
   } catch (error) {
     await rm(source, { recursive: true, force: true });
     throw error;
   }
-  console.log(`Created ${source}. Implement plugin.${language}, then run ekdys-plugin build.`);
 }
 
 try {
   const [operation, ...args] = process.argv.slice(2);
   if (operation === undefined || operation === "--help" || (args.length === 1 && args[0] === "--help")) {
     console.log(usage);
-  } else if (operation === "init" || operation === "build" || operation === "dev") {
+  } else if (operation === "dev") {
+    const { project, target } = previewOptions(args);
+    await previewPlugin(resolve(project ?? "."), { target });
+  } else if (operation === "init" || operation === "build") {
     const { values } = parseArgs({
       args,
       options: {
@@ -86,14 +86,12 @@ try {
         ...(operation === "init"
           ? { id: { type: "string" }, target: { type: "string" }, language: { type: "string" },
               repository: { type: "string" }, slug: { type: "string" } }
-          : operation === "build" && { output: { type: "string" }, replace: { type: "boolean" } }),
+          : { output: { type: "string" }, replace: { type: "boolean" } }),
       },
     });
     const project = resolve(values.project ?? ".");
     if (operation === "init") {
       await initialize(project, values);
-    } else if (operation === "dev") {
-      await previewPlugin(project);
     } else {
       await buildPlugin(project, { output: values.output, replace: values.replace });
     }

@@ -1,31 +1,11 @@
 //! Only the trusted management entry can resolve a directory selection.
 use super::{DataResult, Engine, Input, MANAGEMENT_SOURCE, RequestControl};
 use crate::engine::DataOutcome;
-use ekdys_core::{Capability, JsonObject};
+use crate::engine::administration::Directory;
+use ekdys_core::Capability;
 use zeroize::Zeroizing;
 
 pub type AccountList<'a> = dyn Fn() -> Result<Vec<String>, &'static str> + 'a;
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct DirectorySelection {
-    #[serde(
-        rename = "dataVersion",
-        deserialize_with = "crate::engine::protocol::one"
-    )]
-    _version: u8,
-    operation: Directory,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum Directory {
-    Accounts,
-    Keys {
-        prefix: String,
-        after: Option<String>,
-    },
-}
 
 impl Engine {
     /// Called only by the trusted control owner. Network data ingress resolves
@@ -55,11 +35,9 @@ impl Engine {
             self.prepare_data_selection(MANAGEMENT_SOURCE, input, Some(control))?;
         let stop = || Self::check_request(Some(control)).is_err();
         let raw = self.validate_data_evaluation(&pending, job.execute(&stop), Some(control))?;
-        if let Ok(JsonObject(selection)) =
-            serde_json::from_str::<JsonObject<DirectorySelection>>(&raw)
-        {
+        if let Some(directory) = Directory::parse(&raw) {
             let store = self.storage.as_mut().ok_or("storage_unavailable")?;
-            let (entries, next) = match selection.operation {
+            let (entries, next) = match directory {
                 Directory::Accounts => {
                     let ticket = self
                         .host

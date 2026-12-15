@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stand in for the window in the isolated SDK consumer and edit its sources."""
 import json
+import os
 from pathlib import Path
 import select
 import struct
@@ -19,10 +20,28 @@ def receive(expected):
     print("preview-ready" if any(parts) else "preview-error", flush=True)
 
 
+def server_preview(root):
+    print("ekdys-preview-v2", flush=True)
+    manifest, script, resources = read_build()
+    metadata = json.loads(manifest)
+    if (metadata["target"] != "server" or metadata["permissions"]
+            or metadata["contributions"] != [{"type": "ui.administration"}]
+            or b"first" not in script or b"production" in script):
+        raise ValueError("expected an isolated preview of the administration entry")
+    print("preview-ready", flush=True)
+    (root / "src/client/labels.js").write_text('export const label = "second";')
+    updated, script, assets = read_build()
+    if updated != manifest or assets != resources or b"second" not in script:
+        raise ValueError("server preview did not reload its imported module")
+    print("preview-ready", flush=True)
+
+
 def main():
     if sys.argv[1:] != ["--plugin-preview"]:
         raise ValueError("Expected the dedicated desktop preview entry point")
     root = Path(__file__).parent
+    if os.environ.get("EKDYS_TEST_SERVER_PREVIEW"):
+        return server_preview(root)
     output = root / "dist/my-plugin-v0.1.0/client"
     files = [output / name for name in ("plugin.json", "plugin.js", "resources.bin")]
     original = tuple(path.read_bytes() for path in files)
@@ -30,7 +49,7 @@ def main():
     entry = root / "src/client/plugin.ts"
     code = entry.read_bytes()
     entry.write_bytes(b"")
-    print("ekdys-preview-v1", flush=True)
+    print("ekdys-preview-v2", flush=True)
     receive(failed)
     entry.write_bytes(code)
     receive(original)

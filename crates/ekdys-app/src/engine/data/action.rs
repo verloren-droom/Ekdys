@@ -134,8 +134,8 @@ fn integer(value: f64, maximum: usize) -> Result<usize, &'static str> {
     }
 }
 
-impl StorageAction {
-    pub(in super::super) fn parse(raw: &str) -> Result<Self, &'static str> {
+impl WireAction {
+    fn parse(raw: &str) -> Result<Self, &'static str> {
         if raw.len() > MAX_ACTION_BYTES {
             return Err(INVALID);
         }
@@ -153,6 +153,33 @@ impl StorageAction {
         {
             return Err(INVALID);
         }
+        Ok(wire)
+    }
+}
+
+impl super::administration::TransformSelection {
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        let WireAction {
+            operation: Operation::Transform,
+            record,
+            guards,
+            expected: None,
+            value: None,
+            offset: None,
+            length: None,
+            total_bytes: None,
+            ..
+        } = WireAction::parse(raw)?
+        else {
+            return Err(INVALID);
+        };
+        Ok(Self { record, guards })
+    }
+}
+
+impl StorageAction {
+    pub(in super::super) fn parse(raw: &str) -> Result<Self, &'static str> {
+        let wire = WireAction::parse(raw)?;
         match (
             wire.operation,
             wire.expected,

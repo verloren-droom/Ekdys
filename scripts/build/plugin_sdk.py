@@ -149,6 +149,23 @@ def pack(output):
         window.chmod(0o700)
         env["EKDYS_CLIENT"] = str(window)
         run(["npm", "run", "dev"], consumer)
+        server = consumer / "src/server"
+        metadata = server / "plugin.json"
+        manifest = json.loads(metadata.read_bytes())
+        manifest["contributions"] = [{"type": "ui.administration"}]
+        manifest["permissions"] = [{"capability": "host.app.handle", "scope": "self",
+                                    "purpose": "Manage test records", "required": True}]
+        metadata.write_text(json.dumps(manifest), encoding="utf-8")
+        (consumer / "src/client/labels.js").write_text('export const label = "first";')
+        (server / "plugin.js").write_text(
+            'import { label } from "../client/labels.js";'
+            'globalThis.handle = () => EKDYS_PREVIEW ? label : "production";')
+        env["EKDYS_TEST_SERVER_PREVIEW"] = "1"
+        run(["npm", "run", "dev", "--", "--target", "server"], consumer)
+        run(["node", str(tool), "build", "--replace"], consumer)
+        production = (exported / "server/plugin.js").read_bytes()
+        if b"production" not in production or b"second" in production:
+            raise ValueError("server export retained preview-only data")
         return archive.replace(output / archive.name)
 
 

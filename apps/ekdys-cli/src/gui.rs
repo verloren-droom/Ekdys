@@ -73,6 +73,11 @@ enum Operation {
         source_bytes: usize,
         resource_bytes: usize,
         reset: bool,
+        locale: String,
+    },
+    PreviewCommand {
+        widget_id: u64,
+        command: String,
     },
     Open {
         directory: String,
@@ -1058,6 +1063,7 @@ fn run_gui(
         remembered,
         update: None,
     };
+    let mut administration = None;
     for sequence in 1..=MAX_SEQUENCE {
         let Some((text, started)) = channel.receive(
             REQUEST_TIMEOUT,
@@ -1078,7 +1084,11 @@ fn run_gui(
         let input_deadline = started + REQUEST_TIMEOUT;
         let (operation, progress) = request(&text, &session, sequence)?;
         if preview && !preview::allowed(&operation)
-            || !preview && matches!(operation, Operation::Preview { .. })
+            || !preview
+                && matches!(
+                    operation,
+                    Operation::Preview { .. } | Operation::PreviewCommand { .. }
+                )
         {
             return Err("gui_operation_invalid".into());
         }
@@ -1112,6 +1122,12 @@ fn run_gui(
                 .with_progress(progress.then_some(&report))
         };
         let result = match operation {
+            Operation::PreviewCommand { widget_id, command } => {
+                preview::command(administration.as_mut(), worker, widget_id, command)
+            }
+            Operation::Close { widget_id } if administration.is_some() => {
+                preview::close(&mut administration, widget_id)
+            }
             Operation::PluginEnable { sha256, review } => {
                 let control = package_control(input_deadline);
                 (|| {
@@ -1164,10 +1180,27 @@ fn run_gui(
                 let manifest = channel.read_text(manifest_bytes, input_deadline)?;
                 let source = channel.read_text(source_bytes, input_deadline)?;
                 let resources = channel.read_bytes(resource_bytes, input_deadline)?;
-                if let Operation::Preview { reset, .. } = operation {
+                if let Operation::Preview { reset, locale, .. } = operation {
                     Package::from_parts_with_resources(manifest, source, resources)
                         .map_err(CallError::from)
-                        .and_then(|package| connection.preview(sequence, package, reset))
+                        .and_then(|package| {
+                            if package.manifest().has_administration() {
+                                let response = preview::mount(
+                                    &mut administration,
+                                    worker,
+                                    sequence,
+                                    package,
+                                    reset,
+                                    locale,
+                                )?;
+                                connection.active = None;
+                                Ok(response)
+                            } else {
+                                let response = connection.preview(sequence, package, reset)?;
+                                administration = None;
+                                Ok(response)
+                            }
+                        })
                 } else if let Operation::PluginInstallSelected { sha256, .. } = operation {
                     let control = package_control(input_deadline);
                     (|| {

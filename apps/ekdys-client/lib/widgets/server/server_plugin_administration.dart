@@ -1,39 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/account_connection.dart';
-import '../../bridge/server_plugin_selection.dart';
 import '../../display_text.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../page_layout.dart';
 import '../search_input.dart';
 import 'word_list_import.dart';
-
-typedef AdministrationTarget = ({ServerPluginPackage package, int generation});
-
-AdministrationTarget? administrationTarget(AccountConnection connection) {
-  if (!connection.administrator) return null;
-  final status = connection.management?.status;
-  if (status case {
-    'state': 'ready',
-    'generation': final int generation,
-    'plugins': {
-      'application': {
-        'id': final String id,
-        'state': 'enabled',
-        'administration': true,
-      },
-    },
-    'packageSelection': final Object selection,
-  }) {
-    final package = ServerPluginSelection.parse(selection).application;
-    if (package != null && package.id == id) {
-      return (package: package, generation: generation);
-    }
-  }
-  return null;
-}
 
 typedef _Operation = ({
   String id,
@@ -270,14 +243,24 @@ class _Description {
 class ServerPluginAdministration extends StatefulWidget {
   const ServerPluginAdministration({
     super.key,
-    required this.target,
-    required this.connection,
+    required this.current,
+    required this.command,
+    required this.busy,
+    required this.allowImport,
+    this.initialSection,
+    this.onSection,
+    this.onLoaded,
     required this.strings,
     required this.showDetails,
     required this.onOpenDetails,
   });
-  final AdministrationTarget target;
-  final AccountConnection connection;
+  final bool Function() current;
+  final Future<Map<String, Object?>?> Function(Map<String, String>) command;
+  final bool busy;
+  final bool allowImport;
+  final String? initialSection;
+  final ValueChanged<String>? onSection;
+  final ValueChanged<bool>? onLoaded;
   final ClientStrings strings;
   final bool showDetails;
   final VoidCallback onOpenDetails;
@@ -309,8 +292,10 @@ class _ServerPluginAdministrationState
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await _load();
+      if (_current) widget.onLoaded?.call(_page != null);
     });
   }
 
@@ -336,8 +321,7 @@ class _ServerPluginAdministrationState
     });
   }
 
-  bool get _current =>
-      mounted && administrationTarget(widget.connection) == widget.target;
+  bool get _current => mounted && widget.current();
   Future<Map<String, Object?>> _request(
     String id, {
     String? value,
@@ -345,15 +329,12 @@ class _ServerPluginAdministrationState
     String? query,
   }) async {
     if (!_current) throw StateError('management_plugin_changed');
-    final result = await widget.connection.management?.pluginCommand(
-      plugin: widget.target.package.id,
-      command: {
-        'operation': id,
-        'value': ?value,
-        'locale': ?locale,
-        'query': ?query,
-      },
-    );
+    final result = await widget.command({
+      'operation': id,
+      'value': ?value,
+      'locale': ?locale,
+      'query': ?query,
+    });
     if (result == null || !_current) {
       throw StateError('management_plugin_changed');
     }
@@ -410,14 +391,19 @@ class _ServerPluginAdministrationState
       ),
     );
     _description = view;
-    await _select(0);
+    final index = view.sections.indexWhere(
+      (section) => section.actions.first.id == widget.initialSection,
+    );
+    await _select(index < 0 ? 0 : index);
   });
 
   Future<void> _select(int index) async {
     _section = index;
     _page = null;
     _activeRows = const {};
-    await _read(_description!.sections[index].actions.first);
+    final first = _description!.sections[index].actions.first;
+    widget.onSection?.call(first.id);
+    await _read(first);
   }
 
   Future<void> _read(_Operation op, {String? after}) async {
@@ -504,10 +490,8 @@ class _ServerPluginAdministrationState
 
   Future<void> _importWords(_Operation op) async {
     final limits = op.wordList!;
-    final session = widget.connection.session;
     final list = _list;
-    bool current() =>
-        _current && session == widget.connection.session && _list == list;
+    bool current() => _current && _list == list;
     final s = widget.strings;
     if (list == null || _loading) return;
     await _run(() async {
@@ -565,7 +549,6 @@ class _ServerPluginAdministrationState
       return;
     }
     final s = widget.strings;
-    final session = widget.connection.session;
     String? value = item;
     if (value == null) {
       value = await showDialog<String>(
@@ -593,14 +576,14 @@ class _ServerPluginAdministrationState
       );
       if (confirmed != true) return;
     }
-    if (!_current || widget.connection.session != session) return;
+    if (!_current) return;
     await _run(() async {
       final result = await _request(op.id, value: value);
       if (result['status'] == 'full') {
         throw StateError('management_plugin_operation_declined');
       }
       if (op.detail) {
-        if (!mounted || !_current || widget.connection.session != session) {
+        if (!mounted || !_current) {
           return;
         }
         _listOffset =
@@ -618,7 +601,7 @@ class _ServerPluginAdministrationState
   Widget build(BuildContext context) {
     final s = widget.strings;
     final view = _description;
-    final busy = _loading || widget.connection.busy;
+    final busy = _loading || widget.busy;
     final theme = Theme.of(context);
     if (widget.showDetails) {
       if (_details case final details? when view != null) {
@@ -771,7 +754,9 @@ class _ServerPluginAdministrationState
                           (op) => op.wordList != null,
                         ))
                           OutlinedButton.icon(
-                            onPressed: busy ? null : () => _importWords(op),
+                            onPressed: busy || !widget.allowImport
+                                ? null
+                                : () => _importWords(op),
                             icon: const Icon(Icons.file_upload_outlined),
                             label: Text(s.importWordList),
                           ),

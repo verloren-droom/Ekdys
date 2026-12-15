@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 
-export const previewProtocol = "ekdys-preview-v1";
+export const previewProtocol = "ekdys-preview-v2";
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
 const entry = mac ? "Contents/MacOS/Ekdys" : windows ? "Ekdys.exe" : "Ekdys";

@@ -1,5 +1,14 @@
 part of 'account_connection.dart';
 
+Map<String, Object?> decodePluginCommand(Map<String, Object?> response) {
+  final body = response['value'];
+  if (body is String &&
+      (response['status'] == 'read' || response['status'] == 'committed')) {
+    return decodeBoundedObject(body, maxBytes: 3072, maxDepth: 12);
+  }
+  throw const FormatException('management_plugin_response_invalid');
+}
+
 extension ServerPluginManagement on ServerManagement {
   Future<T?> _pluginRequest<T>(
     ServerPluginRole role,
@@ -189,15 +198,7 @@ extension ServerPluginManagement on ServerManagement {
         'plugin': {'plugin': plugin, 'value': value},
       },
       mayCommit: true,
-      accept: (response) {
-        if (response['status'] == 'read' || response['status'] == 'committed') {
-          final body = response['value'];
-          if (body is String) {
-            return decodeBoundedObject(body, maxBytes: 3072, maxDepth: 12);
-          }
-        }
-        throw const FormatException('management_plugin_response_invalid');
-      },
+      accept: decodePluginCommand,
     );
   }
 }

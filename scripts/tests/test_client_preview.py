@@ -99,7 +99,7 @@ class ClientPreviewTests(unittest.TestCase):
         valid = metadata.read_bytes()
         self.assertEqual(json.loads(valid)['client'],
                          {'version': '2.4.6', 'build': '17', 'target': cli['target'],
-                          'pluginPreview': 'ekdys-preview-v1'})
+                          'pluginPreview': 'ekdys-preview-v2'})
         with self.assertRaisesRegex(ValueError, 'must match the client'):
             write_client_metadata(app, {**cli, 'version': '2.4.5'}, runtime=runtime)
         with self.assertRaisesRegex(ValueError, 'must match the client'):

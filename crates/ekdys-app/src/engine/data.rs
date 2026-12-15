@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 
 #[path = "data/action.rs"]
 mod action;
+#[path = "data/administration_protocol.rs"]
+pub mod administration;
 pub(super) use action::StorageAction;
 #[path = "data/temporary.rs"]
 mod temporary;

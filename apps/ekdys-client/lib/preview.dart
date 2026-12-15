@@ -10,6 +10,7 @@ import 'bridge/frames.dart';
 import 'bridge/plugin_progress.dart';
 import 'strings.dart';
 import 'theme/theme.dart';
+import 'widgets/server/server_plugin_administration.dart';
 import 'widgets/workspace/plugin_workspace.dart';
 
 Stream<PreviewPackage?> previewPackages(FrameReader reader) async* {
@@ -43,8 +44,17 @@ Future<void> runPluginPreview(CliConnection runtime) async {
   final bridge = ClientBridge(connection: runtime);
   final builds = ValueNotifier<({PreviewPackage? package})?>(null);
   final reader = FrameReader(stdin);
+  Completer<bool>? loading;
+  void settingsLoaded(bool success) {
+    loading?.complete(success);
+    loading = null;
+  }
+
   void runtimeChanged() {
-    if (runtime.status != RuntimeStatus.ready) unawaited(reader.close());
+    if (runtime.status != RuntimeStatus.ready) {
+      settingsLoaded(false);
+      unawaited(reader.close());
+    }
   }
 
   var result = 0;
@@ -55,18 +65,32 @@ Future<void> runPluginPreview(CliConnection runtime) async {
       throw CliOperationError(runtime.error ?? 'preview_runtime_unavailable');
     }
     runtime.addListener(runtimeChanged);
-    runApp(PluginPreview(bridge, builds));
+    runApp(PluginPreview(bridge, builds, onSettingsLoaded: settingsLoaded));
     await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
-    stdout.writeln('ekdys-preview-v1');
+    stdout.writeln('ekdys-preview-v2');
     await stdout.flush();
     await for (final package in previewPackages(reader)) {
       if (package != null) {
-        await bridge.preview(package, reset: false);
+        final language = ClientStrings.resolve(
+          WidgetsBinding.instance.platformDispatcher.locale,
+        );
+        await bridge.preview(
+          package,
+          reset: false,
+          locale: language.selectedLanguage.locale.languageCode,
+        );
         if (bridge.error != null) stderr.writeln(bridge.error);
       }
       builds.value = (package: package);
-      final accepted =
-          package != null && bridge.view != null && bridge.error == null;
+      var accepted =
+          package != null &&
+          (bridge.view != null || bridge.administration != null) &&
+          bridge.error == null;
+      if (accepted && bridge.administration != null) {
+        loading = Completer<bool>();
+        accepted = await loading!.future;
+        if (!accepted) stderr.writeln('management_plugin_response_invalid');
+      }
       if (WidgetsBinding.instance.framesEnabled) {
         await WidgetsBinding.instance.endOfFrame;
       }
@@ -93,9 +117,15 @@ Future<void> runPluginPreview(CliConnection runtime) async {
 }
 
 class PluginPreview extends StatelessWidget {
-  const PluginPreview(this.bridge, this.builds, {super.key});
+  const PluginPreview(
+    this.bridge,
+    this.builds, {
+    super.key,
+    this.onSettingsLoaded,
+  });
   final ClientBridge bridge;
   final ValueNotifier<({PreviewPackage? package})?> builds;
+  final ValueChanged<bool>? onSettingsLoaded;
 
   @override
   Widget build(BuildContext context) {
@@ -128,7 +158,11 @@ class PluginPreview extends StatelessWidget {
                   icon: const Icon(Icons.restart_alt),
                   onPressed: package == null || bridge.busy
                       ? null
-                      : () => bridge.preview(package, reset: true),
+                      : () => bridge.preview(
+                          package,
+                          reset: true,
+                          locale: strings.selectedLanguage.locale.languageCode,
+                        ),
                 ),
               ],
             ),
@@ -146,7 +180,14 @@ class PluginPreview extends StatelessWidget {
                   ),
                 Expanded(
                   key: ValueKey(bridge.widgetGeneration),
-                  child: bridge.view != null
+                  child: bridge.administration != null
+                      ? _SettingsPreview(
+                          bridge,
+                          strings,
+                          bridge.administration!,
+                          onSettingsLoaded,
+                        )
+                      : bridge.view != null
                       ? PluginWorkspace(bridge: bridge, strings: strings)
                       : builds.value == null
                       ? const Center(child: CircularProgressIndicator())
@@ -156,6 +197,64 @@ class PluginPreview extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _SettingsPreview extends StatefulWidget {
+  const _SettingsPreview(
+    this.bridge,
+    this.strings,
+    this.settings,
+    this.onLoaded,
+  );
+  final ClientBridge bridge;
+  final ClientStrings strings;
+  final PreviewAdministration settings;
+  final ValueChanged<bool>? onLoaded;
+
+  @override
+  State<_SettingsPreview> createState() => _SettingsPreviewState();
+}
+
+class _SettingsPreviewState extends State<_SettingsPreview> {
+  String? _section;
+  bool _details = false;
+
+  @override
+  void didUpdateWidget(_SettingsPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.settings.id != oldWidget.settings.id) _details = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bridge = widget.bridge;
+    final settings = widget.settings;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_details)
+            BackButton(onPressed: () => setState(() => _details = false)),
+          ServerPluginAdministration(
+            key: ValueKey(settings.id),
+            strings: widget.strings,
+            busy: bridge.busy,
+            allowImport: false,
+            current: () => bridge.administration?.id == settings.id,
+            command: (command) async => command['operation'] == 'describe'
+                ? settings.description
+                : bridge.previewCommand(settings.id, command),
+            initialSection: _section,
+            onLoaded: widget.onLoaded,
+            onSection: (section) => _section = section,
+            showDetails: _details,
+            onOpenDetails: () => setState(() => _details = true),
+          ),
+        ],
       ),
     );
   }

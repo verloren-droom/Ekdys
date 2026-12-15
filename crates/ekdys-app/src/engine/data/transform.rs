@@ -5,10 +5,10 @@ use crate::engine::{
     Engine, RequestControl, SelectionJob, json_budget::serialize_json_with_budget, protocol::one,
 };
 use ekdys_core::{CallTicket, Capability, JsonObject, MAX_JSON_BYTES};
-use serde::{Deserialize, de};
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
-const MAX_RECORD_BYTES: usize = 32 * 1024;
+use crate::engine::administration::{MAX_RECORD_BYTES, TransformOutput};
 
 pub(in super::super) struct PendingTransform {
     record: String,
@@ -18,26 +18,6 @@ pub(in super::super) struct PendingTransform {
     guards: Vec<(String, Option<u64>)>,
     projected: Vec<(String, Option<u64>)>,
     file_limit: Option<Option<u64>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Output {
-    #[serde(rename = "dataVersion", deserialize_with = "one")]
-    _data_version: u8,
-    #[serde(deserialize_with = "replacement")]
-    value: Option<Zeroizing<String>>,
-    #[serde(deserialize_with = "super::action::bounded::<_, MAX_DATA_BYTES>")]
-    response: Zeroizing<String>,
-}
-
-fn replacement<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<Zeroizing<String>>, D::Error> {
-    #[derive(Deserialize)]
-    struct Text(
-        #[serde(deserialize_with = "super::action::bounded::<_, MAX_RECORD_BYTES>")]
-        Zeroizing<String>,
-    );
-    Option::<Text>::deserialize(d).map(|text| text.map(|Text(text)| text))
 }
 
 impl Engine {
@@ -175,11 +155,7 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
         read_only: bool,
     ) -> Result<DataResult, &'static str> {
-        if raw.len() > MAX_JSON_BYTES {
-            return Err("invalid_storage_action");
-        }
-        let JsonObject(output): JsonObject<Output> =
-            serde_json::from_str(raw).map_err(|_| "invalid_storage_action")?;
+        let output = TransformOutput::parse(raw)?;
         if self.storage_generation != pending.storage_generation {
             return Err("storage_revision_conflict");
         }

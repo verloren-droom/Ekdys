@@ -1,4 +1,7 @@
 //! Isolated development session. Only synthetic widget state crosses a reload.
+mod administration;
+pub(super) use administration::{close, command, mount};
+
 use super::{
     ApprovalStore, CallError, Channel, Connection, Instant, Operation, Package, Path, Runtime,
     Value, WIDGET_LIFETIME, WidgetAction, WidgetSession, run_gui,
@@ -18,6 +21,7 @@ pub(super) fn allowed(operation: &Operation) -> bool {
     matches!(
         operation,
         Operation::Preview { .. }
+            | Operation::PreviewCommand { .. }
             | Operation::Action(WidgetAction { device: None, .. })
             | Operation::Close { .. }
             | Operation::Shutdown {}
