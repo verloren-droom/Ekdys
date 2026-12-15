@@ -157,15 +157,20 @@ def pack(output):
                                     "purpose": "Manage test records", "required": True}]
         metadata.write_text(json.dumps(manifest), encoding="utf-8")
         (consumer / "src/client/labels.js").write_text('export const label = "first";')
-        (server / "plugin.js").write_text(
+        (server / "plugin.js").write_text('globalThis.handle = () => "production";')
+        (server / "preview.js").write_text(
             'import { label } from "../client/labels.js";'
-            'globalThis.handle = () => EKDYS_PREVIEW ? label : "production";')
+            'globalThis.handle = () => label;')
         env["EKDYS_TEST_SERVER_PREVIEW"] = "1"
         run(["npm", "run", "dev", "--", "--target", "server"], consumer)
         run(["node", str(tool), "build", "--replace"], consumer)
         production = (exported / "server/plugin.js").read_bytes()
         if b"production" not in production or b"second" in production:
             raise ValueError("server export retained preview-only data")
+        (server / "plugin.js").write_text('import "./preview.js";')
+        run(["node", str(tool), "build", "--replace"], consumer, expected=1)
+        if production != (exported / "server/plugin.js").read_bytes():
+            raise ValueError("a preview import replaced the production package")
         return archive.replace(output / archive.name)
 
 

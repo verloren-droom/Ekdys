@@ -1,7 +1,6 @@
-import type { WidgetView, WidgetLocalization, WidgetListItem, JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { WidgetView, WidgetLocalization, JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { languageAlternatives } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 import { MAX_QUERY_BYTES, MESSAGE_PAGE_SIZE } from "../shared/limits.js";
-import { normalizeForMatch, searchQuery } from "../shared/text.js";
 
 export type SearchMessages = Record<"searchHistory" | "searchHint" | "searchResults" | "noMatches" | "moreMatches", string>;
 export type SearchState = { query: string; before: number | null; matches: { sequence: number; text: string }[] };
@@ -10,21 +9,6 @@ export const startSearch = "search-history";
 export const submitSearch = "search-text";
 export const selectMatch = "search-match";
 export const closeSearch = "close-search";
-
-export function previewSearch(messages: WidgetListItem[], query: string, before: number | null) {
-  const normalized = searchQuery(query);
-  if (!normalized) return undefined;
-  const matches: SearchState["matches"] = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const item = messages[i]!;
-    const sequence = Number(item.id.slice(1));
-    if ((before !== null && sequence >= before) || !item.text ||
-        !normalizeForMatch(item.text).includes(normalized)) continue;
-    if (matches.length === MESSAGE_PAGE_SIZE) return { query, matches, before: matches.at(-1)!.sequence };
-    matches.push({ sequence, text: item.text });
-  }
-  return { query, matches, before: null };
-}
 
 export function searchPage(query: string, response?: Record<string, JsonValue>): SearchState {
   if (!response) return { query, before: null, matches: [] };

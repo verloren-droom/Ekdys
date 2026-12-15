@@ -1,5 +1,6 @@
-import { checkWorkspace } from "./workspace.mjs";
+import { checkPreview, checkWorkspace } from "./workspace.mjs";
 
-export function check({ script }) {
+export async function check({ script, preview }) {
   checkWorkspace(script);
+  checkPreview(await preview());
 }

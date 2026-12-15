@@ -68,7 +68,7 @@ function checkRequestBody(provider, request, model) {
   }
 }
 
-export function checkWorkspace(script) {
+function loadWorkspace(script) {
   const context = vm.createContext(Object.create(null), {codeGeneration: { strings: false, wasm: false }});
   new vm.Script(script).runInContext(context, { timeout: 100 });
   const invoke = new vm.Script("JSON.stringify(handle(input))");
@@ -79,6 +79,37 @@ export function checkWorkspace(script) {
     if (output.payload.actionRejected) return output.payload;
     return parseWidgetSnapshot(JSON.stringify(output.payload));
   }
+  return dispatch;
+}
+
+export function checkPreview(script) {
+  const dispatch = loadWorkspace(script);
+  let state = null;
+  function render(action, value) {
+    const event = action ? {action, value} : null;
+    const next = dispatch(state, event, []);
+    if (!event && state) assert.deepEqual(next.state, state);
+    state = next.state;
+    assert(next.view.actions.every(action => action.https === undefined));
+    assert.equal(next.view.input?.https, undefined);
+    return next.view;
+  }
+
+  render();
+  const providers = render("settings").actions;
+  const provider = providers.find(item => item.id !== "custom" && item.id !== "back");
+  const models = render(provider.id).actions.filter(item => item.id.startsWith("select-model-"));
+  assert(models.length > 0);
+  render(models[0].id);
+  const answer = render("ask", "Hello").text;
+  assert.equal(answer, models[0].label + " · Hello");
+  assert.equal(render().text, answer);
+  assert.equal(render("history").page.type, "form");
+}
+
+export function checkWorkspace(script) {
+  assert.doesNotMatch(script, /preview-small|preview-large/);
+  const dispatch = loadWorkspace(script);
   const offline = dispatch(null, null, []);
   assert.deepEqual(offline.view.actions, []);
   assert.equal(offline.view.input, undefined);

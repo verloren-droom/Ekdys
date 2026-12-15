@@ -8,9 +8,7 @@ import { mentionHighlights } from "../shared/mentions.js";
 import { messageExcerpt } from "../shared/message-excerpt.js";
 import { MAX_TEXT_BYTES } from "../shared/limits.js";
 import { groupAction, groupDetails, groupView, returnToChat, type GroupMessages, type GroupPanel } from "./group-details.js";
-import { closeSearch, previewSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
-
-declare const EKDYS_PREVIEW: boolean;
+import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
 
 export type ConnectionMessages = SearchMessages & GroupMessages & Record<
   "title" | "navigationLabel" | "emptyDirectory" | "chooseConversation" |
@@ -27,7 +25,7 @@ type Entry = Preferences & {
   lastMessageSequence?: number; lastMessagePreview?: string | null; unreadCount?: number;
 };
 type ChatItem = WidgetListItem & { attachmentSlot?: number; senderDeleted?: true; quoteAuthorDeleted?: true };
-type State = {
+export type State = {
   entries: Entry[];
   incoming: number;
   unreadBefore?: number;
@@ -56,18 +54,18 @@ export function resumableConversation(state: JsonValue): JsonValue {
   return conversation;
 }
 
-const conversationAction = "conversation";
+export const conversationAction = "conversation";
 const nextPage = "next-page";
 const older = "older-messages";
 const newer = "newer-messages";
 const latest = "latest-messages";
-const optionsAction = "conversation-options";
+export const optionsAction = "conversation-options";
 const toggleMute = "toggle-conversation-mute";
 const togglePin = "toggle-conversation-pin";
 const removeFriendAction = "remove-friend";
 const confirmRemoval = "confirm-remove-friend";
 const notifyMessages = "notify-new-messages";
-const send = "send-message";
+export const send = "send-message";
 export const syncConversation = "sync-active-view";
 const maxMessages = 12;
 const emptyHistory = { selected: null, nextBefore: null, nextNewer: null, messages: [] };
@@ -91,7 +89,7 @@ function number(value: JsonValue | undefined): number {
   return value;
 }
 
-function sequenceOf(item: WidgetListItem): number {
+export function sequenceOf(item: WidgetListItem): number {
   return Number(item.id.slice(1));
 }
 
@@ -122,7 +120,7 @@ function preferences(item: Record<string, JsonValue>): Preferences {
   return { pinned, muted };
 }
 
-function preferenceChange(action: string | undefined, raw: string | undefined): Partial<Preferences> | undefined {
+export function preferenceChange(action: string | undefined, raw: string | undefined): Partial<Preferences> | undefined {
   if (raw !== "true" && raw !== "false") return;
   const enabled = raw === "true";
   switch (action) {
@@ -485,11 +483,11 @@ export function connected(
         !update.entries.some(entry => entry.key === current.selected)) {
       const entries = current.entries.map(entry => update.entries.find(fresh => fresh.key === entry.key) ?? entry);
       return conversationView({ ...current, incoming: update.incoming, entries },
-        fallback, catalogs, undefined, shouldNotify(input, state, entries));
+        fallback, catalogs, { notify: shouldNotify(input, state, entries) });
     }
     return conversationView({ ...current, entries: update.entries,
       incoming: update.incoming, nextAfter: update.nextAfter,
-    }, fallback, catalogs, undefined, shouldNotify(input, state, update.entries));
+    }, fallback, catalogs, { notify: shouldNotify(input, state, update.entries) });
   }
   if (syncing && state && target && projection) {
     const updated = window(state, target, projection, caller, false, catalogs[fallback]!.deletedAccount);
@@ -504,8 +502,9 @@ export function connected(
           ? state.nextBefore : sequenceOf(updated.messages[0]!);
       }
     }
-    return conversationView({ ...updated, syncDirectory: true }, fallback, catalogs, undefined,
-      shouldNotify(input, state, updated.entries));
+    return conversationView({ ...updated, syncDirectory: true }, fallback, catalogs, {
+      notify: shouldNotify(input, state, updated.entries),
+    });
   }
   if (action === send && projection?.status !== "sent") return { actionRejected: true };
   if (change && state && target) {
@@ -571,67 +570,12 @@ export function connected(
   }
   const sentOutsideHistory = action === send &&
     !next.messages.some(message => sequenceOf(message) === projection?.sequence);
-  return conversationView(next, fallback, catalogs, expired ? "retractExpired" :
-    projection === null ? "requestFailed" : sentOutsideHistory ? "sentOutsideHistory" : undefined);
+  const notice = expired ? "retractExpired" : projection === null ? "requestFailed" :
+    sentOutsideHistory ? "sentOutsideHistory" : undefined;
+  return conversationView(next, fallback, catalogs, { notice });
 }
 
-// The preview owns only a synthetic conversation. Use the normal projection
-// and rendering functions so a save also refreshes the currently open menu.
-export function previewConversation(input: WidgetInput, fallback: string, catalogs: Record<string, ConnectionMessages>) {
-  const caller = "a".repeat(32);
-  const peer = "b".repeat(32);
-  const key = "peer:" + peer;
-  const state: State = (input.state as State | null) ?? {
-    ...emptyHistory, incoming: 0, nextAfter: null, selected: key,
-    entries: [{key, name: "Alex", muted: false, pinned: false}],
-    messages: [{id: "m1", side: "incoming", sender: "Alex", senderId: "user:" + peer, text: "Hello!"}],
-    readThrough: 1,
-  };
-  const entry = state.entries[0]!;
-  const event = input.event;
-  const rejected = { actionRejected: true as const };
-  if (!event) {
-    if (state.search) return { widgetVersion: 1 as const, state, view: searchView(state.search, fallback, catalogs) };
-    return state.options ? optionsView(state, entry, fallback, catalogs) : conversationView(state, fallback, catalogs);
-  }
-  if (state.search || event.action === startSearch) {
-    const { options, search, ...conversation } = state;
-    if (event.action === closeSearch || event.action === selectMatch &&
-        search?.matches.some(match => "m" + match.sequence === event.value)) {
-      return conversationView(conversation, fallback, catalogs);
-    }
-    let page: SearchState | undefined;
-    if (options && event.action === startSearch) page = searchPage("");
-    if (search && event.action === submitSearch && event.value) page = previewSearch(state.messages, event.value, null);
-    if (search?.before && event.action === selectMatch && event.value === "more") {
-      page = previewSearch(state.messages, search.query, search.before);
-    }
-    if (!page) return rejected;
-    return { widgetVersion: 1 as const, state: { ...conversation, search: page }, view: searchView(page, fallback, catalogs) };
-  }
-  if (event.action === send && event.value?.trim()) {
-    const sequence = sequenceOf(state.messages.at(-1)!) + 1;
-    const sent = appendSent(state, {sequence}, event, caller);
-    return conversationView({...sent, nextBefore: null}, fallback, catalogs);
-  }
-  const change = preferenceChange(event.action, event.value);
-  if (change) {
-    const updated = {...entry, ...change};
-    return optionsView({...state, entries: [updated]}, updated, fallback, catalogs);
-  }
-  if (event.action === optionsAction) return optionsView({...state, options: "menu"}, entry, fallback, catalogs);
-  if (event.action === returnToChat || event.action === conversationAction) {
-    const {options: _options, ...conversation} = state;
-    return conversationView(conversation, fallback, catalogs);
-  }
-  if (event.action === "retract" && event.value &&
-      state.messages.some(item => item.id === event.value && item.side === "outgoing" && item.text != null)) {
-    return conversationView(withdraw(state, event.value), fallback, catalogs);
-  }
-  return rejected;
-}
-
-function optionsView(
+export function optionsView(
   state: State, target: Entry, fallback: string, catalogs: Record<string, ConnectionMessages>,
   notice?: "conversationLimit",
 ): WidgetSnapshot {
@@ -677,18 +621,22 @@ function optionsView(
   };
 }
 
-function conversationView(
+export function conversationView(
   next: State, fallback: string, catalogs: Record<string, ConnectionMessages>,
-  notice?: "retractExpired" | "requestFailed" | "sentOutsideHistory" | "conversationLimit",
-  notification = false,
+  { notice, notify, local = false }: {
+    notice?: "retractExpired" | "requestFailed" | "sentOutsideHistory" | undefined;
+    notify?: boolean;
+    local?: boolean;
+  } = {},
 ): WidgetSnapshot {
   const group = next.selected?.startsWith("group:");
   const selected = next.entries.find(entry => entry.key === next.selected);
-  const directoryCommands = EKDYS_PREVIEW ? [] : [
+  const directoryCommands = local ? [] : [
     ["create-group", "createGroup", "groupAdd"],
     ["add-contacts", "addContacts", "personAdd"],
     ["requests", "requests", "inbox"],
   ] as const;
+  const attachments = !local && next.selected !== null;
   const directoryActions = [...directoryCommands.map(([id]) => id), ...(next.nextAfter === null ? [] : [nextPage])];
   const pins: string[] = [];
   let selectedId: string | null = null;
@@ -736,7 +684,8 @@ function conversationView(
         [`action.${latest}`]: messages.latestMessages,
       }),
       ...(next.selected === null ? {} : { [`action.${optionsAction}`]: messages.conversationOptions }),
-      ...(next.selected === null ? {} : { input: messages.writeMessage, "attachments.label": messages.sendAttachment }),
+      ...(next.selected === null ? {} : { input: messages.writeMessage }),
+      ...(attachments ? { "attachments.label": messages.sendAttachment } : {}),
     };
     return { ...label(messages), labels: {
       ...labels,
@@ -752,11 +701,11 @@ function conversationView(
       text: defaultText.text,
       trayLabel: defaultText.trayLabel,
       layout: "conversation",
-      ...(EKDYS_PREVIEW ? {} : { syncAction: syncConversation, shortcutActions: ["create-group", "requests"] }),
-      ...(notification ? { notificationAction: notifyMessages } : {}),
+      ...(local ? {} : { syncAction: syncConversation, shortcutActions: ["create-group", "requests"] }),
+      ...(notify ? { notificationAction: notifyMessages } : {}),
       ...(next.incoming>0 ? {statusItems:[{id:"requests",label:messages.requests,icon:"inbox",count:next.incoming,action:"requests"}]} : {}),
       actions: [
-        ...(notification ? [{
+        ...(notify ? [{
           id: notifyMessages, label: messages.newMessages, device: "client.notification.show" as const,
         }] : []),
         ...directoryCommands.map(([id, key, icon]) => ({ id, label: messages[key], icon })),
@@ -778,9 +727,9 @@ function conversationView(
           ...(item.attachmentBytes === undefined ? {} : { text: item.attachmentName ?? messages.imageMessage }),
           ...(menuAction ? { menuAction } : {}), ...(item.quote ? { quoteAction: "locate-quote" } : {}) };
       }),
-      ...(next.selected === null || EKDYS_PREVIEW ? {} : {
+      ...(attachments ? {
         attachments: { pageUpload: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? MAX_ATTACHMENT_BYTES, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
-      }),
+      } : {}),
       ...(next.selected === null ? {} : {
         input: { id: send, label: messages.writeMessage, maxBytes: MAX_TEXT_BYTES,
           ...(next.selected.startsWith("group:") && next.members?.length ? { suggestions: next.members.map(({ id, name }) => ({ label: name, value: "@" + id })) } : {}) },
@@ -803,7 +752,7 @@ function conversationView(
   };
 }
 
-function withdraw(state: State, id: string): State {
+export function withdraw(state: State, id: string): State {
   const entries = state.entries.map(entry =>
     entry.key === state.selected && "m" + entry.lastMessageSequence === id
       ? { ...entry, lastMessagePreview: null } : entry);
@@ -817,7 +766,7 @@ function withdraw(state: State, id: string): State {
   }) };
 }
 
-function appendSent(
+export function appendSent(
   state: State, receipt: Record<string, JsonValue>, event: WidgetInput["event"], caller: string,
 ): State {
   if (event?.value === undefined || state.selected === null) fail();

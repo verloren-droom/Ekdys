@@ -41,7 +41,20 @@ macOS 通过系统登记的应用标识查找，Windows 使用安装器登记的
 
 看到 `Preview ready` 后即可操作窗口。SDK 监听文件变更，合并连续保存，脚本、清单或资源的输出发生变化时自动重绘。重复保存相同内容会保留原画面。构建失败时查看终端提示，修复后保存即可恢复。关闭窗口或按 Ctrl+C 结束。
 
-预览在本地使用临时状态和空授权。需要账号、网络或设备的插件可在入口用编译期布尔常量 `EKDYS_PREVIEW` 选择示例数据。TypeScript 中可声明 `declare const EKDYS_PREVIEW: boolean;`。预览时该值为 `true`，正式构建时为 `false`。真实授权和系统交互通过安装插件验证。
+默认运行正式入口，直接使用插件自身的初始状态。普通插件和管理员设置可以省略预览数据。预览只使用本地临时状态，外部授权为空。
+
+需要展示联网后的界面时，可在对应目标的 `plugin.ts` 或 `plugin.js` 旁添加一个 `preview.ts` 或 `preview.js`。例如已有处理器 `handle` 从 `workspace.ts` 导出，且它的状态包含 `items`，则开发入口只需为首次绘制提供示例值。
+
+```ts
+import type { WidgetHandler } from "@ekdys/plugin-sdk";
+import { handle } from "./workspace.js";
+
+const preview: WidgetHandler = input =>
+  handle({ ...input, state: input.state ?? { items: ["示例"] } });
+Object.assign(globalThis, { handle: preview });
+```
+
+保存时会自动切换入口，删除开发入口即可恢复默认预览。两种入口共用清单、资源、语言和处理器协议。正式导出会检查插件依赖，避免意外引入开发入口。真实授权和系统交互通过安装插件验证。
 
 控件处理器首次收到 `state: null` 和 `event: null`。保存后的重绘会带回当前状态和 `event: null`，此时应原样返回该状态。状态结构变化后可在窗口中重置。以下代码可直接放进初始化的客户端入口。
 

@@ -1,25 +1,29 @@
 import { runPython } from "./python.mjs";
 import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseManifest } from "../dist/ekdys-sdk.js";
 import { bundleScript } from "./bundle.mjs";
 import { fileInfo, loadLanguages, localizeNavigation, readJson } from "./languages.mjs";
 
+async function findEntry(directory, name) {
+  const ts = join(directory, name + ".ts");
+  const js = join(directory, name + ".js");
+  const [typescript, javascript] = await Promise.all([ts, js].map(fileInfo));
+  if (typescript && javascript) throw new Error(`${directory}: choose either ${name}.ts or ${name}.js`);
+  if (typescript) return { input: ts, size: typescript.size };
+  if (javascript) return { input: js, size: javascript.size };
+}
+
 export async function locateTarget(project, target) {
   const directory = join(project, "src", target);
   const manifestPath = join(directory, "plugin.json");
-  const ts = join(directory, "plugin.ts");
-  const js = join(directory, "plugin.js");
-  const [manifestFile, typescript, javascript] = await Promise.all([manifestPath, ts, js].map(fileInfo));
-  if (!manifestFile && !typescript && !javascript) return undefined;
-  if (!manifestFile) throw new Error(`${manifestPath}: missing plugin manifest`);
-  if (Boolean(typescript) === Boolean(javascript)) {
-    throw new Error(`${directory}: provide exactly one plugin.ts or plugin.js entry`);
-  }
-  const input = typescript ? ts : js;
-  return { directory, manifestPath, input, size: (typescript ?? javascript).size };
+  const [manifest, entry] = await Promise.all([fileInfo(manifestPath), findEntry(directory, "plugin")]);
+  if (!manifest && !entry) return undefined;
+  if (!manifest) throw new Error(`${manifestPath}: missing plugin manifest`);
+  if (!entry) throw new Error(`${directory}: provide a plugin.ts or plugin.js entry`);
+  return { directory, manifestPath, ...entry };
 }
 
 export async function readTarget(project, target) {
@@ -38,14 +42,21 @@ export async function readTarget(project, target) {
   return { directory, rendered, parsed, input, languages };
 }
 
-export function compileTarget(project, { input, languages }, { preview = false, onInputs } = {}) {
+export async function compileTarget(project, { input, directory, languages }, { preview = false, onInputs } = {}) {
+  if (preview) {
+    const entry = await findEntry(directory, "preview");
+    if (entry && !entry.size) throw new Error(`${entry.input}: implement the preview entry before running dev`);
+    input = entry?.input ?? input;
+  }
   return bundleScript({
     input, cwd: project, platform: "neutral",
-    transform: { define: {
-      EKDYS_PREVIEW: preview ? "true" : "false",
-      ...(languages && { EKDYS_LANGUAGES: JSON.stringify(languages) }),
-    } },
-  }, onInputs);
+    transform: { define: languages ? { EKDYS_LANGUAGES: JSON.stringify(languages) } : {} },
+  }, files => {
+    if (!preview && files.some(path => /^src[/\\](client|server)[/\\]preview\.[jt]s$/i.test(relative(project, path)))) {
+      throw new Error("A production plugin cannot import a preview entry.");
+    }
+    onInputs?.(files);
+  });
 }
 
 export async function buildPlugin(project, {
@@ -82,7 +93,10 @@ export async function buildPlugin(project, {
       const { directory, rendered, parsed, languages } = files;
       const { target } = parsed;
       const code = await compileTarget(project, files);
-      await check?.({ target, script: code, languages, manifest: parsed });
+      await check?.({
+        target, script: code, languages, manifest: parsed,
+        preview: () => compileTarget(project, files, { preview: true }),
+      });
       const script = join(scratch, `${target}.js`);
       const selectedManifest = join(scratch, `${target}.json`);
       await writeFile(script, code, { flag: "wx" });

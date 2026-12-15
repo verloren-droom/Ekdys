@@ -65,14 +65,19 @@ def main():
 
     dependency = root / "shared.ts"
     dependency.write_bytes(b"export const label = ;")
-    entry.write_bytes(b'import { label } from "../../shared.ts"; globalThis.handle = () => label;')
+    preview = entry.with_name("preview.ts")
+    preview.write_bytes(b'import { label } from "../../shared.ts"; globalThis.handle = () => label;')
     receive(failed)
-    dependency.write_bytes(b'export const label = EKDYS_PREVIEW ? "preview-only" : "package-only";')
+    dependency.write_bytes(b'export const label = "preview-only";')
     manifest, script, resources = read_build()
-    if manifest != original[0] or resources != original[2] or b"preview-only" not in script or b"package-only" in script:
+    if manifest != original[0] or resources != original[2] or b"preview-only" not in script or b"Tasks" in script:
         raise ValueError("Fixing the imported module did not restore the preview")
     print("preview-ready", flush=True)
-    entry.write_bytes(code)
+    duplicate = entry.with_name("preview.js")
+    duplicate.write_bytes(b"globalThis.handle = () => 1;")
+    receive(failed)
+    duplicate.unlink()
+    preview.unlink()
     receive(original)
 
     language = root / "src/client/languages/zh.json"

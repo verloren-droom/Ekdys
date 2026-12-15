@@ -14,7 +14,7 @@
 预览需要支持预览协议的 macOS、Windows 或 Linux 桌面客户端。SDK 优先使用显式指定的 `EKDYS_CLIENT` 应用目录或可执行文件。自动发现时，第一方项目先检查仓库的桌面构建，再使用系统应用登记或 Linux 的命令搜索路径，按包内协议声明筛选。客户端从独立入口启动，与当前主窗口并存。初始化和构建可独立完成。
 
 - SDK 通过文件系统事件监听目标的构建输入，复用[正式构建](../../sdk/ts/tools/build.mjs)。只改代码时在现有进程中重编脚本，复用已验证的清单和资源。连续保存合并，只有最新输出与上次成功的脚本、清单或资源有差异时才提交。出错后的首次成功构建始终提交，以清除错误提示。
-- SDK 校验原始清单后，在内存中清空预览清单的权限。依赖账号或设备的插件可通过 `EKDYS_PREVIEW` 选择本地合成数据。客户端通过[私有进程通道](../contracts/host/client-ui.md#独立开发预览)转交构建内容，复用 Rust 宿主的包校验、隔离 worker 和控件会话。真实账号、设备权限和系统集成通过正常安装插件验收。
+- SDK 校验原始清单后，在内存中清空预览清单的权限。默认运行正式入口，依赖外部数据的插件可将合成数据放在目标目录的可选 `preview.ts` 或 `preview.js` 中，共用正式处理器和绘制函数。客户端通过[私有进程通道](../contracts/host/client-ui.md#独立开发预览)转交构建内容，复用 Rust 宿主的包校验、隔离 worker 和控件会话。真实账号、设备权限和系统集成通过正常安装插件验收。
 - 客户端工作区和管理员设置分别复用 [PluginWorkspace](../../apps/ekdys-client/lib/widgets/workspace/plugin_workspace.dart) 和 [ServerPluginAdministration](../../apps/ekdys-client/lib/widgets/server/server_plugin_administration.dart)。启动方负责关闭监听和回收进程。
 - 服务端插件需声明 `ui.administration`。CLI 在本地隔离执行插件的管理命令，与服务端共用目录和记录变换协议。虚拟账号和临时记录仅供当前预览窗口使用。同一插件刷新后沿用这些记录，按首个操作标识恢复当前分区。重置、过期、更换插件身份或关窗时释放记录。
 
