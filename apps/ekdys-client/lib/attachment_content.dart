@@ -32,7 +32,8 @@ final class AttachmentContent {
   Uint8List? _lastBlock;
   int _lastOffset = -1;
 
-  Uint8List? get bytes => _closed ? null : _bytes;
+  late final _view = _bytes?.asUnmodifiableView();
+  Uint8List? get bytes => _closed ? null : _view;
   String get digest {
     if (_closed) throw StateError('attachment_closed');
     return _digest ??= (Sha256Accumulator()..add(_bytes!)).finish();
@@ -115,7 +116,7 @@ final class AttachmentContent {
     if (_closed) throw StateError('attachment_closed');
     _readers++;
     try {
-      if (_bytes case final memory?) {
+      if (_view case final memory?) {
         yield memory;
         return;
       }
@@ -131,7 +132,7 @@ final class AttachmentContent {
           );
           try {
             if (_closed) throw StateError('attachment_closed');
-            yield block;
+            yield block.asUnmodifiableView();
           } finally {
             block.fillRange(0, block.length, 0);
           }
@@ -194,8 +195,8 @@ final class AttachmentContent {
     _readers++;
     Uint8List? scratch;
     try {
-      if (_bytes case final memory?) {
-        return await use(memory.asUnmodifiableView());
+      if (_view case final memory?) {
+        return await use(memory);
       }
       scratch = Uint8List(size);
       var offset = 0;

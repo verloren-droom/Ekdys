@@ -63,16 +63,39 @@ bool supportsFileAttachmentPreview(String name) =>
     textFileFormats.contains(attachmentExtension(name)) ||
     attachmentMediaFormat(name) != null;
 
-String attachmentText(Uint8List bytes) {
+String attachmentText(Uint8List bytes, {bool atStart = true}) {
   final text = utf8.decode(bytes);
   _validateText(text);
+  // The decoder strips a BOM even when decoding a page in the middle.
+  if (!atStart &&
+      bytes.length >= 3 &&
+      bytes[0] == 0xef &&
+      bytes[1] == 0xbb &&
+      bytes[2] == 0xbf) {
+    return '\ufeff$text';
+  }
   return text;
 }
 
+final _invalidText = RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]');
+
 void _validateText(String text) {
-  if (RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]').hasMatch(text)) {
+  if (_invalidText.hasMatch(text)) {
     throw const FormatException('attachment_file_invalid');
   }
+}
+
+// Only the final three bytes can start an incomplete UTF-8 scalar.
+int _missingUtf8Bytes(Uint8List bytes) {
+  for (var count = 1; count <= 3 && count <= bytes.length; count++) {
+    final lead = bytes[bytes.length - count];
+    if (lead < 0x80) return 0;
+    if (lead < 0xc0) continue;
+    if (lead < 0xe0) return 2 - count;
+    if (lead < 0xf0) return 3 - count;
+    return 4 - count;
+  }
+  return 0;
 }
 
 // Each page owns characters starting within its range. Read at most three
@@ -85,24 +108,25 @@ Future<String> attachmentTextPage(AttachmentContent source, int index) async {
   try {
     var first = 0;
     if (start != 0) {
-      while (first < bytes.length && (bytes[first] & 0xc0) == 0x80) {
+      while (first < 3 &&
+          first < bytes.length &&
+          (bytes[first] & 0xc0) == 0x80) {
         first++;
       }
     }
     final body = Uint8List.sublistView(bytes, first);
-    if (start + bytes.length == source.size) return attachmentText(body);
-    final next = await source.readAt(start + bytes.length, 3);
+    final end = start + bytes.length;
+    final missing = _missingUtf8Bytes(body);
+    if (missing <= 0 || end == source.size) {
+      return attachmentText(body, atStart: start == 0);
+    }
+    final next = await source.readAt(end, missing);
     try {
-      var extra = 0;
-      while (extra < next.length && (next[extra] & 0xc0) == 0x80) {
-        extra++;
-      }
-      if (extra == 0) return attachmentText(body);
-      final page = Uint8List(body.length + extra)
+      final page = Uint8List(body.length + next.length)
         ..setAll(0, body)
-        ..setRange(body.length, body.length + extra, next);
+        ..setAll(body.length, next);
       try {
-        return attachmentText(page);
+        return attachmentText(page, atStart: start == 0);
       } finally {
         page.fillRange(0, page.length, 0);
       }
@@ -223,6 +247,12 @@ Future<List<LocalAttachment>> readAttachmentSources(
     }
     return files;
   } catch (_) {
+    // Inline payloads can still be waiting behind an expired native source.
+    for (final result in results.skip(files.length)) {
+      if (result case {'bytes': final Uint8List bytes}) {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    }
     await Future.wait(files.map((file) => file.clear()));
     rethrow;
   }

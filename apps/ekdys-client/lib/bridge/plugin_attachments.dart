@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
 import '../attachment_content.dart';
@@ -155,8 +154,6 @@ PluginAttachments parsePluginAttachments(
   );
 }
 
-final _attachmentSha256 = RegExp(r'^[a-f0-9]{64}$');
-bool isAttachmentSha256(String value) => _attachmentSha256.hasMatch(value);
 String checkedAttachmentName(Object? value) {
   final name = boundedText(value, 64);
   if (name.startsWith('.') ||
@@ -166,9 +163,6 @@ String checkedAttachmentName(Object? value) {
   }
   return displayTitle(name);
 }
-
-String pluginAttachmentSha256(Uint8List bytes) =>
-    sha256.convert(bytes).toString();
 
 typedef PluginAttachmentKey = ({
   String navigation,
@@ -185,10 +179,10 @@ final class PluginAttachmentCache {
 
   bool contains(PluginAttachmentKey key) => _attachments.containsKey(key);
 
-  Uint8List? reuse(PluginAttachmentKey key, Uint8List firstPart) {
+  Uint8List? reuse(PluginAttachmentKey key, Uint8List firstPart, int length) {
     final bytes = _attachments[key];
     if (bytes == null) return null;
-    if (firstPart.length > bytes.length) {
+    if (bytes.length != length || firstPart.length > length) {
       discard(key);
       return null;
     }

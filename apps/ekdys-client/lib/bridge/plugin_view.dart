@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../navigation/navigation_badge.dart';
+import '../sha256.dart';
 import 'device_access.dart';
 import 'plugin_metadata.dart';
 import 'plugin_attachments.dart';
@@ -1067,7 +1068,7 @@ List<PluginListItem> _parseItems(
     if (item.containsKey('attachmentBytes') &&
         (!validAttachmentLength(attachmentBytes) ||
             attachmentSha256 is! String ||
-            !isAttachmentSha256(attachmentSha256) ||
+            !isSha256Hex(attachmentSha256) ||
             !hasAttachments ||
             text == null)) {
       throw const FormatException('gui_items_invalid');

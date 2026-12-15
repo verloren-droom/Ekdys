@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
@@ -452,6 +453,9 @@ class _SettingsBridge extends ClientBridge {
     return true;
   }
 }
+
+String pluginAttachmentSha256(Uint8List bytes) =>
+    sha256.convert(bytes).toString();
 
 class _AttachmentPauseConnection extends CliConnection {
   _AttachmentPauseConnection({this.paged = false}) {
@@ -4636,15 +4640,30 @@ void main() {
         ]);
         if (runtime.paged) {
           final resumed = bridge.view!;
-          final cached = await bridge.readAttachment(
-            resumed,
-            resumed.items.single,
-            current: () => true,
-            cacheOnly: true,
+          for (final cacheOnly in [true, false]) {
+            final cached = await bridge.readAttachment(
+              resumed,
+              resumed.items.single,
+              current: () => true,
+              cacheOnly: cacheOnly,
+            );
+            expect(cached!.bytes, orderedEquals(runtime.bytes));
+            await cached.close();
+          }
+          runtime.bytes[0] ^= 1;
+          expect(
+            await bridge.readAttachment(
+              resumed,
+              resumed.items.single,
+              current: () => true,
+            ),
+            isNull,
           );
-          expect(cached!.bytes, orderedEquals(runtime.bytes));
-          await cached.close();
-          expect(runtime.actions.last, 'file:0');
+          expect(
+            bridge.hasCachedAttachment(resumed, resumed.items.single),
+            isFalse,
+          );
+          expect(runtime.actions.skip(3), ['file:0', 'file:0', 'file:0']);
         }
       } else {
         expect(result, isNull);
@@ -4671,18 +4690,23 @@ void main() {
     for (var message = 0; message < 16; message++) {
       cache.store(key(message), bytes);
     }
-    expect(cache.reuse(key(0, conversation: 'second'), firstPart), isNull);
-    final copy = cache.reuse(key(0), firstPart)!;
+    expect(cache.reuse(key(0, conversation: 'second'), firstPart, 4), isNull);
+    final copy = cache.reuse(key(0), firstPart, 4)!;
     copy[0] = 9;
     cache.store(key(16), bytes);
-    expect(cache.reuse(key(1), firstPart), bytes);
-    expect(cache.reuse(key(0), firstPart), bytes);
-    expect(cache.reuse(key(0), Uint8List.fromList([9, 2])), isNull);
-    expect(cache.reuse(key(0), firstPart), isNull);
+    expect(cache.reuse(key(1), firstPart, 4), bytes);
+    expect(cache.reuse(key(1), firstPart, 5), isNull);
+    expect(cache.contains(key(1)), isFalse);
+    expect(cache.reuse(key(0), firstPart, 4), bytes);
+    expect(cache.reuse(key(0), Uint8List.fromList([9, 2]), 4), isNull);
+    expect(cache.reuse(key(0), firstPart, 4), isNull);
     final large = Uint8List(512 * 1024);
     cache.store(key(17), large);
-    expect(cache.reuse(key(16), firstPart), bytes);
-    expect(cache.reuse(key(17), Uint8List.fromList([0]))?.length, large.length);
+    expect(cache.reuse(key(16), firstPart, 4), bytes);
+    expect(
+      cache.reuse(key(17), Uint8List.fromList([0]), large.length)?.length,
+      large.length,
+    );
     for (var message = 18; message <= 32; message++) {
       cache.store(key(message), large);
     }

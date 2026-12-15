@@ -1148,13 +1148,13 @@ class ClientBridge extends ChangeNotifier {
     bool cacheOnly = false,
   }) async {
     final key = _attachmentKey(observed, item);
-    if (key == null || (cacheOnly && !_attachmentCache.contains(key))) {
-      return null;
-    }
+    if (key == null) return null;
+    final cached = _attachmentCache.contains(key);
+    if (cacheOnly && !cached) return null;
     final attachments = observed.attachments!;
     final length = item.attachmentBytes!;
     final page =
-        !cacheOnly && attachments.pageTransfer && length > attachmentPartBytes;
+        !cached && attachments.pageTransfer && length > attachmentPartBytes;
     final chunkBytes = attachmentPartBytes * (page ? attachmentPageParts : 1);
     return await _withAttachmentTransfer(observed, control, () async {
       final owner = widgetGeneration;
@@ -1199,42 +1199,44 @@ class ClientBridge extends ChangeNotifier {
         return decoded;
       }
 
-      final first = await receive(0);
-      if (first == null) {
-        _attachmentCache.discard(key);
-        return null;
-      }
-      try {
-        final cached = _attachmentCache.reuse(key, first);
-        if (cached != null) {
-          if (cached.length == length) return AttachmentContent.memory(cached);
-          cached.fillRange(0, cached.length, 0);
+      if (cached) {
+        final first = await receive(0);
+        if (first == null) {
           _attachmentCache.discard(key);
+          return null;
         }
-        if (cacheOnly) return null;
-        Stream<Uint8List> parts() async* {
-          var offset = 0;
-          while (offset < length) {
-            final part = offset == 0 ? first : await receive(offset);
-            if (part == null) return;
-            try {
-              yield part;
-              offset += part.length;
-              if (control != null &&
-                  canContinue() &&
-                  (control.progress.paused ||
-                      offset == length ||
-                      elapsed.elapsed - lastUpdate >=
-                          const Duration(milliseconds: 125))) {
-                control.report(offset);
-                lastUpdate = elapsed.elapsed;
-              }
-            } finally {
-              part.fillRange(0, part.length, 0);
+        try {
+          final bytes = _attachmentCache.reuse(key, first, length);
+          return bytes == null ? null : AttachmentContent.memory(bytes);
+        } finally {
+          first.fillRange(0, first.length, 0);
+        }
+      }
+
+      Stream<Uint8List> parts() async* {
+        var offset = 0;
+        while (offset < length) {
+          final part = await receive(offset);
+          if (part == null) return;
+          try {
+            yield part;
+            offset += part.length;
+            if (control != null &&
+                canContinue() &&
+                (control.progress.paused ||
+                    offset == length ||
+                    elapsed.elapsed - lastUpdate >=
+                        const Duration(milliseconds: 125))) {
+              control.report(offset);
+              lastUpdate = elapsed.elapsed;
             }
+          } finally {
+            part.fillRange(0, part.length, 0);
           }
         }
+      }
 
+      try {
         final content = await AttachmentContent.capture(
           parts(),
           length: length,
@@ -1248,8 +1250,6 @@ class ClientBridge extends ChangeNotifier {
         return content;
       } on FormatException {
         return null;
-      } finally {
-        first.fillRange(0, first.length, 0);
       }
     });
   }

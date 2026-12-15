@@ -82,20 +82,23 @@ void main() {
         released = true;
         return null;
       });
+      final pending = Uint8List.fromList([1, 2, 3]);
       await expectLater(
         readAttachmentSources(
           [
             {'name': 'a.txt', 'source': 10},
             {'name': 'b.txt', 'source': 11},
+            {'name': 'c.txt', 'bytes': pending},
           ],
           maxBytes: null,
-          maxCount: 2,
+          maxCount: 3,
           formats: ['txt'],
           current: () => false,
         ),
         throwsFormatException,
       );
       expect(released, isTrue);
+      expect(pending, [0, 0, 0]);
     },
   );
 

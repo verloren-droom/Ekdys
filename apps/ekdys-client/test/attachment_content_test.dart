@@ -57,6 +57,9 @@ void main() {
       try {
         expect(content.digest, sha256.convert(input).toString());
         expect(content.bytes != null, size <= block);
+        if (content.bytes case final bytes?) {
+          expect(() => bytes[0] = 1, throwsUnsupportedError);
+        }
         final positions = [size - 1, 1, if (size > block) block, 0, block - 2];
         final reads = await Future.wait(
           positions.map((p) => content.readAt(p, 17)),
@@ -105,6 +108,41 @@ void main() {
     },
   );
 
+  test('a complete text page never opens the next encrypted block', () async {
+    final first = '\uFEFF${'A' * (block - 6)}中';
+    final content = await capture(Stream.value(utf8.encode('$first\nnext')));
+    try {
+      final file = temp.listSync(recursive: true).whereType<File>().single;
+      final writer = await file.open(mode: FileMode.append);
+      try {
+        await writer.truncate(await writer.length() - 1);
+      } finally {
+        await writer.close();
+      }
+      expect(await attachmentTextPage(content, 0), first.substring(1));
+      await expectLater(attachmentTextPage(content, 1), throwsFormatException);
+    } finally {
+      await content.close();
+    }
+  });
+
+  test('text pages preserve internal BOMs and every UTF-8 split', () async {
+    for (final scalar in ['é', '中', '🎵']) {
+      for (var split = 0; split < utf8.encode(scalar).length; split++) {
+        final prefix = 'A' * (block - split);
+        final text = '$prefix$scalar\uFEFF尾';
+        final content = await capture(Stream.value(utf8.encode(text)));
+        try {
+          final first = await attachmentTextPage(content, 0);
+          final second = await attachmentTextPage(content, 1);
+          expect(first + second, text);
+        } finally {
+          await content.close();
+        }
+      }
+    }
+  });
+
   test('invalid lengths, cancellation and stream failures release partial snapshots', () async {
     final input = fixture(block + 3);
     for (final length in [0, block, 9007199254740991]) {
@@ -145,6 +183,7 @@ void main() {
       final iterator = StreamIterator(content.blocks());
       expect(await iterator.moveNext(), isTrue);
       final borrowed = iterator.current;
+      expect(() => borrowed[0] = 1, throwsUnsupportedError);
       final closing = content.close();
       expect(content.close(), same(closing));
       expect(borrowed[1], 1);
@@ -157,29 +196,35 @@ void main() {
   );
 
   for (final size in [32, block + 1]) {
-    test('borrowed $size byte view is read-only and released on failure', () async {
-      final original = fixture(size);
-      final content = await capture(Stream.value(original));
-      final started = Completer<void>();
-      final finish = Completer<void>();
-      late Uint8List borrowed;
-      final reading = content.withBytes<void>((bytes) async {
-        borrowed = bytes;
-        started.complete();
-        await finish.future;
-        throw const FormatException('consumer failed');
-      });
-      await started.future;
-      final closing = content.close();
-      await Future<void>.delayed(Duration.zero);
-      expect(borrowed, orderedEquals(original));
-      expect(() => borrowed[0] = 7, throwsUnsupportedError);
-      finish.complete();
-      await expectLater(reading, throwsFormatException);
-      await closing;
-      expect(borrowed.every((value) => value == 0), isTrue);
-      await expectLater(content.withBytes((_) async => true), throwsStateError);
-    });
+    test(
+      'borrowed $size byte view is read-only and released on failure',
+      () async {
+        final original = fixture(size);
+        final content = await capture(Stream.value(original));
+        final started = Completer<void>();
+        final finish = Completer<void>();
+        late Uint8List borrowed;
+        final reading = content.withBytes<void>((bytes) async {
+          borrowed = bytes;
+          started.complete();
+          await finish.future;
+          throw const FormatException('consumer failed');
+        });
+        await started.future;
+        final closing = content.close();
+        await Future<void>.delayed(Duration.zero);
+        expect(borrowed, orderedEquals(original));
+        expect(() => borrowed[0] = 7, throwsUnsupportedError);
+        finish.complete();
+        await expectLater(reading, throwsFormatException);
+        await closing;
+        expect(borrowed.every((value) => value == 0), isTrue);
+        await expectLater(
+          content.withBytes((_) async => true),
+          throwsStateError,
+        );
+      },
+    );
   }
 
   test(
