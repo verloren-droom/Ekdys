@@ -39,9 +39,9 @@ void ReadFields(const Value* arguments, AccountRequest& request) {
       request.labels.emplace(*name, *text);
     } else if (*name == "emailLabels") {
       if (const auto* labels = std::get_if<flutter::EncodableMap>(&value)) {
-        for (const auto& [label, text] : *labels) {
+        for (const auto& [label, localized] : *labels) {
           const auto* id = std::get_if<std::string>(&label);
-          const auto* translation = std::get_if<std::string>(&text);
+          const auto* translation = std::get_if<std::string>(&localized);
           if (id && translation) request.email_labels.emplace(*id, *translation);
         }
       }
