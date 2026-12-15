@@ -18,7 +18,9 @@
 {"widgetVersion":1,"state":null,"event":null,"granted":[]}
 ```
 
-后续 state 来自上次已接受快照，event 的 `action` 对应当前视图中的动作 ID。普通按钮的输入示例见下方。
+本地控件可以沿用同一个处理器支持重绘。收到非空 `state` 和 `event: null` 时，按当前状态和授权重新绘制，原样返回状态。状态不兼容时返回错误。此约定仅用于本地合成数据，状态仍由宿主持有。账号工作区的请求及回执沿用各自的处理规则。 [独立预览提案](../../decisions/0030-plugin-development-preview.md)
+
+用户操作时 state 来自上次已接受快照，event 的 `action` 对应当前视图中的动作 ID。普通按钮的输入示例见下方。
 
 ```json
 {"widgetVersion":1,"state":{"count":0},"event":{"action":"increment"},"granted":[]}

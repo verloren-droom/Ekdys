@@ -193,6 +193,13 @@ fn ts_and_js_keep_identical_widget_state_across_fresh_workers() {
         assert_eq!(snapshot(&direct, &host), snapshot(&compiled, &host));
     }
     for (session, source) in [(&mut direct, &js), (&mut compiled, &ts)] {
+        let accepted = snapshot(session, &host);
+        let redraw = serde_json::json!({
+            "widgetVersion": 1, "state": accepted["state"], "event": null, "granted": [],
+        });
+        let output = evaluate(&host, &id, source, &redraw.to_string()).unwrap();
+        let rendered = WidgetSnapshot::parse(&output).unwrap();
+        assert_eq!(serde_json::to_value(rendered).unwrap(), accepted);
         let reset = session.action(&host, session.revision(), "reset").unwrap();
         session
             .dispatch(&host, reset, |input| evaluate(&host, &id, source, input))

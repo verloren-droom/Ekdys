@@ -12,10 +12,12 @@ globalThis.handle = (input) => {
     const event = input.event;
     if (state === null || typeof state !== "object" || Array.isArray(state) ||
         typeof state.count !== "number" || !Number.isSafeInteger(state.count) || state.count < 0 ||
-        event === null || typeof event !== "object" || Array.isArray(event)) {
+        (event !== null && (typeof event !== "object" || Array.isArray(event)))) {
       throw new Error("invalid_widget_input");
     }
-    if (event.action === "increment" && state.count < Number.MAX_SAFE_INTEGER) {
+    if (event === null) {
+      count = state.count;
+    } else if (event.action === "increment" && state.count < Number.MAX_SAFE_INTEGER) {
       count = state.count + 1;
     } else if (event.action === "reset") {
       count = 0;

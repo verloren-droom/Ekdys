@@ -90,7 +90,7 @@ const action = { id: "import", label: "导入文本", device: "client.file.read"
 
 客户端插件可以在 `plugin.json` 声明 `{"capability":"client.notification.show","scope":"self","purpose":"显示系统提示","required":false}`，再在 `WidgetAction.device` 使用同一能力。用户同意并触发该动作后，由 CLI 复核授权，系统适配器显示通用提示。`event.deviceResult` 返回操作状态。独立于工作区的账号通知事件沿[账号型插件通知设计](../../docs/contracts/host/plugin-host.md#账号型插件通知设计)推进。
 
-处理器根据宿主提供的 `state` 和 `event` 生成下一状态和视图。Rust 宿主拥有修订、实例代次和动作票据，并在提交时复核授权。 [计数器示例](../../tests/fixtures/plugins/widget-ts/plugin.ts) · [客户端桥接](../../docs/contracts/host/client-ui.md)
+本地控件可以在同一个 `handle` 中支持重绘。首次调用时 `state` 和 `event` 都为 `null`。已有状态且 `event === null` 时，用当前状态重新绘制。只有收到动作时才更新状态。例如计数到 3 后重绘，仍显示 3。Rust 宿主持有修订、实例代次和动作票据，并在提交时复核授权。 [计数器示例](../../tests/fixtures/plugins/widget-ts/plugin.ts) · [客户端桥接](../../docs/contracts/host/client-ui.md)
 
 `trayLabel` 声明当前插件的托盘入口，仅用于打开工作区。`statusItems` 声明最多四项状态，可包含标签、图标、计数及已声明的动作。`badge: {}` 显示圆点，`badge: { count: 3 }` 显示计数，省略 `badge` 或将计数设为零可清除角标。平台显示规则、字段预算及派发条件见[控件契约](../../docs/contracts/host/widgets.md)。
 

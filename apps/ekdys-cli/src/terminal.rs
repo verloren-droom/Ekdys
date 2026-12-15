@@ -255,8 +255,8 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
         return Err("fixture_package_mismatch".into());
     }
     // Only the original synthetic fixtures qualify for automatic test consent.
-    const JS: &str = "35f37fc375fd0372edbecac3f30ee6ea76000b1f534c15278e455279df84681e";
-    const TS: &str = "99515ae4f328e299c7f605f247696b46168b61bf54417f9f821db0b45e5b1c70";
+    const JS: &str = "0471e6518ac27ef4418660f4a9c3420a713f02cc0a279b2ef96ad6917720fde4";
+    const TS: &str = "769474565589baf962f1166fe031517809500e12354e0a3519154c893af9b06e";
     if package.require_sha256(JS).is_err() {
         package.require_sha256(TS)?;
     }

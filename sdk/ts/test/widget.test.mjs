@@ -104,6 +104,8 @@ test("JS and compiled TS widgets produce the same mount and action transitions",
     };
     const mounted = invoke(null, null);
     const first = invoke(mounted.state, { action: "increment" });
+    assert.deepEqual(invoke(first.state, null), first);
+    assert.throws(() => invoke({ count: -1 }, null));
     const second = invoke(first.state, { action: "increment" });
     const reset = invoke(second.state, { action: "reset" });
     assert.deepEqual([mounted, first, second, reset].map(({ state }) => state), [{ count: 0 }, { count: 1 }, { count: 2 }, { count: 0 }]);
