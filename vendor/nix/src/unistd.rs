@@ -311,6 +311,35 @@ pub fn getpid() -> Pid {
     Pid(unsafe { libc::getpid() })
 }
 
+/// List open descriptors of the current process, up to the buffer capacity.
+/// A full buffer may be truncated. Reserve a spare slot to detect overflow.
+#[cfg(target_os = "macos")]
+pub fn open_fds(buffer: &mut [libc::proc_fdinfo]) -> Result<&[libc::proc_fdinfo]> {
+    let capacity = std::mem::size_of_val(buffer);
+    let size = i32::try_from(capacity).map_err(|_| Errno::EINVAL)?;
+    if size == 0 {
+        return Err(Errno::EINVAL);
+    }
+    // SAFETY: the slice exclusively owns size writable bytes for this call.
+    // PROC_PIDLISTFDS writes proc_fdinfo records and retains no pointers.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            getpid().as_raw(),
+            libc::PROC_PIDLISTFDS,
+            0,
+            buffer.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if written <= 0 {
+        return Err(Errno::last());
+    }
+    if written > size || written % libc::PROC_PIDLISTFD_SIZE != 0 {
+        return Err(Errno::EIO);
+    }
+    Ok(&buffer[..(written / libc::PROC_PIDLISTFD_SIZE) as usize])
+}
+
 /// Get the pid of this processes' parent (see
 /// [getpid(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/getppid.html)).
 ///

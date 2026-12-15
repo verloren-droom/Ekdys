@@ -8,58 +8,18 @@ pub(super) fn apply() -> Result<(), &'static str> {
 }
 
 fn check_descriptors() -> Result<(), &'static str> {
-    use nix::{
-        dir::Dir,
-        fcntl::OFlag,
-        sys::{stat::Mode, statfs::fstatfs},
-    };
-    use std::os::fd::AsRawFd;
-
     const UNAVAILABLE: &str = "worker_limits_unavailable";
-    // devfs enumerates actual open descriptors, including inherited numbers
-    // above the newly lowered NOFILE limit. Never follow or read their targets.
-    let directory = Dir::open(
-        "/dev/fd",
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW,
-        Mode::empty(),
-    )
-    .map_err(|_| UNAVAILABLE)?;
-    if fstatfs(&directory)
-        .map_err(|_| UNAVAILABLE)?
-        .filesystem_type_name()
-        != "devfs"
-    {
+    // A fourth slot detects extra descriptors even above the new NOFILE limit.
+    let mut buffer = [nix::libc::proc_fdinfo {
+        proc_fd: -1,
+        proc_fdtype: 0,
+    }; 4];
+    let [a, b, c] = nix::unistd::open_fds(&mut buffer).map_err(|_| UNAVAILABLE)? else {
         return Err(UNAVAILABLE);
-    }
-    let directory_fd = directory.as_raw_fd();
-    if directory_fd < 3 {
-        return Err(UNAVAILABLE);
-    }
-    let mut seen = 0;
-    // Allow at most stdio, this directory, and optional dot entries. Refuse
-    // unexpected ownership immediately; do not close someone else's handles.
-    for (index, entry) in directory.into_iter().enumerate() {
-        if index >= 6 {
-            return Err(UNAVAILABLE);
-        }
-        let entry = entry.map_err(|_| UNAVAILABLE)?;
-        let name = entry.file_name().to_bytes();
-        if matches!(name, b"." | b"..") {
-            continue;
-        }
-        let descriptor = std::str::from_utf8(name)
-            .ok()
-            .and_then(|name| name.parse::<i32>().ok())
-            .ok_or(UNAVAILABLE)?;
-        seen |= match descriptor {
-            0 => 1,
-            1 => 2,
-            2 => 4,
-            fd if fd == directory_fd => 8,
-            _ => return Err(UNAVAILABLE),
-        };
-    }
-    if seen != 15 {
+    };
+    let mut descriptors = [a.proc_fd, b.proc_fd, c.proc_fd];
+    descriptors.sort_unstable();
+    if descriptors != [0, 1, 2] {
         return Err(UNAVAILABLE);
     }
     Ok(())

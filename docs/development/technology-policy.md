@@ -55,7 +55,9 @@ Linux退出通知另在同一vendor增加`process` feature下的`pidfd_open`安�
 
 macOS worker的窄启动适配使用既有`nix = 0.31.3`的安全POSIX spawn封装。根workspace通过`[patch.crates-io]`选用`vendor/nix`，该目录从workspace成员排除；来源是本机已缓存的完整已发布crate，保留原MIT许可证及上游信息，原registry校验值、差异和适用检查见[补丁说明](../../vendor/nix/PATCH.md)。这不是新版发布、独立分叉资格或本次已重新核实上游最新维护／漏洞状态的声明。
 
-本地源码改动为`src/spawn.rs`的POSIX正错误码处理、macOS exec前目录action安全封装及其回归，以及`src/sys/resource.rs`为已有RLIMIT_NPROC增加macOS cfg；该常量复用既有安全get／set封装，不新增FFI：attribute／file-action的初始化、set／get和reinit把零解释为成功、任意非零返回值解释为错误，不能用仅识别`-1`的syscall检查把正errno当作成功。reinit成功销毁旧对象后放弃其Drop，再通过同一受检初始化建立替代，避免失败时再次销毁失效对象；原`posix_spawn`／`posix_spawnp`返回检查、版本及依赖声明保持。`add_chdir`安全API只借用NixPath，在同一file-actions owner中封装既有`posix_spawn_file_actions_addchdir_np`并检查正errno；适用macOS10.15及以上和Linux GNU／musl，后者复用根锁已有libc0.2.191的目标绑定，仅扩展原封装cfg，不新增FFI块或依赖，不向调用方开放自选worker目录。独立vendor锁中的libc由0.2.186对齐产品根锁已有0.2.191，以取得既有Darwin绑定；产品根锁、解析版本与依赖集合不变。新增一个与既有FFI同形的unsafe块限于第三方库，自有workspace继续禁止unsafe；上游nix升级时须一并检查等价封装。
+macOS 在 `src/unistd.rs` 中增加仅查询自身描述符的安全封装。沿用已锁定 libc 的 `proc_pidinfo` 绑定和结构体，借用已初始化的定长缓冲区并检查返回的字节数。FFI 限于 vendor 内，更新 nix 时复核上游等价接口。
+
+其他本地源码改动为`src/spawn.rs`的POSIX正错误码处理、macOS exec前目录action安全封装及其回归，以及`src/sys/resource.rs`为已有RLIMIT_NPROC增加macOS cfg；该常量复用既有安全get／set封装，不新增FFI：attribute／file-action的初始化、set／get和reinit把零解释为成功、任意非零返回值解释为错误，不能用仅识别`-1`的syscall检查把正errno当作成功。reinit成功销毁旧对象后放弃其Drop，再通过同一受检初始化建立替代，避免失败时再次销毁失效对象；原`posix_spawn`／`posix_spawnp`返回检查、版本及依赖声明保持。`add_chdir`安全API只借用NixPath，在同一file-actions owner中封装既有`posix_spawn_file_actions_addchdir_np`并检查正errno；适用macOS10.15及以上和Linux GNU／musl，后者复用根锁已有libc0.2.191的目标绑定，仅扩展原封装cfg，不新增FFI块或依赖，不向调用方开放自选worker目录。独立vendor锁中的libc由0.2.186对齐产品根锁已有0.2.191，以取得既有Darwin绑定；产品根锁、解析版本与依赖集合不变。新增一个与既有FFI同形的unsafe块限于第三方库，自有workspace继续禁止unsafe；上游nix升级时须一并检查等价封装。
 
 执行器自身的描述符协调只使用标准库Mutex／Condvar及私有准入状态，不扩大上述第三方补丁：非原子描述符准备可并行，可能继承这些描述符的标准spawn独占准入；macOS worker准备完成后的默认关闭继承`posix_spawn`仍在边界外。等待中的独占启动、条件通知及RAII归还、两种模式panic后的拒绝行为、原取消／停止和绝对期限以[worker契约](../contracts/host/worker.md#本地通道与帧)为准。此同步方式不构成启动延迟或性能通过声明，历史启动前窗口的累计耗时仍需分阶段取证。
 

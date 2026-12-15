@@ -8,7 +8,12 @@ manifests, sources, tests and `.cargo_vcs_info.json` are retained unchanged
 except for the source and standalone lock changes below. Registry-local `.cargo-ok` and
 `.cargo-checksum.json` markers are not part of this copy.
 
-Source changes cover `src/spawn.rs`, Linux `src/sys/pidfd.rs` with its
+The macOS process feature in `src/unistd.rs` wraps the existing libc
+`proc_pidinfo(PROC_PIDLISTFDS)` binding for the calling process. It checks
+the byte count and returns the filled portion of a borrowed buffer. Callers
+that need an exhaustive allowlist reserve an extra slot to detect overflow.
+
+Other source changes cover `src/spawn.rs`, Linux `src/sys/pidfd.rs` with its
 `src/sys/mod.rs` declaration, and the macOS RLIMIT_NPROC cfg in
 `src/sys/resource.rs`, plus the `tcgetattr` buffer in `src/sys/termios.rs`. The resource change exposes the existing libc constant through
 the existing safe resource wrappers, without another FFI block or dependency. The standalone Cargo.lock also
