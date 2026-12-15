@@ -14,7 +14,7 @@ use ekdys_peer::account::{
     avatar, live,
     password::{Credential, LoginName},
     profile,
-    session::{AccountSession, MAX_ATTACHMENT_CALLS, MAX_COMMANDS},
+    session::{AccountSession, MAX_COMMANDS},
 };
 use serde::Deserialize;
 use std::cell::{Cell, RefCell};
@@ -122,14 +122,19 @@ enum Command {
 }
 
 impl Command {
-    fn is_attachment(&self, workspace: &Workspace<'_>) -> bool {
-        match self {
-            Self::Workspace {
-                request: ekdys_core::JsonObject(request),
-                ..
-            } => workspace.is_attachment_request(request),
-            _ => false,
+    fn charge(&self, remaining: &mut u8, workspace: &Workspace<'_>) -> Result<bool, &'static str> {
+        if let Self::Workspace {
+            request: ekdys_core::JsonObject(request),
+            ..
+        } = self
+            && workspace.is_attachment_request(request)
+        {
+            return Ok(true);
         }
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("peer_account_logout_required")?;
+        Ok(false)
     }
 
     fn sequence(&self) -> u32 {
@@ -151,38 +156,6 @@ impl Command {
             | Self::PluginClose { sequence, .. }
             | Self::PluginForeground { sequence, .. } => *sequence,
         }
-    }
-}
-struct CommandBudget {
-    regular: u8,
-    attachments: u16,
-}
-
-impl CommandBudget {
-    fn new(regular: u8) -> Self {
-        Self {
-            regular,
-            attachments: MAX_ATTACHMENT_CALLS,
-        }
-    }
-
-    fn admit(
-        &mut self,
-        command: &Command,
-        workspace: &Workspace<'_>,
-    ) -> Result<bool, &'static str> {
-        if command.is_attachment(workspace) {
-            if let Some(remaining) = self.attachments.checked_sub(1) {
-                self.attachments = remaining;
-                return Ok(true);
-            }
-            return Ok(false);
-        }
-        self.regular = self
-            .regular
-            .checked_sub(1)
-            .ok_or("peer_account_logout_required")?;
-        Ok(true)
     }
 }
 
@@ -440,7 +413,7 @@ fn run_login(
             Workspace::with_decisions(store, deployment, user)
         });
         let mut plugin_mode = None;
-        let mut budget = CommandBudget::new(limit);
+        let mut remaining = limit;
         let last_sequence = if lifetime.is_some() {
             u32::MAX
         } else {
@@ -481,7 +454,7 @@ fn run_login(
                 traffic.restart();
             }
             workspace.expire(session)?;
-            let admitted = budget.admit(&command, &workspace)?;
+            let attachment = command.charge(&mut remaining, &workspace)?;
             let mode = match command {
                 Command::Workspace {
                     request:
@@ -640,14 +613,20 @@ fn run_login(
                         }
                         None
                     });
-                    let mut account =
-                        account::Account::new(session, user, current, library.map(|_| &traffic));
+                    let mut account = account::Account::new(
+                        session,
+                        user,
+                        current,
+                        library.map(|_| &traffic),
+                        attachment,
+                    );
                     let delivered = (|| {
-                        let result = if admitted {
-                            workspace.handle(request, u64::from(sequence), &mut account, plugins)?
-                        } else {
-                            workspace.reject_attachment(&request)
-                        };
+                        let result = workspace.handle(
+                            request,
+                            u64::from(sequence),
+                            &mut account,
+                            plugins,
+                        )?;
                         current()?;
                         let mut reply = identity(sequence, "workspace");
                         reply["workspace"] =

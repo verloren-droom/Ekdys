@@ -276,13 +276,7 @@ fn idle_listener_cancellation_closes_then_a_new_listener_recovers() {
     assert!(listener.local_addr().unwrap().port() > 0);
 }
 
-#[test]
-fn password_listener_uses_verified_server_tls_and_the_shared_conversation() {
-    let pki = pki::Pki::new();
-    let running = || false;
-    let control = Control::new(Instant::now(), &running);
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
-    let address = listener.local_addr().unwrap();
+fn password_endpoints(pki: &pki::Pki, live: bool) -> (PasswordServer, PasswordClient) {
     let key = pki.key(0);
     let mut material = Zeroizing::new(Vec::new());
     material.extend(Ipv4Addr::LOCALHOST.octets());
@@ -295,9 +289,20 @@ fn password_listener_uses_verified_server_tls_and_the_shared_conversation() {
         &pki.pin(0),
         &pki.root,
         Revocations::new(&pki::hash(&pki.crls), &pki.crls).unwrap(),
-        false,
+        live,
     )
     .unwrap();
+    (server, client)
+}
+
+#[test]
+fn password_listener_uses_verified_server_tls_and_the_shared_conversation() {
+    let pki = pki::Pki::new();
+    let running = || false;
+    let control = Control::new(Instant::now(), &running);
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (server, client) = password_endpoints(&pki, false);
     std::thread::scope(|scope| {
         let owner = scope.spawn(|| {
             let running = || false;
@@ -312,6 +317,69 @@ fn password_listener_uses_verified_server_tls_and_the_shared_conversation() {
                 wire.send(b"synthetic credential request")?;
                 assert_eq!(&*wire.receive()?, b"verified response");
                 Ok(())
+            })
+            .unwrap();
+        owner.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn live_attachment_frames_preserve_the_full_identity_and_logout_budget() {
+    use ekdys_peer::account::{live, password, plugins, session};
+    let pki = pki::Pki::new();
+    let (server, client) = password_endpoints(&pki, true);
+    let lifetime = live::Lifetime::new(Instant::now());
+    let control = Control::for_live(&lifetime, &|| false);
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &control).unwrap();
+    let address = listener.local_addr().unwrap();
+    let selected = password::UserSelection::new(
+        &"11".repeat(32),
+        &"22".repeat(32),
+        &format!("user:{}", "33".repeat(16)),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let owner = scope.spawn(|| {
+            let lifetime = live::Lifetime::new(Instant::now());
+            let network = Control::for_live(&lifetime, &|| false);
+            server.converse(&listener, &network, |wire| {
+                assert!(wire.supports_attachment_calls());
+                let user = password::UserSelection::parse(&wire.receive()?)?;
+                wire.send(&password::challenge(&user, &wire.account_binding()?)?)?;
+                assert_eq!(wire.receive()?.len(), 64);
+                let identity = password::identity(&user)?;
+                wire.send(&identity)?;
+                let mut fragments = session::AttachmentSequence::default();
+                for number in 1..live::MAX_COMMANDS {
+                    let frame = wire.receive_live()?;
+                    fragments.accept(&frame)?;
+                    let (header, body) = frame.split_at(session::ATTACHMENT_COMMAND_BYTES);
+                    let (_, _, input) = plugins::parse_account_call(body, true)?;
+                    assert_eq!(input, "part");
+                    wire.send_attachment_reply(&plugins::CallReply::Rejected.encode(header)?)?;
+                    assert_eq!(*wire.receive_live()?, [number, 1]);
+                    let mut response = vec![number, 1];
+                    response.extend_from_slice(&identity);
+                    wire.send(&response)?;
+                }
+                let logout = [live::MAX_COMMANDS, 2];
+                assert_eq!(*wire.receive_live()?, logout);
+                wire.send(&logout)
+            })
+        });
+        client
+            .converse(address, "peer.ekdys.test", &control, |wire| {
+                let credential = password::Credential::Password(Zeroizing::new("ab".repeat(32)));
+                password::login_public(wire, &selected, credential, |session| {
+                    for _ in 1..live::MAX_COMMANDS {
+                        assert!(matches!(
+                            session.call_attachment(&[1; 32], &[2; 32], "part")?,
+                            plugins::CallReply::Rejected
+                        ));
+                        session.whoami()?;
+                    }
+                    session.logout()
+                })
             })
             .unwrap();
         owner.join().unwrap().unwrap();

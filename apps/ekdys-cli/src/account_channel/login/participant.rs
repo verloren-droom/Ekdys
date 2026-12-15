@@ -232,7 +232,7 @@ pub(super) fn run(
         2,
         &identity(0, "logged-in"),
     )?;
-    let mut budget = CommandBudget::new(live::MAX_COMMANDS);
+    let mut remaining = live::MAX_COMMANDS;
     for sequence in 1..=u32::MAX {
         let raw = loop {
             if let Some(raw) = request_live(&mut **channel.borrow_mut(), cipher, &lifetime)? {
@@ -246,7 +246,7 @@ pub(super) fn run(
             return Err("server_request_invalid");
         }
         workspace.expire(&mut session)?;
-        let admitted = budget.admit(&command, &workspace)?;
+        let attachment = command.charge(&mut remaining, &workspace)?;
         match command {
             Command::Workspace {
                 request: ekdys_core::JsonObject(request),
@@ -254,15 +254,12 @@ pub(super) fn run(
             } => {
                 let current = || control.check();
                 let mut account =
-                    account::Account::new(&mut session, user, &current, Some(&traffic));
-                let result = if admitted {
-                    let plugins = runtime.as_ref().map(|(worker, library, _)| {
-                        (worker.as_path(), account::Packages::Installed(library))
-                    });
-                    workspace.handle(request, u64::from(sequence), &mut account, plugins)?
-                } else {
-                    workspace.reject_attachment(&request)
-                };
+                    account::Account::new(&mut session, user, &current, Some(&traffic), attachment);
+                let plugins = runtime.as_ref().map(|(worker, library, _)| {
+                    (worker.as_path(), account::Packages::Installed(library))
+                });
+                let result =
+                    workspace.handle(request, u64::from(sequence), &mut account, plugins)?;
                 let mut reply = identity(sequence, "workspace");
                 reply["workspace"] = result.receipt(u64::from(sequence), &workspace, &account);
                 // Requests use independently authenticated TLS exchanges; there is no idle network socket.

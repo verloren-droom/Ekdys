@@ -733,7 +733,7 @@ impl DirectoryAccess<'_> {
             })?;
             let limit = conversation.command_limit();
             let mut sequence = 1;
-            let mut attachment_sequence = 0;
+            let mut attachments = protocol::AttachmentSequence::default();
             loop {
                 let command = if conversation.is_live() {
                     conversation.receive_live()?
@@ -744,12 +744,7 @@ impl DirectoryAccess<'_> {
                 let attachment =
                     conversation.supports_attachment_calls() && command.first() == Some(&0);
                 let opcode = if attachment {
-                    attachment_sequence += 1;
-                    if attachment_sequence > protocol::MAX_ATTACHMENT_CALLS
-                        || !command.starts_with(&protocol::attachment_header(attachment_sequence))
-                    {
-                        return Err("peer_account_command_invalid");
-                    }
+                    attachments.accept(&command)?;
                     commands::CALL
                 } else {
                     let opcode =
@@ -1044,7 +1039,12 @@ impl DirectoryAccess<'_> {
                                     Ok(reply)
                                 },
                             )?;
-                            conversation.send(&reply.encode(&command[..header_length])?)
+                            let frame = reply.encode(&command[..header_length])?;
+                            if attachment {
+                                conversation.send_attachment_reply(&frame)
+                            } else {
+                                conversation.send(&frame)
+                            }
                         })?;
                     }
                     _ => unreachable!("validated command"),

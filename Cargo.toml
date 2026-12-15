@@ -67,6 +67,11 @@ opt-level = 3
 [profile.dev.package.ekdys-executor]
 opt-level = 1
 
+# Compile the embedded interpreter with optimizations for the same plugin
+# workload and VM deadlines used by release builds.
+[profile.dev.package.rquickjs-sys]
+opt-level = 2
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

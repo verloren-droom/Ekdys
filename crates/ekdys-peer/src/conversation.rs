@@ -1,6 +1,9 @@
 //! Bounded frames on one authenticated connection; domain authority stays local.
 use super::*;
 
+const LIVE_FRAMES: u16 = 4 + account::live::MAX_COMMANDS as u16 * 2;
+const FRAME_BYTES: usize = 4096;
+
 pub struct Conversation<'a, 'b> {
     pub(super) stream: tls::Stream<'a, 'b>,
     pub(super) control: &'a Control<'b>,
@@ -25,20 +28,14 @@ impl Conversation<'_, '_> {
         self.is_live() && self.stream.live_attachments()
     }
 
-    pub(crate) fn can_send_legacy_attachment(&self) -> bool {
+    pub(crate) fn can_send_regular_call(&self) -> bool {
         // Leave space for an account command and orderly logout.
-        self.frames + 10 < 4 + u16::from(account::live::MAX_COMMANDS) * 2
+        self.frames + 10 < LIVE_FRAMES
     }
 
     fn frame(&mut self) -> Result<(), &'static str> {
-        self.control.check()?;
         let limit = if self.control.live.is_some() {
-            4 + u16::from(account::live::MAX_COMMANDS) * 2
-                + if self.supports_attachment_calls() {
-                    account::session::MAX_ATTACHMENT_CALLS * 2
-                } else {
-                    0
-                }
+            LIVE_FRAMES
         } else {
             70
         };
@@ -49,10 +46,13 @@ impl Conversation<'_, '_> {
         Ok(())
     }
     pub fn send(&mut self, body: &[u8]) -> Result<(), &'static str> {
-        self.send_bounded(body, 4096)
+        self.send_bounded(body, FRAME_BYTES)
     }
     pub(crate) fn send_bounded(&mut self, body: &[u8], maximum: usize) -> Result<(), &'static str> {
         self.frame()?;
+        self.write_frame(body, maximum)
+    }
+    fn write_frame(&mut self, body: &[u8], maximum: usize) -> Result<(), &'static str> {
         if body.len() > self.control.receive_limit.min(maximum) {
             return Err("peer_payload_too_large");
         }
@@ -60,14 +60,35 @@ impl Conversation<'_, '_> {
         self.released = true;
         send(&mut self.stream, body)
     }
+
+    // Each negotiated fragment has exactly one in-flight request and reply.
+    // Session lifetime and per-frame bounds apply independently of ordinary commands.
+    pub(crate) fn exchange_attachment(
+        &mut self,
+        request: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        self.write_frame(request, account::plugins::MAX_ATTACHMENT_FRAME_BYTES)?;
+        self.read_frame(FRAME_BYTES)
+    }
+
+    pub fn send_attachment_reply(&mut self, body: &[u8]) -> Result<(), &'static str> {
+        if !self.supports_attachment_calls() {
+            return Err("peer_scope_mismatch");
+        }
+        self.write_frame(body, FRAME_BYTES)
+    }
     pub fn receive(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-        self.receive_bounded(4096)
+        self.receive_bounded(FRAME_BYTES)
     }
     pub fn receive_management_request(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.receive_bounded(account::plugins::MAX_ATTACHMENT_FRAME_BYTES)
     }
     fn receive_bounded(&mut self, maximum: usize) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         self.frame()?;
+        self.read_frame(maximum)
+    }
+    fn read_frame(&mut self, maximum: usize) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        self.control.check()?;
         let body = receive(&mut self.stream, self.control.receive_limit.min(maximum))?;
         self.control.check()?;
         Ok(body)
@@ -76,7 +97,7 @@ impl Conversation<'_, '_> {
     /// A peer sending a partial frame gets just one command budget.
     pub fn receive_live(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         let live = self.control.live.ok_or("peer_scope_mismatch")?;
-        self.frame()?;
+        self.control.check()?;
         live.wait();
         let mut header = [0; 4];
         self.stream
@@ -86,18 +107,22 @@ impl Conversation<'_, '_> {
         self.stream
             .read_exact(&mut header[1..])
             .map_err(|_| "peer_transport_failed")?;
-        let maximum = if self.supports_attachment_calls() {
+        let attachments = self.supports_attachment_calls();
+        let maximum = if attachments {
             account::plugins::MAX_ATTACHMENT_FRAME_BYTES
         } else {
-            4096
+            FRAME_BYTES
         };
         let body = receive_body(
             &mut self.stream,
             self.control.receive_limit.min(maximum),
             header,
         )?;
-        if body.len() > 4096 && !matches!(body.as_slice(), [0, _, _, account::plugins::CALL, ..]) {
-            return Err("peer_payload_too_large");
+        if !attachments || body.first() != Some(&0) {
+            if body.len() > FRAME_BYTES {
+                return Err("peer_payload_too_large");
+            }
+            self.frame()?;
         }
         self.control.check()?;
         Ok(body)

@@ -229,6 +229,16 @@ fn inspect_account_profile(cli: &Path, profile: &str) -> String {
 #[test]
 #[ignore = "requires same-source CLI, chat package and actual worker"]
 fn actual_cli_workspace_reads_chat_under_current_grant() {
+    exercise_workspace(false);
+}
+
+#[test]
+#[ignore = "requires same-source CLI, chat package and actual worker"]
+fn actual_cli_workspace_transfers_attachment_pages() {
+    exercise_workspace(true);
+}
+
+fn exercise_workspace(paged: bool) {
     let cli = PathBuf::from(std::env::var_os("EKDYS_TEST_CLI").expect("explicit test CLI"));
     assert!(cli.is_absolute() && cli.is_file());
     with_chat_application_limits(
@@ -496,7 +506,7 @@ fn actual_cli_workspace_reads_chat_under_current_grant() {
                 let file_digest = encode_hex(ring::digest::digest(&ring::digest::SHA256, file.as_bytes()).as_ref());
                 let mut send_file = |command: Value| {
                     let result = act(&revision, "send-attachment", Some(&command.to_string()));
-                    assert_eq!(result["status"], if matches!(command[0].as_str(), Some("append" | "write-part")) { "attachment_staged" } else { "view" }, "file action {} (part {}) failed with {}", command[0], command[3], result["code"]);
+                    assert_eq!(result["status"], if matches!(command[0].as_str(), Some("append" | "write-part" | "write-page")) { "attachment_staged" } else { "view" }, "file action {} (part {}) failed with {}", command[0], command[3], result["code"]);
                     revision = result["revision"].clone();
                     result
                 };
@@ -516,11 +526,17 @@ fn actual_cli_workspace_reads_chat_under_current_grant() {
                 let token = "de".repeat(16);
                 let upload = Instant::now();
                 send_file(json!(["start", token, 1]));
-                send_file(json!(["prepare", token, [{
+                assert_eq!(file_sent["view"]["attachments"]["pageUpload"], true);
+                let (prepare, write, parts) = if paged {
+                    ("prepare-pages", "write-page", 8)
+                } else {
+                    ("prepare", "write-part", 1)
+                };
+                send_file(json!([prepare, token, [{
                     "bytes":clip.len(),"sha256":clip_digest,"name":"playback.mp4",
                 }]]));
-                for (part, bytes) in clip.chunks(1152).enumerate() {
-                    send_file(json!(["write-part", token, 0, part, data_encoding::BASE64.encode(bytes)]));
+                for (page, bytes) in clip.chunks(1152 * parts).enumerate() {
+                    send_file(json!([write, token, 0, page * parts, data_encoding::BASE64.encode(bytes)]));
                 }
                 let media_sent = send_file(json!(["send", token]));
                 eprintln!("512 KiB attachment upload: {:?}", upload.elapsed());

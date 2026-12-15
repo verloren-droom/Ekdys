@@ -9,12 +9,31 @@ pub const SCOPE: &str = "dev.ekdys.account-session";
 const DOMAIN: &[u8] = b"Ekdys remote account device\0\x01";
 const IDENTITY: &[u8] = b"Ekdys remote account identity\0\x01";
 pub const MAX_COMMANDS: u8 = 32;
-pub const MAX_ATTACHMENT_CALLS: u16 = 8192;
-pub const ATTACHMENT_COMMAND_BYTES: usize = 4;
+pub const ATTACHMENT_COMMAND_BYTES: usize = 2 + size_of::<u64>();
 
-pub fn attachment_header(sequence: u16) -> [u8; ATTACHMENT_COMMAND_BYTES] {
-    let [high, low] = sequence.to_be_bytes();
-    [0, high, low, plugins::CALL]
+fn attachment_header(sequence: u64) -> [u8; ATTACHMENT_COMMAND_BYTES] {
+    let mut header = [0; ATTACHMENT_COMMAND_BYTES];
+    header[1..ATTACHMENT_COMMAND_BYTES - 1].copy_from_slice(&sequence.to_be_bytes());
+    header[ATTACHMENT_COMMAND_BYTES - 1] = plugins::CALL;
+    header
+}
+
+#[derive(Default)]
+pub struct AttachmentSequence(u64);
+
+impl AttachmentSequence {
+    fn next(&self) -> Result<u64, &'static str> {
+        self.0.checked_add(1).ok_or("peer_account_command_invalid")
+    }
+
+    pub fn accept(&mut self, frame: &[u8]) -> Result<(), &'static str> {
+        let next = self.next()?;
+        if !frame.starts_with(&attachment_header(next)) {
+            return Err("peer_account_command_invalid");
+        }
+        self.0 = next;
+        Ok(())
+    }
 }
 
 pub fn challenge(
@@ -88,7 +107,7 @@ pub struct AccountSession<'a, 'b, 'c> {
     conversation: &'a mut Conversation<'b, 'c>,
     identity: Vec<u8>,
     sequence: u8,
-    attachment_sequence: u16,
+    attachment_sequence: AttachmentSequence,
     closed: bool,
     logged_out: bool,
 }
@@ -412,34 +431,26 @@ impl AccountSession<'_, '_, '_> {
         id: &plugins::SessionId,
         value: &str,
     ) -> Result<plugins::CallReply, &'static str> {
-        if !self.conversation.is_live() {
-            return Err("peer_scope_mismatch");
+        if self.closed {
+            return Err("peer_account_session_closed");
         }
         if !self.conversation.supports_attachment_calls() {
-            if plugins::validate_call(value).is_err()
+            if value.len() > plugins::MAX_CALL_BYTES
                 || self.sequence + 4 >= self.conversation.command_limit()
-                || !self.conversation.can_send_legacy_attachment()
+                || !self.conversation.can_send_regular_call()
             {
                 return Ok(plugins::CallReply::Rejected);
             }
             return self.call_plugin(package, id, value);
         }
-        if self.closed {
-            return Err("peer_account_session_closed");
-        }
-        if self.attachment_sequence == MAX_ATTACHMENT_CALLS {
-            return Ok(plugins::CallReply::Rejected);
-        }
-        let header = attachment_header(self.attachment_sequence + 1);
+        let sequence = self.attachment_sequence.next()?;
+        let header = attachment_header(sequence);
         let request = plugins::call_payload(&header, package, id, value)?;
-        self.attachment_sequence += 1;
+        self.attachment_sequence.0 = sequence;
         self.closed = true;
-        self.conversation
-            .send_bounded(&request, plugins::MAX_ATTACHMENT_FRAME_BYTES)
-            .map_err(|_| "account_plugin_call_unknown")?;
         let reply = self
             .conversation
-            .receive()
+            .exchange_attachment(&request)
             .map_err(|_| "account_plugin_call_unknown")?;
         let result =
             plugins::CallReply::parse(&reply, header).map_err(|_| "account_plugin_call_unknown")?;
@@ -500,7 +511,7 @@ pub(super) fn authenticated<T>(
         conversation,
         identity,
         sequence: 0,
-        attachment_sequence: 0,
+        attachment_sequence: AttachmentSequence::default(),
         closed: false,
         logged_out: false,
     };
@@ -509,4 +520,32 @@ pub(super) fn authenticated<T>(
         return Err("peer_account_logout_required");
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_requests_and_replies_match_across_sequence_boundaries() {
+        let mut received = AttachmentSequence::default();
+        for sequence in 1..=65_537 {
+            received.accept(&attachment_header(sequence)).unwrap();
+        }
+        let header = attachment_header(65_538);
+        assert_eq!(header, [0, 0, 0, 0, 0, 0, 1, 0, 2, plugins::CALL]);
+        assert!(received.accept(&attachment_header(65_537)).is_err());
+        assert!(received.accept(&attachment_header(65_539)).is_err());
+        assert!(received.accept(&header[..9]).is_err());
+        let mut invalid = header;
+        invalid[9] = plugins::CLOSE;
+        assert!(received.accept(&invalid).is_err());
+        received.accept(&header).unwrap();
+        let reply = plugins::CallReply::Read(Zeroizing::new("part".into()))
+            .encode(header)
+            .unwrap();
+        assert!(plugins::CallReply::parse(&reply, header).is_ok());
+        assert!(plugins::CallReply::parse(&reply, attachment_header(2)).is_err());
+        assert!(AttachmentSequence(u64::MAX).next().is_err());
+    }
 }

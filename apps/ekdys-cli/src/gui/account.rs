@@ -177,6 +177,7 @@ impl<'a> Account<'a> {
         user: &'a str,
         current: &'a dyn Fn() -> Result<(), &'static str>,
         traffic: Option<&'a Traffic>,
+        attachment: bool,
     ) -> Self {
         Self {
             session,
@@ -188,7 +189,7 @@ impl<'a> Account<'a> {
             plugin_denied: None,
             avatar_previews: None,
             deleted_account_ids: None,
-            attachment: false,
+            attachment,
         }
     }
 
@@ -347,20 +348,6 @@ impl<'a> Workspace<'a> {
             })
     }
 
-    pub fn reject_attachment(&self, request: &Request) -> Outcome {
-        match request {
-            Request::Action(WidgetAction {
-                widget_id,
-                revision,
-                ..
-            }) => Outcome::View(json!({
-                "status":"action_rejected", "widgetId":widget_id, "revision":revision,
-                "code":"widget_action_declined",
-            })),
-            _ => Outcome::Rejected("gui_widget_stale"),
-        }
-    }
-
     pub fn handle(
         &mut self,
         request: Request,
@@ -398,7 +385,6 @@ impl<'a> Workspace<'a> {
             self.active = main;
             return result;
         }
-        account.attachment = self.is_attachment_request(&request);
         let result: Result<Value, CallError> = match request {
             Request::Separate { widget_id } => (|| {
                 if !self.windows.contains_key(&widget_id) {

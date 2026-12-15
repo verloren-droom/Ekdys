@@ -4,7 +4,7 @@ use super::*;
 // Negotiate the optional live device directory in the authenticated TLS handshake.
 // Earlier endpoints select the original ALPN and continue the same login normally.
 pub(super) const LIVE_DIRECTORY_ALPN: &[u8] = b"ekdys-account-devices/1";
-pub(super) const LIVE_ATTACHMENTS_ALPN: &[u8] = b"ekdys-account-attachments/1";
+pub(super) const LIVE_ATTACHMENTS_ALPN: &[u8] = b"ekdys-account-attachments/2";
 pub(super) const LIVE_CONNECTIONS_ALPN: &[u8] = b"ekdys-account-devices/2";
 
 fn live_protocols() -> Vec<Vec<u8>> {

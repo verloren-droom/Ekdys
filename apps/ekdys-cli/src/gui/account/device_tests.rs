@@ -81,7 +81,7 @@ fn account_must_still_be_current_when_the_system_answers() {
         }
     };
     let mut session = NoNetwork;
-    let mut account = Account::new(&mut session, "synthetic", &current, None);
+    let mut account = Account::new(&mut session, "synthetic", &current, None, false);
     let action = json!({"operation":"action","widgetId":7,"revision":1,"action":"camera"});
     let mut handle = |value| {
         workspace.handle(
