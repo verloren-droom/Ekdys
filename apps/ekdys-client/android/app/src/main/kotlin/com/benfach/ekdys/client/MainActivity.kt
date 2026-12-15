@@ -26,7 +26,7 @@ import java.io.File
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
-    private val attachmentSources = AttachmentSources(this)
+    private val attachmentSources by lazy { AttachmentSources(applicationContext.contentResolver) }
     private val attachmentExport = AttachmentExport(this)
     private val updateInstaller = ClientUpdateInstaller(this)
     private var devices: DeviceAccess? = null

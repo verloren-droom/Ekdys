@@ -7,8 +7,9 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -45,7 +46,7 @@ internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
 private class MediaBytes(private val channel: MethodChannel, private val length: Long) : MediaDataSource() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
-    @Volatile private var pending: CountDownLatch? = null
+    @Volatile private var pending: CompletableFuture<ByteArray?>? = null
 
     override fun getSize(): Long = if (closed) 0 else length
 
@@ -57,38 +58,44 @@ private class MediaBytes(private val channel: MethodChannel, private val length:
         if (closed || position < 0 || position >= length || offset < 0 ||
             offset > buffer.size || size < 0 || size > buffer.size - offset) return -1
         if (Looper.myLooper() == Looper.getMainLooper()) throw IOException("media_thread")
-        val done = CountDownLatch(1)
-        pending = done
-        var block: ByteArray? = null
+        val read = CompletableFuture<ByteArray?>()
+        pending = read
         try {
             if (closed) return -1
-            main.post {
-                if (closed || pending !== done) return@post
+            val posted = main.post {
+                if (read.isDone) return@post
                 channel.invokeMethod("read", listOf(position, size), object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         val bytes = result as? ByteArray
-                        if (pending === done && !closed) block = bytes else bytes?.fill(0)
-                        done.countDown()
+                        if (!read.complete(bytes)) bytes?.fill(0)
                     }
-                    override fun error(code: String, message: String?, details: Any?) { done.countDown() }
-                    override fun notImplemented() { done.countDown() }
+                    override fun error(code: String, message: String?, details: Any?) { read.complete(null) }
+                    override fun notImplemented() { read.complete(null) }
                 })
             }
-            if (!done.await(5, TimeUnit.SECONDS)) throw IOException("media_read_timeout")
+            if (!posted) throw IOException("media_unavailable")
+            val bytes = read.get(5, TimeUnit.SECONDS)
             if (closed) return -1
-            val bytes = block ?: throw IOException("media_unavailable")
+            if (bytes == null) throw IOException("media_unavailable")
             if (bytes.isEmpty() || bytes.size > size || bytes.size > length - position) throw IOException("media_range")
             bytes.copyInto(buffer, offset)
             return bytes.size
+        } catch (_: TimeoutException) {
+            throw IOException("media_read_timeout")
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("media_interrupted", error)
         } finally {
+            // Exactly one owner wipes the bytes, even if the callback races a timeout.
+            read.complete(null)
+            read.getNow(null)?.fill(0)
             pending = null
-            block?.fill(0)
         }
     }
 
     override fun close() {
         closed = true
-        pending?.countDown()
+        pending?.complete(null)
     }
 }
 
