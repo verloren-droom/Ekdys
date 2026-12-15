@@ -50,6 +50,14 @@ void FlutterWindow::RegisterClientServices() {
           &flutter::StandardMethodCodec::GetInstance());
   client_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (HandleAttachmentClipboard(GetHandle(), call, *result)) return;
+    if (call.method_name() == "reviewedDocumentMode") {
+      result->Success(flutter::EncodableValue("copy"));
+      return;
+    }
+    if (call.method_name() == "writeDocumentCopy") {
+      document_copy_.Start(GetHandle(), call.arguments(), std::move(result));
+      return;
+    }
     if (call.method_name() == "pluginDirectorySelection") {
       result->Success(flutter::EncodableValue("path"));
       return;
@@ -108,6 +116,7 @@ void FlutterWindow::RegisterClientServices() {
 }
 
 void FlutterWindow::OnDestroy() {
+  document_copy_.Close();
   account_.reset();
   plugin_runtime_.reset();
   keyboard_.reset();
@@ -148,6 +157,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     keyboard_->Refresh();
   }
   if (account_ && account_->HandleMessage(message)) return 0;
+  if (document_copy_.HandleMessage(message)) return 0;
   if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.

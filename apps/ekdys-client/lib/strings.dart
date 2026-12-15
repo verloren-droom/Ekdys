@@ -63,6 +63,7 @@ final class ClientStrings {
   String reviewError(String code) => _text(switch (code) {
     'mismatch' => 'reviewMismatch',
     'changed' => 'reviewChanged',
+    'exists' => 'reviewCopyExists',
     'unknown' => 'reviewUnknown',
     'format' => 'reviewFormat',
     _ => 'reviewUnavailable',

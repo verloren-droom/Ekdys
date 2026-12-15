@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ekdys_client/widgets/review/document_review.dart';
 import 'package:ekdys_client/widgets/review/text_patch.dart';
@@ -30,7 +31,7 @@ void main() {
               'data': utf8.encode('\uFEFFa\r\nb\r\n'),
             };
           case 'chooseAttachmentDestination':
-            expect(call.arguments, 'layout.txt');
+            expect(call.arguments, 'layout-edited.txt');
             return cancel ? null : 17;
           case 'writeAttachment':
             expect(call.arguments, {
@@ -69,6 +70,57 @@ void main() {
       expect(review.applied, isEmpty);
       review.retire();
       await tester.pump();
+    },
+  );
+
+  test(
+    'review copy keeps the desktop selection after a name conflict',
+    () async {
+      final folder = Directory.systemTemp.createTempSync('ekdys-review-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final original = File('${folder.path}/layout.txt')
+        ..writeAsStringSync('a\nb');
+      const picker = MethodChannel('plugins.flutter.io/file_selector');
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      var writes = 0;
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        if (call.method == 'openFile') return [original.path];
+        expect(call.method, 'getSavePath');
+        return writes == 0 ? original.path : '${folder.path}/layout-edited.txt';
+      });
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'reviewedDocumentMode':
+            return 'copy';
+          case 'chooseReviewedDocument':
+          case 'chooseAttachmentDestination':
+            throw MissingPluginException();
+          case 'writeDocumentCopy':
+            final fields = call.arguments as List;
+            expect(fields.last, utf8.encode('A\nb'));
+            if (++writes == 1) {
+              expect(fields.first, original.path);
+              throw PlatformException(code: 'document_exists');
+            }
+            expect(fields.first, '${folder.path}/layout-edited.txt');
+            return null;
+          default:
+            fail('Unexpected method ${call.method}');
+        }
+      });
+      final review = DocumentReview(diff, patch);
+      addTearDown(review.dispose);
+      await Future<void>.delayed(Duration.zero);
+      await review.choose();
+      await review.toggle(0);
+      await review.saveCopy();
+      expect(review.error, 'exists');
+      expect(review.applied, {0});
+      expect(original.readAsStringSync(), 'a\nb');
+      await review.saveCopy();
+      expect(writes, 2);
+      expect(review.copySaved, isTrue);
+      expect(review.error, isNull);
     },
   );
 

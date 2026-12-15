@@ -2,6 +2,7 @@
 //! Only public results and separate avatar bytes go back to the Flutter channel.
 
 mod bundle;
+mod document;
 mod ffi;
 
 use ekdys_cli::account_channel::{

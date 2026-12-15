@@ -112,6 +112,8 @@ $env:EKDYS_TEST_INSTALLED_CLI = $cli
 $env:EKDYS_TEST_OPENSSL = $openssl.Source
 $env:EKDYS_TEST_ACCOUNT_WORKER = Join-Path $accountTransport 'installed/account-worker-test.exe'
 try {
+  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-desktop-bridge --lib document::tests::
+  if ($LASTEXITCODE -ne 0) { throw 'Windows document copy and conflict handling failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --test server_profile --test package_release --test package_updates
   if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib -- plugin_library::tests:: plugin_library::storage::tests:: gui_frames::tests::

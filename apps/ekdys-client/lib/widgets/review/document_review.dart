@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import '../../display_text.dart';
 import '../../file_export.dart';
+import '../../selected_file.dart';
 import 'text_patch.dart';
 
 enum _SaveMode { inPlace, copy }
@@ -72,6 +74,7 @@ class DocumentReview extends ChangeNotifier {
     } on PlatformException catch (e) {
       error = switch (e.code) {
         'document_changed' => 'changed',
+        'document_exists' => 'exists',
         'document_unknown' => 'unknown',
         _ => 'unavailable',
       };
@@ -98,11 +101,27 @@ class DocumentReview extends ChangeNotifier {
     blocked = false;
   });
 
+  Future<Map<String, Object?>?> _chooseSnapshot() async {
+    try {
+      return await _platform.invokeMapMethod<String, Object?>(
+        'chooseReviewedDocument',
+      );
+    } on MissingPluginException {
+      if (!savesCopy) rethrow;
+      final file = await openFile();
+      if (file == null || _closed) return null;
+      final data = await readSelectedFile(
+        file,
+        limit: TextPatch.maxBytes,
+        error: 'document_format',
+      );
+      return {'name': file.name, 'data': data};
+    }
+  }
+
   Future<void> choose() => _run(() async {
     if (!supportsEditing || document != null) return;
-    final snapshot = await _platform.invokeMapMethod<String, dynamic>(
-      'chooseReviewedDocument',
-    );
+    final snapshot = await _chooseSnapshot();
     if (snapshot == null) return;
     final token = snapshot['token'];
     final bytes = snapshot['data'];
@@ -198,12 +217,16 @@ class DocumentReview extends ChangeNotifier {
   Future<void> saveCopy() => _run(() async {
     if (!savesCopy || document == null || applied.isEmpty) return;
     final file = name!;
-    final safeName =
-        utf8.encode(file).length <= 64 &&
-        !file.startsWith('.') &&
-        !file.contains(RegExp(r'[/\\:]'));
+    final safeName = !file.startsWith('.') && !file.contains(RegExp(r'[/\\:]'));
+    final dot = file.lastIndexOf('.');
+    final suggested = dot > 0
+        ? '${file.substring(0, dot)}-edited${file.substring(dot)}'
+        : '$file-edited';
     final saved = await saveSelectedFile(
-      safeName ? file : 'document.txt',
+      safeName && utf8.encode(suggested).length <= 64
+          ? suggested
+          : 'document-edited.txt',
+      createOnly: true,
       read: () async => _encode(applied),
       current: () => !_closed,
       limit: TextPatch.maxBytes,

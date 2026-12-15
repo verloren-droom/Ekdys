@@ -14,6 +14,7 @@ Future<bool> saveSelectedFile(
   required bool Function() current,
   required int limit,
   required String error,
+  bool createOnly = false,
 }) async {
   if (!current()) return false;
   final int? token;
@@ -26,6 +27,13 @@ Future<bool> saveSelectedFile(
     final location = await getSaveLocation(suggestedName: name);
     if (location == null) return false;
     return _writeSelectedFile(read, current, limit, error, (bytes) async {
+      if (createOnly) {
+        await _channel.invokeMethod<void>('writeDocumentCopy', [
+          location.path,
+          bytes,
+        ]);
+        return;
+      }
       await File(location.path).writeAsBytes(bytes, flush: true);
     });
   }

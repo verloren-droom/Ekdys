@@ -70,6 +70,7 @@
     "reviewChooseFile": "Select target file",
     "reviewSaveCopy": "Save a copy",
     "reviewCopySaved": "Copy saved",
+    "reviewCopyExists": "That file already exists. Choose a different name for the copy.",
     "reviewDiscardCopy": "Opening another review will discard your unsaved changes.",
     "reviewApply": "Apply",
     "reviewUndo": "Undo",

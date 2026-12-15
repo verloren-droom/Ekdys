@@ -248,8 +248,10 @@ dependencies = [
  "ekdys-core",
  "ekdys-executor",
  "ekdys-peer",
+ "ekdys-private",
  "ekdys-update",
  "ring",
+ "rustix",
  "serde_json",
  "zeroize",
 ]

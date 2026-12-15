@@ -11,6 +11,7 @@
 #include "win32_window.h"
 #include "account_window.h"
 #include "desktop_tray.h"
+#include "document_copy.h"
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "plugin_runtime.h"
@@ -40,6 +41,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<AccountWindow> account_;
   std::unique_ptr<DesktopTray> tray_;
+  DocumentCopy document_copy_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
   std::unique_ptr<KeyboardPresence> keyboard_;
   std::unique_ptr<PluginRuntime> plugin_runtime_;

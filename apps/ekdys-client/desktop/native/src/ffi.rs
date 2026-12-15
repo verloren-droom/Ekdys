@@ -59,6 +59,21 @@ pub struct Channel {
     fail: extern "C" fn(*mut c_void, Bytes),
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn ekdys_document_copy(path: Bytes, data: Bytes) -> i32 {
+    std::panic::catch_unwind(|| {
+        let (Ok(path), Ok(bytes)) = (path.text(32768), data.read(super::document::LIMIT)) else {
+            return -1;
+        };
+        match super::document::create(path.as_ref(), bytes) {
+            Ok(()) => 0,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => 1,
+            Err(_) => -1,
+        }
+    })
+    .unwrap_or(-1)
+}
+
 impl Channel {
     fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Option<T> {
         match std::panic::catch_unwind(AssertUnwindSafe(operation)).unwrap_or(Err(FAILED)) {

@@ -1,25 +1,9 @@
 #ifndef EKDYS_DESKTOP_ACCOUNT_FFI_H_
 #define EKDYS_DESKTOP_ACCOUNT_FFI_H_
 
-#include <cstddef>
-#include <cstdint>
-#include <string_view>
+#include "bridge_bytes.h"
 
 namespace ekdys {
-
-// Borrowed spans. Only the opaque session can outlive an FFI call.
-struct Bytes {
-  const uint8_t* data;
-  size_t size;
-
-  std::string_view text() const {
-    return {reinterpret_cast<const char*>(data), size};
-  }
-};
-
-inline Bytes View(std::string_view text) {
-  return {reinterpret_cast<const uint8_t*>(text.data()), text.size()};
-}
 
 struct AccountChannel {
   void* context;
