@@ -1,24 +1,20 @@
 //! Optional local progress frames. A slow controller can miss intermediate
 //! samples; a partially written frame must finish before another frame starts.
 use ekdys_peer::FileProgress;
-use nix::sys::socket::{MsgFlags, send};
-use std::{
-    io::{self, Write},
-    os::fd::{AsRawFd, BorrowedFd},
-};
+use std::io::{self, Write};
 
 type Frame = [u8; 29];
 
-pub(super) struct Output<'a> {
-    socket: BorrowedFd<'a>,
+pub(super) struct Output<W> {
+    write: W,
     pending: Option<(Frame, usize)>,
     latest: Option<Frame>,
 }
 
-impl<'a> Output<'a> {
-    pub(super) fn new(socket: BorrowedFd<'a>) -> Self {
+impl<W: Fn(&[u8]) -> io::Result<usize>> Output<W> {
+    pub(super) fn new(write: W) -> Self {
         Self {
-            socket,
+            write,
             pending: None,
             latest: None,
         }
@@ -41,11 +37,7 @@ impl<'a> Output<'a> {
             self.latest = None;
         }
         while let Some((frame, written)) = &mut self.pending {
-            match send(
-                self.socket.as_raw_fd(),
-                &frame[*written..],
-                MsgFlags::MSG_DONTWAIT,
-            ) {
+            match (self.write)(&frame[*written..]) {
                 Ok(count) if count > 0 => *written += count,
                 _ => break,
             }

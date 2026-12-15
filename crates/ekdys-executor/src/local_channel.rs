@@ -65,6 +65,24 @@ impl<'a> LocalChannel<'a> {
     pub fn peer_is_idle(&self) -> bool {
         self.idle_observer()()
     }
+    /// Write a best-effort progress sample without waiting for a slow reader.
+    pub fn progress_writer(
+        &self,
+        deadline: Instant,
+    ) -> impl Fn(&[u8]) -> io::Result<usize> + use<'a> {
+        let output = self.output;
+        move |bytes| {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            nix::sys::socket::send(
+                output.as_raw_fd(),
+                bytes,
+                nix::sys::socket::MsgFlags::MSG_DONTWAIT,
+            )
+            .map_err(Into::into)
+        }
+    }
     /// Borrow the verified FD without borrowing this channel's mutable I/O
     /// wrapper. No duplicate FD, flag mutation or ownership transfer is made.
     /// Invoke only after complete input; extra input/EOF is not an approval.

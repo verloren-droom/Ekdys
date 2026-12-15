@@ -315,6 +315,30 @@ fn wide_path(path: &std::path::Path) -> io::Result<Vec<u16>> {
     Ok(path)
 }
 
+/// Borrow a controller-selected local file without creating or truncating it.
+/// Keep its directory entry and contents stable against other writers.
+pub fn open_local_file(path: &Path, writable: bool) -> io::Result<File> {
+    let mut parts = path.components();
+    if !matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        || parts.next() != Some(Component::RootDir)
+        || parts.any(|part| !matches!(part, Component::Normal(name) if !name.as_encoded_bytes().contains(&b':')))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let file = File::options()
+        .read(true)
+        .write(writable)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || super::is_reparse_point(&metadata) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    local_ntfs_path(&file)?;
+    Ok(file)
+}
+
 pub fn open_directory(path: &Path, deletable: bool) -> io::Result<File> {
     open_directory_with_access(
         path,

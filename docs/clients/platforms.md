@@ -10,7 +10,7 @@
 
 各端共享宿主协议、权限语义、状态和行为样例，系统能力由目标平台分别验证。
 
-共享直连传输在 Windows、macOS、Linux、Android 和 iOS 目标使用同一套 TLS、来源准入、会话期限和文件传输逻辑。接入等待由本机适配实现。Windows CLI 的单次直连和事件接入通过受保护的父进程管道完成逐次批准、取消和交付。持久配对记录沿共享加密和撤销流程接入 Windows 私有 NTFS 目录。文件传输 CLI 仍待 Windows 文件适配。Linux 与 Windows 的原生传输回归已接入构建作业，移动端实际设备另验。 [直连契约](../contracts/host/peer-connections.md)
+共享直连传输在 Windows、macOS、Linux、Android 和 iOS 目标使用同一套 TLS、来源准入、会话期限和文件传输逻辑。接入等待由本机适配实现。Windows CLI 的单次直连和事件接入通过受保护的父进程管道完成逐次批准、取消和交付。持久配对记录沿共享加密和撤销流程接入 Windows 私有 NTFS 目录。Windows 文件传输 CLI 通过私密控制管道选择本机文件，复用原有传输、续传、修复和进度回执。Linux 与 Windows 的原生传输回归已接入构建作业，移动端实际设备另验。 [直连契约](../contracts/host/peer-connections.md)
 
 安装/启用/首次使用的能力申请与权限管理共享 [同意语义](../security/permissions.md)，受信界面与 OS 授权分别适配；普通页面按钮和一次系统批准不能代替所有业务授权。平台无法提供所需可信交互时，不声明对应敏感能力可用。
 

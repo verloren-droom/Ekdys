@@ -30,6 +30,39 @@ impl Drop for Peer {
 }
 
 impl Peer {
+    fn launch(command: &mut std::process::Command, file: Option<&Path>, receiving: bool) -> Self {
+        command.stderr(Stdio::piped());
+        let (input, output) = channel(command);
+        #[cfg(unix)]
+        if let Some(path) = file {
+            command.stdout(
+                std::fs::File::options()
+                    .read(true)
+                    .write(receiving)
+                    .open(path)
+                    .unwrap(),
+            );
+        }
+        #[cfg(windows)]
+        let _ = receiving;
+        let call = Self {
+            child: Some(command.spawn().unwrap()),
+            input: Box::new(input),
+            output: Box::new(output),
+        };
+        #[cfg(windows)]
+        let mut call = call;
+        #[cfg(windows)]
+        if let Some(path) = file {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            call.input
+                .write_all(&(bytes.len() as u16).to_be_bytes())
+                .unwrap();
+            call.input.write_all(bytes).unwrap();
+        }
+        call
+    }
+
     fn start(pki: &Pki, address: SocketAddrV4, payload: &[u8]) -> (Self, [u8; 32]) {
         let listen = address.port() == 0;
         let local = usize::from(listen);
@@ -54,15 +87,8 @@ impl Peer {
         if !listen {
             command.arg("peer.ekdys.test");
         }
-        command
-            .args([&peer, &hash(&pki.crls), SCOPE])
-            .stderr(Stdio::piped());
-        let (input, output) = channel(&mut command);
-        let mut call = Self {
-            child: Some(command.spawn().unwrap()),
-            input: Box::new(input),
-            output: Box::new(output),
-        };
+        command.args([&peer, &hash(&pki.crls), SCOPE]);
+        let mut call = Self::launch(&mut command, None, false);
         drop(command);
         let key = pki.key(local);
         let fields = [
@@ -136,6 +162,119 @@ impl Peer {
         assert!(result.stdout.is_empty());
         result
     }
+}
+
+#[test]
+fn selected_file_transfers_through_private_cli_channels_and_syncs_ciphertext() {
+    use ekdys_core::encoding::parse_hex;
+    use ekdys_private::{envelope::ConfidentialKey, stream::SealedReader};
+    use std::fs::{self, File};
+    use zeroize::Zeroizing;
+
+    let pki = Pki::new();
+    let target = pki.record_path("file-transfer");
+    let source = target.with_file_name("source.bin");
+    let body = vec![93; 256 * 1024 + 17];
+    let digest = parse_hex::<32>(&hash(&body)).unwrap();
+    fs::write(&source, &body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&target)
+            .unwrap();
+    }
+    #[cfg(windows)]
+    ekdys_private::files::PrivateSecurity::current_user()
+        .unwrap()
+        .create_publication_file(&target)
+        .unwrap();
+    let start = |address: SocketAddrV4, path: &Path| {
+        let receiving = address.port() == 0;
+        let local = usize::from(receiving);
+        let pin = pki.pin(1 - local);
+        let mode = if receiving { "receive" } else { "send" };
+        let id = ekdys_private::files::file_identity(&File::open(path).unwrap()).unwrap();
+        let mut command = cli();
+        command.args(["p2p", "file", mode, &address.to_string()]);
+        if !receiving {
+            command.arg("peer.ekdys.test");
+        }
+        command.args([&pin, "--progress", "--compress"]);
+        let mut call = Peer::launch(&mut command, Some(path), receiving);
+        drop(command);
+        let key = pki.key(local);
+        let fields = [pki.root.as_slice(), &pki.crls, pki.chain(local), &key];
+        for field in fields {
+            call.input
+                .write_all(&(field.len() as u32).to_be_bytes())
+                .unwrap();
+        }
+        for field in fields {
+            call.input.write_all(field).unwrap();
+        }
+        call.input
+            .write_all(&parse_hex::<32>(&hash(&pki.crls)).unwrap())
+            .unwrap();
+        call.input
+            .write_all(&(body.len() as u64).to_be_bytes())
+            .unwrap();
+        call.input.write_all(&digest).unwrap();
+        call.input.write_all(&15u32.to_be_bytes()).unwrap();
+        if receiving {
+            call.input.write_all(&[7; 32]).unwrap();
+        }
+        let approval = call.frame(10, 4096);
+        assert_eq!(approval["device"], id.0.to_string());
+        assert_eq!(approval["inode"], id.1.to_string());
+        assert_eq!(approval["mode"], mode);
+        assert_eq!(approval["address"], address.to_string());
+        assert_eq!(approval["peer"], pin);
+        assert_eq!(approval["sha256"], encode_hex(&digest));
+        assert_eq!(approval["bytes"], body.len().to_string());
+        assert_eq!(approval["compression"], "lz4");
+        assert_eq!(approval["progress"], true);
+        let mut challenge = [0; 32];
+        call.output.read_exact(&mut challenge).unwrap();
+        let ready = call.approve(&challenge);
+        (call, ready)
+    };
+    let (receiver, address) = start(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), &target);
+    let (sender, selected) = start(address, &source);
+    assert_eq!(selected, address);
+    for mut call in [sender, receiver] {
+        let mut transferred = 0;
+        loop {
+            let mut header = [0; 5];
+            call.output.read_exact(&mut header).unwrap();
+            if header == [11, 0, 0, 0, 32] {
+                break;
+            }
+            assert_eq!(header, [12, 0, 0, 0, 24]);
+            let mut sample = [0; 24];
+            call.output.read_exact(&mut sample).unwrap();
+            transferred = u64::from_be_bytes(sample[16..].try_into().unwrap());
+        }
+        assert_eq!(transferred, body.len() as u64);
+        let mut actual = [0; 32];
+        call.output.read_exact(&mut actual).unwrap();
+        assert_eq!(actual, digest);
+        assert!(call.close().status.success());
+    }
+    let key = ConfidentialKey::new(Zeroizing::new([7; 32]));
+    let mut result = Vec::new();
+    SealedReader::new(
+        File::open(target).unwrap(),
+        &key,
+        &digest,
+        body.len() as u64,
+    )
+    .read_to_end(&mut result)
+    .unwrap();
+    assert_eq!(result, body);
 }
 
 #[test]

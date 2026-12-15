@@ -34,8 +34,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{
     PrivateSecurity, delete_owned, file_identity, has_private_access, has_single_link,
-    local_ntfs_path, open_directory, open_directory_lease, open_private_file, remove_private_file,
-    rename_owned,
+    local_ntfs_path, open_directory, open_directory_lease, open_local_file, open_private_file,
+    remove_private_file, rename_owned,
 };
 
 #[cfg(windows)]

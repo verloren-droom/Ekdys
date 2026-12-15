@@ -25,6 +25,19 @@ pub(in crate::terminal) fn with_channel<T>(
 }
 
 impl<'a> LocalChannel<'a> {
+    pub(in crate::terminal) fn progress_writer(
+        &self,
+        deadline: Instant,
+    ) -> impl Fn(&[u8]) -> io::Result<usize> + use<'a> {
+        let pipes = self.pipes;
+        move |bytes| {
+            if !pipes.output_has_space(bytes.len()) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            pipes.write(bytes, deadline)
+        }
+    }
+
     pub(in crate::terminal) fn idle_observer(&self) -> impl Fn() -> bool + use<'a> {
         let pipes = self.pipes;
         move || pipes.input_is_idle()

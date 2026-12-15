@@ -364,6 +364,18 @@ impl InheritedPipes {
             .and_then(require_transfer)
     }
 
+    /// The single writer can defer a progress sample instead of queuing a
+    /// pending write when the controller is behind.
+    pub fn output_has_space(&self, length: usize) -> bool {
+        query_pipe::<FILE_PIPE_LOCAL_INFORMATION>(
+            self.output.as_raw_handle(),
+            FilePipeLocalInformation,
+        )
+        .is_some_and(|pipe| {
+            connected_byte_client(&pipe) && pipe.WriteQuotaAvailable as usize >= length
+        })
+    }
+
     pub fn input_is_idle(&self) -> bool {
         let mut available = 0;
         // Identify queued bytes or a lost owner without reading either endpoint.

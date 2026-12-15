@@ -1,6 +1,5 @@
 //! One local approval, a single peer exchange, and private result delivery.
 mod events;
-#[cfg(unix)]
 mod file;
 mod material;
 mod records;
@@ -33,6 +32,7 @@ account input: device certificate signature64, then original TLS/input fields; c
 events: p2p events APP_DIR EXT_DIR_OR_- IPV4:PORT PEER_CERT_SHA256 CRL_SHA256 COUNT\n\
 plugin approval: 4+metadata_len(u32be)+metadata_json+challenge32; verify actual body hash before echo\n\
 plugin result: 5+json_len(u32be)+peer_result_json; client plugin body limit 16384\n\
+bulk transfer: p2p file (send|forward) IPV4:PORT TLS_NAME PEER_CERT_SHA256 | p2p file (receive|resume-receive|repair-receive) IPV4:PORT PEER_CERT_SHA256 [--compress] [--progress]\n\
 pairing: p2p pair RECORD PROFILE PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
 pairing update: p2p update RECORD PROFILE CURRENT_SHA256 PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
 device pairing: p2p pair-device RECORD PROFILE DEVICE_PUBLIC_KEY CERT_REVISION PEER_CERT_SHA256 CRL_SHA256 SCOPE SERVER_NAME\n\
@@ -50,9 +50,10 @@ no key/payload files, argv, env or public output; no persistent plugin grants\n"
 
 #[cfg(unix)]
 const PLATFORM_USAGE: &str = "stdin: verified same-UID anonymous AF_UNIX stream socketpair\n\
-bulk transfer: p2p file (send|forward) IPV4:PORT TLS_NAME PEER_CERT_SHA256 | p2p file (receive|resume-receive|repair-receive) IPV4:PORT PEER_CERT_SHA256 [--compress] [--progress]\n";
+file: stdout carries the selected regular file\n";
 #[cfg(windows)]
-const PLATFORM_USAGE: &str = "stdin/stdout: private overlapped pipes from the direct parent\n";
+const PLATFORM_USAGE: &str = "stdin/stdout: private overlapped pipes from the direct parent\n\
+file: prefix input with u16be length and the absolute UTF-8 path to an existing local file\n";
 
 fn with_channel<T>(
     separate_output: bool,
@@ -74,7 +75,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if matches!(args, [help] if help == "--help") {
         return super::write_stdout(format_args!("{USAGE}{PLATFORM_USAGE}"));
     }
-    #[cfg(unix)]
     if args.first().is_some_and(|value| value == "file") {
         return file::run(args);
     }
