@@ -58,6 +58,7 @@ class MainActivity : FlutterActivity() {
         LOCAL_IMAGE("image/*", 2 * 1024 * 1024),
         ATTACHMENT_FILE("*/*", LocalMediaPlayback.maximumBytes),
         PLUGIN_FOLDER("*/*", 0),
+        REVIEW("*/*", reviewedDocumentLimit),
     }
 
     private data class DocumentSelection(
@@ -143,6 +144,8 @@ class MainActivity : FlutterActivity() {
                         selectDocument(if (call.method == "selectLocalPlugin") Document.PLUGIN_FILE else Document.PLUGIN_FOLDER, result)
                         return@setMethodCallHandler
                     }
+                    "reviewedDocumentMode" -> return@setMethodCallHandler result.success("copy")
+                    "chooseReviewedDocument" -> return@setMethodCallHandler selectDocument(Document.REVIEW, result)
                     "selectServerProfile" -> {
                         selectDocument(Document.SERVER_PROFILE, result)
                         return@setMethodCallHandler
@@ -554,16 +557,25 @@ class MainActivity : FlutterActivity() {
                     return@Thread
                 }
                 val bytes = readDocumentBytes(uri, document.limit)
+                val name = if (document == Document.REVIEW) displayName(uri) else null
                 runOnUiThread {
                     if (pendingDocument === selection) {
                         pendingDocument = null
                         when {
+                            document == Document.REVIEW -> {
+                                try {
+                                    if (bytes == null) pending.error("document_unavailable", null, null)
+                                    else pending.success(mapOf("name" to name, "data" to bytes))
+                                } finally {
+                                    bytes?.fill(0)
+                                }
+                            }
                             bytes != null -> pending.success(bytes)
                             document == Document.LOCAL_IMAGE ->
                                 pending.error("local_image_invalid", null, null)
                             else -> pending.error("server_profile_invalid", null, null)
                         }
-                    }
+                    } else bytes?.fill(0)
                 }
             }.start()
             return

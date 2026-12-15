@@ -47,6 +47,9 @@ final class ClientStrings {
   String get sendPluginInput => _text('sendPluginInput');
   String get waitingForPluginResult => _text('waitingForPluginResult');
   String get reviewChooseFile => _text('reviewChooseFile');
+  String get reviewSaveCopy => _text('reviewSaveCopy');
+  String get reviewCopySaved => _text('reviewCopySaved');
+  String get reviewDiscardCopy => _text('reviewDiscardCopy');
   String get reviewApply => _text('reviewApply');
   String get reviewUndo => _text('reviewUndo');
   String get reviewSkip => _text('reviewSkip');

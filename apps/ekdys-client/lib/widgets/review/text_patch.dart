@@ -4,6 +4,7 @@ import '../../display_text.dart';
 
 /// One fully counted, contextual unified diff for an existing text file.
 class TextPatch {
+  static const maxBytes = 1024 * 1024;
   TextPatch._(this.hunks);
   final List<TextHunk> hunks;
   static final _invisibleJoiner = RegExp('[\u200c\u200d]');
@@ -73,7 +74,7 @@ class TextPatch {
 
   PatchDocument bind(String original) {
     if (original.contains('\u0000') ||
-        utf8.encode(original).length > 1024 * 1024) {
+        utf8.encode(original).length > maxBytes) {
       throw const FormatException('document_format');
     }
     final crlf = original.contains('\r\n'), eol = crlf ? '\r\n' : '\n';

@@ -50,8 +50,8 @@ private final class PluginNotifications: NSObject, UNUserNotificationCenterDeleg
           return
         }
         switch call.method {
-        case "supportsReviewedDocument":
-          result(true)
+        case "reviewedDocumentMode":
+          result("inPlace")
         case "chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument":
           self.reviewedDocuments.handle(call, result: result) { selected in
             self.documentPicker.choose(.data, selected: selected)

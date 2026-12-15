@@ -771,12 +771,17 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
         (bridge, bridge.widgetGeneration) == owner;
     final strings = widget.strings;
     if (_review?.source != source) {
-      if (_review?.applied.isNotEmpty == true) {
+      final review = _review;
+      if (review != null && review.applied.isNotEmpty && !review.copySaved) {
         final approved = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: Text(strings.reviewReplace),
-            content: Text(strings.reviewReplaceDetail),
+            content: Text(
+              review.savesCopy
+                  ? strings.reviewDiscardCopy
+                  : strings.reviewReplaceDetail,
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),

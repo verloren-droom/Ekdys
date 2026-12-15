@@ -284,8 +284,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         result(nil)
         return
       }
-      if call.method == "supportsReviewedDocument" {
-        result(self != nil)
+      if call.method == "reviewedDocumentMode" {
+        result(self == nil ? nil : "inPlace")
         return
       }
       if ["chooseReviewedDocument", "saveReviewedDocument", "releaseReviewedDocument"].contains(call.method) {

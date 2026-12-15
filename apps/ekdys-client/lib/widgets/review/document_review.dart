@@ -4,7 +4,11 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
+import '../../display_text.dart';
+import '../../file_export.dart';
 import 'text_patch.dart';
+
+enum _SaveMode { inPlace, copy }
 
 /// Owned by the host workspace. The plugin cannot invoke these methods or see the file.
 class DocumentReview extends ChangeNotifier {
@@ -19,16 +23,18 @@ class DocumentReview extends ChangeNotifier {
   String? name, error;
   bool busy = false, _closed = false;
   bool get closed => _closed;
-  bool _supportsEditing = false;
-  bool get supportsEditing => _supportsEditing;
+  _SaveMode? _mode;
+  bool get supportsEditing => _mode != null;
+  bool get savesCopy => _mode == _SaveMode.copy;
+  bool copySaved = false;
 
   Future<void> _checkEditing() async {
     try {
-      final available = await _platform.invokeMethod<bool>(
-        'supportsReviewedDocument',
-      );
-      if (!_closed && available == true) {
-        _supportsEditing = true;
+      final mode = await _platform.invokeMethod<String>('reviewedDocumentMode');
+      if (!_closed) {
+        _mode = _SaveMode.values
+            .where((value) => value.name == mode)
+            .firstOrNull;
         notifyListeners();
       }
     } on MissingPluginException {
@@ -93,21 +99,32 @@ class DocumentReview extends ChangeNotifier {
   });
 
   Future<void> choose() => _run(() async {
-    if (!supportsEditing || _token != null) return;
+    if (!supportsEditing || document != null) return;
     final snapshot = await _platform.invokeMapMethod<String, dynamic>(
       'chooseReviewedDocument',
     );
     if (snapshot == null) return;
-    final token = snapshot['token'] as String;
+    final token = snapshot['token'];
     final bytes = snapshot['data'];
     try {
       if (_closed) return;
       final revision = snapshot['revision'];
-      final fileName = snapshot['name'];
+      final fileName = snapshot['name'] ?? 'document.txt';
+      final validHandle = switch (_mode) {
+        _SaveMode.copy => token == null && revision == null,
+        _SaveMode.inPlace =>
+          token is String &&
+              token.isNotEmpty &&
+              revision is String &&
+              revision.isNotEmpty,
+        null => false,
+      };
+      if (!validHandle || fileName is! String || fileName.isEmpty) {
+        throw PlatformException(code: 'document_unavailable');
+      }
       if (bytes is! Uint8List ||
-          revision is! String ||
-          fileName is! String ||
-          bytes.length > 1024 * 1024) {
+          bytes.isEmpty ||
+          bytes.length > TextPatch.maxBytes) {
         throw const FormatException('document_format');
       }
       // Keep a BOM byte-exact. The text decoder otherwise strips it.
@@ -125,12 +142,12 @@ class DocumentReview extends ChangeNotifier {
         throw const FormatException('document_mismatch');
       }
       document = bound;
-      _revision = revision;
-      name = fileName;
-      _token = token;
+      _revision = revision as String?;
+      name = visibleManifestText(fileName);
+      _token = token as String?;
     } finally {
       if (bytes is Uint8List) bytes.fillRange(0, bytes.length, 0);
-      if (_token != token) await _release(token);
+      if (token is String && _token != token) await _release(token);
     }
   });
   bool _bom = false;
@@ -138,32 +155,61 @@ class DocumentReview extends ChangeNotifier {
 
   Future<void> toggle(int index) => _run(() async {
     if (blocked ||
-        _token == null ||
-        index < 0 ||
-        index >= patch.hunks.length ||
+        document?.matching.contains(index) != true ||
         skipped.contains(index)) {
       return;
     }
     final next = Set.of(applied);
     if (!next.remove(index)) next.add(index);
-    final text = document!.render(next);
-    final bytes = utf8.encode(_bom ? '\uFEFF$text' : text);
-    final String? updated;
-    try {
-      updated = await _platform.invokeMethod<String>('saveReviewedDocument', {
-        'token': _token,
-        'revision': _revision,
-        'data': bytes,
-      });
-    } finally {
-      bytes.fillRange(0, bytes.length, 0);
-    }
+    if (!savesCopy) await _saveOriginal(next);
     if (_closed) return;
-    if (updated == null) throw const FormatException('document_format');
-    _revision = updated;
+    copySaved = false;
     applied
       ..clear()
       ..addAll(next);
+  });
+
+  Uint8List _encode(Set<int> selection) {
+    final text = document!.render(selection);
+    final bytes = utf8.encode(_bom ? '\uFEFF$text' : text);
+    if (bytes.isEmpty || bytes.length > TextPatch.maxBytes) {
+      bytes.fillRange(0, bytes.length, 0);
+      throw const FormatException('document_format');
+    }
+    return bytes;
+  }
+
+  Future<void> _saveOriginal(Set<int> selection) async {
+    final bytes = _encode(selection);
+    try {
+      final updated = await _platform.invokeMethod<String>(
+        'saveReviewedDocument',
+        {'token': _token, 'revision': _revision, 'data': bytes},
+      );
+      if (updated == null || updated.isEmpty) {
+        throw PlatformException(code: 'document_unknown');
+      }
+      if (!_closed) _revision = updated;
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<void> saveCopy() => _run(() async {
+    if (!savesCopy || document == null || applied.isEmpty) return;
+    final file = name!;
+    final safeName =
+        utf8.encode(file).length <= 64 &&
+        !file.startsWith('.') &&
+        !file.contains(RegExp(r'[/\\:]'));
+    final saved = await saveSelectedFile(
+      safeName ? file : 'document.txt',
+      read: () async => _encode(applied),
+      current: () => !_closed,
+      limit: TextPatch.maxBytes,
+      error: 'document_format',
+    );
+    if (!_closed && saved) copySaved = true;
   });
 
   void skip(int index) {

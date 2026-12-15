@@ -6,6 +6,8 @@ import android.net.Uri
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+internal const val reviewedDocumentLimit = 1024 * 1024
+
 internal class AttachmentExport(private val activity: Activity) {
     private var picker: MethodChannel.Result? = null
     private var destination: Pair<Long, Uri>? = null
@@ -68,7 +70,7 @@ internal class AttachmentExport(private val activity: Activity) {
     private fun write(token: Long?, bytes: ByteArray?, result: MethodChannel.Result) {
         val target = destination
         if (target == null || token != target.first ||
-            bytes == null || bytes.size !in 1..LocalMediaPlayback.maximumBytes) {
+            bytes == null || bytes.size !in 1..reviewedDocumentLimit) {
             bytes?.fill(0)
             result.error("attachment_save_unavailable", null, null)
             return

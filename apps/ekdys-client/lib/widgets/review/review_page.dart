@@ -91,6 +91,27 @@ class ReviewPage extends StatelessWidget {
                               label: Text(strings.reviewChooseFile),
                             ),
                           ),
+                        if (review.savesCopy && review.document != null)
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              key: const ValueKey('review-save-copy'),
+                              onPressed:
+                                  review.busy ||
+                                      review.applied.isEmpty ||
+                                      review.copySaved
+                                  ? null
+                                  : review.saveCopy,
+                              icon: Icon(
+                                review.copySaved ? Icons.check : Icons.save_alt,
+                              ),
+                              label: Text(
+                                review.copySaved
+                                    ? strings.reviewCopySaved
+                                    : strings.reviewSaveCopy,
+                              ),
+                            ),
+                          ),
                         if (review.error case final error?)
                           Padding(
                             padding: const EdgeInsets.only(top: 10),
