@@ -73,12 +73,13 @@ test("widget total JSON and depth budgets include the snapshot envelope", () => 
 });
 
 test("widget diagnostics are static and omit untrusted data", () => {
-  for (const source of ["private malformed input", JSON.stringify(snapshot(null, "private\u0000text"))]) {
+  const marker = "untrusted-widget-value";
+  for (const source of [`${marker} malformed input`, JSON.stringify(snapshot(null, `${marker}\u0000text`))]) {
     assert.throws(() => parseWidgetSnapshot(source), (error) => {
       assert.ok(error instanceof WidgetValidationError);
       assert.equal(error.code, "invalid_widget");
       assert.equal(error.message, "invalid_widget");
-      assert.ok(!error.stack.includes("private"));
+      assert.ok(!error.stack.includes(marker));
       return true;
     });
   }

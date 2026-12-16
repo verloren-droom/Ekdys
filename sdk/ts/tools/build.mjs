@@ -1,11 +1,12 @@
-import { runPython } from "./python.mjs";
-import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseManifest } from "../dist/ekdys-sdk.js";
 import { bundleScript } from "./bundle.mjs";
-import { fileInfo, loadLanguages, localizeNavigation, readJson } from "./languages.mjs";
+import { checkDestination, maxScriptBytes, publish, writePackage } from "./export.mjs";
+import { fileInfo, jsonBytes, readJson } from "./files.mjs";
+import { loadLanguages, localizeNavigation } from "./languages.mjs";
+import { readProject, targetManifest } from "./project.mjs";
+import { parseManifest } from "../dist/ekdys-sdk.js";
+import { prepareResources } from "./resources.mjs";
 
 async function findEntry(directory, name) {
   const ts = join(directory, name + ".ts");
@@ -26,20 +27,16 @@ export async function locateTarget(project, target) {
   return { directory, manifestPath, ...entry };
 }
 
-export async function readTarget(project, target) {
+export async function readTarget(project, target, metadata) {
   const files = await locateTarget(project, target);
   if (!files) return undefined;
   const { directory, manifestPath, input, size } = files;
   if (!size) throw new Error(`${input}: implement the entry before building`);
-  const manifest = await readJson(manifestPath);
+  const manifest = targetManifest(metadata, target, await readJson(manifestPath));
   const languages = await loadLanguages(join(directory, "languages"));
   localizeNavigation(manifest, languages);
-  const rendered = JSON.stringify(manifest, null, 2) + "\n";
-  const parsed = parseManifest(rendered);
-  if (parsed.entry !== "plugin.js" || parsed.target !== target) {
-    throw new Error(`${manifestPath}: expected target ${target} and plugin.js entry`);
-  }
-  return { directory, rendered, parsed, input, languages };
+  const parsed = parseManifest(JSON.stringify(manifest));
+  return { directory, input, languages, parsed };
 }
 
 export async function compileTarget(project, { input, directory, languages }, { preview = false, onInputs } = {}) {
@@ -48,7 +45,7 @@ export async function compileTarget(project, { input, directory, languages }, { 
     if (entry && !entry.size) throw new Error(`${entry.input}: implement the preview entry before running dev`);
     input = entry?.input ?? input;
   }
-  return bundleScript({
+  const code = await bundleScript({
     input, cwd: project, platform: "neutral",
     transform: { define: languages ? { EKDYS_LANGUAGES: JSON.stringify(languages) } : {} },
   }, files => {
@@ -57,60 +54,47 @@ export async function compileTarget(project, { input, directory, languages }, { 
     }
     onInputs?.(files);
   });
+  if (!code.length || Buffer.byteLength(code) > maxScriptBytes) {
+    throw new Error("Expected a nonempty script of at most 1 MiB.");
+  }
+  return code;
 }
 
-export async function buildPlugin(project, {
-  output, replace = false, check, expectedTargets, packager = fileURLToPath(new URL("../", import.meta.url)),
-} = {}) {
-  const targets = (await Promise.all(["client", "server"].map(target => readTarget(project, target))))
-    .filter(Boolean);
+export async function buildPlugin(project, { output, replace = false, check, expectedTargets } = {}) {
+  const metadata = await readProject(project);
+  const targets = [];
+  for (const target of ["client", "server"]) {
+    const files = await readTarget(project, target, metadata);
+    if (files) targets.push(files);
+  }
   if (!targets.length) throw new Error("No plugin targets found in src/client or src/server.");
   if (expectedTargets && (targets.length !== expectedTargets.length ||
       targets.some(({ parsed }) => !expectedTargets.includes(parsed.target)))) {
-    throw new Error("Plugin targets do not match plugins/packages.txt.");
+    throw new Error("Plugin targets do not match the requested targets.");
   }
-  const [{ parsed: first }] = targets;
-  if (targets.some(({ parsed }) => ["id", "publisher", "version", "repository"].some(field => parsed[field] !== first[field]))) {
-    throw new Error("Release targets must share an ID, publisher, version and repository.");
-  }
-  const slug = first.repository?.startsWith("https://github.com/")
-    ? first.repository.split("#release=")[1] : undefined;
-  const destination = resolve(project, output ?? join("dist", `${slug ?? first.id}-v${first.version}`));
-  const existing = await lstat(destination).catch(error => {
-    if (error.code !== "ENOENT") throw error;
-  });
-  if (existing && (!replace || !existing.isDirectory())) throw new Error(`Choose a new output directory: ${destination}`);
-  if (existing) {
-    const protectedDirectories = [project, join(project, "src"), ...targets.map(({ directory }) => directory)];
-    const paths = await Promise.all([destination, ...protectedDirectories].map(path => realpath(path)));
-    if (paths.slice(1).includes(paths[0])) throw new Error("Choose an output directory outside the plugin sources.");
-  }
-
-  const scratch = await mkdtemp(join(tmpdir(), "ekdys-plugin-"));
-  try {
-    const argumentsForTargets = [];
-    for (const files of targets) {
-      const { directory, rendered, parsed, languages } = files;
-      const { target } = parsed;
-      const code = await compileTarget(project, files);
+  const { id, version, repository } = metadata;
+  const slug = repository?.startsWith("https://github.com/") ? repository.split("#release=")[1] : undefined;
+  const destination = resolve(project, output ?? join("dist", `${slug ?? id}-v${version}`));
+  await checkDestination(project, destination, replace);
+  await publish(destination, replace, async staging => {
+    const release = join(staging, "release");
+    if (slug) await mkdir(release);
+    const packages = [];
+    for (const input of targets) {
+      const { target } = input.parsed;
+      const prepared = await prepareResources(input.directory, input.parsed, join(project, "resources"));
+      const code = await compileTarget(project, input);
       await check?.({
-        target, script: code, languages, manifest: parsed,
-        preview: () => compileTarget(project, files, { preview: true }),
+        target, script: code, languages: input.languages, manifest: prepared.parsed,
+        preview: () => compileTarget(project, input, { preview: true }),
       });
-      const script = join(scratch, `${target}.js`);
-      const selectedManifest = join(scratch, `${target}.json`);
-      await writeFile(script, code, { flag: "wx" });
-      await writeFile(selectedManifest, rendered, { flag: "wx" });
-      argumentsForTargets.push("--target", directory, script, selectedManifest, join(project, "resources"));
+      const directory = join(staging, target);
+      await mkdir(directory);
+      const asset = slug && `${slug}-${target}-v${version}.tar.gz`;
+      const digests = await writePackage(directory, prepared, Buffer.from(code), asset && join(release, asset));
+      if (asset) packages.push({ target, asset, ...digests });
     }
-    exportArchives(packager, destination, argumentsForTargets, replace);
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
-}
-
-function exportArchives(packager, destination, targets, replace) {
-  const args = ["scripts.build.plugin_release", destination, ...targets];
-  if (replace) args.push("--replace");
-  runPython(["-E", "-B", "-m", ...args], { cwd: packager, stdio: "inherit" });
+    if (slug) await writeFile(join(release, "checksums.json"), jsonBytes({ plugin: slug, version, packages }));
+  });
+  console.log(`Built ${destination}`);
 }

@@ -6,6 +6,9 @@ import { boundedText, displayTitle, dottedIdentifier, validUnicode } from "./val
 export const MANIFEST_VERSION = 1 as const;
 export const API_VERSION = 1 as const;
 export const MAX_MANIFEST_BYTES = 16_384;
+export const MAX_PLUGIN_RESOURCES = 32;
+export const MAX_RESOURCE_BYTES = 4 * 1024 * 1024;
+export const MAX_RESOURCES_BYTES = 8 * 1024 * 1024;
 
 const clipboard = [
   "client.clipboard.read",
@@ -87,14 +90,14 @@ export interface PluginResource {
 }
 
 export interface PluginManifest {
-  formatVersion: 1;
+  formatVersion: typeof MANIFEST_VERSION;
   id: string;
   version: string;
   publisher: string;
   description?: string;
   /** HTTPS repository URL with an optional #release=PLUGIN_SLUG selector. */
   repository?: string;
-  apiVersion: 1;
+  apiVersion: typeof API_VERSION;
   target: "server" | "client";
   entry: "plugin.js" | "plugin.lua";
   permissions: PermissionRequest[];
@@ -164,11 +167,11 @@ export function parseManifest(text: string): PluginManifest {
   exactFields(manifest, [
     "formatVersion", "id", "version", "publisher", "apiVersion", "target", "entry", "permissions",
   ], "$", ["description", "repository", "dependencies", "contributions", "resources"]);
-  if (manifest.formatVersion !== 1) invalid("$.formatVersion", "unsupported manifest version");
+  if (manifest.formatVersion !== MANIFEST_VERSION) invalid("$.formatVersion", "unsupported manifest version");
   identifier(manifest.id, "$.id");
   if (!validVersion(manifest.version)) invalid("$.version", "invalid product version");
   identifier(manifest.publisher, "$.publisher");
-  if (manifest.apiVersion !== 1) invalid("$.apiVersion", "unsupported host API version");
+  if (manifest.apiVersion !== API_VERSION) invalid("$.apiVersion", "unsupported host API version");
   if (manifest.target !== "server" && manifest.target !== "client") invalid("$.target", "unsupported execution target");
   if (manifest.entry !== "plugin.js" && manifest.entry !== "plugin.lua") invalid("$.entry", "unknown script entry");
   if (!Array.isArray(manifest.permissions) || manifest.permissions.length > 8) {
@@ -204,17 +207,17 @@ export function parseManifest(text: string): PluginManifest {
     permissions.push({ capability, scope: permission.scope as PermissionRequest["scope"], purpose: permission.purpose, required: permission.required });
   }
   const result: PluginManifest = {
-    formatVersion: 1,
+    formatVersion: manifest.formatVersion,
     id: manifest.id,
     version: manifest.version,
     publisher: manifest.publisher,
-    apiVersion: 1,
+    apiVersion: manifest.apiVersion,
     target: manifest.target,
     entry: manifest.entry,
     permissions,
   };
   if (Object.hasOwn(manifest, "resources")) {
-    if (!Array.isArray(manifest.resources) || manifest.resources.length > 32) {
+    if (!Array.isArray(manifest.resources) || manifest.resources.length > MAX_PLUGIN_RESOURCES) {
       invalid("$.resources", "expected an array of at most 32 resources");
     }
     const names = new Set<string>();
@@ -228,7 +231,7 @@ export function parseManifest(text: string): PluginManifest {
           || name.endsWith(".") || name.includes("..") || names.has(name)) {
         invalid(`${path}.name`, "expected a unique resource name");
       }
-      if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > 4 * 1024 * 1024) {
+      if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > MAX_RESOURCE_BYTES) {
         invalid(`${path}.bytes`, "resource must contain 1 byte to 4 MiB");
       }
       if (typeof sha256 !== "string" || sha256.length !== 64 || /[^a-f0-9]/.test(sha256)) {
@@ -238,7 +241,7 @@ export function parseManifest(text: string): PluginManifest {
       total += bytes;
       return { name, bytes, sha256 };
     });
-    if (total > 8 * 1024 * 1024) invalid("$.resources", "resources exceed 8 MiB in total");
+    if (total > MAX_RESOURCES_BYTES) invalid("$.resources", "resources exceed 8 MiB in total");
   }
   if (Object.hasOwn(manifest, "repository")) {
     const url = manifest.repository;

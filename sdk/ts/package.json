@@ -17,11 +17,11 @@
   "files": [
     "dist/ekdys-sdk.js",
     "dist/ekdys-sdk.d.ts",
-    "dist/ekdys-plugin.mjs",
-    "scripts/"
+    "dist/ekdys-plugin.mjs"
   ],
   "scripts": {
     "build": "node build.mjs",
+    "package": "node build.mjs && node tools/package.mjs",
     "build:fixtures": "npm run build && node ../../tests/fixtures/plugins/build.mjs",
     "typecheck": "npm run build && node ../../tests/fixtures/plugins/build.mjs --typecheck",
     "test": "npm run build:fixtures && npm run test:built",

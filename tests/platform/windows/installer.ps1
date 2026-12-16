@@ -153,14 +153,15 @@ if ($LASTEXITCODE -ne 0 -or $report.id -cne $manifest.id -or $report.version -cn
     $report.sha256 -cnotmatch '^[0-9a-f]{64}$') {
   throw 'Installed Windows CLI could not inspect the shared plugin fixture.'
 }
-$archive = Join-Path $env:RUNNER_TEMP 'Ekdys 插件检查.tar.gz'
-python -c 'from pathlib import Path; import sys; from scripts.ekdys_tools.plugin_archive import write_archive; fixture = Path(sys.argv[1]); write_archive(Path(sys.argv[2]), {name: (fixture / name).read_bytes() for name in ("plugin.json", "plugin.js")})' $fixture $archive
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$archiveDirectory = Join-Path $env:RUNNER_TEMP 'Ekdys 插件检查'
+$packed = node sdk/ts/dist/ekdys-plugin.mjs pack $fixture $archiveDirectory | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $packed.sha256 -cne $report.sha256) { throw 'Plugin SDK packaging failed.' }
+$archive = Join-Path $archiveDirectory 'ekdys-plugin.tar.gz'
 $archivedReport = & $cli inspect --json --archive $archive | ConvertFrom-Json
 $archiveSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($LASTEXITCODE -ne 0 -or $archivedReport.id -cne $report.id -or
     $archivedReport.version -cne $report.version -or $archivedReport.sha256 -cne $report.sha256 -or
-    $archivedReport.archiveSha256 -cne $archiveSha256) {
+    $archivedReport.archiveSha256 -cne $archiveSha256 -or $packed.archiveSha256 -cne $archiveSha256) {
   throw 'The installed Windows CLI reported an incorrect archive identity.'
 }
 $verifiedFolder = & $cli inspect --json --sha256 $report.sha256 $fixture | ConvertFrom-Json

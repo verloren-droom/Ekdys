@@ -9,7 +9,6 @@ import tempfile
 import time
 
 from acceptance import ROOT, administrator, check_profile, control, executable
-from scripts.build.plugin import package_files, package_sha256
 from scripts.ekdys_tools.server_fixture import default_lan_address
 
 
@@ -25,8 +24,9 @@ def main():
     worker = executable(args.bin_dir / "ekdys-worker")
     native = executable(args.account_probe)
     package = ROOT / "plugins/chat-ts/dist/server"
-    files = package_files(package.with_name("client"))
-    digest = package_sha256(files["plugin.json"], files["plugin.js"])
+    digest = subprocess.check_output(
+        [cli, "package", "fingerprint", package.with_name("client")], text=True, timeout=20,
+    ).strip()
     address = str(default_lan_address())
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="ekdys-images-", dir="/tmp") as root:

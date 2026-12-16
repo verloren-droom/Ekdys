@@ -1,4 +1,4 @@
-"""Pack the built TypeScript plugin SDK and verify it in an isolated consumer."""
+"""Verify a packaged TypeScript plugin SDK in an isolated consumer."""
 import argparse
 import json
 import os
@@ -15,11 +15,6 @@ SDK = ROOT / "sdk/ts"
 PUBLIC_FILES = (
     "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs", "README.md",
 )
-PACKAGING_FILES = (
-    "scripts/__init__.py", "scripts/build/__init__.py", "scripts/build/plugin.py",
-    "scripts/build/plugin_release.py", "scripts/ekdys_tools/__init__.py",
-    "scripts/ekdys_tools/plugin_archive.py",
-)
 PROBE = """import {
   attachmentPartCount, createLanguageTable, languageAlternatives, utf8Bytes, type PluginHandler,
 } from "@ekdys/plugin-sdk";
@@ -32,10 +27,8 @@ if (handle(null).payload !== 3 || labels["zh"] !== "任务" || attachmentPartCou
 """
 
 
-def pack(output):
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output) as staging, tempfile.TemporaryDirectory() as isolated:
-        stage = Path(staging)
+def verify(archive):
+    with tempfile.TemporaryDirectory() as isolated:
         consumer = Path(isolated)
         env = {**os.environ, "npm_config_userconfig": os.devnull}
 
@@ -46,18 +39,7 @@ def pack(output):
             if code != expected or outlived:
                 raise RuntimeError(f"{args[0]} failed or left running children")
 
-        for base, files in ((SDK, PUBLIC_FILES), (ROOT, PACKAGING_FILES)):
-            for name in files:
-                destination = stage / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(base / name, destination)
-        shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-        manifest = json.loads((SDK / "package.json").read_text())
-        del manifest["scripts"], manifest["devDependencies"]
-        (stage / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        run(["npm", "pack", "--ignore-scripts", "--offline"], stage)
-        archive, = stage.glob("*.tgz")
-        expected = sorted(f"package/{name}" for name in (*PUBLIC_FILES, *PACKAGING_FILES, "package.json", "LICENSE"))
+        expected = sorted(f"package/{name}" for name in (*PUBLIC_FILES, "package.json", "LICENSE"))
         with tarfile.open(archive, "r:gz") as package:
             members = package.getmembers()
             if sorted(m.name for m in members) != expected or not all(m.isfile() for m in members):
@@ -71,9 +53,14 @@ def pack(output):
              "nodenext", "--target", "es2022", "probe.mts"], consumer)
         run(["node", "probe.mjs"], consumer)
         tool = consumer / "node_modules/.bin/ekdys-plugin"
-        run(["node", str(tool), "init"], consumer)
-        if json.loads((consumer / "package.json").read_text())["scripts"]["dev"] != "ekdys-plugin dev":
-            raise ValueError("Client plugin initialization omitted the preview command")
+        path = consumer / "package.json"
+        metadata = dict(name="org.example.tasks", version="1.2.3", description="团队任务", publisher="dev.publisher")
+        options = [arg for key, value in metadata.items() for arg in ("--" + key, value)]
+        run(["node", str(tool), "init", *options], consumer)
+        project = json.loads(path.read_bytes())
+        if (project["scripts"]["dev"] != "ekdys-plugin dev"
+                or any(project[key] != value for key, value in metadata.items())):
+            raise ValueError("Plugin initialization omitted the preview command or shared metadata")
         run(["node", str(tool), "init", "--target", "server", "--language", "js"], consumer)
         run(["node", str(tool), "build"], consumer, expected=1)
         if (consumer / "dist").exists():
@@ -81,7 +68,8 @@ def pack(output):
         for target, entry in (("client", "plugin.ts"), ("server", "plugin.js")):
             source = consumer / "src" / target
             manifest = json.loads((source / "plugin.json").read_text(encoding="utf-8"))
-            if (manifest["target"] != target or manifest["permissions"]
+            if (set(manifest) - {"formatVersion", "apiVersion", "permissions", "contributions"}
+                    or manifest["formatVersion"] != 1 or manifest["apiVersion"] != 1 or manifest["permissions"]
                     or set(path.name for path in source.iterdir()) != {
                         "plugin.json", entry, "resources", "languages"}
                     or (source / entry).stat().st_size
@@ -98,19 +86,17 @@ def pack(output):
         resource = b"hello from the exported plugin"
         (consumer / "src/client/resources/message.txt").write_bytes(resource)
         run(["node", str(tool), "build"], consumer)
-        local = consumer / "dist/dev.example.my-plugin-v0.1.0"
+        local = consumer / "dist/org.example.tasks-v1.2.3"
         if set(path.name for path in local.iterdir()) != {"client", "server"}:
             raise ValueError("local export should produce two installable target directories")
         # A finished package is for installation. Reject it before launching a desktop client.
         run(["node", str(tool), "dev", "--project", str(local / "client")], consumer, expected=1)
         run(["node", str(tool), "build", "--replace", "--output", "src"], consumer, expected=1)
-        for target in ("client", "server"):
-            path = consumer / "src" / target / "plugin.json"
-            manifest = json.loads(path.read_text(encoding="utf-8"))
-            manifest["repository"] = "https://github.com/example/my-plugin#release=my-plugin"
-            path.write_text(json.dumps(manifest), encoding="utf-8")
-        run(["node", str(tool), "build"], consumer)
-        exported = consumer / "dist/my-plugin-v0.1.0"
+        project["repository"] = {"type": "git", "url": "git+https://github.com/example/tools.git#release=my-plugin"}
+        path.write_text(json.dumps(project), encoding="utf-8")
+        run(["npm", "run", "build"], consumer)
+        exported = consumer / "dist/my-plugin-v1.2.3"
+        run(["npm", "run", "build"], consumer)
         run(["node", str(tool), "build"], consumer, expected=1)
         run(["node", str(tool), "build", "--output", "custom output"], consumer)
         if (consumer / "custom output/release/checksums.json").read_bytes() != (
@@ -133,6 +119,13 @@ def pack(output):
         for item in receipt["packages"]:
             target = item["target"]
             directory = exported / target
+            built = json.loads((directory / "plugin.json").read_bytes())
+            if (built["formatVersion"] != 1 or built["apiVersion"] != 1
+                    or built["id"] != metadata["name"] or built["target"] != target
+                    or built["repository"] != "https://github.com/example/tools#release=my-plugin"
+                    or any(built[key] != metadata[key] for key in ("version", "publisher", "description"))
+                    or "dependencies" in built):
+                raise ValueError("The built manifest did not use the project metadata")
             with tarfile.open(exported / "release" / item["asset"], "r:gz") as package:
                 expected = ["plugin.json", "plugin.js", *(["resources.bin"] if target == "client" else [])]
                 if package.getnames() != expected or any(
@@ -144,6 +137,11 @@ def pack(output):
         run(["node", "--input-type=module", "-e",
              "await import(process.argv[1]); if (globalThis.handle() !== '任务') process.exit(1)",
              script.as_uri()], consumer)
+        settings = consumer / "src/client/plugin.json"
+        original = settings.read_bytes()
+        settings.write_text(json.dumps({**json.loads(original), "description": "Duplicate"}))
+        run(["npm", "run", "build"], consumer, expected=1)
+        settings.write_bytes(original)
         window = consumer / "preview_client.py"
         shutil.copyfile(ROOT / "tests/fixtures/plugins/test/preview_client.py", window)
         window.chmod(0o700)
@@ -171,14 +169,13 @@ def pack(output):
         run(["node", str(tool), "build", "--replace"], consumer, expected=1)
         if production != (exported / "server/plugin.js").read_bytes():
             raise ValueError("a preview import replaced the production package")
-        return archive.replace(output / archive.name)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path, help="directory for the verified .tgz")
+    parser.add_argument("archive", type=Path, help="SDK .tgz to verify")
     args = parser.parse_args()
-    print(pack(args.output.resolve()))
+    verify(args.archive.resolve())
 
 
 if __name__ == "__main__":

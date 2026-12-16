@@ -44,6 +44,9 @@ export {
   API_VERSION,
   MANIFEST_VERSION,
   MAX_MANIFEST_BYTES,
+  MAX_PLUGIN_RESOURCES,
+  MAX_RESOURCE_BYTES,
+  MAX_RESOURCES_BYTES,
   CAPABILITIES,
   DEVICE_OPERATIONS,
   type DeviceOperation,
@@ -71,7 +74,7 @@ export {
   type PluginContribution,
   type ExtensionRegistration,
 } from "./contribution.js";
-export { displayTitle, utf8Bytes, validUnicode } from "./validation.js";
+export { displayTitle, isLanguageCode, MAX_LOCALIZED_LANGUAGES, utf8Bytes, validUnicode } from "./validation.js";
 export { createLanguageTable, languageMessages, languageAlternatives, formatMessage, type LanguageTable } from "./language.js";
 
 export {

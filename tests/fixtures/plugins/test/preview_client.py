@@ -24,7 +24,8 @@ def server_preview(root):
     print("ekdys-preview-v2", flush=True)
     manifest, script, resources = read_build()
     metadata = json.loads(manifest)
-    if (metadata["target"] != "server" or metadata["permissions"]
+    if (metadata["formatVersion"] != 1 or metadata["apiVersion"] != 1
+            or metadata["target"] != "server" or metadata["permissions"]
             or metadata["contributions"] != [{"type": "ui.administration"}]
             or b"first" not in script or b"production" in script):
         raise ValueError("expected an isolated preview of the administration entry")
@@ -42,7 +43,7 @@ def main():
     root = Path(__file__).parent
     if os.environ.get("EKDYS_TEST_SERVER_PREVIEW"):
         return server_preview(root)
-    output = root / "dist/my-plugin-v0.1.0/client"
+    output = root / "dist/my-plugin-v1.2.3/client"
     files = [output / name for name in ("plugin.json", "plugin.js", "resources.bin")]
     original = tuple(path.read_bytes() for path in files)
     failed = (b"", b"", b"")
@@ -78,6 +79,17 @@ def main():
     receive(failed)
     duplicate.unlink()
     preview.unlink()
+    receive(original)
+
+    project = root / "package.json"
+    previous = project.read_bytes()
+    changes = {"version": "2.0.0", "description": "更新简介", "publisher": "dev.updated"}
+    project.write_text(json.dumps({**json.loads(previous), **changes}))
+    manifest, script, resources = read_build()
+    if json.loads(manifest) != {**json.loads(original[0]), **changes} or (script, resources) != original[1:]:
+        raise ValueError("Project metadata did not update the live manifest")
+    print("preview-ready", flush=True)
+    project.write_bytes(previous)
     receive(original)
 
     language = root / "src/client/languages/zh.json"

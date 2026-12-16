@@ -8,26 +8,40 @@
 
 ### 构建并导出插件
 
-需要 Node.js 24.22.2 或兼容的 24.x 版本，以及 Python 3.11+。安装 SDK 时 npm 会自动安装匹配的构建依赖。SDK 将构建命令打包为一个 `ekdys-plugin.mjs`，并随包提供归档工具。
+使用 Node.js 24.22.2 或兼容的 24.x 版本。安装 SDK 时 npm 会安装匹配的构建依赖。SDK 的构建命令、归档和预览工具都由同一个 `ekdys-plugin.mjs` 提供。
 
 ```sh
 npm install --save-dev ./ekdys-plugin-sdk-0.1.1.tgz
-npx --no-install ekdys-plugin init
+npx --no-install ekdys-plugin init --name dev.yourname.hello --description "向团队成员问好"
 ```
 
-初始化创建 `src/client/`，其中包含已声明导航入口、权限列表为空的 `plugin.json`、待实现的 `plugin.ts`，以及空的 `resources/` 和 `languages/`。也可用 `--language js` 创建 JavaScript 入口。填写入口和所需权限后运行 `npx --no-install ekdys-plugin build`。已有项目可以直接运行构建命令。
+初始化生成空的 `src/client/plugin.ts`、目标清单 `plugin.json`、资源目录 `resources/` 和语言目录 `languages/`。使用 `--language js` 可创建 JavaScript 入口。在同一项目中运行 `npx --no-install ekdys-plugin init --target server` 即可添加服务端。填写处理器后运行 `npm run build`。已有自定义构建命令时可直接运行 `npx --no-install ekdys-plugin build`。
 
-工具读取 `src/client/` 和 `src/server/` 中的 `plugin.json` 与 `plugin.ts` 或 `plugin.js`。本地开发无需配置仓库，默认输出 `dist/<插件ID>-v<版本>/<目标>/`，可直接作为本地安装目录。可用 `--output DIRECTORY` 自选路径，或用 `--replace` 在新构建成功后替换已有的构建目录。
+项目根目录的 `package.json` 统一维护插件信息。初始化时可以通过 `--name`、`--version`、`--description`、`--publisher` 和 `--repository` 填写，已有值默认沿用。已有 `npm init` 生成的单段小写名称时，工具会为它补上发布者前缀。缺少 `name` 时使用目录名生成，默认发布者为 `dev.example`。发布前请确认项目标识归属。之后直接编辑该文件即可同步预览和打包。
 
-项目根目录的 `resources/` 可供两个目标共用，资源文件名在每个目标内须唯一。每个目标可在 `languages/index.json` 声明 `fallback` 和 `languages`，并以 `{"locale":"en","messages":{...}}` 提供各语言的词条。工具校验语言目录，并将语言表注入 `EKDYS_LANGUAGES`。声明了导航入口的插件会使用各语言目录的 `title`。
-
-发布到自己的 GitHub 仓库时，初始化时传入实际仓库和标识。服务器目标可加 `--target server`。同一插件的两个目标使用相同的 ID、发布者、版本与来源。
-
-```sh
-npx --no-install ekdys-plugin init --id dev.yourname.hello --repository https://github.com/OWNER/REPO --slug hello
+```json
+{
+  "name": "dev.yourname.hello",
+  "version": "0.1.0",
+  "description": "向团队成员问好",
+  "repository": "https://github.com/OWNER/REPO",
+  "scripts": {
+    "dev": "ekdys-plugin dev",
+    "build": "ekdys-plugin build --replace"
+  }
+}
 ```
 
-也可在已有项目的清单中填写 `"repository": "https://github.com/OWNER/REPO#release=hello"`。构建将生成 `dist/hello-v0.1.0/release/`，其中包含归档和 `checksums.json`。将这些文件上传到该仓库的 `plugin-hello-v0.1.0` Release，再将标签页面的完整链接提供给用户。后续版本更新 `plugin.json` 中的版本即可。Windows 使用 `py -3` 或 `python`，其他平台使用 `python3`。可以用 `EKDYS_PYTHON` 指定本机 Python 可执行文件。
+- `name` 使用小写反向域名，构建后写入安装清单的 `id`。发布者默认取最后一段之前的名称，例如 `dev.yourname`，也可以在项目中指定 `publisher`。
+- `version` 使用三段数字版本。修改一次即可同步所有目标和归档。
+- `description` 为可选的单行简介，最多 512 个 UTF-8 字节。空字符串在导出时省略。`repository` 可填写 HTTPS 地址或含 `url` 的 npm 仓库对象，支持 `git+https://` 和 `.git` 后缀。
+- `src/client/plugin.json` 和 `src/server/plugin.json` 各自声明清单格式 `formatVersion`、宿主接口 `apiVersion`、权限 `permissions`、贡献 `contributions` 和插件依赖 `dependencies`。npm 依赖留在 `package.json`。
+- `init` 自动填写两个协议版本。最小源码清单为 `{"formatVersion":1,"apiVersion":1,"permissions":[]}`。预览和构建均校验声明的版本，缺失或不支持时会提示错误。SDK 根据目录和构建入口生成目标、入口文件名及资源表。
+- `resources/` 由两个目标共用，与目标目录下的资源文件名应当互异。各端可在 `languages/index.json` 声明 `fallback` 和 `languages`，并用 `{"locale":"en","messages":{...}}` 提供词条。工具校验语言目录，注入 `EKDYS_LANGUAGES`，并用各语言的 `title` 生成导航标签。
+
+本地构建默认生成可直接安装的 `dist/<插件ID>-v<版本>/<目标>/`。可通过 `--output DIRECTORY` 指定路径。初始化生成的 `npm run build` 使用 `--replace`，重复构建成功后替换上次的输出。直接运行 `ekdys-plugin build` 默认要求新目录。已有完整安装清单和 JS 或 Lua 入口时，运行 `npx --no-install ekdys-plugin pack SOURCE OUTPUT` 生成本地目录、`ekdys-plugin.tar.gz` 和两项 SHA-256 摘要。
+
+填写 GitHub 仓库 HTTPS 地址后，SDK 默认使用名称最后一段作为发布标识。需要自定义发布标识时，在地址末尾加上 `#release=自定义标识`，标识使用小写英文、数字和连字符。也可在初始化时传入 `--repository https://github.com/OWNER/REPO`。示例会生成 `dist/hello-v0.1.0/release/`。将其中的归档和 `checksums.json` 上传到 `plugin-hello-v0.1.0` Release，向用户提供标签页链接。
 
 ### 实时预览插件
 
@@ -35,7 +49,7 @@ npx --no-install ekdys-plugin init --id dev.yourname.hello --repository https://
 
 macOS 通过系统登记的应用标识查找，Windows 使用安装器登记的位置，Linux 解析 `PATH` 中的 `Ekdys` 命令。SDK 根据桌面包声明的预览协议选择客户端。便携版或并存多份客户端时，可用 `EKDYS_CLIENT` 指定应用目录（macOS 为 `.app`）或可执行文件的绝对路径。
 
-预览直接读取目标目录的 `plugin.json` 和 `plugin.ts` 或 `plugin.js`，无需先执行 `build`。即使已有 `dist`，预览也只跟踪当前源码和依赖。验收成品目录或压缩包时，请在客户端的插件管理中选择本地安装。
+预览直接读取项目的 `package.json`、目标目录的 `plugin.json` 和 `plugin.ts` 或 `plugin.js`，无需先执行 `build`。即使已有 `dist`，预览也只跟踪当前源码和依赖。验收成品目录或压缩包时，请在客户端的插件管理中选择本地安装。
 
 双端插件默认打开 `src/client`。运行 `npm run dev -- --target server` 可预览 `src/server` 声明的 `ui.administration` 管理员设置。只有服务端源码时直接运行 `npm run dev`。管理员窗口使用正式设置组件，调用插件的 `admin` 入口。可用三个虚拟用户测试列表和行操作，或直接在设置页面编辑临时记录。保存源码时保留同一插件的记录和当前分区，重置或关窗时清空。预览期间请手动输入测试词条，文件导入仅在正式页面开放。
 

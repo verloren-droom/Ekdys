@@ -58,13 +58,11 @@ API Key、提供方地址和模型选择只在当前工作区的内存中使用�
 2. 在插件管理中启用 AI 助手，再从导航栏进入工作区。读取模型目录和提问需要「HTTPS 请求」权限，可在插件管理中调整。
 3. 单次问题最多 512 UTF-8 字节，输出请求上限 512 token，屏幕最多显示 1,024 UTF-8 字节并以省略号标识节选。
 
-在仓库根目录构建本地插件包。插件清单和工作区处理器通过检查后，产物写入 `plugins/ai-agent/dist/client`。从早期本机适配器版本迁移时，先更新到支持 HTTPS 请求的标准客户端，再启用新插件并确认权限。此后提供方协议和界面可随插件包独立更新。
+在仓库根目录构建本地插件包。插件清单和工作区处理器通过检查后，本地安装目录为 `plugins/ai-agent/dist/client`，归档和校验清单位于 `plugins/ai-agent/dist/release`。从早期本机适配器版本迁移时，先更新到支持 HTTPS 请求的标准客户端，再启用新插件并确认权限。此后提供方协议和界面可随插件包独立更新。
 
 ```sh
-npm ci --prefix sdk/ts
-node sdk/ts/build.mjs
-node plugins/build.mjs ai-agent
-python3 -m scripts.build.plugin plugins/ai-agent/dist/client .cache/ai-agent-package
+npm ci --prefix sdk/ts --ignore-scripts
+npm --prefix plugins/ai-agent run build
 ```
 
 应用内调用目前在 macOS 上验收。Linux 有共享桌面通道，发行包和沙箱待验。移动端的请求进程接入待验。第三方 CLI 执行、多轮上下文、流式输出和工具审批见开发说明。 [标准客户端构建](../../apps/ekdys-client/README.md#构建与检查) · [开发说明](docs/harness.md)

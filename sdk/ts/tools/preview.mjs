@@ -4,12 +4,11 @@ import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { fileURLToPath } from "node:url";
+import { jsonBytes } from "./files.mjs";
+import { readProject } from "./project.mjs";
+import { prepareResources } from "./resources.mjs";
 import { compileTarget, locateTarget, readTarget } from "./build.mjs";
-import { runPython } from "./python.mjs";
 import { findClient, previewProtocol } from "./client.mjs";
-
-const sdk = fileURLToPath(new URL("../", import.meta.url));
 
 export function previewOptions(args) {
   const { values } = parseArgs({ args, options: {
@@ -21,28 +20,24 @@ export function previewOptions(args) {
   return values;
 }
 
-async function build(project, target, cached, onInputs, packager) {
-  const files = cached?.files ?? await readTarget(project, target);
+async function build(project, target, cached, onInputs) {
+  const files = cached?.files ?? await readTarget(project, target, await readProject(project));
   if (!files) throw new Error(`Preview requires src/${target}/plugin.json and a plugin entry.`);
-  const { parsed, rendered, directory } = files;
+  const { parsed } = files;
   const administration = target === "server";
   if (administration && !parsed.contributions?.some(item => item.type === "ui.administration")) {
     throw new Error("Server settings preview requires ui.administration in src/server/plugin.json.");
   }
   const source = Buffer.from(await compileTarget(project, files, { preview: true, onInputs }));
-  if (!source.length || source.length > 1024 * 1024) throw new Error("Expected a nonempty script of at most 1 MiB.");
   if (cached) return { ...cached, source };
 
+  const prepared = await prepareResources(files.directory, parsed, join(project, "resources"));
   // Validate the complete source manifest first. Only the temporary copy has zero grants.
   const contributions = parsed.contributions?.filter(item =>
     administration ? item.type === "ui.administration" : item.type.startsWith("ui."));
   const metadata = parsed.permissions.length || contributions?.length !== parsed.contributions?.length
-    ? JSON.stringify({ ...parsed, permissions: [], contributions }) : rendered;
-  const data = runPython([
-    "-E", "-B", "-m", "scripts.build.plugin", directory, "--prepare-resources", join(project, "resources"),
-  ], { cwd: packager, input: metadata, maxBuffer: 4 + 16 * 1024 + 8 * 1024 * 1024 });
-  const end = 4 + data.readUInt32BE(0);
-  return { files, source, manifest: data.subarray(4, end), resources: data.subarray(end) };
+    ? jsonBytes({ ...prepared.parsed, permissions: [], contributions }) : prepared.manifest;
+  return { files, source, manifest: metadata, resources: prepared.resources };
 }
 
 function send(stream, result) {
@@ -61,7 +56,7 @@ function send(stream, result) {
   if (resources.length) stream.write(resources);
 }
 
-export async function previewPlugin(project, { packager = sdk, buildDirectory, target: selected } = {}) {
+export async function previewPlugin(project, { buildDirectory, target: selected } = {}) {
   let target;
   const candidates = selected ? [selected] : ["client", "server"];
   for (const candidate of candidates) {
@@ -172,7 +167,7 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory, t
     const current = revision;
     let result;
     try {
-      result = await build(project, target, reloadMetadata ? undefined : cached, inputs, packager);
+      result = await build(project, target, reloadMetadata ? undefined : cached, inputs);
     } catch (error) {
       console.error(error.message);
     }
@@ -215,7 +210,7 @@ export async function previewPlugin(project, { packager = sdk, buildDirectory, t
             try { watchResources(); } catch (error) { stop(error); }
             return true;
           }
-          return external.get(project)?.has(name);
+          return name === "package.json" || external.get(project)?.has(name);
         });
         watchResources();
       } catch (error) {

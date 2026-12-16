@@ -4,12 +4,12 @@ import { dts } from "rolldown-plugin-dts";
 import { compile, bundle } from "./build-tools.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
-if (process.argv.length !== 2) {
+if (import.meta.main && process.argv.length !== 2) {
   throw new Error("usage: node build.mjs");
 }
 
 // These directories contain only this build's generated SDK outputs.
-await rm(new URL(".build/", import.meta.url), { recursive: true, force: true });
+await rm(new URL(".build/sdk/", import.meta.url), { recursive: true, force: true });
 await rm(new URL("dist/", import.meta.url), { recursive: true, force: true });
 await mkdir(new URL("dist/", import.meta.url), { recursive: true });
 compile("tsconfig.json");

@@ -52,21 +52,10 @@
 
 ```sh
 npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund
-npm --prefix sdk/ts run build
-node plugins/build.mjs chat-ts
+npm --prefix plugins/chat-ts run build
 ```
 
-<details>
-<summary>生成可安装的归档</summary>
-
-每条命令使用一个新目录，在其中生成 `ekdys-plugin.tar.gz`。命令输出的 JSON 可通过受信渠道提供给安装者，用于「归档和插件包摘要」字段。 [通用打包说明](../../docs/plugins/system.md#构建插件包归档)
-
-```sh
-python3 -m scripts.build.plugin plugins/chat-ts/dist/client .cache/chat-package/client
-python3 -m scripts.build.plugin plugins/chat-ts/dist/server .cache/chat-package/server
-```
-
-</details>
+构建同时在 `plugins/chat-ts/dist/release` 生成两端的 `.tar.gz` 和 `checksums.json`。校验清单中的 `packageSha256` 和 `archiveSha256` 分别对应插件包和归档摘要。 [通用打包说明](../../docs/plugins/system.md#构建插件包归档)
 
 发布制品后，客户端可粘贴 GitHub Release 标签页链接安装，并从插件菜单按清单的 `repository` 检查同一发布系列的更新。客户端包内容变化时，管理员需绑定新摘要。服务端更新通过签名部署计划发布。 [客户端更新](../../docs/contracts/host/package-sources.md#客户端插件更新) · [服务端发布](../../docs/development/local-servers.md#远程管理与受信部署计划)
 

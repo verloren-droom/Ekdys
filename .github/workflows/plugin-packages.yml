@@ -43,18 +43,18 @@ jobs:
           channel=$(python3 -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())')
           export RUSTC="$(rustup which --toolchain "$channel" rustc)"
           rustup run "$channel" cargo build --locked --offline -p ekdys-cli
-          while IFS= read -r entry; do
-            package="plugins/$entry"
-            target/debug/ekdys-cli package fingerprint "$package" > "$package/package.sha256"
-          done < plugins/packages.txt
+          for archive in plugins/*/dist/release/*.tar.gz; do
+            target/debug/ekdys-cli inspect --json --archive "$archive" > "$archive.inspect.json"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: first-party-plugin-packages
           path: |
             plugins/*/dist/*/plugin.json
             plugins/*/dist/*/plugin.js
-            plugins/*/dist/*/resources.bin
-            plugins/*/dist/*/package.sha256
+            plugins/*/dist/release/*.tar.gz
+            plugins/*/dist/release/*.inspect.json
+            plugins/*/dist/release/checksums.json
           if-no-files-found: error
 
   publish:

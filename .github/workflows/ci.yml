@@ -59,7 +59,9 @@ jobs:
       - name: Package the plugin SDK
         if: matrix.runner == 'ubuntu-24.04'
         shell: bash
-        run: python3 -u -m scripts.build.plugin_sdk --output "$RUNNER_TEMP/plugin-sdk" 2>&1 | tee -a validation.log
+        run: |
+          npm --prefix sdk/ts run package -- --output "$RUNNER_TEMP/plugin-sdk" 2>&1 | tee -a validation.log
+          python3 -u -m scripts.checks.plugin_sdk "$RUNNER_TEMP"/plugin-sdk/*.tgz 2>&1 | tee -a validation.log
       - name: Upload verified plugin SDK
         if: matrix.runner == 'ubuntu-24.04'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

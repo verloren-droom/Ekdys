@@ -1,9 +1,18 @@
 // Development helpers shared by the SDK build and its consumer checks.
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { rolldown } from "rolldown";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
+
+export async function ensureSdk() {
+  if (!existsSync(`${root}node_modules/rolldown`)) {
+    throw new Error("Install shared SDK dependencies from the repository root with npm ci --prefix sdk/ts --ignore-scripts.");
+  }
+  if (!existsSync(`${root}dist/ekdys-sdk.js`) || !existsSync(`${root}dist/ekdys-sdk.d.ts`)) {
+    await import("./build.mjs");
+  }
+}
 
 export function compile(project, extra = []) {
   const result = spawnSync(process.execPath, [
@@ -14,6 +23,7 @@ export function compile(project, extra = []) {
 }
 
 export async function bundle(options, output) {
+  const { rolldown } = await import("rolldown");
   const build = await rolldown(options);
   try {
     await build.write(output);

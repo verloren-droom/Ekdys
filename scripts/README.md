@@ -36,8 +36,9 @@
 | 构建 Android 正式签名 APK | `python3 -m scripts.build.android_signed --help` · [Android 签名](../apps/ekdys-client/README.md#android-签名) |
 | 核对客户端预览产物 | `python3 -m scripts.release.stage_client_preview --help` |
 | 准备原生发行候选 | `python3 -m scripts.build.native_release --help` · [原生更新与发行](../docs/development/updates.md) |
-| 打包插件开发 SDK 并离线验证 | `npm --prefix sdk/ts run build` 后执行 `python3 -m scripts.build.plugin_sdk --output .cache/plugin-sdk` |
-| 打包插件并输出安装摘要 | `python3 -m scripts.build.plugin SOURCE OUTPUT` · [构建插件包归档](../docs/plugins/system.md#构建插件包归档) |
+| 打包插件开发 SDK | `npm --prefix sdk/ts run package -- --output .cache/plugin-sdk` |
+| 独立验证 SDK 安装、双端构建和预览 | `python3 -m scripts.checks.plugin_sdk .cache/plugin-sdk/*.tgz` |
+| 打包插件并输出安装摘要 | `node sdk/ts/dist/ekdys-plugin.mjs pack SOURCE OUTPUT` · [构建插件包归档](../docs/plugins/system.md#构建插件包归档) |
 | 导出客户端、CLI 和服务端图标 | `python3 -m scripts.build.logos` · [图标源文件及工具](../assets/logos/README.md) |
 | 构建或核对媒体组件 | `python3 -m scripts.build.media --help` · [媒体构建指南](../docs/development/media.md) |
 | 本机私密配置向导 | `python3 -m scripts.setup.private` · [向导说明](../docs/development/private-setup.md) |

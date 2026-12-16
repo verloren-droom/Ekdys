@@ -7,12 +7,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 
 from scripts import ROOT
-from scripts.build.plugin import package_files
 from scripts.ekdys_tools.checksums import file_sha256
-from scripts.ekdys_tools.plugin_archive import package_sha256, read_file, write_archive, write_checksums
+from scripts.ekdys_tools.plugin_archive import MANIFEST_BYTES, SOURCE_BYTES, package_sha256, read_file
 from scripts.ekdys_tools.validation import unique_fields
 from scripts.release.stable import gh
 from scripts.release.version import VERSION
@@ -25,7 +23,6 @@ PACKAGE_PATH = re.compile(r'([a-z0-9]+(?:-[a-z0-9]+)*)/dist/(client|server)')
 class Package:
     role: str
     version: str
-    digest: str
     archive: Path
 
 
@@ -33,40 +30,69 @@ def manifest(raw):
     return json.loads(raw, object_pairs_hook=unique_fields)
 
 
-def prepare(artifacts, output, repository):
-    """Rebuild each archive from the exact files fingerprinted by the trusted CLI."""
-    packages = defaultdict(list)
-    entries = (ROOT / 'plugins/packages.txt').read_text().splitlines()
-    if not entries or len(entries) != len(set(entries)):
-        raise ValueError('Plugin package selection must be nonempty and unique.')
-    for entry in entries:
+def project_identity(project, repository):
+    name = project['name']
+    version = project['version']
+    location = project['repository']
+    if isinstance(location, dict):
+        location = location['url']
+    url, separator, selector = location.removeprefix('git+').partition('#release=')
+    publisher, _, default = name.rpartition('.')
+    slug = selector if separator else default
+    if (url.removesuffix('.git') != f'https://github.com/{repository}'
+            or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug)
+            or not re.fullmatch(VERSION, version)):
+        raise ValueError('Invalid first-party plugin release source.')
+    return slug, dict(id=name, publisher=project.get('publisher', publisher), version=version,
+                      description=project.get('description') or None, repository=f'https://github.com/{repository}#release={slug}')
+
+
+def verify_target(directory, identity, role, archive):
+    raw = read_file(directory / 'plugin.json', MANIFEST_BYTES)
+    built = manifest(raw)
+    if any(built.get(key) != value for key, value in dict(identity, target=role, entry='plugin.js').items()):
+        raise ValueError(f'Built plugin identity differs from its project for {archive.name}.')
+    digest = package_sha256(raw, read_file(directory / 'plugin.js', SOURCE_BYTES))
+    # The CLI checked the archive, including its resource table, in the read-only job.
+    report = manifest(read_file(archive.with_name(archive.name + '.inspect.json'), 4096))
+    archive_digest = file_sha256(archive)
+    if report != dict(id=identity['id'], version=identity['version'], sha256=digest, archiveSha256=archive_digest):
+        raise ValueError(f'Plugin fingerprint mismatch for {archive.name}.')
+    return dict(target=role, asset=archive.name, packageSha256=digest, archiveSha256=archive_digest)
+
+
+def prepare(artifacts, repository):
+    """Bind the SDK's exact Release files to the checkout and CLI results."""
+    projects = defaultdict(list)
+    for entry in (ROOT / 'plugins/packages.txt').read_text().splitlines():
         match = PACKAGE_PATH.fullmatch(entry)
         if match is None:
             raise ValueError('Invalid first-party plugin package path.')
-        slug, role = match.groups()
-        relative = Path('plugins') / entry
-        directory = artifacts / relative
-        files = package_files(directory)
-        built = manifest(files['plugin.json'])
-        source = manifest((ROOT / 'plugins' / slug / 'src' / role / 'plugin.json').read_bytes())
-        version = built.get('version')
-        expected_source = f'https://github.com/{repository}#release={slug}'
-        if (any(built.get(key) != source.get(key) for key in ('id', 'publisher', 'entry', 'version', 'repository'))
-                or built.get('target') != role or built.get('repository') != expected_source
-                or not isinstance(version, str) or not re.fullmatch(VERSION, version)):
-            raise ValueError(f'Built plugin identity differs from its source for {entry}.')
-        digest = package_sha256(files['plugin.json'], files[built['entry']])
-        if read_file(directory / 'package.sha256', 65) != f'{digest}\n'.encode('ascii'):
-            raise ValueError(f'Plugin fingerprint mismatch for {entry}.')
-        release_files = output / slug
-        release_files.mkdir(parents=True, exist_ok=True)
-        archive = release_files / f'{slug}-{role}-v{version}.tar.gz'
-        write_archive(archive, files)
-        packages[slug].append(Package(role, version, digest, archive))
-    for slug, group in packages.items():
-        if len({item.version for item in group}) != 1:
-            raise ValueError(f'Publish all targets of {slug} with the same version.')
-        group.sort(key=lambda item: item.role)
+        name, role = match.groups()
+        if role in projects[name]:
+            raise ValueError('Duplicate plugin target.')
+        projects[name].append(role)
+    if not projects:
+        raise ValueError('Empty plugin package selection.')
+
+    packages = {}
+    for name, roles in projects.items():
+        project = manifest((ROOT / 'plugins' / name / 'package.json').read_bytes())
+        slug, identity = project_identity(project, repository)
+        if slug in packages:
+            raise ValueError(f'Duplicate release selector: {slug}.')
+        version = identity['version']
+        dist = artifacts / 'plugins' / name / 'dist'
+        attachments = dist / 'release'
+        receipts = []
+        packages[slug] = []
+        for role in sorted(roles):
+            archive = attachments / f'{slug}-{role}-v{version}.tar.gz'
+            receipts.append(verify_target(dist / role, identity, role, archive))
+            packages[slug].append(Package(role, version, archive))
+        checksums = manifest(read_file(attachments / 'checksums.json', 4096))
+        if checksums != dict(plugin=slug, version=version, packages=receipts):
+            raise ValueError(f'Plugin checksums mismatch for {slug}.')
     return packages
 
 
@@ -91,8 +117,6 @@ def release_plugin(slug, packages, repository, commit, tags, releases):
         return False
     directory = packages[0].archive.parent
     checksums = directory / 'checksums.json'
-    write_checksums(checksums, slug, version,
-                    ((item.role, item.digest, item.archive) for item in packages))
     attachments = [*(item.archive for item in packages), checksums]
     expected = {path.name: ('sha256:' + file_sha256(path), path.stat().st_size) for path in attachments}
     release = releases.get(tag)
@@ -147,10 +171,8 @@ def publish(artifacts):
         gh('api', '--paginate', '--slurp', f'repos/{repository}/tags?per_page=100')) for tag in page}
     releases = {release['tag_name']: release for page in json.loads(
         gh('api', '--paginate', '--slurp', f'repos/{repository}/releases?per_page=100')) for release in page}
-    with tempfile.TemporaryDirectory() as temporary:
-        output = Path(temporary)
-        for slug, group in prepare(artifacts, output, repository).items():
-            release_plugin(slug, group, repository, commit, tags, releases)
+    for slug, group in prepare(artifacts, repository).items():
+        release_plugin(slug, group, repository, commit, tags, releases)
 
 
 def main():

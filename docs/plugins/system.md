@@ -67,10 +67,10 @@
 
 新插件可用 SDK 自带的 `ekdys-plugin init` 生成最小源码及清单，再用 `ekdys-plugin build` 导出单文件 JavaScript、本地安装目录和 GitHub Release 附件。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)
 
-构建输入包含 `plugin.json` 和清单指定的入口脚本。选择一个尚不存在的输出目录。命令写入安装所需的文件及 `ekdys-plugin.tar.gz`，已有目录会直接拒绝。
+已有完整安装清单 `plugin.json` 和编译好的 JS 或 Lua 入口时，可在已安装 SDK 的项目中直接打包。选择一个尚不存在的输出目录。命令写入安装所需的文件及 `ekdys-plugin.tar.gz`，已有目录会直接拒绝。
 
 ```sh
-python3 -m scripts.build.plugin build/my-plugin .cache/plugin-package/my-plugin
+npx --no-install ekdys-plugin pack build/my-plugin .cache/plugin-package/my-plugin
 ```
 
 成功后输出一行 JSON。`sha256` 对应生成的插件包，`archiveSha256` 对应整个压缩归档。发布者可经受信渠道单独交付这两个摘要，供安装者核对。包准入和运行授权分别由宿主执行。 [来源与摘要校验](../contracts/host/package-sources.md#图形客户端安装)

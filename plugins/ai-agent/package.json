@@ -1,6 +1,11 @@
 {
+  "name": "dev.ekdys.ai-agent",
+  "version": "0.1.1",
+  "description": "Ask a model and review suggested edits in your workspace.",
+  "repository": "https://github.com/verloren-droom/Ekdys",
   "private": true,
   "scripts": {
-    "dev": "node ../dev.mjs"
+    "dev": "node ../dev.mjs",
+    "build": "node ../build.mjs ai-agent"
   }
 }
