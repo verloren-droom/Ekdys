@@ -1083,14 +1083,14 @@ class ClientBridge extends ChangeNotifier {
                       item.attachmentName == file.name &&
                       item.attachmentSha256 == digest,
                 );
-                if (found >= 0 && file.content.bytes != null) {
+                if (found >= 0) {
                   final item = fresh.removeAt(found);
                   _attachmentCache.store((
                     navigation: navigation!.id,
                     conversation: navigation.selected!,
                     message: item.id,
                     digest: digest,
-                  ), file.content.bytes!);
+                  ), file.content);
                 }
               }
             }
@@ -1140,16 +1140,19 @@ class ClientBridge extends ChangeNotifier {
     return key != null && _attachmentCache.contains(key);
   }
 
+  /// A successful read returns an independently owned handle, including when
+  /// a displayed snapshot is reauthorized by the first fragment.
   Future<AttachmentContent?> readAttachment(
     PluginView observed,
     PluginListItem item, {
     required bool Function() current,
     AttachmentTransferControl? control,
     bool cacheOnly = false,
+    AttachmentContent? preview,
   }) async {
     final key = _attachmentKey(observed, item);
     if (key == null) return null;
-    final cached = _attachmentCache.contains(key);
+    final cached = preview != null || _attachmentCache.contains(key);
     if (cacheOnly && !cached) return null;
     final attachments = observed.attachments!;
     final length = item.attachmentBytes!;
@@ -1202,12 +1205,17 @@ class ClientBridge extends ChangeNotifier {
       if (cached) {
         final first = await receive(0);
         if (first == null) {
-          _attachmentCache.discard(key);
+          if (widgetGeneration == owner) _attachmentCache.discard(key);
           return null;
         }
         try {
-          final bytes = _attachmentCache.reuse(key, first, length);
-          return bytes == null ? null : AttachmentContent.memory(bytes);
+          return await _attachmentCache.reuse(
+            key,
+            first,
+            length,
+            current: canContinue,
+            preview: preview,
+          );
         } finally {
           first.fillRange(0, first.length, 0);
         }
@@ -1246,7 +1254,7 @@ class ClientBridge extends ChangeNotifier {
           await content.close();
           return null;
         }
-        if (content.bytes case final bytes?) _attachmentCache.store(key, bytes);
+        _attachmentCache.store(key, content);
         return content;
       } on FormatException {
         return null;

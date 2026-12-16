@@ -106,6 +106,7 @@ class _WorkspaceBridge extends ClientBridge {
 
   void show(
     String selected, {
+    String navigation = 'choose',
     String? message,
     List<PluginListItem>? items,
     PluginAttachments? attachments,
@@ -138,7 +139,7 @@ class _WorkspaceBridge extends ClientBridge {
           ),
       ],
       navigation: PluginWorkspaceNavigation(
-        'choose',
+        navigation,
         'Conversations',
         'Empty',
         selected,
@@ -280,6 +281,8 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
   final cached = <String>{};
   Completer<void>? downloadGate;
   int completedReads = 0;
+  final previews = <AttachmentContent>[];
+  bool denyReuse = false;
 
   @override
   bool hasCachedAttachment(PluginView observed, PluginListItem item) =>
@@ -338,6 +341,7 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
     required bool Function() current,
     AttachmentTransferControl? control,
     bool cacheOnly = false,
+    AttachmentContent? preview,
   }) async {
     if (!current() || !identical(view, observed)) return null;
     if (cacheOnly && !hasCachedAttachment(observed, item)) return null;
@@ -353,6 +357,10 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
     if (!current()) return null;
     completedReads++;
     notifyListeners();
+    if (preview != null) {
+      previews.add(preview);
+      return denyReuse ? null : preview.share();
+    }
     return AttachmentContent.memory(Uint8List.fromList(data));
   }
 }
@@ -458,14 +466,19 @@ String pluginAttachmentSha256(Uint8List bytes) =>
     sha256.convert(bytes).toString();
 
 class _AttachmentPauseConnection extends CliConnection {
-  _AttachmentPauseConnection({this.paged = false}) {
+  _AttachmentPauseConnection({this.paged = false, this.length}) {
     status = RuntimeStatus.ready;
     capabilities = {'widget.echo'};
   }
 
   final bool paged;
   int get chunkBytes => attachmentPartBytes * (paged ? attachmentPageParts : 1);
-  late final bytes = Uint8List.fromList(List.filled(chunkBytes + 4, 65));
+  final int? length;
+  late final bytes = Uint8List.fromList(
+    List.filled(length ?? chunkBytes + 4, 65),
+  );
+  int revision = 1;
+  bool denied = false;
   final firstReadStarted = Completer<void>();
   final firstRead = Completer<void>();
   final sendingText = Completer<void>();
@@ -536,27 +549,27 @@ class _AttachmentPauseConnection extends CliConnection {
     if (value == 'Hello') {
       sendingText.complete();
       await sendText.future;
-      return _view(2);
+      return _view(++revision);
     }
-    final cacheCheck = paged && value == 'file:0';
     final first = value == (paged ? 'file:0:page' : 'file:0');
-    expect(fields['revision'], first ? 1 : 2);
+    expect(fields['revision'], revision);
     if (first) {
       firstReadStarted.complete();
       await firstRead.future;
     }
+    final start = int.parse(value.split(':')[1]) * attachmentPartBytes;
+    final count = value.endsWith(':page') ? chunkBytes : attachmentPartBytes;
     return {
-      'sequence': first ? 2 : 4,
-      'status': 'attachment_part',
+      'sequence': actions.length + 1,
+      'status': denied ? 'action_rejected' : 'attachment_part',
       'widgetId': 1,
-      'revision': first ? 1 : 2,
-      'value': base64Encode(
-        cacheCheck
-            ? bytes.sublist(0, attachmentPartBytes)
-            : first
-            ? bytes.sublist(0, chunkBytes)
-            : bytes.sublist(chunkBytes),
-      ),
+      'revision': revision,
+      if (denied)
+        'code': 'device_permission_denied'
+      else
+        'value': base64Encode(
+          bytes.sublist(start, (start + count).clamp(0, bytes.length)),
+        ),
     };
   }
 }
@@ -4673,50 +4686,121 @@ void main() {
     });
   }
 
-  test('image cache retains bounded copies only for matching contexts', () {
-    expect(decodePluginAttachmentPart('AQI='), [1, 2]);
-    expect(() => decodePluginAttachmentPart('AQJ='), throwsFormatException);
-    expect(() => decodePluginAttachmentPart('AQI'), throwsFormatException);
-    final cache = PluginAttachmentCache();
-    final bytes = Uint8List.fromList([1, 2, 3, 4]);
-    final firstPart = Uint8List.fromList([1, 2]);
-    final digest = pluginAttachmentSha256(bytes);
-    PluginAttachmentKey key(int message, {String conversation = 'first'}) => (
-      navigation: 'chat',
-      conversation: conversation,
-      message: 'm$message',
-      digest: digest,
+  test('large preview reuse verifies a single fragment and never redownloads on denial', () async {
+    final runtime = _AttachmentPauseConnection(
+      paged: true,
+      length: AttachmentContent.blockBytes + 4,
+    )..firstRead.complete();
+    final bridge = ClientBridge(connection: runtime);
+    addTearDown(bridge.dispose);
+    await bridge.enable(
+      InstalledPlugin('dev.example.fixture', '0.1.1', 'a' * 64, true),
     );
-    for (var message = 0; message < 16; message++) {
-      cache.store(key(message), bytes);
-    }
-    expect(cache.reuse(key(0, conversation: 'second'), firstPart, 4), isNull);
-    final copy = cache.reuse(key(0), firstPart, 4)!;
-    copy[0] = 9;
-    cache.store(key(16), bytes);
-    expect(cache.reuse(key(1), firstPart, 4), bytes);
-    expect(cache.reuse(key(1), firstPart, 5), isNull);
-    expect(cache.contains(key(1)), isFalse);
-    expect(cache.reuse(key(0), firstPart, 4), bytes);
-    expect(cache.reuse(key(0), Uint8List.fromList([9, 2]), 4), isNull);
-    expect(cache.reuse(key(0), firstPart, 4), isNull);
-    final large = Uint8List(512 * 1024);
-    cache.store(key(17), large);
-    expect(cache.reuse(key(16), firstPart, 4), bytes);
+    final view = bridge.view!;
+    final item = view.items.single;
+    final preview = (await bridge.readAttachment(
+      view,
+      item,
+      current: () => true,
+    ))!;
+    addTearDown(preview.close);
+    expect(preview.bytes, isNull);
+    expect(bridge.hasCachedAttachment(view, item), isFalse);
+    expect(runtime.actions, [
+      for (var i = 0; i < runtime.bytes.length; i += runtime.chunkBytes)
+        'file:${i ~/ attachmentPartBytes}:page',
+    ]);
+    runtime.actions.clear();
+    Future<AttachmentContent?> reuse() => bridge.readAttachment(
+      view,
+      item,
+      current: () => true,
+      preview: preview,
+    );
+    final saved = (await reuse())!;
+    addTearDown(saved.close);
+    expect(saved, isNot(same(preview)));
+    expect(saved.bytes, isNull);
+    expect(runtime.actions, ['file:0']);
+    runtime.bytes[0] ^= 1;
+    expect(await reuse(), isNull);
+    runtime.bytes[0] ^= 1;
+    runtime.denied = true;
+    expect(await reuse(), isNull);
+    expect(runtime.actions, ['file:0', 'file:0', 'file:0']);
+    expect(bridge.attachmentInProgress, isFalse);
+    await preview.close();
     expect(
-      cache.reuse(key(17), Uint8List.fromList([0]), large.length)?.length,
-      large.length,
+      (await sha256.bind(saved.blocks()).single).toString(),
+      item.attachmentSha256,
     );
-    for (var message = 18; message <= 32; message++) {
-      cache.store(key(message), large);
-    }
-    expect(cache.contains(key(17)), isTrue);
-    expect(cache.contains(key(16)), isFalse);
-    cache.store(key(33), bytes);
-    expect(cache.contains(key(17)), isFalse);
-    cache.clear();
-    expect(cache.contains(key(33)), isFalse);
   });
+
+  test(
+    'the image cache shares read-only snapshots for matching contexts',
+    () async {
+      expect(decodePluginAttachmentPart('AQI='), [1, 2]);
+      expect(() => decodePluginAttachmentPart('AQJ='), throwsFormatException);
+      expect(() => decodePluginAttachmentPart('AQI'), throwsFormatException);
+      final cache = PluginAttachmentCache();
+      addTearDown(cache.clear);
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final source = AttachmentContent.memory(bytes);
+      final firstPart = Uint8List.fromList([1, 2]);
+      final digest = source.digest;
+      PluginAttachmentKey key(int message, {String conversation = 'first'}) => (
+        navigation: 'chat',
+        conversation: conversation,
+        message: 'm$message',
+        digest: digest,
+      );
+      Future<AttachmentContent?> reuse(
+        PluginAttachmentKey key, {
+        int length = 4,
+        Uint8List? first,
+      }) => cache.reuse(key, first ?? firstPart, length, current: () => true);
+      cache.store(key(0), source);
+      cache.store(key(1), source);
+      await source.close();
+      expect(await reuse(key(0, conversation: 'second')), isNull);
+      final reader = (await reuse(key(0)))!;
+      expect(() => reader.bytes![0] = 9, throwsUnsupportedError);
+      expect(await reuse(key(1), length: 5), isNull);
+      expect(cache.contains(key(1)), isFalse);
+      expect(await reuse(key(0), first: Uint8List.fromList([9, 2])), isNull);
+      expect(await reuse(key(0)), isNull);
+      expect(reader.bytes, [1, 2, 3, 4]);
+      await reader.close();
+      expect(bytes, everyElement(0));
+
+      final large = AttachmentContent.memory(Uint8List(512 * 1024));
+      final entries = [
+        for (var i = 0; i <= 16; i++)
+          (
+            navigation: 'chat',
+            conversation: 'first',
+            message: 'm$i',
+            digest: large.digest,
+          ),
+      ];
+      for (final entry in entries.take(16)) {
+        cache.store(entry, large);
+      }
+      final recent = await reuse(
+        entries.first,
+        length: large.size,
+        first: Uint8List(1),
+      );
+      expect(recent?.size, large.size);
+      await recent?.close();
+      cache.store(entries.last, large);
+      await large.close();
+      expect(cache.contains(entries.first), isTrue);
+      expect(cache.contains(entries[1]), isFalse);
+      cache.clear();
+      expect(cache.contains(entries.last), isFalse);
+    },
+  );
 
   testWidgets('image cards decode on demand on wide and narrow layouts', (
     tester,
@@ -4944,6 +5028,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<IconButton>(save).onPressed, isNotNull);
         expect(saved.readAsBytesSync(), orderedEquals(other));
+        expect(bridge.previews.single.bytes, orderedEquals(other));
         expect(bridge.reads, 3);
       }
       await tapAndDecode(previous, first);
@@ -4966,6 +5051,9 @@ void main() {
       bridge.show('bob');
       await tester.pumpAndSettle();
       expect(find.byType(RawImage), findsNothing);
+      for (final preview in bridge.previews) {
+        expect(preview.bytes, isNull);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     }
@@ -5388,7 +5476,8 @@ void main() {
     }
     final card = find.byKey(const ValueKey('plugin-attachment-notes'));
     Future<void> openMenu() async {
-      await tester.longPress(card);
+      // Long-pressing the text itself opens the system text selection menu.
+      await tester.longPressAt(tester.getTopLeft(card) + const Offset(8, 8));
       await tester.pumpAndSettle();
     }
 
@@ -5403,6 +5492,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(bridge.sentQuote?.toJson(), {'id': 'notes'});
 
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(bridge.reads, 1);
     await openMenu();
     final copyLabel = MaterialLocalizations.of(tester.element(card))
         .copyButtonLabel;
@@ -5411,7 +5503,8 @@ void main() {
     expect(copied?['name'], 'notes.txt');
     expect(copied?['bytes'], orderedEquals(bytes));
     expect(find.widgetWithText(SnackBar, 'Attachment copied'), findsOneWidget);
-    expect(bridge.reads, 1);
+    expect(bridge.reads, 2);
+    expect(bridge.previews.single.bytes, orderedEquals(bytes));
     expect(bridge.sent, isEmpty);
 
     final input = tester.widget<TextField>(
@@ -5442,7 +5535,27 @@ void main() {
     await tester.tap(find.text('Retract'));
     await tester.pumpAndSettle();
     expect(bridge.messageAction, ('retract', 'notes'));
-    expect(bridge.reads, 1);
+    expect(bridge.reads, 2);
+    bridge.show(
+      'alice',
+      navigation: 'other',
+      attachments: policy,
+      items: [item],
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.previews.single.bytes, isNull);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    bridge.denyReuse = true;
+    bridge.cached.add(item.id);
+    copied = null;
+    await openMenu();
+    await tester.tap(find.text(copyLabel));
+    await tester.pumpAndSettle();
+    expect(copied, isNull);
+    expect(bridge.previews.last.bytes, isNull);
+    expect(bridge.reads, 4);
+    expect(find.text('notes.txt'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

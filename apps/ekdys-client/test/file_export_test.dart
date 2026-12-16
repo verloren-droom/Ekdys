@@ -76,18 +76,17 @@ void main() {
         current: () => true,
       );
       addTearDown(content.close);
-      for (final borrowed in [true, false]) {
+      for (var attempt = 0; attempt < 2; attempt++) {
         active = true;
         await saveAttachmentAs(
           'sample.txt',
           current: () => active,
-          read: () async => content,
-          borrowed: borrowed,
+          read: () async => content.share(),
         );
       }
       expect(writes, [(1, block, true), (2, block, true), (2, 9, false)]);
       expect(released, [1, 2]);
-      expect(() => content.digest, throwsStateError);
+      expect(await content.readAt(block, 9), Uint8List(9));
     },
   );
 

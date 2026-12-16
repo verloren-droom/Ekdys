@@ -50,7 +50,7 @@ void main() {
         }
         final media = await validateLocalMedia(bytes, format);
         expect(media.hasAudio, format == LocalMediaFormat.audio);
-        await media.clear();
+        await media.content.close();
         expect(bytes, everyElement(0));
       },
     );

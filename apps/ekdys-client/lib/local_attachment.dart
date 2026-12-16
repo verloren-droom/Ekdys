@@ -103,7 +103,9 @@ int _missingUtf8Bytes(Uint8List bytes) {
 Future<String> attachmentTextPage(AttachmentContent source, int index) async {
   const block = AttachmentContent.blockBytes;
   final start = index * block;
-  if (index == 0 && source.bytes != null) return attachmentText(source.bytes!);
+  if (index == 0 && source.size <= block && source.bytes != null) {
+    return attachmentText(source.bytes!);
+  }
   final bytes = await source.readAt(start, block);
   try {
     var first = 0;

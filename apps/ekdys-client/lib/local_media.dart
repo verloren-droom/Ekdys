@@ -4,14 +4,13 @@ import 'attachment_content.dart';
 
 enum LocalMediaFormat { audio, video }
 
+/// Parsed metadata borrows the caller's attachment for playback.
 final class LocalMedia {
   const LocalMedia._(this.content, this.hasAudio, this.aspectRatio);
 
   final AttachmentContent content;
   final bool hasAudio;
   final double? aspectRatio;
-
-  Future<void> clear() => content.close();
 }
 
 LocalMediaFormat? attachmentMediaFormat(String name) =>

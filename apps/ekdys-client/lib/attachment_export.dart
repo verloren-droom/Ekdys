@@ -7,7 +7,6 @@ Future<void> saveAttachmentAs(
   String name, {
   required Future<AttachmentContent?> Function() read,
   required bool Function() current,
-  bool borrowed = false,
 }) async {
   checkedAttachmentName(name);
   await withExportDestination(name, current, (path, token) async {
@@ -32,7 +31,7 @@ Future<void> saveAttachmentAs(
       }
       return true;
     } finally {
-      if (!borrowed) await content.close();
+      await content.close();
     }
   });
 }

@@ -108,6 +108,18 @@ void main() {
     },
   );
 
+  test('clipboard text splits at the same UTF-8 boundaries as files', () async {
+    final first = '${'a' * (block - 1)}🎵';
+    final content = AttachmentContent.memory(utf8.encode('$first中文'));
+    try {
+      final preview = await attachmentTextPreview(content);
+      expect(preview.first, first);
+      expect(await attachmentTextPage(preview.source!, 1), '中文');
+    } finally {
+      await content.close();
+    }
+  });
+
   test('a complete text page never opens the next encrypted block', () async {
     final first = '\uFEFF${'A' * (block - 6)}中';
     final content = await capture(Stream.value(utf8.encode('$first\nnext')));
@@ -174,6 +186,49 @@ void main() {
     );
     expect(temp.listSync(), isEmpty);
     await (await capture(Stream.value(input))).close();
+  });
+
+  test(
+    'independent handles release the snapshot after the last reader',
+    () async {
+      final input = fixture(block * 2 + 9);
+      final preview = await capture(Stream.value(input));
+      final copy = preview.share();
+      final save = preview.share();
+      expect(temp.listSync(recursive: true).whereType<File>(), hasLength(1));
+      final positions = [block, 0, block * 2];
+      final results = await Future.wait([
+        for (final (i, handle) in [preview, copy, save].indexed)
+          handle.readAt(positions[i], 9),
+      ]);
+      for (final (i, pos) in positions.indexed) {
+        expect(results[i], input.sublist(pos, pos + 9));
+      }
+      await copy.close();
+      final iterator = StreamIterator(save.blocks());
+      expect(await iterator.moveNext(), isTrue);
+      await preview.close();
+      await preview.close();
+      expect(preview.share, throwsStateError);
+      expect(await iterator.moveNext(), isTrue);
+      expect(iterator.current, input.sublist(block, block * 2));
+      final closing = save.close();
+      expect(temp.listSync(), isNotEmpty);
+      await iterator.cancel();
+      await closing;
+      expect(temp.listSync(), isEmpty);
+    },
+  );
+
+  test('sharing in-memory content wipes it on the final close', () async {
+    final bytes = fixture(41);
+    final owner = AttachmentContent.memory(bytes);
+    final child = owner.share();
+    await owner.close();
+    expect(owner.bytes, isNull);
+    expect(child.bytes, fixture(41));
+    await child.close();
+    expect(bytes, everyElement(0));
   });
 
   test(

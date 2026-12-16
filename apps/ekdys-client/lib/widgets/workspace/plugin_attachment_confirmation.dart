@@ -116,8 +116,7 @@ class _PluginAttachmentConfirmationState
     save: (current) => saveAttachmentAs(
       file.name ?? 'image.png',
       current: current,
-      read: () async => current() ? file.content : null,
-      borrowed: true,
+      read: () async => current() ? file.content!.share() : null,
     ),
   );
 

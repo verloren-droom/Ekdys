@@ -171,55 +171,82 @@ typedef PluginAttachmentKey = ({
   String digest,
 });
 
-/// Short, memory-only cache owned by one account workspace generation.
+bool _matchesFirstPart(Uint8List block, Uint8List firstPart) {
+  if (firstPart.length > block.length) return false;
+  for (var i = 0; i < firstPart.length; i++) {
+    if (block[i] != firstPart[i]) return false;
+  }
+  return true;
+}
+
+/// The cache owns a handle only for memory snapshots. A displayed preview
+/// can also lend an encrypted snapshot for the same authorization check.
 final class PluginAttachmentCache {
   static const _capacity = 8 * 1024 * 1024;
   int _used = 0;
-  final _attachments = <PluginAttachmentKey, Uint8List>{};
+  final _attachments = <PluginAttachmentKey, AttachmentContent>{};
 
   bool contains(PluginAttachmentKey key) => _attachments.containsKey(key);
 
-  Uint8List? reuse(PluginAttachmentKey key, Uint8List firstPart, int length) {
-    final bytes = _attachments[key];
-    if (bytes == null) return null;
-    if (bytes.length != length || firstPart.length > length) {
+  Future<AttachmentContent?> reuse(
+    PluginAttachmentKey key,
+    Uint8List firstPart,
+    int length, {
+    required bool Function() current,
+    AttachmentContent? preview,
+  }) async {
+    final cached = _attachments[key];
+    final source = preview ?? cached;
+    if (source == null || !current()) return null;
+    if (source.size != length || source.digest != key.digest) {
       discard(key);
       return null;
     }
-    for (var index = 0; index < firstPart.length; index++) {
-      if (firstPart[index] != bytes[index]) {
-        discard(key);
-        return null;
+    final reader = source.share();
+    var retained = false;
+    try {
+      var matches = false;
+      await for (final block in reader.blocks()) {
+        matches = _matchesFirstPart(block, firstPart);
+        break;
+      }
+      if (!current() || !matches) return null;
+      if (cached != null && identical(_attachments[key], cached)) {
+        _attachments.remove(key);
+        _attachments[key] = cached;
+      }
+      retained = true;
+      return reader;
+    } finally {
+      if (!retained) {
+        if (cached != null && identical(_attachments[key], cached)) {
+          discard(key);
+        }
+        await reader.close();
       }
     }
-    _attachments.remove(key);
-    _attachments[key] = bytes;
-    return Uint8List.fromList(bytes);
   }
 
-  void store(PluginAttachmentKey key, Uint8List bytes) {
-    if (bytes.isEmpty) {
-      throw const FormatException('gui_view_invalid');
-    }
+  void store(PluginAttachmentKey key, AttachmentContent content) {
+    if (content.bytes == null || content.size > _capacity) return;
     discard(key);
-    if (bytes.length > _capacity) return;
-    while (_used + bytes.length > _capacity) {
+    while (_used + content.size > _capacity) {
       discard(_attachments.keys.first);
     }
-    _attachments[key] = Uint8List.fromList(bytes);
-    _used += bytes.length;
+    _attachments[key] = content.share();
+    _used += content.size;
   }
 
   void discard(PluginAttachmentKey key) {
     final removed = _attachments.remove(key);
     if (removed == null) return;
-    _used -= removed.length;
-    removed.fillRange(0, removed.length, 0);
+    _used -= removed.size;
+    unawaited(removed.close());
   }
 
   void clear() {
-    for (final bytes in _attachments.values) {
-      bytes.fillRange(0, bytes.length, 0);
+    for (final content in _attachments.values) {
+      unawaited(content.close());
     }
     _attachments.clear();
     _used = 0;

@@ -38,11 +38,18 @@ import 'plugin_page_menu.dart';
 import 'plugin_pages.dart';
 import 'plugin_page_panel.dart';
 
-typedef _Conversation = (ClientBridge, int, String?, String?);
+typedef _Conversation = ({
+  ClientBridge bridge,
+  int generation,
+  String? navigation,
+  String? selected,
+  String? input,
+});
 typedef _AttachmentSelection = ({_Conversation owner, PluginListItem item});
 typedef _ExpandedAttachment = ({
   _AttachmentSelection selection,
   ConversationAttachmentPreview content,
+  AttachmentContent source,
 });
 typedef _QuoteDraft = ({
   _Conversation conversation,
@@ -371,16 +378,16 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
   }
 
   void _collapseAttachment(String id) {
-    final preview = _expandedAttachments.remove(id)?.content;
+    final preview = _expandedAttachments.remove(id);
     if (_activeAttachmentPlayer == id) _activeAttachmentPlayer = null;
-    preview?.image?.dispose();
-    preview?.media?.clear();
-    preview?.text?.source?.close();
+    preview?.content.image?.dispose();
+    unawaited(preview?.source.close());
   }
 
   void _rememberAttachment(
     _AttachmentSelection selection,
     ConversationAttachmentPreview content,
+    AttachmentContent source,
   ) {
     final id = selection.item.id;
     setState(() {
@@ -390,7 +397,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
         _collapseAttachment(_expandedAttachments.keys.first);
       }
       if (content.media != null) _activeAttachmentPlayer ??= id;
-      _expandedAttachments[id] = (selection: selection, content: content);
+      _expandedAttachments[id] = (
+        selection: selection,
+        content: content,
+        source: source,
+      );
     });
   }
 
@@ -429,11 +440,10 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       final content = await _attachmentPreview(item, source, prepareViewer);
       if (!current()) {
         content.image?.dispose();
-        content.media?.clear();
         return false;
       }
-      _rememberAttachment(selection, content);
-      if (content.media != null || content.text?.source != null) source = null;
+      _rememberAttachment(selection, content, source);
+      source = null;
       return true;
     } on Exception {
       if (current() && !cacheOnly) _attachmentError();
@@ -578,6 +588,34 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     if (view == null || item == null || !current() || _download != null) {
       return null;
     }
+    final preview = _expandedAttachments[item.id];
+    if (preview != null) {
+      bool displayed() =>
+          current() &&
+          identical(_expandedAttachments[item.id]?.source, preview.source) &&
+          _currentAttachment(preview.selection.owner, preview.selection.item) !=
+              null;
+      if (!displayed() || bridge.busy || bridge.attachmentInProgress) {
+        return null;
+      }
+      AttachmentContent? result;
+      try {
+        result = await bridge.readAttachment(
+          view,
+          item,
+          current: displayed,
+          preview: preview.source,
+        );
+        return result;
+      } finally {
+        if (result == null && displayed()) {
+          setState(() {
+            _collapsedAttachments.add(item.id);
+            _collapseAttachment(item.id);
+          });
+        }
+      }
+    }
     if (cacheOnly) {
       return bridge.readAttachment(
         view,
@@ -654,7 +692,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
                 image: inline,
                 text: null,
                 media: null,
-              ));
+              ), content.share());
             } on Exception {
               image.dispose();
               rethrow;
@@ -842,10 +880,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
   });
 
   _Conversation _conversation(PluginView view) => (
-    bridge,
-    bridge.widgetGeneration,
-    view.navigation?.selected,
-    view.input?.id,
+    bridge: bridge,
+    generation: bridge.widgetGeneration,
+    navigation: view.navigation?.id,
+    selected: view.navigation?.selected,
+    input: view.input?.id,
   );
 
   String _messageAuthor(PluginListItem item) =>
@@ -1531,8 +1570,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       _quoteDraft = null;
     }
     final quote = input == null ? null : _quoteDraft;
-    final draftKey = view.conversation && input != null && owner.$3 != null
-        ? (view.navigation!.id, owner.$3!, input.id)
+    final draftKey =
+        view.conversation && input != null && owner.selected != null
+        ? (view.navigation!.id, owner.selected!, input.id)
         : view.page?.compose == true && input != null
         ? ('compose', null, input.id)
         : null;
@@ -1560,13 +1600,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       double height, {
       bool widePageCompose = false,
     }) => PluginInputField(
-      key: ValueKey((
-        bridge,
-        bridge.widgetGeneration,
-        view.navigation?.selected,
-        input.id,
-        input.maxBytes,
-      )),
+      key: ValueKey((owner, input.maxBytes)),
       input: input,
       initialText: savedDraft == null || !input.allowsEdit(savedDraft)
           ? ''
@@ -1574,9 +1608,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
       onEdit: draftKey == null
           ? null
           : (text) {
-              if (_draftOwner != (owner.$1, owner.$2) ||
-                  bridge != owner.$1 ||
-                  bridge.widgetGeneration != owner.$2) {
+              if (_draftOwner != (owner.bridge, owner.generation) ||
+                  bridge != owner.bridge ||
+                  bridge.widgetGeneration != owner.generation) {
                 return;
               }
               if (text.isEmpty) {
@@ -1695,7 +1729,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             bridge.view?.page?.notice != null) {
           return false;
         }
-        if (!accepted || !mounted || _draftOwner != (owner.$1, owner.$2)) {
+        if (!accepted ||
+            !mounted ||
+            _draftOwner != (owner.bridge, owner.generation)) {
           return accepted;
         }
         setState(() {

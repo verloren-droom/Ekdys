@@ -10,20 +10,34 @@ import 'sha256.dart';
 const attachmentPartBytes = 1152;
 const attachmentPageParts = 8;
 
-/// A snapshot belongs to the selection or the receiving view. Borrowers must
-/// finish using each block before advancing its stream.
+/// Sealed data shared by the preview and any authorized readers.
+final class _AttachmentSnapshot {
+  _AttachmentSnapshot(this.bytes, this.storage, this.size, [this.digest]);
+
+  final Uint8List? bytes;
+  final _EncryptedBlocks? storage;
+  final int size;
+  String? digest;
+  int owners = 1;
+
+  Future<void> release() async {
+    if (--owners != 0) return;
+    bytes?.fillRange(0, size, 0);
+    await storage?.close();
+  }
+}
+
+/// Each consumer closes its own handle. Blocks are borrowed until the next
+/// stream event, and random reads use a cursor private to this handle.
 final class AttachmentContent {
   AttachmentContent.memory(Uint8List bytes)
-    : _bytes = bytes,
-      _storage = null,
-      size = bytes.length;
+    : this._(_AttachmentSnapshot(bytes, null, bytes.length));
 
-  AttachmentContent._(this._bytes, this._storage, this.size, this._digest);
+  AttachmentContent._(this._snapshot);
 
-  final int size;
-  final Uint8List? _bytes;
-  final _EncryptedBlocks? _storage;
-  String? _digest;
+  final _AttachmentSnapshot _snapshot;
+  int get size => _snapshot.size;
+  RandomAccessFile? _reader;
   Future<void>? _closing;
   bool get _closed => _closing != null;
   int _readers = 0;
@@ -32,11 +46,19 @@ final class AttachmentContent {
   Uint8List? _lastBlock;
   int _lastOffset = -1;
 
-  late final _view = _bytes?.asUnmodifiableView();
+  late final _view = _snapshot.bytes?.asUnmodifiableView();
   Uint8List? get bytes => _closed ? null : _view;
   String get digest {
     if (_closed) throw StateError('attachment_closed');
-    return _digest ??= (Sha256Accumulator()..add(_bytes!)).finish();
+    return _snapshot.digest ??= (Sha256Accumulator()..add(_snapshot.bytes!))
+        .finish();
+  }
+
+  /// A closed handle can never grant a new read, even if another is alive.
+  AttachmentContent share() {
+    if (_closed) throw StateError('attachment_closed');
+    _snapshot.owners++;
+    return AttachmentContent._(_snapshot);
   }
 
   /// The length is a consistency check, never an allocation request.
@@ -87,16 +109,20 @@ final class AttachmentContent {
       if (storage == null) {
         retained = true;
         return AttachmentContent._(
-          Uint8List.sublistView(buffer, 0, used),
-          null,
-          total,
-          digest,
+          _AttachmentSnapshot(
+            Uint8List.sublistView(buffer, 0, used),
+            null,
+            total,
+            digest,
+          ),
         );
       }
       await storage.append(Uint8List.sublistView(buffer, 0, used));
       await storage.seal();
       if (!current()) throw const FormatException('attachment_expired');
-      return AttachmentContent._(null, storage, total, digest);
+      return AttachmentContent._(
+        _AttachmentSnapshot(null, storage, total, digest),
+      );
     } catch (_) {
       await storage?.close();
       rethrow;
@@ -120,7 +146,7 @@ final class AttachmentContent {
         yield memory;
         return;
       }
-      final storage = _storage!;
+      final storage = _snapshot.storage!;
       final reader = await storage.file.open();
       try {
         for (var offset = 0; offset < size; offset += blockBytes) {
@@ -154,7 +180,9 @@ final class AttachmentContent {
     final offset = position - position % blockBytes;
     final available = min(size, offset + blockBytes) - position;
     final end = position + min<int>(requested, available);
-    if (_bytes case final memory?) return memory.sublist(position, end);
+    if (_snapshot.bytes case final memory?) {
+      return memory.sublist(position, end);
+    }
     if (_lastOffset == offset) {
       return _lastBlock!.sublist(position - offset, end - offset);
     }
@@ -165,16 +193,18 @@ final class AttachmentContent {
     _readers++;
     try {
       if (previous != null) await previous;
-      if (_closed) throw StateError('attachment_closed');
+      if (_closed) throw const FormatException('attachment_expired');
       if (_lastOffset != offset) {
-        final storage = _storage!;
+        final storage = _snapshot.storage!;
+        final reader = _reader ??= await storage.file.open();
         final block = await storage.readAt(
+          reader,
           offset,
           min(blockBytes, size - offset),
         );
         if (_closed) {
           block.fillRange(0, block.length, 0);
-          throw StateError('attachment_closed');
+          throw const FormatException('attachment_expired');
         }
         _lastBlock?.fillRange(0, _lastBlock!.length, 0);
         _lastBlock = block;
@@ -218,8 +248,11 @@ final class AttachmentContent {
     if (_readers != 0) await (_idle = Completer<void>()).future;
     _lastBlock?.fillRange(0, _lastBlock!.length, 0);
     _lastBlock = null;
-    _bytes?.fillRange(0, size, 0);
-    await _storage?.close();
+    try {
+      if (_reader case final reader?) await reader.close();
+    } finally {
+      await _snapshot.release();
+    }
   }
 }
 
@@ -231,7 +264,6 @@ final class _EncryptedBlocks {
   final File file;
   final SecretKey _key;
   RandomAccessFile? _writer;
-  RandomAccessFile? _reader;
   int _offset = 0;
 
   static Future<_EncryptedBlocks> create() async {
@@ -272,8 +304,11 @@ final class _EncryptedBlocks {
     await writer?.close();
   }
 
-  Future<Uint8List> readAt(int offset, int length) async {
-    final reader = _reader ??= await file.open();
+  Future<Uint8List> readAt(
+    RandomAccessFile reader,
+    int offset,
+    int length,
+  ) async {
     final overhead = _cipher.nonceLength + _cipher.macAlgorithm.macLength;
     await reader.setPosition(
       offset + offset ~/ AttachmentContent.blockBytes * overhead,
@@ -311,7 +346,6 @@ final class _EncryptedBlocks {
     _key.destroy();
     try {
       await seal();
-      await _reader?.close();
     } finally {
       await file.parent.delete(recursive: true);
     }
