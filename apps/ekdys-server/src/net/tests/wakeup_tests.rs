@@ -25,7 +25,7 @@ fn connection() -> (
         Arc::new(AtomicBool::new(false)),
     )
     .unwrap();
-    socket.close = Some(Arc::new(AtomicBool::new(false)));
+    socket.control.close = Some(Arc::new(AtomicBool::new(false)));
     let (outbound, inbox) = socket.outbound_queue(8, QueueMetrics::default()).unwrap();
     (socket, peer, outbound, inbox)
 }
@@ -61,19 +61,21 @@ fn outbound_wakes_a_network_reader_then_tcp_close_and_new_connection_recover() {
     // Ready TCP and notification EOF cannot override a revoked connection.
     peer.write_all(b"late").unwrap();
     socket
+        .control
         .close
         .as_ref()
         .unwrap()
         .store(true, Ordering::Release);
     let revoked = socket.read(&mut [0_u8; 4]);
     socket
+        .control
         .close
         .as_ref()
         .unwrap()
         .store(false, Ordering::Release);
-    socket.deadline = Instant::now();
+    socket.control.deadline = Instant::now();
     let expired = socket.read(&mut [0_u8; 4]);
-    socket.shutdown.store(true, Ordering::Release);
+    socket.control.shutdown.store(true, Ordering::Release);
     let stopped = socket.read(&mut [0_u8; 4]);
     drop((socket, peer, inbox));
 

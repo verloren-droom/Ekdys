@@ -153,7 +153,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows process dump reporting protection failed.' }
           rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --test boundary
           if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
-      - name: Verify private Windows pipes
+      - name: Verify Windows pipes and server networking
         if: matrix.platform == 'windows'
         shell: pwsh
         env:
@@ -162,6 +162,8 @@ jobs:
         run: |
           rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-private --lib inherited_pipes::tests::
           if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation, cancellation or recovery failed.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --lib net:: -- --test-threads=4
+          if ($LASTEXITCODE -ne 0) { throw 'Windows server TLS or WebSocket regression failed.' }
           rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --bin ekdys-server control::
           if ($LASTEXITCODE -ne 0) { throw 'Shared server control framing or native control pipe test failed on Windows.' }
           rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --test windows_signing

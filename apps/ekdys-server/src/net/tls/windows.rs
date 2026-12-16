@@ -1,5 +1,6 @@
 //! Windows socket readiness. The parent transport owns deadlines and TLS I/O.
 
+use super::{IoControl, OutboundQueue, POLL};
 use mio::{Events, Interest, Poll, Token, Waker, net::TcpStream};
 use std::{
     io::{self, Read, Write},
@@ -9,8 +10,8 @@ use std::{
 const TCP: Token = Token(0);
 const OUTBOUND: Token = Token(1);
 
-pub(super) struct Socket {
-    tcp: TcpStream,
+pub(in crate::net) struct Transport {
+    pub(super) tcp: TcpStream,
     poll: Poll,
     events: Events,
     writing: bool,
@@ -18,7 +19,7 @@ pub(super) struct Socket {
     outbound_pending: bool,
 }
 
-impl Socket {
+impl Transport {
     pub(super) fn new(tcp: std::net::TcpStream) -> io::Result<Self> {
         tcp.set_nonblocking(true)?;
         let mut tcp = TcpStream::from_std(tcp);
@@ -35,28 +36,10 @@ impl Socket {
         })
     }
 
-    pub(super) fn outbound_signal(
-        &mut self,
-    ) -> io::Result<impl Fn() + Send + Sync + 'static + use<>> {
-        let waker = Waker::new(self.poll.registry(), OUTBOUND)?;
-        self.outbound_enabled = true;
-        Ok(move || {
-            // The TLS owner also checks its queue after its bounded wait.
-            let _ = waker.wake();
-        })
-    }
-
-    pub(super) fn outbound_enabled(&self) -> bool {
-        self.outbound_enabled
-    }
-
-    pub(super) fn wait(&mut self, writing: bool, timeout: Duration) -> io::Result<bool> {
-        if !writing && std::mem::take(&mut self.outbound_pending) {
-            return Ok(false);
-        }
+    fn wait(&mut self, writing: bool, timeout: Duration) -> io::Result<bool> {
         if writing != self.writing {
             let interest = if writing {
-                Interest::READABLE | Interest::WRITABLE
+                Interest::WRITABLE
             } else {
                 Interest::READABLE
             };
@@ -84,20 +67,57 @@ impl Socket {
         }
         Ok(readable)
     }
-}
 
-impl Read for Socket {
-    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        self.tcp.read(output)
+    pub(super) fn bind_outbound(
+        &mut self,
+        _control: &IoControl,
+        capacity: usize,
+        metrics: crate::queue::QueueMetrics,
+    ) -> io::Result<OutboundQueue> {
+        let waker = Waker::new(self.poll.registry(), OUTBOUND)?;
+        let (outbound, mut inbox) = crate::queue::bounded(capacity, metrics);
+        inbox.set_readable_signal(move || {
+            // A wake is advisory. The owner also drains the queue after a bounded wait.
+            let _ = waker.wake();
+        });
+        self.outbound_enabled = true;
+        Ok((outbound, inbox))
     }
-}
 
-impl Write for Socket {
-    fn write(&mut self, input: &[u8]) -> io::Result<usize> {
-        self.tcp.write(input)
+    pub(super) fn read(&mut self, control: &IoControl, out: &mut [u8]) -> io::Result<usize> {
+        loop {
+            control.timeout(false)?;
+            if std::mem::take(&mut self.outbound_pending) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            match self.tcp.read(out) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let timeout = control.timeout(false)?;
+                    let timeout = if self.outbound_enabled {
+                        timeout
+                    } else {
+                        timeout.min(POLL)
+                    };
+                    let readable = self.wait(false, timeout)?;
+                    if !readable && self.outbound_enabled {
+                        control.timeout(false)?;
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                }
+                result => return result,
+            }
+        }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        self.tcp.flush()
+    pub(super) fn write(&mut self, control: &IoControl, bytes: &[u8]) -> io::Result<usize> {
+        control.timeout(true)?;
+        let result = self.tcp.write(bytes);
+        if let Err(error) = &result
+            && error.kind() == io::ErrorKind::WouldBlock
+        {
+            self.wait(true, control.timeout(true)?.min(POLL))?;
+        }
+        result
     }
 }

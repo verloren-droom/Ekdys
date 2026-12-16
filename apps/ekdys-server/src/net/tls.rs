@@ -2,8 +2,6 @@
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
-#[cfg(unix)]
-use std::os::fd::AsFd;
 use std::{
     io::{self, Read, Write},
     net::TcpStream,
@@ -53,32 +51,24 @@ type OutboundQueue = (
     crate::queue::Receiver<zeroize::Zeroizing<String>>,
 );
 
-#[cfg(windows)]
-mod windows;
+#[cfg_attr(windows, path = "tls/windows.rs")]
+#[cfg_attr(not(windows), path = "tls/stream.rs")]
+mod platform;
 
 pub(super) struct Socket {
-    #[cfg(windows)]
-    platform: windows::Socket,
-    #[cfg(not(windows))]
-    pub(super) tcp: TcpStream,
-    // The connection's sole I/O owner also owns its socket options. Retain only
-    // the last successfully applied values, never an authorization/deadline.
-    #[cfg(any(target_os = "aix", not(any(unix, windows))))]
-    pub(super) applied_read_timeout: Option<Duration>,
-    #[cfg(any(target_vendor = "apple", target_os = "aix", not(any(unix, windows))))]
-    pub(super) applied_write_timeout: Option<Duration>,
-    #[cfg(all(test, not(windows)))]
-    pub(super) timeout_updates: (usize, usize),
-    #[cfg(test)]
-    pub(super) write_blocked: Option<std::sync::mpsc::SyncSender<()>>,
+    transport: platform::Transport,
+    pub(super) control: IoControl,
+}
+
+/// The connection owner alone can change its deadlines or bind a session.
+pub(super) struct IoControl {
     pub(super) deadline: Instant,
     pub(super) write_deadline: Instant,
     pub(super) poll: Duration,
     pub(super) shutdown: Arc<AtomicBool>,
     pub(super) close: Option<Arc<AtomicBool>>,
-    #[cfg(unix)]
-    pub(super) wakeup: Option<crate::queue::Notification<zeroize::Zeroizing<String>>>,
 }
+
 impl Socket {
     pub(super) fn new(
         tcp: TcpStream,
@@ -86,143 +76,46 @@ impl Socket {
         poll: Duration,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<Self> {
-        #[cfg(windows)]
-        let platform = windows::Socket::new(tcp)?;
-        #[cfg(not(windows))]
-        tcp.set_nonblocking(false)?;
         Ok(Self {
-            #[cfg(windows)]
-            platform,
-            #[cfg(not(windows))]
-            tcp,
-            #[cfg(any(target_os = "aix", not(any(unix, windows))))]
-            applied_read_timeout: None,
-            #[cfg(any(target_vendor = "apple", target_os = "aix", not(any(unix, windows))))]
-            applied_write_timeout: None,
-            #[cfg(all(test, not(windows)))]
-            timeout_updates: (0, 0),
-            #[cfg(test)]
-            write_blocked: None,
-            deadline,
-            write_deadline: deadline,
-            poll,
-            shutdown,
-            close: None,
-            #[cfg(unix)]
-            wakeup: None,
+            transport: platform::Transport::new(tcp)?,
+            control: IoControl {
+                deadline,
+                write_deadline: deadline,
+                poll,
+                shutdown,
+                close: None,
+            },
         })
     }
 
-    /// Bind one connection-owned outbound mailbox to TCP readiness before publishing its sender.
+    #[cfg(all(test, unix))]
+    pub(super) fn transport(&mut self) -> &mut platform::Transport {
+        &mut self.transport
+    }
+
+    /// Bind the connection's queue before publishing its sender.
     pub(super) fn outbound_queue(
         &mut self,
         capacity: usize,
         metrics: crate::queue::QueueMetrics,
     ) -> io::Result<OutboundQueue> {
-        self.io_timeout(false)?;
-        #[cfg(unix)]
-        {
-            let (outbound, inbox, wakeup) =
-                crate::queue::bounded_notified(capacity, metrics, self.deadline, || {
-                    self.io_timeout(false).is_err()
-                })?;
-            self.wakeup = Some(wakeup);
-            Ok((outbound, inbox))
-        }
-        #[cfg(windows)]
-        {
-            let (outbound, mut inbox) = crate::queue::bounded(capacity, metrics);
-            inbox.set_readable_signal(self.platform.outbound_signal()?);
-            Ok((outbound, inbox))
-        }
-        #[cfg(not(any(unix, windows)))]
-        Ok(crate::queue::bounded(capacity, metrics))
+        self.control.timeout(false)?;
+        self.transport
+            .bind_outbound(&self.control, capacity, metrics)
     }
+}
 
-    /// Wait only when rustls needs actual TCP bytes. Its buffered plaintext and
-    /// tungstenite's partial frames stay with their original owners on WouldBlock.
-    #[cfg(unix)]
-    fn wait_readable(&self) -> io::Result<()> {
-        use nix::{
-            errno::Errno,
-            poll::{PollFd, PollFlags, PollTimeout, poll},
-        };
-        let wakeup = self.wakeup.as_ref();
-        loop {
-            let wait = self.io_timeout(false)?;
-            let timeout = PollTimeout::try_from(if wakeup.is_some() {
-                wait
-            } else {
-                wait.min(POLL)
-            })
-            .map_err(io::Error::other)?;
-            let wait_for_events = |descriptors: &mut [PollFd<'_>]| {
-                poll(descriptors, timeout).map(|_| {
-                    [
-                        descriptors[0].revents().unwrap_or(PollFlags::empty()),
-                        descriptors
-                            .get(1)
-                            .and_then(PollFd::revents)
-                            .unwrap_or(PollFlags::empty()),
-                    ]
-                })
-            };
-            let tcp = PollFd::new(self.tcp.as_fd(), PollFlags::POLLIN);
-            let ready = match wakeup {
-                Some(wakeup) => {
-                    wait_for_events(&mut [tcp, PollFd::new(wakeup.as_fd(), PollFlags::POLLIN)])
-                }
-                None => wait_for_events(&mut [tcp]),
-            };
-            let events = match ready {
-                Ok(events) => events,
-                Err(Errno::EINTR) => continue,
-                Err(error) => return Err(io::Error::from_raw_os_error(error as i32)),
-            };
-            // Revocation, shutdown and the absolute session deadline take
-            // priority even when both network data and outbound work are ready.
-            self.io_timeout(false)?;
-            if events
-                .iter()
-                .any(|flags| flags.intersects(PollFlags::POLLERR | PollFlags::POLLNVAL))
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::ConnectionAborted,
-                    "socket wait failed",
-                ));
-            }
-            if let Some(wakeup) = wakeup
-                && events[1].intersects(PollFlags::POLLIN | PollFlags::POLLHUP)
-            {
-                // A fixed read bounds notification work under concurrent sends.
-                // EOF also returns to the queue: it alone owns the decision to
-                // deliver buffered values and then report sender disconnection.
-                match wakeup.acknowledge() {
-                    Ok(_) => return Err(io::ErrorKind::WouldBlock.into()),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-                    Err(error) => return Err(error),
-                }
-            }
-            if events[0].intersects(PollFlags::POLLIN | PollFlags::POLLHUP) {
-                return Ok(());
-            }
-            if wakeup.is_some() {
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            // Handshake and HTTP readers have no outbound notification. Their
-            // short polls only recheck owner state; retain the original absolute
-            // deadline instead of returning an early timeout to rustls.
-        }
-    }
-
-    pub(super) fn io_timeout(&self, writing: bool) -> io::Result<Duration> {
-        if self.shutdown.load(Ordering::Acquire)
+impl IoControl {
+    fn stopped(&self) -> bool {
+        self.shutdown.load(Ordering::Acquire)
             || self
                 .close
                 .as_ref()
                 .is_some_and(|close| close.load(Ordering::Acquire))
-        {
+    }
+
+    pub(super) fn timeout(&self, writing: bool) -> io::Result<Duration> {
+        if self.stopped() {
             // rustls retries Interrupted internally; use a terminal error.
             // Recheck owner revocation even if WS reads never finish a message.
             return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopping"));
@@ -238,82 +131,41 @@ impl Socket {
             .map(|d| d.min(self.poll))
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "deadline"))
     }
-
-    #[cfg(not(windows))]
-    fn read_available(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        #[cfg(all(unix, not(target_os = "aix")))]
-        {
-            use nix::sys::socket::{MsgFlags, recv};
-            use std::os::fd::AsRawFd;
-
-            self.io_timeout(false)?;
-            // Readiness is advisory. Never enter a second blocking wait after
-            // poll, where an outbound notification could no longer interrupt us.
-            // Per-call nonblocking leaves the sole owner's write mode unchanged.
-            recv(self.tcp.as_raw_fd(), out, MsgFlags::MSG_DONTWAIT)
-                .map_err(|error| io::Error::from_raw_os_error(error as i32))
-        }
-        #[cfg(any(target_os = "aix", not(any(unix, windows))))]
-        {
-            let timeout = self.io_timeout(false)?;
-            if self.applied_read_timeout != Some(timeout) {
-                self.tcp.set_read_timeout(Some(timeout))?;
-                self.applied_read_timeout = Some(timeout);
-                #[cfg(test)]
-                {
-                    self.timeout_updates.0 += 1;
-                }
-            }
-            self.tcp.read(out)
-        }
-    }
 }
+
 impl Read for Socket {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
         }
-        #[cfg(unix)]
+        self.transport.read(&self.control, out)
+    }
+}
+
+impl Write for Socket {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         loop {
-            self.wait_readable()?;
-            let result = self.read_available(out);
-            if self.wakeup.is_none()
-                && result
-                    .as_ref()
-                    .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
-            {
-                // Handshake/HTTP owners have no outbound queue to flush. A
-                // stale readiness result must retain their original deadline.
-                continue;
-            }
-            return result;
-        }
-        #[cfg(windows)]
-        loop {
-            self.io_timeout(false)?;
-            match self.platform.read(out) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    let timeout = self.io_timeout(false)?;
-                    let timeout = if self.platform.outbound_enabled() {
-                        timeout
-                    } else {
-                        timeout.min(POLL)
-                    };
-                    let readable = self.platform.wait(false, timeout)?;
-                    self.io_timeout(false)?;
-                    if !readable && self.platform.outbound_enabled() {
-                        return Err(io::ErrorKind::WouldBlock.into());
-                    }
+            // A retry follows an interrupted call or a wait with no bytes sent.
+            // rustls owns the suffix of a successful partial write.
+            match self.transport.write(&self.control, bytes) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
                 }
                 result => return result,
             }
         }
-        #[cfg(not(any(unix, windows)))]
-        self.read_available(out)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.transport.tcp.flush()
     }
 }
-mod write;
+
 pub(super) type Tls = StreamOwned<ServerConnection, Socket>;
 
 #[cfg(all(test, unix, not(target_os = "aix")))]

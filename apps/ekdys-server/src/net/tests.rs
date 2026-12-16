@@ -32,7 +32,7 @@ mod admission_tests;
 mod data_tests;
 mod inbound_tests;
 mod login_tests;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod shutdown_tests;
 #[cfg(unix)]
 mod socket_timeouts;
@@ -93,9 +93,7 @@ impl Fixture {
                 "-days",
                 "1",
                 "-keyout",
-                "/dev/stdout",
-                "-out",
-                "/dev/stdout",
+                "-",
             ])
             .output()
             .expect("OpenSSL test prerequisite");
@@ -360,10 +358,10 @@ fn socket_deadline_is_absolute_and_shutdown_interrupts() {
     let started = Instant::now();
     assert!(socket.read(&mut [0]).is_err());
     assert!(started.elapsed() < Duration::from_millis(250));
-    assert!(socket.io_timeout(false).is_err());
+    assert!(socket.control.timeout(false).is_err());
     shutdown.store(true, Ordering::Release);
     assert_eq!(
-        socket.io_timeout(false).unwrap_err().kind(),
+        socket.control.timeout(false).unwrap_err().kind(),
         io::ErrorKind::ConnectionAborted
     );
 }

@@ -7,41 +7,30 @@ fn connection() -> (Socket, TcpStream) {
     let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (tcp, _) = listener.accept().unwrap();
     let deadline = Instant::now() + HANDSHAKE_TIME;
-    (
-        Socket {
-            tcp,
-            #[cfg(any(not(unix), target_os = "aix"))]
-            applied_read_timeout: None,
-            #[cfg(any(not(unix), target_vendor = "apple", target_os = "aix"))]
-            applied_write_timeout: None,
-            timeout_updates: (0, 0),
-            #[cfg(test)]
-            write_blocked: None,
-            deadline,
-            write_deadline: deadline,
-            poll: HANDSHAKE_TIME,
-            shutdown: Arc::new(AtomicBool::new(false)),
-            close: None,
-            wakeup: None,
-        },
-        peer,
+    let socket = Socket::new(
+        tcp,
+        deadline,
+        HANDSHAKE_TIME,
+        Arc::new(AtomicBool::new(false)),
     )
+    .unwrap();
+    (socket, peer)
 }
 
 // Saturate real TCP before starting the operation; a small send buffer alone
 // does not prevent the peer's receive window from accepting the next write.
-#[cfg(not(target_os = "aix"))]
+#[cfg(all(unix, not(target_os = "aix")))]
 fn blocked_connection() -> (Socket, TcpStream, usize) {
     use nix::sys::socket::{setsockopt, sockopt};
     let (mut socket, peer) = connection();
-    setsockopt(&socket.tcp, sockopt::SndBuf, &4096).unwrap();
+    setsockopt(&socket.transport().tcp, sockopt::SndBuf, &4096).unwrap();
     setsockopt(&peer, sockopt::RcvBuf, &65536).unwrap();
     peer.set_read_timeout(Some(WRITE_TIME)).unwrap();
-    socket.tcp.set_nonblocking(true).unwrap();
+    socket.transport().tcp.set_nonblocking(true).unwrap();
     let mut filled = 0;
     for _ in 0..4 {
         loop {
-            match socket.tcp.write(&[0; 4096]) {
+            match socket.transport().tcp.write(&[0; 4096]) {
                 Ok(0) => panic!("TCP closed while preparing backpressure"),
                 Ok(count) => {
                     filled += count;
@@ -53,27 +42,28 @@ fn blocked_connection() -> (Socket, TcpStream, usize) {
         }
         thread::sleep(POLL);
     }
-    socket.tcp.set_nonblocking(false).unwrap();
+    socket.transport().tcp.set_nonblocking(false).unwrap();
     (socket, peer, filled)
 }
 
-#[cfg(not(target_os = "aix"))]
+#[cfg(all(unix, not(target_os = "aix")))]
 #[test]
 fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing_mode() {
     use nix::fcntl::{FcntlArg, fcntl};
     let (mut socket, mut peer, filled) = blocked_connection();
-    let flags = fcntl(&socket.tcp, FcntlArg::F_GETFL).unwrap();
-    let timeout = socket.tcp.write_timeout().unwrap();
-    socket.poll = POLL;
+    let flags = fcntl(&socket.transport().tcp, FcntlArg::F_GETFL).unwrap();
+    let timeout = socket.transport().tcp.write_timeout().unwrap();
+    socket.control.poll = POLL;
+    let (outbound, inbox) = socket.outbound_queue(8, QueueMetrics::default()).unwrap();
     let (blocked, first_retry) = mpsc::sync_channel(1);
-    socket.write_blocked = Some(blocked);
+    socket.transport().write_blocked = Some(blocked);
     let (finished, result) = mpsc::sync_channel(1);
     let mut marker = vec![0; 1_048_576];
     let writer = thread::spawn(move || {
         let bytes = vec![b'f'; 1_048_576];
         let now = Instant::now();
-        socket.deadline = now + HANDSHAKE_TIME;
-        socket.write_deadline = now + WRITE_TIME;
+        socket.control.deadline = now + HANDSHAKE_TIME;
+        socket.control.write_deadline = now + WRITE_TIME;
         let written = socket.write_all(&bytes).map_err(|error| error.kind());
         let _ = finished.send(written);
         socket
@@ -82,6 +72,9 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     // of the write budget waiting on a second timer on the reader's thread.
     let retry = first_retry.recv_timeout(WRITE_TIME);
     let pending = result.try_recv();
+    outbound
+        .try_send(zeroize::Zeroizing::new("queued".into()))
+        .unwrap();
     let drained = io::copy(&mut (&mut peer).take(filled as u64), &mut io::sink());
     let received = peer.read_exact(&mut marker);
     let completed = result.recv_timeout(WRITE_TIME);
@@ -99,9 +92,23 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     received.unwrap();
     assert!(marker.iter().all(|byte| *byte == b'f'));
     assert_eq!(completed.unwrap(), Ok(()));
-    let socket = joined.unwrap();
-    assert_eq!(fcntl(&socket.tcp, FcntlArg::F_GETFL).unwrap(), flags);
-    let applied = socket.tcp.write_timeout().unwrap();
+    let mut socket = joined.unwrap();
+    // The write wait must leave the queue signal for the reader, even when
+    // fresh TCP data also becomes readable before the next turn.
+    peer.write_all(b"x").unwrap();
+    let mut byte = [0];
+    assert_eq!(
+        socket.read(&mut byte).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(inbox.try_recv().unwrap().as_str(), "queued");
+    socket.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, *b"x");
+    assert_eq!(
+        fcntl(&socket.transport().tcp, FcntlArg::F_GETFL).unwrap(),
+        flags
+    );
+    let applied = socket.transport().tcp.write_timeout().unwrap();
     if cfg!(target_vendor = "apple") {
         assert!(applied.is_some_and(|value| !value.is_zero() && value <= POLL));
     } else {
@@ -114,27 +121,27 @@ fn blocked_write_survives_short_backpressure_without_replaying_bytes_or_changing
     );
 }
 
-#[cfg(not(target_os = "aix"))]
+#[cfg(all(unix, not(target_os = "aix")))]
 #[test]
 fn blocked_write_observes_shutdown_revocation_and_original_deadline_then_recovers() {
     for terminal in 0..3 {
         let (mut socket, peer, _) = blocked_connection();
-        let shutdown = socket.shutdown.clone();
+        let shutdown = socket.control.shutdown.clone();
         let close = Arc::new(AtomicBool::new(false));
-        socket.close = Some(close.clone());
-        socket.poll = POLL;
+        socket.control.close = Some(close.clone());
+        socket.control.poll = POLL;
         let (started, operation) = mpsc::sync_channel(0);
         let (finished, result) = mpsc::sync_channel(1);
         let writer = thread::spawn(move || {
             let bytes = vec![b'f'; 1_048_576];
             let now = Instant::now();
-            socket.deadline = now + HANDSHAKE_TIME;
-            socket.write_deadline = if terminal == 2 {
+            socket.control.deadline = now + HANDSHAKE_TIME;
+            socket.control.write_deadline = if terminal == 2 {
                 now + WRITE_TIME
             } else {
-                socket.deadline
+                socket.control.deadline
             };
-            started.send(socket.write_deadline).unwrap();
+            started.send(socket.control.write_deadline).unwrap();
             let result = socket.write_all(&bytes).map_err(|error| error.kind());
             let _ = finished.send((result, Instant::now()));
         });
@@ -272,7 +279,7 @@ fn shutdown_interrupts_an_unnotified_reader_and_fresh_delayed_input_still_succee
     let empty_started = Instant::now();
     let empty_read = socket.read(&mut []);
     let empty_elapsed = empty_started.elapsed();
-    let shutdown = socket.shutdown.clone();
+    let shutdown = socket.control.shutdown.clone();
     let (reading, started) = mpsc::sync_channel(1);
     let (finished, result) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {

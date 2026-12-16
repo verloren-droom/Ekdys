@@ -217,7 +217,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         registered: false,
         close: close.clone(),
     };
-    tls.sock.close = Some(close.clone());
+    tls.sock.control.close = Some(close.clone());
     let (header_end, prefix) = head.into_prefix();
     let prefixed = Prefixed {
         header_end,
@@ -251,8 +251,8 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
     shared.metrics.update(|m| {
         m.websocket_opened = m.websocket_opened.saturating_add(1);
     });
-    ws.get_mut().tls.sock.deadline = expires;
-    ws.get_mut().tls.sock.poll = POLL;
+    ws.get_mut().tls.sock.control.deadline = expires;
+    ws.get_mut().tls.sock.control.poll = POLL;
     let (outbound, inbox) = ws
         .get_mut()
         .tls
@@ -287,7 +287,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         if !valid {
             break;
         }
-        ws.get_mut().tls.sock.write_deadline = Instant::now() + WRITE_TIME;
+        ws.get_mut().tls.sock.control.write_deadline = Instant::now() + WRITE_TIME;
         for _ in 0..8 {
             match inbox.try_recv() {
                 Ok(mut text) => {
@@ -311,7 +311,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
                     // Transfer the same allocation to tungstenite. Its internal
                     // frame/TLS buffers have their own lifecycle; our queue
                     // owner has protected every earlier discard path.
-                    shared.check_current(ws.get_ref().tls.sock.write_deadline)?;
+                    shared.check_current(ws.get_ref().tls.sock.control.write_deadline)?;
                     let result = ws.send(Message::Text(std::mem::take(&mut *text).into()));
                     let elapsed = started.elapsed();
                     #[cfg(test)]
@@ -400,7 +400,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
                         None,
                     );
                 }
-                shared.check_current(ws.get_ref().tls.sock.deadline)?;
+                shared.check_current(ws.get_ref().tls.sock.control.deadline)?;
                 let result = permit.send(command);
                 #[cfg(test)]
                 if let Some(id) = trace_id {
@@ -429,7 +429,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
             Ok(Message::Close(_)) => {
                 // tungstenite queues the close acknowledgement while reading;
                 // flush it before releasing the authenticated connection lease.
-                ws.get_mut().tls.sock.write_deadline = Instant::now() + WRITE_TIME;
+                ws.get_mut().tls.sock.control.write_deadline = Instant::now() + WRITE_TIME;
                 match ws.flush() {
                     Ok(()) | Err(tungstenite::Error::ConnectionClosed) => {}
                     Err(_) => return Err("websocket_write_failed"),
@@ -448,7 +448,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
                     return Err("input_rate_limit");
                 }
                 // A read can span many fragments; give this reply its own write window.
-                ws.get_mut().tls.sock.write_deadline = Instant::now() + WRITE_TIME;
+                ws.get_mut().tls.sock.control.write_deadline = Instant::now() + WRITE_TIME;
                 ws.flush().map_err(|_| "websocket_write_failed")?;
             }
             Err(tungstenite::Error::Io(e))

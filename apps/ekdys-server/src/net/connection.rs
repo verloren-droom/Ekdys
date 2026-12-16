@@ -103,7 +103,7 @@ pub(super) fn connection(tcp: TcpStream, shared: Arc<Shared>) -> Result<(), &'st
 }
 
 pub(super) fn route(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result<(), &'static str> {
-    shared.check_current(tls.sock.deadline)?;
+    shared.check_current(tls.sock.control.deadline)?;
     if head.header("host") != Some(shared.authority.as_str()) {
         return reject(&mut tls, "403 Forbidden", &shared.metrics);
     }
@@ -160,7 +160,7 @@ pub(super) fn route(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result<(),
                 .and_then(|mut sessions| sessions.login(&credential, Instant::now()));
             drop(credential);
             drop(bytes);
-            shared.check_current(tls.sock.deadline)?;
+            shared.check_current(tls.sock.control.deadline)?;
             match token {
                 Ok(token) => response(
                     &mut tls,
