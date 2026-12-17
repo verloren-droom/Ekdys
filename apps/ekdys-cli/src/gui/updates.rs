@@ -70,7 +70,7 @@ mod tests {
         let control = packages::Control::new(&|| false);
         let library = Library::open(&root).unwrap();
         library
-            .install(load(), &Origin::Local, Some(&previous), &control)
+            .install(&load(), &Origin::Local, Some(&previous), &control)
             .unwrap();
         let worker = Path::new("unused-before-consent");
         let mut active = Runtime::new(load(), worker, 1, true).unwrap();
@@ -157,7 +157,9 @@ mod tests {
             )
             .unwrap();
         connection
-            .install(replacement(), &Origin::Local, Some(&expected), &control)
+            .library()
+            .unwrap()
+            .install(&replacement(), &Origin::Local, Some(&expected), &control)
             .unwrap();
         assert_eq!(enable(&mut connection, 4).unwrap()["status"], "consent");
         assert!(connection.approvals.is_empty());
