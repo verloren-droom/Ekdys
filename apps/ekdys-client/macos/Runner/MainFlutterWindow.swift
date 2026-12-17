@@ -685,8 +685,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     defer { Darwin.close(directory) }
     guard let manifest = readRegular(directory, "plugin.json", limit: 16_384, permissionDenied: &permissionDenied),
           let fields = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any],
-          let entry = fields["entry"] as? String, entry == "plugin.js" || entry == "plugin.lua",
-          let source = readRegular(directory, entry, limit: 1024 * 1024, permissionDenied: &permissionDenied)
+          let main = fields["main"] as? String, main == "plugin.js" || main == "plugin.lua",
+          let source = readRegular(directory, main, limit: 1024 * 1024, permissionDenied: &permissionDenied)
     else { return nil }
     var package = ["manifest": manifest, "source": source]
     var info = stat()

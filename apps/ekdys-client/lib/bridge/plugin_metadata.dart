@@ -1,15 +1,16 @@
 import '../bounded_json.dart';
+import '../display_text.dart';
 import '../sha256.dart';
 
 const maxPluginStorageBytes = 9007199254740991;
 
-final _pluginId = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
+final _pluginName = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');
 final _pluginVersion = RegExp(
   r'^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$',
 );
 
-bool isPluginId(Object? value) =>
-    value is String && value.length <= 96 && _pluginId.hasMatch(value);
+bool isPluginName(Object? value) =>
+    value is String && value.length <= 96 && _pluginName.hasMatch(value);
 
 bool isPluginVersion(String value) => _pluginVersion.hasMatch(value);
 
@@ -93,8 +94,10 @@ class PluginStorageUsage {
 
 enum PluginStorageKind { data, cache }
 
+String pluginAuthor(Object? value) => displayTitle(boundedText(value, 128));
+
 typedef PluginAbout = ({
-  String publisher,
+  String? author,
   String? description,
   String? repository,
 });

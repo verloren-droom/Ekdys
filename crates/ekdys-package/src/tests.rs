@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-const MANIFEST: &str = r#"{"formatVersion":1,"id":"dev.test.package","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Synthetic package test","required":true}]}"#;
+const MANIFEST: &str = r#"{"formatVersion":1,"name":"dev.test.package","version":"0.1.1","author":"Test Team","apiVersion":1,"target":"server","main":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Synthetic package test","required":true}]}"#;
 const SOURCE: &str =
     "globalThis.handle = input => ({ capability: \"host.echo\", payload: input });\n";
 
@@ -46,7 +46,7 @@ fn source_acquisition_validates_manifest_before_fetch_and_checks_exact_bytes() {
     let mut reads = 0;
     let recovered = Package::read_with_source(MANIFEST.into(), |manifest| {
         reads += 1;
-        assert_eq!(manifest.entry.filename(), "plugin.js");
+        assert_eq!(manifest.main.filename(), "plugin.js");
         Ok(SOURCE.into())
     })
     .unwrap();
@@ -57,7 +57,7 @@ fn source_acquisition_validates_manifest_before_fetch_and_checks_exact_bytes() {
     let mut host = Host::new().unwrap();
     host.install(recovered.manifest().clone()).unwrap();
     assert!(
-        host.begin_call(&recovered.manifest().id, Capability::Echo)
+        host.begin_call(&recovered.manifest().name, Capability::Echo)
             .is_err()
     );
 }
@@ -113,7 +113,7 @@ fn reviewed_snapshots_survive_disk_changes_and_still_require_host_authorization(
     );
     assert_eq!(original.source(), SOURCE);
     assert_eq!(*original.sha256(), original_hash);
-    assert_eq!(original.manifest().id, "dev.test.package");
+    assert_eq!(original.manifest().name, "dev.test.package");
 
     // Every field and raw formatting remains part of the reference fingerprint.
     for changed_manifest in [
@@ -121,7 +121,7 @@ fn reviewed_snapshots_survive_disk_changes_and_still_require_host_authorization(
         MANIFEST.replace("\"required\":true", "\"required\":false"),
         MANIFEST.replace("host.echo", "host.status"),
         MANIFEST.replace("dev.test.package", "dev.test.other"),
-        MANIFEST.replace("\"publisher\":\"dev.test\"", "\"publisher\":\"dev.other\""),
+        MANIFEST.replace("Test Team", "Other Team"),
         MANIFEST.replace("\"formatVersion\":1", "\"formatVersion\":1.0"),
         MANIFEST.replace("\"apiVersion\":1", "\"apiVersion\":1e0"),
         format!("{MANIFEST}\n"),
@@ -138,7 +138,7 @@ fn reviewed_snapshots_survive_disk_changes_and_still_require_host_authorization(
         MANIFEST.replace("\"scope\":\"self\"", "\"scope\":\"other\""),
         MANIFEST.replace("\"version\":\"0.1.1\"", "\"version\":\"0.02.0\""),
         MANIFEST.replace("\"target\":\"server\"", "\"target\":\"unsupported\""),
-        MANIFEST.replace("\"entry\":\"plugin.js\"", "\"entry\":\"../plugin.js\""),
+        MANIFEST.replace("\"main\":\"plugin.js\"", "\"main\":\"../plugin.js\""),
     ] {
         assert_eq!(
             Package::from_parts(&invalid_manifest, SOURCE.into()).unwrap_err(),
@@ -159,48 +159,48 @@ fn reviewed_snapshots_survive_disk_changes_and_still_require_host_authorization(
     let mut host = Host::new().unwrap();
     host.install(restored.manifest().clone()).unwrap();
     assert!(matches!(
-        host.begin_call(&restored.manifest().id, Capability::Echo),
+        host.begin_call(&restored.manifest().name, Capability::Echo),
         Err(HostError::Disabled)
     ));
     host.decide(
-        &restored.manifest().id,
+        &restored.manifest().name,
         Capability::Echo,
         Consent::Allow,
         Duration::from_secs(60),
     )
     .unwrap();
-    host.enable(&restored.manifest().id).unwrap();
+    host.enable(&restored.manifest().name).unwrap();
     let old = host
-        .begin_call(&restored.manifest().id, Capability::Echo)
+        .begin_call(&restored.manifest().name, Capability::Echo)
         .unwrap();
     host.decide(
-        &restored.manifest().id,
+        &restored.manifest().name,
         Capability::Echo,
         Consent::Deny,
         Duration::ZERO,
     )
     .unwrap();
     assert_eq!(
-        host.finish_call(&restored.manifest().id, old, Capability::Echo),
+        host.finish_call(&restored.manifest().name, old, Capability::Echo),
         Err(HostError::StaleTicket)
     );
     assert!(Package::read(&fixture.0).is_ok());
     assert_eq!(
-        host.enable(&restored.manifest().id),
+        host.enable(&restored.manifest().name),
         Err(HostError::PermissionDenied)
     );
     host.decide(
-        &restored.manifest().id,
+        &restored.manifest().name,
         Capability::Echo,
         Consent::Allow,
         Duration::from_secs(60),
     )
     .unwrap();
-    host.enable(&restored.manifest().id).unwrap();
+    host.enable(&restored.manifest().name).unwrap();
     let fresh = host
-        .begin_call(&restored.manifest().id, Capability::Echo)
+        .begin_call(&restored.manifest().name, Capability::Echo)
         .unwrap();
-    host.finish_call(&restored.manifest().id, fresh, Capability::Echo)
+    host.finish_call(&restored.manifest().name, fresh, Capability::Echo)
         .unwrap();
 }
 
@@ -395,7 +395,7 @@ fn replaced_entry_objects_are_rejected_at_open_then_packages_load_again() {
     // waits for the FIFO rescue. The retained Package never rereads disk.
     for package in [original, after_link, after_fifo, after_size, recovered] {
         assert_eq!(package.source(), SOURCE);
-        assert_eq!(package.manifest().id, "dev.test.package");
+        assert_eq!(package.manifest().name, "dev.test.package");
     }
     assert_eq!(
         (linked_open, completion, fifo_open),
@@ -426,7 +426,7 @@ fn exact_file_budgets_allow_reviewed_bytes_and_reject_oversize_before_admission(
     fs::write(fixture.0.join("plugin.js"), &source).unwrap();
     let exact = Package::read(&fixture.0).unwrap();
     assert_eq!(exact.source().len(), MAX_SOURCE_BYTES);
-    assert_eq!(exact.manifest().id, "dev.test.package");
+    assert_eq!(exact.manifest().name, "dev.test.package");
     fs::write(fixture.0.join("plugin.json"), format!("{manifest} ")).unwrap();
     assert_eq!(
         Package::read(&fixture.0).unwrap_err(),
@@ -538,7 +538,7 @@ fn a_load_keeps_its_directory_after_ancestor_and_final_path_replacement() {
 #[test]
 fn sha256_check_requires_the_exact_fingerprint() {
     // Independently generated with Python hashlib using the documented byte layout.
-    let fingerprint = "43226dae409100fa2520fd720006cc71f7eb43bc95ad963add2de5d9a1dc2e73";
+    let fingerprint = "3321421cc5e9e5343052b82587d2ab6d172802c1e0890bdc9d588e9446ad30ba";
     assert_eq!(package_sha256(MANIFEST, SOURCE).unwrap(), fingerprint);
     let package = Package::from_parts(MANIFEST, SOURCE.into()).unwrap();
     package.require_sha256(fingerprint).unwrap();

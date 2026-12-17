@@ -1,4 +1,4 @@
-import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { attachmentPartCount, isAttachmentPart, isAttachmentSha256, isAttachmentName, SMALL_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, type AttachmentFile } from "../shared/attachments.js";
 import { exact, identifier, invalid, object, positiveSequence, type Fields } from "./records.js";
 

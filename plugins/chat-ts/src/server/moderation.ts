@@ -1,5 +1,5 @@
 import { MAX_ATTACHMENT_COUNT, attachmentFormats, defaultAttachmentFormats, isAttachmentFormat, type AttachmentFormat } from "../shared/attachments.js";
-import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { account, exact, identifier, invalid, object, positiveSequence, reply, select, type Fields } from "./records.js";
 import { messageText, normalizeForMatch } from "../shared/text.js";
 

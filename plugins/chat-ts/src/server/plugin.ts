@@ -5,7 +5,7 @@ import {
   type AppInput,
   type AppOutput,
   type DataHandler,
-} from "../../../../sdk/ts/dist/ekdys-sdk.js";
+} from "@ekdys/plugin-sdk";
 import { conversationUnread, savedConversations } from "./conversations.js";
 import { friends } from "./friends.js";
 import { groups, readGroupMetadata } from "./groups.js";

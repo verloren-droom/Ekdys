@@ -11,7 +11,7 @@ class NavigationFolder {
       members = List.unmodifiable(ids) {
     if (members.isEmpty ||
         members.length > 64 ||
-        !members.every(isPluginId) ||
+        !members.every(isPluginName) ||
         members.toSet().length != members.length) {
       throw const FormatException('navigation_folder_members');
     }
@@ -43,7 +43,9 @@ class NavigationFolder {
     final folders = <NavigationFolder>[];
     for (final entry in value) {
       if (entry case {'name': final String name, 'members': final List ids}
-          when entry.length == 2 && ids.length <= 64 && ids.every(isPluginId)) {
+          when entry.length == 2 &&
+              ids.length <= 64 &&
+              ids.every(isPluginName)) {
         folders.add(NavigationFolder(name, ids.cast<String>()));
       } else {
         throw const FormatException('navigation_folder');

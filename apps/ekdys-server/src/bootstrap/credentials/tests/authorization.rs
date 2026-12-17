@@ -9,7 +9,7 @@ fn deployment() -> (Value, ekdys_package::Package) {
         include_str!("../../../../../../tests/fixtures/plugins/chat-ts/plugin.js"),
     );
     let document = json!([{
-        "id":package.manifest().id,
+        "id":package.manifest().name,
         "packageHash":encode_hex(package.sha256()),
         "capabilities":[Capability::AppHandle],
     }]);

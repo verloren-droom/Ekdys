@@ -23,34 +23,36 @@ class PluginArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())
 
-    def test_lua_entry_is_used_for_build_install_and_verify(self):
+    def test_sdk_only_packs_the_declared_javascript_entry(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "source"
             source.mkdir()
-            fixture = ROOT / "tests/fixtures/plugins/probe-js/plugin.json"
-            fields = json.loads(fixture.read_text())
-            fields.update(entry="plugin.lua", resources=[])
-            manifest = json.dumps(fields)
-            (source / "plugin.json").write_text(manifest)
-            script = b"-- synthetic entry for package verification"
-            (source / "plugin.lua").write_bytes(script)
-            (source / "plugin.js").write_text("wrong entry")
+            fixture = ROOT / "tests/fixtures/plugins/probe-js"
+            fields = json.loads((fixture / "plugin.json").read_bytes())
+            script = (fixture / "plugin.js").read_bytes()
+            (source / "plugin.js").write_bytes(script)
+            (source / "plugin.lua").write_text("-- unrelated file")
+            path = source / "plugin.json"
+            path.write_text(json.dumps({**fields, "main": "plugin.lua"}))
+            self.assert_rejected(source)
+            manifest = json.dumps({**fields, "resources": []}).encode()
+            path.write_bytes(manifest)
             output = root / "output"
             result = subprocess.run([*PACK, source, output],
                                     cwd=ROOT, check=True, capture_output=True, timeout=20)
             archive = output / "ekdys-plugin.tar.gz"
             receipt = json.loads(result.stdout)
-            self.assertEqual({path.name for path in output.iterdir()}, {"plugin.json", "plugin.lua", archive.name})
-            self.assertEqual((output / "plugin.json").read_bytes(), manifest.encode())
+            self.assertEqual({path.name for path in output.iterdir()}, {"plugin.json", "plugin.js", archive.name})
+            self.assertEqual((output / "plugin.json").read_bytes(), manifest)
             self.assertEqual(receipt["archiveSha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
             cli = cargo_target_dir(os.environ) / "debug/ekdys-cli"
             destination = root / "installed"
             subprocess.run([cli, "package", "install", "local", archive, destination,
                             receipt["sha256"], "--archive", receipt["archiveSha256"]],
                            cwd=ROOT, check=True, capture_output=True, timeout=20)
-            self.assertEqual((destination / "plugin.lua").read_bytes(), script)
-            self.assertFalse((destination / "plugin.js").exists())
+            self.assertEqual((destination / "plugin.js").read_bytes(), script)
+            self.assertFalse((destination / "plugin.lua").exists())
             subprocess.run([cli, "package", "verify", destination, receipt["sha256"]],
                            cwd=ROOT, check=True, capture_output=True, timeout=20)
 

@@ -57,7 +57,7 @@ fn runtime() -> MediaRuntime {
 fn package() -> ekdys_package::Package {
     // Synthetic package identity is an explicit fixed test policy, not enrolled
     // from the package under test or added to the production reference policy.
-    ekdys_package::Package::from_parts(r#"{"formatVersion":1,"id":"dev.ekdys.account-media","version":"0.1.1","publisher":"dev.ekdys","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[{"capability":"host.media.decode","scope":"self","purpose":"Synthetic account media preview","required":false},{"capability":"host.storage.read","scope":"self","purpose":"Synthetic account media preview","required":false},{"capability":"host.storage.write","scope":"self","purpose":"Synthetic account media preview","required":false}]}"#, "export function init() { return null; }".into()).unwrap()
+    ekdys_package::Package::from_parts(r#"{"formatVersion":1,"name":"dev.ekdys.account-media","version":"0.1.1","apiVersion":1,"target":"server","main":"plugin.js","permissions":[{"capability":"host.media.decode","scope":"self","purpose":"Synthetic account media preview","required":false},{"capability":"host.storage.read","scope":"self","purpose":"Synthetic account media preview","required":false},{"capability":"host.storage.write","scope":"self","purpose":"Synthetic account media preview","required":false}]}"#, "export function init() { return null; }".into()).unwrap()
 }
 
 type ClientResult = Result<Result<protocol::Output, protocol::Failure>, &'static str>;

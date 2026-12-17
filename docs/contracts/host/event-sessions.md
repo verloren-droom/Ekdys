@@ -150,7 +150,7 @@ TLS握手及HTTP读取没有WS出站通知时，Unix适配只poll原TCP fd，每
 
 签名payload的必填`authorization`可表示公开部署元数据数组，或下节定义的机密策略密文对象。公开数组精确为最多两个`{id,packageHash,capabilities}`条目的数组，不包含用户批准、撤销历史、审计、个人信息或秘密。`id`遵循manifest插件ID规则，`packageHash`为严格64位小写hex，能力列表最多8项，空列表和空政策合法。重复ID/摘要/能力、未知字段/能力、错误类型及缺失字段明确拒绝，没有缺省全允许或旧payload兼容。两种形式由同一签名和独立当前摘要选定，不从解密失败回退到公开形式。用户同意及审计账本仍必须加密持久化，不适用公开元数据例外。
 
-`packageHash`复用[包准入](package-admission.md)对原manifest与实际JS字节的SHA-256算法，覆盖身份、publisher、全部权限scope/purpose/required、entry及源码。Package保留准入时已计算的32字节摘要，只读借用，不重读文件或重序列化manifest。某包缺少对应ID时上限为空；存在同ID但摘要不同为`authorization_package_mismatch`，精确包中未声明的能力为`authorization_capability_undeclared`。不带`--packages`的原配置预检只检查政策schema，不读取包，不能证明具体包匹配；显式组合预检和停机发布按包准入契约读取实际候选。正式启动在包准入后、任何包同意前核验完整组合。
+`packageHash`复用[包准入](package-admission.md)对原manifest与实际JS字节的SHA-256算法，覆盖身份、可选作者署名、全部权限scope/purpose/required、main 及源码。Package保留准入时已计算的32字节摘要，只读借用，不重读文件或重序列化manifest。某包缺少对应ID时上限为空；存在同ID但摘要不同为`authorization_package_mismatch`，精确包中未声明的能力为`authorization_capability_undeclared`。不带`--packages`的原配置预检只检查政策schema，不读取包，不能证明具体包匹配；显式组合预检和停机发布按包准入契约读取实际候选。正式启动在包准入后、任何包同意前核验完整组合。
 
 政策允许仅表示可请求。初始入口只对政策允许的能力显示原逐项同意并读取yes；被禁止项明确输出`policy_denied <plugin-id> <capability> <scope>`，不读取该项确认。缺少必需能力的包保留安装且禁用，不执行初始化worker；TLS及认证后的受信管理可正常启动。允许项仍须本次明确yes才沿Host决定和启用，不能从签名、历史同意或安装直接恢复许可。完整用户同意未建立前读到EOF仍停止启动。
 

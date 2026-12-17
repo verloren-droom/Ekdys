@@ -191,14 +191,15 @@ struct AccountPlugin {
 
 #[derive(Serialize)]
 struct PackageEntry {
-    id: String,
+    name: String,
     version: String,
-    publisher: String,
     sha256: String,
     #[serde(rename = "packageBytes")]
     package_bytes: usize,
     #[serde(rename = "hasLogo", skip_serializing_if = "std::ops::Not::not")]
     has_logo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -232,12 +233,12 @@ impl From<Package> for PackageEntry {
     fn from(package: Package) -> Self {
         let manifest = package.manifest();
         Self {
-            id: manifest.id.clone(),
+            name: manifest.name.clone(),
             version: manifest.version.clone(),
-            publisher: manifest.publisher.clone(),
             sha256: encode_hex(package.sha256()),
             package_bytes: package.byte_len(),
             has_logo: ekdys_package::declares_logo(manifest),
+            author: manifest.author.clone(),
             description: manifest.description.clone(),
             repository: manifest.repository.clone(),
         }

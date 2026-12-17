@@ -5,7 +5,7 @@ use crate::{Contribution, MAX_CONTRIBUTIONS};
 fn invalid_contributions_install_atomically_and_valid_declarations_do_not_grant() {
     let mut host = Host::new().unwrap();
     let retained = access_manifest(Capability::Echo, true);
-    let retained_id = retained.id.clone();
+    let retained_id = retained.name.clone();
     host.install(retained).unwrap();
     authorize(&mut host, &retained_id, Capability::Echo);
     let ticket = host.begin_call(&retained_id, Capability::Echo).unwrap();
@@ -13,7 +13,7 @@ fn invalid_contributions_install_atomically_and_valid_declarations_do_not_grant(
     let next_generation = host.next_generation;
 
     let mut candidate = Manifest::parse(MANIFEST).unwrap();
-    candidate.id = "dev.test.subscriber".into();
+    candidate.name = "dev.test.subscriber".into();
     candidate.permissions = [
         Capability::EventSubscribe,
         Capability::EventRead,

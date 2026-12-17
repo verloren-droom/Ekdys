@@ -23,7 +23,7 @@ pub enum InvocationMode {
 }
 
 pub struct Request {
-    pub entry: PluginEntry,
+    pub main: PluginEntry,
     pub mode: InvocationMode,
     pub source: String,
     pub input: JsonText,
@@ -36,7 +36,7 @@ pub struct Request {
 #[serde(rename_all = "camelCase")]
 struct BorrowedRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    entry: Option<PluginEntry>,
+    main: Option<PluginEntry>,
     protocol_version: u8,
     mode: InvocationMode,
     source: &'a str,
@@ -74,7 +74,7 @@ pub(crate) fn encode_request(
     mode: InvocationMode,
 ) -> Result<Zeroizing<Vec<u8>>, ExecutorError> {
     let PluginProgram {
-        entry,
+        main,
         source,
         resources,
         resource_bytes,
@@ -85,7 +85,7 @@ pub(crate) fn encode_request(
     let capacity = string_capacity_hint(source) + string_capacity_hint(input) + 96;
     encode_with_capacity(
         &BorrowedRequest {
-            entry: (entry != PluginEntry::JavaScript).then_some(entry),
+            main: (main != PluginEntry::JavaScript).then_some(main),
             protocol_version: 1,
             mode,
             source,
@@ -104,7 +104,7 @@ pub(crate) fn encode_request(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WireRequest {
     #[serde(default)]
-    entry: PluginEntry,
+    main: PluginEntry,
     protocol_version: u8,
     mode: InvocationMode,
     #[serde(deserialize_with = "protected_string")]
@@ -128,7 +128,7 @@ impl TryFrom<Object<WireRequest>> for Request {
         let input = JsonText::new(std::mem::take(&mut *wire.input))
             .map_err(|_| ExecutorError::InvalidInput)?;
         Ok(Self {
-            entry: wire.entry,
+            main: wire.main,
             mode: wire.mode,
             source: std::mem::take(&mut *wire.source),
             input,
@@ -539,7 +539,7 @@ mod tests {
             ),
         ] {
             let request = BorrowedRequest {
-                entry: None,
+                main: None,
                 protocol_version: 1,
                 mode: InvocationMode::Call,
                 source: &source,
@@ -558,7 +558,7 @@ mod tests {
         }
         let source = "\0".repeat(MAX_SOURCE_BYTES);
         let request = BorrowedRequest {
-            entry: None,
+            main: None,
             protocol_version: 1,
             mode: InvocationMode::Call,
             source: &source,

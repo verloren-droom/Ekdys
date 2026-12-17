@@ -4,7 +4,7 @@ use crate::Manifest;
 const ID: &str = "dev.test.chat";
 fn host() -> Host {
     let mut host = Host::new().unwrap();
-    host.install(Manifest::parse(r#"{"formatVersion":1,"id":"dev.test.chat","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.clipboard.read","scope":"self","purpose":"Paste text","required":false},{"capability":"client.clipboard.write","scope":"self","purpose":"Copy text","required":false}]}"#).unwrap()).unwrap();
+    host.install(Manifest::parse(r#"{"formatVersion":1,"name":"dev.test.chat","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[{"capability":"client.clipboard.read","scope":"self","purpose":"Paste text","required":false},{"capability":"client.clipboard.write","scope":"self","purpose":"Copy text","required":false}]}"#).unwrap()).unwrap();
     host.enable(ID).unwrap();
     host
 }
@@ -16,9 +16,9 @@ fn deadline() -> Instant {
 fn single_approval_preserves_other_calls_and_dependency_bindings() {
     let mut host = host();
     let mut consumer = host.plugins[ID].manifest.clone();
-    consumer.id = "dev.test.consumer".into();
+    consumer.name = "dev.test.consumer".into();
     consumer.dependencies.push(crate::Dependency {
-        id: ID.into(),
+        name: ID.into(),
         version: "0.1.1".into(),
         required: true,
     });
@@ -82,7 +82,7 @@ fn approval_exhaustion_fails_closed_and_server_permissions_cannot_use_once_path(
     host.lock_authorization();
     assert_eq!(host.unlock_authorization(), Err(HostError::Exhausted));
     let mut host = Host::new().unwrap();
-    host.install(Manifest::parse(r#"{"formatVersion":1,"id":"dev.test.chat","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Echo input","required":false}]}"#).unwrap()).unwrap();
+    host.install(Manifest::parse(r#"{"formatVersion":1,"name":"dev.test.chat","version":"0.1.1","apiVersion":1,"target":"server","main":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Echo input","required":false}]}"#).unwrap()).unwrap();
     host.enable(ID).unwrap();
     assert!(matches!(
         host.request_once(ID, Capability::Echo, deadline()),
@@ -233,7 +233,7 @@ fn invalid_groups_leave_all_decisions_uncommitted_and_recovery_is_explicit() {
             .unwrap();
         let mut second = if fault == "plugin" {
             let mut other = host.plugins[ID].manifest.clone();
-            other.id = "dev.test.other".into();
+            other.name = "dev.test.other".into();
             host.install(other).unwrap();
             host.enable("dev.test.other").unwrap();
             host.request_once("dev.test.other", Capability::ClipboardWrite, deadline())
@@ -400,7 +400,7 @@ fn required_permissions_and_dependency_failures_are_never_bypassed() {
     // Changing a required provider invalidates both pending approvals and calls.
     let mut host = self::host();
     let mut provider = host.plugins[ID].manifest.clone();
-    provider.id = "dev.test.provider".into();
+    provider.name = "dev.test.provider".into();
     host.install(provider).unwrap();
     host.enable("dev.test.provider").unwrap();
     host.plugins
@@ -409,7 +409,7 @@ fn required_permissions_and_dependency_failures_are_never_bypassed() {
         .manifest
         .dependencies
         .push(crate::Dependency {
-            id: "dev.test.provider".into(),
+            name: "dev.test.provider".into(),
             version: "0.1.1".into(),
             required: true,
         });

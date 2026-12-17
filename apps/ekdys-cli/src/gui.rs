@@ -127,8 +127,7 @@ enum Operation {
         sha256: Option<String>,
     },
     ServerPluginCheckUpdate {
-        id: String,
-        publisher: String,
+        name: String,
         sha256: String,
         repository: String,
         version: String,
@@ -275,7 +274,7 @@ impl<'a> Runtime<'a> {
 
     fn description(&self) -> Value {
         let manifest = self.package.manifest();
-        json!({"status":"consent","widgetId":self.id,"plugin":manifest.id,
+        json!({"status":"consent","widgetId":self.id,"plugin":manifest.name,
             "permissions":manifest.permissions,"confirmationSeconds":CONFIRMATION_TIMEOUT.as_secs(),
             "lifetimeSeconds":WIDGET_LIFETIME.as_secs()})
     }
@@ -291,7 +290,7 @@ impl<'a> Runtime<'a> {
     fn evaluate(&self, input: &str) -> Result<String, CallError> {
         let payload = execute_authorized(
             &self.host,
-            &self.package.manifest().id,
+            &self.package.manifest().name,
             Capability::Echo,
             || {
                 ekdys_executor::execute(
@@ -450,7 +449,7 @@ impl<'a> Runtime<'a> {
         &mut self,
         evaluate: impl FnOnce(&Self, &str) -> Result<String, CallError>,
     ) -> Result<Value, CallError> {
-        let id = &self.package.manifest().id;
+        let id = &self.package.manifest().name;
         self.host.enable(id).map_err(|e| e.code())?;
         self.widget = Some(WidgetSession::mount(&self.host, id, |input| {
             evaluate(self, input)
@@ -468,7 +467,7 @@ impl<'a> Runtime<'a> {
         {
             self.host
                 .decide(
-                    &manifest.id,
+                    &manifest.name,
                     capability,
                     Consent::Allow,
                     deadline.saturating_duration_since(Instant::now()),
@@ -617,7 +616,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
                 .active
                 .iter()
                 .chain(self.windows.values())
-                .any(|active| active.package.manifest().id == manifest.id)
+                .any(|active| active.package.manifest().name == manifest.name)
             {
                 return Err("plugin_storage_in_use".into());
             }
@@ -684,9 +683,10 @@ impl<D: ApprovalStore> Connection<'_, D> {
             }
             Operation::PluginAbout { sha256 } => {
                 let manifest = self.library()?.installed_manifest(&sha256)?;
-                Ok(json!({"status": "plugin_about", "id": manifest.id,
-                    "version": manifest.version, "publisher": manifest.publisher,
-                    "description": manifest.description, "repository": manifest.repository}))
+                Ok(json!({"status": "plugin_about", "name": manifest.name,
+                    "version": manifest.version,
+                    "author": manifest.author, "description": manifest.description,
+                    "repository": manifest.repository}))
             }
             Operation::PluginStorage { sha256 } => self.plugin_storage(&sha256, None),
             Operation::PluginClearStorage { sha256, kind } => {
@@ -751,7 +751,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
         if self
             .windows
             .values()
-            .any(|other| other.package.manifest().id == package.manifest().id)
+            .any(|other| other.package.manifest().name == package.manifest().name)
         {
             return Err("gui_widget_stale".into());
         }
@@ -792,7 +792,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
             starting()?;
             runtime.grant(&selected, deadline)?;
             let mut response = runtime.mount()?;
-            response["plugin"] = runtime.package.manifest().id.as_str().into();
+            response["plugin"] = runtime.package.manifest().name.as_str().into();
             response["lifetimeSeconds"] = deadline
                 .saturating_duration_since(Instant::now())
                 .as_secs()
@@ -1267,22 +1267,14 @@ fn run_gui(
                 .map_err(CallError::from)
             }
             Operation::ServerPluginCheckUpdate {
-                id,
-                publisher,
+                name,
                 sha256,
                 repository,
                 version,
             } => {
                 let control = package_control(started + packages::ACQUISITION_TIMEOUT);
-                packages::check_server_update(
-                    &id,
-                    &publisher,
-                    &sha256,
-                    &repository,
-                    &version,
-                    &control,
-                )
-                .map_err(CallError::from)
+                packages::check_server_update(&name, &sha256, &repository, &version, &control)
+                    .map_err(CallError::from)
             }
             Operation::PluginCheckUpdate { sha256 } => {
                 connection.update = None;
@@ -1387,7 +1379,7 @@ mod tests {
 
     #[test]
     fn navigation_presentation_grants_only_the_internal_widget_ticket() {
-        let manifest = r#"{"formatVersion":1,"id":"dev.test.navigation","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Use the signed-in account","required":false}],"contributions":[{"type":"ui.navigation","label":"Workspace"},{"type":"ui.server-connection"}]}"#;
+        let manifest = r#"{"formatVersion":1,"name":"dev.test.navigation","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Use the signed-in account","required":false}],"contributions":[{"type":"ui.navigation","label":"Workspace"},{"type":"ui.server-connection"}]}"#;
         let package =
             Package::from_parts(manifest, "globalThis.handle = () => null;".into()).unwrap();
         let mut runtime = Runtime::new(package, Path::new("unused"), 1, true).unwrap();

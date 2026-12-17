@@ -4,7 +4,7 @@ import { openSync, readFileSync } from "node:fs";
 import { request } from "node:https";
 import { createInterface } from "node:readline/promises";
 import { ReadStream } from "node:tty";
-import { createDataRequest, parseWidgetSnapshot, parseDataResult } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { createDataRequest, parseWidgetSnapshot, parseDataResult } from "@ekdys/plugin-sdk";
 
 const { origin, root, subjects, credentials } = JSON.parse(readFileSync(0, "utf8"));
 const endpoint = new URL(origin);

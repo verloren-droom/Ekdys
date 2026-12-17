@@ -99,7 +99,7 @@ fn unsupported_entry_never_runs_js_or_opens_a_peer_exchange() {
     let unavailable = "runtime_backend_unavailable";
     for entry in unsupported {
         let program = PluginProgram {
-            entry,
+            main: entry,
             ..SOURCE.into()
         };
         assert_eq!(worker(program, "null").unwrap_err().code(), unavailable);

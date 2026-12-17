@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { parseWidgetSnapshot } from "../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseWidgetSnapshot } from "@ekdys/plugin-sdk";
 
 const routes = {
   openai: ["https://api.openai.com", "/v1/models", "/v1/responses", "bearer"],

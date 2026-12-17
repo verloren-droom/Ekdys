@@ -354,7 +354,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
         );
         let mut call = |value: Value, expected: &str| {
             let reply = request(
-                json!({"operation":"plugincall", "plugin":package.manifest().id,
+                json!({"operation":"plugincall", "plugin":package.manifest().name,
                 "lease":opened["lease"], "widgetId":1, "value":if let Some(encoded) = value.as_str() {
                     encoded.to_owned()
                 } else { value.to_string() }}),
@@ -369,7 +369,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
         let account_names = |id: &str| json!({id:format!("User-{}", &id[5..13])});
         let api_request = |fields: Value| Value::String(format!("api {fields}"));
         let selection_for = |input: Value| {
-            let id = &consumer.as_ref().unwrap().manifest().id;
+            let id = &consumer.as_ref().unwrap().manifest().name;
             json!({"consumer":id,"scope":api_scope.unwrap(),"input":input})
         };
         let conversation_count = api_operation == Some("unread-by-key");
@@ -562,7 +562,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
             _ => unreachable!(),
         }
         let check = || {
-            json!({"operation":"plugincheck","plugin":package.manifest().id,
+            json!({"operation":"plugincheck","plugin":package.manifest().name,
                               "lease":opened["lease"],"widgetId":1})
         };
         let active = request(check(), "plugin-current");
@@ -715,7 +715,7 @@ pub(in super::super) fn install_other_chat_package(
     fs::DirBuilder::new().mode(0o700).create(&other).unwrap();
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(package.join("plugin.json")).unwrap()).unwrap();
-    manifest["id"] = "dev.ekdys.chat-unselected".into();
+    manifest["name"] = "dev.ekdys.chat-unselected".into();
     fs::write(other.join("plugin.json"), manifest.to_string()).unwrap();
     fs::copy(package.join("plugin.js"), other.join("plugin.js")).unwrap();
     if !ekdys_package::Package::read(package)

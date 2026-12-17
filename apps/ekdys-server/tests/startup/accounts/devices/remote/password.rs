@@ -63,7 +63,7 @@ fn actual_live_account_override_verifies_target_then_survives_idle_on_one_connec
         &config,
         Some(&hash),
         Some(serde_json::json!({
-            "operation":"bind", "package":package, "instance":manifest["id"], "server":"nas",
+            "operation":"bind", "package":package, "instance":manifest["name"], "server":"nas",
         })),
     );
     let commitment = serde_json::json!({

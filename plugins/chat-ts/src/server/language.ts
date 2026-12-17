@@ -1,4 +1,4 @@
-import { languageMessages, type LanguageTable } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { languageMessages, type LanguageTable } from "@ekdys/plugin-sdk";
 import { wordListLimits } from "./moderation.js";
 
 const administration = {

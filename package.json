@@ -1,0 +1,9 @@
+{
+  "name": "ekdys",
+  "private": true,
+  "workspaces": ["sdk/ts", "plugins/*"],
+  "scripts": {
+    "build": "node plugins/build.mjs",
+    "test": "npm test --workspace @ekdys/plugin-sdk"
+  }
+}

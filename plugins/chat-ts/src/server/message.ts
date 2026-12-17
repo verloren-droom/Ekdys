@@ -1,4 +1,4 @@
-import { utf8Bytes, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { utf8Bytes, type JsonValue } from "@ekdys/plugin-sdk";
 import { messageExcerpt, utf8Prefix } from "../shared/message-excerpt.js";
 import { account, cursor, exact, identifier, invalid, object, positiveSequence, type Fields } from "./records.js";
 import { messageText, normalizeForMatch, searchQuery } from "../shared/text.js";

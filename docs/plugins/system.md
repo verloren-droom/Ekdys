@@ -65,9 +65,9 @@
 
 ### 构建插件包归档
 
-新插件可用 SDK 自带的 `ekdys-plugin init` 生成最小源码及清单，再用 `ekdys-plugin build` 导出单文件 JavaScript、本地安装目录和 GitHub Release 附件。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)
+新插件可用 SDK 自带的 `ekdys-plugin init` 生成最小源码及清单，再用 `npm run build` 导出单文件 JavaScript、本地安装目录、压缩归档和校验清单。 [构建与导出](../../sdk/ts/README.md#构建并导出插件)
 
-已有完整安装清单 `plugin.json` 和编译好的 JS 或 Lua 入口时，可在已安装 SDK 的项目中直接打包。选择一个尚不存在的输出目录。命令写入安装所需的文件及 `ekdys-plugin.tar.gz`，已有目录会直接拒绝。
+已有完整安装清单 `plugin.json` 和编译好的 `plugin.js` 时，可在已安装 TypeScript SDK 的项目中直接打包。选择一个尚不存在的输出目录。命令写入安装所需的文件及 `ekdys-plugin.tar.gz`，已有目录会直接拒绝。
 
 ```sh
 npx --no-install ekdys-plugin pack build/my-plugin .cache/plugin-package/my-plugin
@@ -79,7 +79,7 @@ npx --no-install ekdys-plugin pack build/my-plugin .cache/plugin-package/my-plug
 
 ### 随包资源
 
-- 从资源源文件构建时，在 `resources/` 中放入图片、音频或文本，输入清单省略 `resources`。文件名使用小写 ASCII，例如 `logo.png` 和 `labels.json`。打包器生成 `resources.bin`，并在输出清单中记录每项的长度和 SHA-256。
+- 从资源源文件构建时，在 `resources/` 中放入图片、音频或文本，输入清单省略 `resources`。文件名使用小写 ASCII，例如 `logo.png` 和 `labels.json`。SDK 自动保留宿主图标，按各端正式入口的引用生成 `resources.bin`，并在输出清单中记录每项的长度和 SHA-256。动态读取时保留目标可用的全部资源。 [按需打包与动态调用](../../sdk/ts/README.md#按需打包与动态调用)
 - 从已构建目录归档时，保留原始清单和入口字节。资源表非空时，工具校验同目录 `resources.bin` 的各项长度和 SHA-256。空资源表可直接打包。已构建资源与 `resources/` 目录应分别使用。
 
 插件通过 SDK 的 `resources` 读取当前调用的随包资源，worker 从已准入包提供资源快照。

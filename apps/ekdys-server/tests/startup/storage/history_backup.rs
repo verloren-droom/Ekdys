@@ -442,7 +442,7 @@ fn two_rotated_history_segments_survive_full_backup_and_independent_new_director
     let reference = StorageReference::load(
         &reference_path,
         &target.reference_hash,
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
     )
     .unwrap();
     assert_eq!(reference.database_path(), database.canonicalize().unwrap());
@@ -472,7 +472,7 @@ fn two_rotated_history_segments_survive_full_backup_and_independent_new_director
     );
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
         host.decide(
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(30),
@@ -523,7 +523,7 @@ fn two_rotated_history_segments_survive_full_backup_and_independent_new_director
     }
     assert_encrypted_database(
         database.parent().unwrap(),
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         &[&fixture.wrapping_key, &recovery_key],
     );
     assert!(!original_path.exists());

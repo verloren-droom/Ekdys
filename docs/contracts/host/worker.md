@@ -84,7 +84,7 @@ Linux GNU／musl的worker先在共享描述符准备边界内完成本次socket�
 {"protocolVersion":1,"mode":"call","source":"globalThis.handle = x => x;","input":"null"}
 ```
 
-`protocolVersion`固定为整数1；必需的`mode`为`call`或`interactive`，分别选择同步单次调用及显式P2P交互，见本文末节。缺失／未知模式或其他版本均拒绝。source/input均为字符串；源码上限 1 MiB UTF-8 字节，input 仍按核心 64 KiB/深度 32/安全数值/Unicode/无重复键规则验证。宿主从已核验清单取得入口。JS 请求默认省略 `entry`（等同 `"entry":"plugin.js"`），Lua 请求携带 `"entry":"plugin.lua"`。显式 null、其他值和路径均拒绝。受信 worker 按构建时启用的后端执行；缺少对应后端时，同步和交互两种模式均先返回 `runtime_backend_unavailable`，不发起对端交换。插件无法通过请求更改 worker 的固定 VM 预算。
+`protocolVersion`固定为整数1；必需的`mode`为`call`或`interactive`，分别选择同步单次调用及显式P2P交互，见本文末节。缺失／未知模式或其他版本均拒绝。source/input均为字符串；源码上限 1 MiB UTF-8 字节，input 仍按核心 64 KiB/深度 32/安全数值/Unicode/无重复键规则验证。宿主从已核验清单取得入口。JS 请求默认省略 `main`（等同 `"main":"plugin.js"`），Lua 请求携带 `"main":"plugin.lua"`。显式 null、其他值和路径均拒绝。受信 worker 按构建时启用的后端执行；缺少对应后端时，同步和交互两种模式均先返回 `runtime_backend_unavailable`，不发起对端交换。插件无法通过请求更改 worker 的固定 VM 预算。
 
 当所选快照有资源时，首次请求还含原清单的 `resources` 数组，随后发送同一快照的最多 8 MiB 原始资源字节。宿主从已校验的包取得描述和字节，worker 在分配前核验描述及长度。插件只能按逻辑名称读取本次调用的资源，无法选择包、宿主路径或 URL。二进制返回 VM 内的副本，文本使用严格 UTF-8，缺失返回 `null`。资源读取沿同一调用、VM 内存及时间预算。
 

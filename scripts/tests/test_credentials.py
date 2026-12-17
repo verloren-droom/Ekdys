@@ -119,10 +119,10 @@ class DeploymentAuthorizationProvisioningTests(unittest.TestCase):
     def test_exact_reviewed_artifacts_bind_scope_purpose_and_source_without_enrolling_changes(self):
         expected = [
             {"id": "dev.ekdys.chat",
-             "packageHash": "8bee55e7befaddbc26c0510d08906d772869fcc9df76dea9caae8d347aefe13d",
+             "packageHash": "e2b0358bd91eb704df50d61755b3b2d25bf43572af495c58c39ee8ec1f6e3481",
              "capabilities": ["host.app.handle"]},
             {"id": "dev.ekdys.autoreply",
-             "packageHash": "597a0020951abf074b7dd38434ec35b9921c9df7b6e619b9722fc6cd5fd129e8",
+             "packageHash": "92d45d86d0b30461d8e9b05c535ce2451d20dba157339e036e753cfdc3ec33a7",
              "capabilities": ["host.event.subscribe", "host.event.read", "host.app.invoke"]},
         ]
         self.assertEqual(server_fixture.reference_authorization(), expected)
@@ -157,7 +157,7 @@ class DeploymentAuthorizationProvisioningTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "^authorization_package_invalid$"):
                 server_fixture._package_authorization(directory)
             source.write_bytes(original_source)
-            manifest.write_bytes(b'{"id":"dev.first","id":"dev.second"}')
+            manifest.write_bytes(b'{"name":"dev.first","name":"dev.second"}')
             with self.assertRaisesRegex(RuntimeError, "^authorization_package_invalid$"):
                 server_fixture._package_authorization(directory)
             manifest.write_bytes(original_manifest)

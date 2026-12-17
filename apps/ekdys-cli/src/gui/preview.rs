@@ -46,23 +46,23 @@ impl<D: ApprovalStore> Connection<'_, D> {
         let previous = self.active.as_ref().filter(|active| {
             let old = active.package.manifest();
             !reset
-                && old.id == manifest.id
-                && old.publisher == manifest.publisher
+                && old.name == manifest.name
+                && old.repository == manifest.repository
                 && active.current().is_ok()
         });
         let state = previous.map(Runtime::preview_state).transpose()?;
         next.host
-            .enable(&manifest.id)
+            .enable(&manifest.name)
             .map_err(|error| error.code())?;
         next.widget = Some(WidgetSession::mount_with_state(
             &next.host,
-            &manifest.id,
+            &manifest.name,
             state,
             |input| next.evaluate(input),
         )?);
         let mut response = next.view_response()?;
         response["sequence"] = sequence.into();
-        response["plugin"] = manifest.id.as_str().into();
+        response["plugin"] = manifest.name.as_str().into();
         response["resumed"] = previous.is_some().into();
         response["lifetimeSeconds"] = next
             .deadline

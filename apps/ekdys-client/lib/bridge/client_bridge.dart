@@ -227,7 +227,7 @@ class ClientBridge extends ChangeNotifier {
 
   bool isActive(InstalledPlugin target) =>
       status == BridgeStatus.active &&
-      plugin == target.id &&
+      plugin == target.name &&
       (_installedDigest == null || _installedDigest == target.sha256) &&
       _workspace == _workspaceFor(target);
 
@@ -379,7 +379,7 @@ class ClientBridge extends ChangeNotifier {
           (!server && response['status'] != 'view') ||
           (server && response['description'] is! String) ||
           response['widgetId'] != response['sequence'] ||
-          !isPluginId(response['plugin']) ||
+          !isPluginName(response['plugin']) ||
           resumed is! bool ||
           (resumed && (reset || plugin != response['plugin'])) ||
           lifetime is! int ||
@@ -654,7 +654,7 @@ class ClientBridge extends ChangeNotifier {
     if (!canManage(installed)) return false;
     final active = isActive(installed);
     final session = account?.session;
-    final wasCurrent = plugin == installed.id;
+    final wasCurrent = plugin == installed.name;
     final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
     if (wasCurrent) await stop();
     if (_disposed ||
@@ -666,7 +666,8 @@ class ClientBridge extends ChangeNotifier {
     if (_disposed || library.error != null) return false;
     final replacement = library.items
         .where(
-          (item) => item.id == installed.id && item.sha256 == candidate.sha256,
+          (item) =>
+              item.name == installed.name && item.sha256 == candidate.sha256,
         )
         .singleOrNull;
     if (replacement == null) return false;
@@ -682,7 +683,7 @@ class ClientBridge extends ChangeNotifier {
   Future<String?> revokeInstalled(InstalledPlugin target) async {
     if (!canManage(target)) return 'plugin_library_busy';
     final workspace = _workspaceFor(target);
-    final wasCurrent = plugin == target.id;
+    final wasCurrent = plugin == target.name;
     final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
     if (wasCurrent) {
       if (_workspace != workspace) return 'gui_widget_stale';

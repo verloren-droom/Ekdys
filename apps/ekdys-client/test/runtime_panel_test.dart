@@ -1074,15 +1074,15 @@ void main() {
       bridge.library.items = [plugin];
       await tester.pumpWidget(EkdysClient(bridge: bridge));
       final graphics = find.byWidgetPredicate(
-        (widget) => widget is NavigationGraphic && widget.id == plugin.id,
+        (widget) => widget is NavigationGraphic && widget.id == plugin.name,
       );
-      final menu = find.byKey(ValueKey('plugin-menu-${plugin.id}'));
+      final menu = find.byKey(ValueKey('plugin-menu-${plugin.name}'));
       await tester.ensureVisible(menu);
       await tester.pumpAndSettle();
       await tester.tap(menu);
       await tester.pumpAndSettle();
       expect(
-        find.byKey(ValueKey('hide-plugin-status-${plugin.id}')),
+        find.byKey(ValueKey('hide-plugin-status-${plugin.name}')),
         findsNothing,
       );
       await tester.tap(find.text('About'));
@@ -1093,13 +1093,13 @@ void main() {
         matching: find.byIcon(icon),
       );
       expect(dialogIcon(Icons.info_outline), findsOneWidget);
-      expect(find.text('Package ID'), findsOneWidget);
-      expect(find.text('Developer'), findsOneWidget);
+      expect(find.text('Package name'), findsOneWidget);
+      expect(find.text('Author'), findsOneWidget);
       expect(find.text('Source repository'), findsOneWidget);
       for (final value in [
-        plugin.id,
+        plugin.name,
         'v0.1.1',
-        'dev.test',
+        'Example Team',
         'Example workspace',
       ]) {
         expect(
@@ -1153,7 +1153,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(menu);
         await tester.pumpAndSettle();
-        final option = find.byKey(ValueKey('$action-${plugin.id}'));
+        final option = find.byKey(ValueKey('$action-${plugin.name}'));
         if (action == 'storage') {
           expect(
             find.descendant(of: option, matching: find.text('Storage')),
@@ -1164,8 +1164,11 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      runtime.repository = null;
+      runtime
+        ..repository = null
+        ..author = null;
       await showDetails('about');
+      expect(find.text('Author'), findsNothing);
       expect(find.text('Source repository'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('plugin-about-close')));
       await tester.pumpAndSettle();
@@ -1195,7 +1198,7 @@ void main() {
         await tester.ensureVisible(button);
         await tester.tap(button);
         await tester.pumpAndSettle();
-        expect(find.textContaining('for ${plugin.id}?'), findsOneWidget);
+        expect(find.textContaining('for ${plugin.name}?'), findsOneWidget);
         await tester.tap(approved ? confirm : find.text('Cancel'));
         await tester.pumpAndSettle();
       }
@@ -1239,7 +1242,7 @@ void main() {
       await tester.tap(expand);
       await tester.pumpAndSettle();
       expect(scope, findsNothing);
-      final revoke = find.byKey(ValueKey('revoke-${plugin.id}'));
+      final revoke = find.byKey(ValueKey('revoke-${plugin.name}'));
       final approve = find.byKey(const ValueKey('allow-session'));
       expect(revoke, findsOneWidget);
       expect(tester.widget<FilledButton>(approve).onPressed, isNotNull);
@@ -1351,9 +1354,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.isActive(plugin), isTrue);
       Future<void> check() async {
-        await tester.tap(find.byKey(ValueKey('plugin-menu-${plugin.id}')));
+        await tester.tap(find.byKey(ValueKey('plugin-menu-${plugin.name}')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(ValueKey('check-update-${plugin.id}')));
+        await tester.tap(find.byKey(ValueKey('check-update-${plugin.name}')));
         await tester.pumpAndSettle();
         expect(runtime.checkedDigest, plugin.sha256);
         if (runtime.unsupportedRepository) {
@@ -1446,6 +1449,7 @@ class _PermissionDetailsConnection extends CliConnection {
   String? reviewedDigest;
   String? revokedDigest;
   String? aboutDigest;
+  String? author = 'Example Team';
   String? repository = 'https://git.example.org/team/plugin';
   bool unsupportedRepository = false;
   String? checkedDigest;
@@ -1484,9 +1488,9 @@ class _PermissionDetailsConnection extends CliConnection {
         return {
           'sequence': 1,
           'status': 'plugin_about',
-          'id': 'dev.test.example',
+          'name': 'dev.test.example',
           'version': '0.1.1',
-          'publisher': 'dev.test',
+          'author': author,
           'description': 'Example workspace',
           'repository': repository,
         };
@@ -1573,7 +1577,7 @@ class _PermissionDetailsConnection extends CliConnection {
           'status': 'plugin_list',
           'plugins': [
             {
-              'id': 'dev.test.example',
+              'name': 'dev.test.example',
               'version': '0.1.1',
               'sha256': updatedDigest ?? revokedDigest,
               'canEnable': true,

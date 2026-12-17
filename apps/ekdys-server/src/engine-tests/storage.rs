@@ -835,9 +835,9 @@ fn storage_decisions_and_policy_restriction_preserve_current_event_business() {
 
     let entries = std::iter::once(engine.app.as_ref()).chain(engine.extension.as_deref()).map(|package| {
         let capabilities = package.manifest().permissions.iter().map(|permission| permission.capability)
-            .filter(|capability| package.manifest().id != APPLICATION || *capability != Capability::StorageWrite)
+            .filter(|capability| package.manifest().name != APPLICATION || *capability != Capability::StorageWrite)
             .collect::<Vec<_>>();
-        json!({"id":package.manifest().id,"packageHash":crate::encoding::encode_hex(package.sha256()),"capabilities":capabilities})
+        json!({"id":package.manifest().name,"packageHash":crate::encoding::encode_hex(package.sha256()),"capabilities":capabilities})
     }).collect::<Vec<_>>();
     let policy = AuthorizationPolicy::from_value(json!(entries)).unwrap();
     let before = business(&engine);

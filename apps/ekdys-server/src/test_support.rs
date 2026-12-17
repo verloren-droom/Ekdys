@@ -28,7 +28,7 @@ pub(crate) fn authorization_policy(
 ) -> AuthorizationPolicy {
     let entries = std::iter::once(app).chain(extension).map(|package| {
         serde_json::json!({
-            "id":package.manifest().id,
+            "id":package.manifest().name,
             "packageHash":crate::encoding::encode_hex(package.sha256()),
             "capabilities":package.manifest().permissions.iter().map(|p|p.capability).collect::<Vec<_>>(),
         })

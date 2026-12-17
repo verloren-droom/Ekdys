@@ -29,7 +29,7 @@ impl Engine {
             .as_ref()
             .ok_or("extension_unavailable")?
             .manifest()
-            .id;
+            .name;
         Ok([
             self.host
                 .begin_call(id, Capability::EventSubscribe)
@@ -56,7 +56,7 @@ impl Engine {
         };
         for &capability in capabilities {
             self.host
-                .check_call(&manifest.id, capability)
+                .check_call(&manifest.name, capability)
                 .map_err(|e| e.code())?;
         }
         Ok(())
@@ -68,7 +68,7 @@ impl Engine {
             .as_ref()
             .ok_or("extension_unavailable")?
             .manifest()
-            .id;
+            .name;
         for (ticket, capability) in tickets.iter().zip(EXTENSION_CAPS) {
             self.host
                 .validate_call(id, ticket, capability)
@@ -80,7 +80,7 @@ impl Engine {
     fn check_application_delivery(&self, delivery: &Delivery) -> Result<(), &'static str> {
         self.host
             .validate_call(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 &delivery.app_ticket,
                 Capability::AppHandle,
             )
@@ -117,7 +117,7 @@ impl Engine {
         };
         let Ok(app_ticket) = self
             .host
-            .begin_call(&self.app.manifest().id, Capability::AppHandle)
+            .begin_call(&self.app.manifest().name, Capability::AppHandle)
         else {
             return;
         };
@@ -127,7 +127,7 @@ impl Engine {
         }
         let deadline = Instant::now() + EXTENSION_TIMEOUT;
         // Move the admitted payload once, only after every admission check.
-        let mut event = json!({"id":event["id"],"causation":event["causation"],"source":self.app.manifest().id,"actor":event["source"],"object":"main","depth":0});
+        let mut event = json!({"id":event["id"],"causation":event["causation"],"source":self.app.manifest().name,"actor":event["source"],"object":"main","depth":0});
         let envelope = event.as_object_mut().expect("host envelope is an object");
         envelope.insert("topic".into(), Value::String(emission.topic));
         envelope.insert("payload".into(), emission.payload);
@@ -304,7 +304,7 @@ impl Engine {
             .as_ref()
             .ok_or("extension_unavailable")?
             .manifest()
-            .id;
+            .name;
         let event = json!({"causation":delivery.event["id"],"source":source,"object":"main","kind":"invoke","action":invocation.action,"value":invocation.value,"depth":1});
         let check = || current(delivery.deadline);
         check()?;

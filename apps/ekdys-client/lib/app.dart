@@ -140,15 +140,17 @@ class _EkdysClientState extends State<EkdysClient> {
   bool _inWindow(ClientBridge owner) =>
       _windows.values.any((w) => w.owner == owner);
   ClientBridge _ownerFor(InstalledPlugin plugin) =>
-      _windows[plugin.id]?.owner ??
-      _owners.where((owner) => owner.plugin == plugin.id).firstOrNull ??
+      _windows[plugin.name]?.owner ??
+      _owners.where((owner) => owner.plugin == plugin.name).firstOrNull ??
       bridge;
 
   ClientBridge _chooseOwner(InstalledPlugin plugin, {bool focus = true}) {
     var owner =
-        _windows[plugin.id]?.owner ??
-        _openingWindows[plugin.id] ??
-        _owners.where((candidate) => candidate.plugin == plugin.id).firstOrNull;
+        _windows[plugin.name]?.owner ??
+        _openingWindows[plugin.name] ??
+        _owners
+            .where((candidate) => candidate.plugin == plugin.name)
+            .firstOrNull;
     owner ??= _owners
         .where(
           (candidate) =>
@@ -169,7 +171,7 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   void _showEntry(InstalledPlugin plugin) {
-    final window = _windows[plugin.id];
+    final window = _windows[plugin.name];
     if (window != null) {
       unawaited(_workspaceWindow.focus(window.view.viewId));
       return;
@@ -183,20 +185,24 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   void _openPluginManagement(ClientBridge owner, InstalledPlugin plugin) {
-    final target = (plugin.id, plugin.sha256);
+    final target = (plugin.name, plugin.sha256);
     if (_suspending ||
         _endingSession ||
         owner.isActive(plugin) ||
         !owner.library.items.any(
-          (item) => item.canEnable && (item.id, item.sha256) == target,
+          (item) => item.canEnable && (item.name, item.sha256) == target,
         )) {
       return;
     }
     _selectPage(
       ClientPage.plugins,
-      pluginToEnable: (id: plugin.id, digest: plugin.sha256, key: UniqueKey()),
+      pluginToEnable: (
+        id: plugin.name,
+        digest: plugin.sha256,
+        key: UniqueKey(),
+      ),
     );
-    if (_windows[plugin.id]?.owner == owner) {
+    if (_windows[plugin.name]?.owner == owner) {
       unawaited(_workspaceWindow.focusMain());
     }
   }
@@ -631,7 +637,7 @@ class _EkdysClientState extends State<EkdysClient> {
       unawaited(_workspaceWindow.focus(window.view.viewId));
     } else {
       _workspaceEntry = bridge.library.items
-          .where((p) => p.id == bridge.plugin)
+          .where((p) => p.name == bridge.plugin)
           .firstOrNull;
       _selectPage(ClientPage.workspace);
     }
@@ -653,14 +659,14 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   Future<void> _detachWorkspace(InstalledPlugin plugin, String title) async {
-    final existing = _windows[plugin.id];
+    final existing = _windows[plugin.name];
     if (existing != null) {
       await _workspaceWindow.focus(existing.view.viewId);
       return;
     }
-    if (!_canDetach || _openingWindows.containsKey(plugin.id)) return;
+    if (!_canDetach || _openingWindows.containsKey(plugin.name)) return;
     final owner = _chooseOwner(plugin, focus: false);
-    _openingWindows[plugin.id] = owner;
+    _openingWindows[plugin.name] = owner;
     FlutterView? nativeView;
     try {
       final generation = owner.widgetGeneration;
@@ -671,15 +677,19 @@ class _EkdysClientState extends State<EkdysClient> {
           _endingSession ||
           generation != owner.widgetGeneration ||
           !owner.library.items.any(
-            (p) => p.id == plugin.id && p.sha256 == plugin.sha256,
+            (p) => p.name == plugin.name && p.sha256 == plugin.sha256,
           )) {
         return;
       }
       final view = nativeView;
       setState(() {
-        _windows[plugin.id] = (view: view, digest: plugin.sha256, owner: owner);
+        _windows[plugin.name] = (
+          view: view,
+          digest: plugin.sha256,
+          owner: owner,
+        );
         if (_page == ClientPage.workspace &&
-            (_workspaceEntry?.id ?? bridge.plugin) == plugin.id) {
+            (_workspaceEntry?.name ?? bridge.plugin) == plugin.name) {
           _workspaceEntry = null;
           _page = ClientPage.plugins;
         }
@@ -694,7 +704,7 @@ class _EkdysClientState extends State<EkdysClient> {
       }
     } finally {
       if (nativeView != null) await _workspaceWindow.close(nativeView.viewId);
-      _openingWindows.remove(plugin.id);
+      _openingWindows.remove(plugin.name);
     }
   }
 
@@ -708,7 +718,7 @@ class _EkdysClientState extends State<EkdysClient> {
       _windows.remove(entry.key);
       if (!_endingSession) {
         final installed = owner.library.items
-            .where((p) => p.id == entry.key && p.sha256 == entry.value.digest)
+            .where((p) => p.name == entry.key && p.sha256 == entry.value.digest)
             .firstOrNull;
         if (installed != null) {
           _foreground = owner;
@@ -725,7 +735,7 @@ class _EkdysClientState extends State<EkdysClient> {
     final selected = _workspaceEntry;
     if (selected != null &&
         !bridge.library.items.any(
-          (p) => p.id == selected.id && p.sha256 == selected.sha256,
+          (p) => p.name == selected.name && p.sha256 == selected.sha256,
         )) {
       setState(() {
         _workspaceEntry = null;
@@ -734,7 +744,7 @@ class _EkdysClientState extends State<EkdysClient> {
     }
     for (final entry in _windows.entries.toList()) {
       if (!bridge.library.items.any(
-        (p) => p.id == entry.key && p.sha256 == entry.value.digest,
+        (p) => p.name == entry.key && p.sha256 == entry.value.digest,
       )) {
         setState(() => _windows.remove(entry.key));
         unawaited(_workspaceWindow.close(entry.value.view.viewId));
@@ -776,7 +786,7 @@ class _EkdysClientState extends State<EkdysClient> {
     }
     final plugin = bridge.plugin;
     final installed = bridge.library.items
-        .where((entry) => entry.id == plugin)
+        .where((entry) => entry.name == plugin)
         .firstOrNull;
     final permissions = bridge.permissions;
     final lifetime = bridge.permissionLifetime;
@@ -864,7 +874,7 @@ class _EkdysClientState extends State<EkdysClient> {
     bool review = false,
     bool reconnect = false,
   }) async {
-    final window = _windows[plugin.id];
+    final window = _windows[plugin.name];
     if (window != null &&
         !review &&
         !reconnect &&
@@ -910,7 +920,7 @@ class _EkdysClientState extends State<EkdysClient> {
         _page == ClientPage.plugins &&
         bridge.widgetGeneration == generation &&
         bridge.status == BridgeStatus.active &&
-        bridge.plugin == plugin.id) {
+        bridge.plugin == plugin.name) {
       if (_inWindow(owner) && !await _separateWorkspace(owner)) return;
       if (mounted && identical(bridge, owner)) _focusWorkspace();
     }
@@ -1396,11 +1406,12 @@ class _EkdysClientState extends State<EkdysClient> {
   }
 
   InstalledPlugin? get _activeServerPlugin =>
-      _workspaceEntry != null && _workspaceEntry!.id != bridge.plugin
+      _workspaceEntry != null && _workspaceEntry!.name != bridge.plugin
       ? null
       : bridge.library.items
             .where(
-              (plugin) => plugin.id == bridge.plugin && plugin.serverConnection,
+              (plugin) =>
+                  plugin.name == bridge.plugin && plugin.serverConnection,
             )
             .firstOrNull;
 
@@ -1409,7 +1420,7 @@ class _EkdysClientState extends State<EkdysClient> {
         !_endingSession &&
         plugin != null &&
         _accountConnection.hasWorkspaceSession &&
-        bridge.plugin == plugin.id &&
+        bridge.plugin == plugin.name &&
         bridge.view != null &&
         !bridge.isActive(plugin)) {
       await _openInstalledPlugin(plugin);
@@ -1790,12 +1801,12 @@ class _EkdysClientState extends State<EkdysClient> {
                   if (bridge.library.available)
                     for (final entry in bridge.library.items)
                       if (entry.navigationLabel != null &&
-                          !_preferences.hidesNavigation(entry.id))
-                        entry.id: entry,
+                          !_preferences.hidesNavigation(entry.name))
+                        entry.name: entry,
                 };
                 final folders = _preferences.folders;
                 NavigationBadge? pluginBadge(InstalledPlugin entry) {
-                  if (_preferences.hidesBadge(entry.id)) return null;
+                  if (_preferences.hidesBadge(entry.name)) return null;
                   final owner = _ownerFor(entry);
                   final active = owner.isActive(entry);
                   final mismatch =
@@ -1815,16 +1826,17 @@ class _EkdysClientState extends State<EkdysClient> {
 
                 final pluginEntries = [
                   for (final entry in registered.values)
-                    if (!_windows.containsKey(entry.id))
+                    if (!_windows.containsKey(entry.name))
                       NavigationItem(
-                        id: entry.id,
+                        id: entry.name,
                         logo: bridge.library.logo(entry),
                         label: entry.localizedLabel(
                           s.selectedLanguage.locale.languageCode,
                         )!,
                         selected:
                             _page == ClientPage.workspace &&
-                            (_workspaceEntry?.id ?? bridge.plugin) == entry.id,
+                            (_workspaceEntry?.name ?? bridge.plugin) ==
+                                entry.name,
                         badge: pluginBadge(entry),
                         onPressed: () => _showEntry(entry),
                       ),
@@ -1939,13 +1951,13 @@ class _EkdysClientState extends State<EkdysClient> {
                 Widget workspace(ClientBridge owner, {InstalledPlugin? entry}) {
                   if (entry != null && !owner.isActive(entry)) {
                     return DisabledPluginWorkspace(
-                      key: ValueKey('workspace-disabled-${entry.id}'),
-                      id: entry.id,
+                      key: ValueKey('workspace-disabled-${entry.name}'),
+                      id: entry.name,
                       title:
                           entry.localizedLabel(
                             s.selectedLanguage.locale.languageCode,
                           ) ??
-                          entry.id,
+                          entry.name,
                       logo: owner.library.logo(entry),
                       strings: s,
                       onOpenManagement: entry.canEnable
@@ -1954,7 +1966,9 @@ class _EkdysClientState extends State<EkdysClient> {
                     );
                   }
                   final serverPlugin = owner.library.items
-                      .where((p) => p.id == owner.plugin && p.serverConnection)
+                      .where(
+                        (p) => p.name == owner.plugin && p.serverConnection,
+                      )
                       .firstOrNull;
                   final serverWorkspace = serverPlugin != null;
                   final accountGrant = serverPlugin == null
@@ -2039,7 +2053,8 @@ class _EkdysClientState extends State<EkdysClient> {
                         showConnection &&
                             view != null &&
                             owner.library.items.any(
-                              (p) => p.id == owner.plugin && p.serverConnection,
+                              (p) =>
+                                  p.name == owner.plugin && p.serverConnection,
                             )
                         ? () {
                             if (identical(owner.view, view) &&
@@ -2084,7 +2099,7 @@ class _EkdysClientState extends State<EkdysClient> {
                         replacement,
                         registered: {
                           for (final plugin in bridge.library.items)
-                            if (plugin.navigationLabel != null) plugin.id,
+                            if (plugin.navigationLabel != null) plugin.name,
                         },
                       );
                     }),
@@ -2119,7 +2134,7 @@ class _EkdysClientState extends State<EkdysClient> {
                       ? null
                       : bridge.library.items
                             .where((entry) => entry.navigationLabel != null)
-                            .map((entry) => entry.id),
+                            .map((entry) => entry.name),
                   onEditFolder: _preferences.busy ? null : saveFolder,
                   isPinned: _preferences.hasPinnedEntries
                       ? _preferences.isPinned
@@ -2376,7 +2391,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                                   .library
                                                   .items
                                                   .where(
-                                                    (item) => item.id == id,
+                                                    (item) => item.name == id,
                                                   )
                                                   .firstOrNull
                                                   ?.localizedLabel(
@@ -2502,7 +2517,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                       child: workspace(
                                         entry.value.owner,
                                         entry: bridge.library.items
-                                            .where((p) => p.id == entry.key)
+                                            .where((p) => p.name == entry.key)
                                             .firstOrNull,
                                       ),
                                     ),

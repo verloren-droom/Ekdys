@@ -27,7 +27,7 @@ fn independent_initializations_keep_first_samples_and_all_failures() {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/plugins/storage-js"),
         )
         .unwrap();
-        assert_eq!(app.manifest().id, APPLICATION);
+        assert_eq!(app.manifest().name, APPLICATION);
         let policy = crate::test_support::authorization_policy(&app, None);
         // Engine::new must invoke exactly one initializer. Bound the observer
         // independently too, so unexpected extra execution cannot grow a log.

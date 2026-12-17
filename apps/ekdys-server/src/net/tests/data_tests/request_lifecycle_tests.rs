@@ -72,7 +72,7 @@ fn checkpoint_engine() -> (Engine, WorkerCheckpoint) {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/plugins/storage-js"),
     )
     .unwrap();
-    assert_eq!(app.manifest().id, APPLICATION);
+    assert_eq!(app.manifest().name, APPLICATION);
     let policy = crate::test_support::authorization_policy(&app, None);
     let worker = std::env::var_os("EKDYS_STORAGE_TEST_WORKER")
         .map(PathBuf::from)

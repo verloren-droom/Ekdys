@@ -18,7 +18,7 @@ fn expiry_is_checked_at_result_commit_without_sleep_or_a_new_generation() {
     ] {
         let mut manifest = Manifest::parse(MANIFEST).unwrap();
         manifest.permissions[0].capability = capability;
-        let id = manifest.id.clone();
+        let id = manifest.name.clone();
         let mut host = Host::new().unwrap();
         host.install(manifest).unwrap();
         host.decide(&id, capability, Consent::Allow, MAX_GRANT)
@@ -106,7 +106,7 @@ fn authorization_lock_clears_inactive_grants_without_spending_generations() {
         ("dev.ekdys.enabled", PluginState::Enabled),
     ] {
         let mut manifest = Manifest::parse(MANIFEST).unwrap();
-        manifest.id = id.into();
+        manifest.name = id.into();
         host.install(manifest).unwrap();
         for capability in [Capability::Echo, Capability::Status] {
             host.decide(id, capability, Consent::Allow, MAX_GRANT)
@@ -166,7 +166,7 @@ fn authorization_lock_clears_inactive_grants_without_spending_generations() {
 #[test]
 fn authorization_lock_remains_available_after_generation_exhaustion() {
     let manifest = access_manifest(Capability::StorageWrite, true);
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest.clone()).unwrap();
     authorize(&mut host, &id, Capability::StorageWrite);
@@ -234,13 +234,13 @@ fn exhausted_control_changes_block_new_and_pending_work_until_a_new_host_is_auth
         for required in [false, true] {
             for change in ["deny", "disable"] {
                 let manifest = access_manifest(capability, required);
-                let id = manifest.id.clone();
+                let id = manifest.name.clone();
                 let mut other = manifest.clone();
-                other.id = "dev.ekdys.other".into();
-                let other_id = other.id.clone();
+                other.name = "dev.ekdys.other".into();
+                let other_id = other.name.clone();
                 let mut inactive = manifest.clone();
-                inactive.id = "dev.ekdys.inactive".into();
-                let inactive_id = inactive.id.clone();
+                inactive.name = "dev.ekdys.inactive".into();
+                let inactive_id = inactive.name.clone();
                 let mut host = Host::new().unwrap();
                 host.install(manifest.clone()).unwrap();
                 host.install(other).unwrap();

@@ -82,7 +82,7 @@ fn evaluate_request(
     request: &mut ekdys_executor::Request,
 ) -> Result<ekdys_core::JsonText, ekdys_runtime::RuntimeError> {
     use ekdys_runtime::{Invocation, ResourceBundle, RuntimeError};
-    let evaluate = backend(request.entry).ok_or(RuntimeError::BackendUnavailable)?;
+    let evaluate = backend(request.main).ok_or(RuntimeError::BackendUnavailable)?;
     let resources = if request.resources.is_empty() {
         None
     } else {

@@ -1,6 +1,6 @@
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
-import { parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { account, cursor, exact, invalid, object, pair, reply, select, type Fields } from "./records.js";
 import { MODERATION, guardsMessage, messagePolicy, attachmentPolicy } from "./moderation.js";

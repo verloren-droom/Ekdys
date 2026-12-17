@@ -32,7 +32,7 @@ impl Engine {
         let store = self.storage.as_mut().ok_or("storage_unavailable")?;
         let ticket = self
             .host
-            .begin_call(&self.app.manifest().id, Capability::StorageRead)
+            .begin_call(&self.app.manifest().name, Capability::StorageRead)
             .map_err(|error| error.code())?;
         let snapshot = store.begin_read(&self.host, &record)?.finish(&self.host)?;
         let (revision, body) = text_record(snapshot, MAX_RECORD_BYTES)?;
@@ -171,7 +171,7 @@ impl Engine {
         if output.value.is_some() && (read_only || !pending.projected.is_empty()) {
             return Err("invalid_storage_action");
         }
-        let application = &self.app.manifest().id;
+        let application = &self.app.manifest().name;
         let limit = pending
             .file_limit
             .map(|_| crate::engine::file_limit(self.file_limit_reader.as_deref()))

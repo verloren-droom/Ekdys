@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("./", import.meta.url));
 
 export async function ensureSdk() {
-  if (!existsSync(`${root}node_modules/rolldown`)) {
-    throw new Error("Install shared SDK dependencies from the repository root with npm ci --prefix sdk/ts --ignore-scripts.");
+  if (!existsSync(new URL("../../node_modules/rolldown/", import.meta.url))) {
+    throw new Error("Install shared SDK dependencies from the repository root with npm ci --ignore-scripts.");
   }
   if (!existsSync(`${root}dist/ekdys-sdk.js`) || !existsSync(`${root}dist/ekdys-sdk.d.ts`)) {
     await import("./build.mjs");
@@ -16,7 +16,7 @@ export async function ensureSdk() {
 
 export function compile(project, extra = []) {
   const result = spawnSync(process.execPath, [
-    "node_modules/typescript/bin/tsc", "-p", project, ...extra,
+    fileURLToPath(new URL("bin/tsc", import.meta.resolve("typescript/package.json"))), "-p", project, ...extra,
   ], { cwd: root, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`TypeScript failed: ${project}`);

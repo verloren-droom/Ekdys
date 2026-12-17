@@ -168,7 +168,7 @@ impl Engine {
         control: &RequestControl<'_>,
     ) -> Result<DataResult, &'static str> {
         control.check_commit()?;
-        if self.app.manifest().id != application {
+        if self.app.manifest().name != application {
             return Err("application_unavailable");
         }
         let index = self.subject_index(subject)?;
@@ -186,7 +186,7 @@ impl Engine {
         control: &RequestControl<'_>,
     ) -> Result<DataResult, &'static str> {
         control.check_commit()?;
-        if self.app.manifest().id != application {
+        if self.app.manifest().name != application {
             return Err("application_unavailable");
         }
         let subject = crate::subjects::account_subject(account)?;
@@ -264,13 +264,13 @@ impl Engine {
                 control.check_commit()?;
             }
             self.host
-                .validate_call(&self.app.manifest().id, &ticket, Capability::AppHandle)
+                .validate_call(&self.app.manifest().name, &ticket, Capability::AppHandle)
                 .map_err(|error| error.code())
         };
         let outcome = match action {
             StorageAction::ReadTemporary { record } => self.temporary.read(
                 &self.host,
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 subject,
                 &record,
                 current,
@@ -281,7 +281,7 @@ impl Engine {
                 value,
             } => self.temporary.write(
                 &self.host,
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 subject,
                 record,
                 (expected, &value),
@@ -342,7 +342,7 @@ impl Engine {
                 let revision = commit_write(
                     pending,
                     &self.host,
-                    &self.app.manifest().id,
+                    &self.app.manifest().name,
                     &ticket,
                     || control.map_or(Ok(()), RequestControl::check_commit),
                 )?;

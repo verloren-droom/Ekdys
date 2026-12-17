@@ -31,7 +31,7 @@ export async function readTarget(project, target, metadata) {
   const files = await locateTarget(project, target);
   if (!files) return undefined;
   const { directory, manifestPath, input, size } = files;
-  if (!size) throw new Error(`${input}: implement the entry before building`);
+  if (!size) throw new Error(`${input}: implement the entry before building or previewing`);
   const manifest = targetManifest(metadata, target, await readJson(manifestPath));
   const languages = await loadLanguages(join(directory, "languages"));
   localizeNavigation(manifest, languages);
@@ -45,7 +45,7 @@ export async function compileTarget(project, { input, directory, languages }, { 
     if (entry && !entry.size) throw new Error(`${entry.input}: implement the preview entry before running dev`);
     input = entry?.input ?? input;
   }
-  const code = await bundleScript({
+  const { code, selected } = await bundleScript({
     input, cwd: project, platform: "neutral",
     transform: { define: languages ? { EKDYS_LANGUAGES: JSON.stringify(languages) } : {} },
   }, files => {
@@ -57,7 +57,7 @@ export async function compileTarget(project, { input, directory, languages }, { 
   if (!code.length || Buffer.byteLength(code) > maxScriptBytes) {
     throw new Error("Expected a nonempty script of at most 1 MiB.");
   }
-  return code;
+  return { code, selected };
 }
 
 export async function buildPlugin(project, { output, replace = false, check, expectedTargets } = {}) {
@@ -72,29 +72,29 @@ export async function buildPlugin(project, { output, replace = false, check, exp
       targets.some(({ parsed }) => !expectedTargets.includes(parsed.target)))) {
     throw new Error("Plugin targets do not match the requested targets.");
   }
-  const { id, version, repository } = metadata;
-  const slug = repository?.startsWith("https://github.com/") ? repository.split("#release=")[1] : undefined;
-  const destination = resolve(project, output ?? join("dist", `${slug ?? id}-v${version}`));
+  const { name, version, repository } = metadata;
+  const slug = repository?.startsWith("https://github.com/") ? repository.split("#release=")[1] : name;
+  const destination = resolve(project, output ?? join("dist", `${slug}-v${version}`));
   await checkDestination(project, destination, replace);
   await publish(destination, replace, async staging => {
     const release = join(staging, "release");
-    if (slug) await mkdir(release);
+    await mkdir(release);
     const packages = [];
     for (const input of targets) {
       const { target } = input.parsed;
-      const prepared = await prepareResources(input.directory, input.parsed, join(project, "resources"));
-      const code = await compileTarget(project, input);
+      const { code, selected } = await compileTarget(project, input);
+      const prepared = await prepareResources(input.directory, input.parsed, { shared: join(project, "resources"), selected });
       await check?.({
         target, script: code, languages: input.languages, manifest: prepared.parsed,
-        preview: () => compileTarget(project, input, { preview: true }),
+        preview: async () => (await compileTarget(project, input, { preview: true })).code,
       });
       const directory = join(staging, target);
       await mkdir(directory);
-      const asset = slug && `${slug}-${target}-v${version}.tar.gz`;
-      const digests = await writePackage(directory, prepared, Buffer.from(code), asset && join(release, asset));
-      if (asset) packages.push({ target, asset, ...digests });
+      const asset = `${slug}-${target}-v${version}.tar.gz`;
+      const digests = await writePackage(directory, prepared, Buffer.from(code), join(release, asset));
+      packages.push({ target, asset, ...digests });
     }
-    if (slug) await writeFile(join(release, "checksums.json"), jsonBytes({ plugin: slug, version, packages }));
+    await writeFile(join(release, "checksums.json"), jsonBytes({ plugin: slug, version, packages }));
   });
   console.log(`Built ${destination}`);
 }

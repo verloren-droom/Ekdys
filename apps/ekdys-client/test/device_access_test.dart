@@ -82,11 +82,10 @@ void main() {
       final manifest = {
         'formatVersion': 1,
         'apiVersion': 1,
-        'id': 'dev.test.device',
-        'publisher': 'dev.test',
+        'name': 'dev.test.device',
         'version': '0.1.1',
         'target': 'client',
-        'entry': 'plugin.js',
+        'main': 'plugin.js',
         'contributions': [
           {'type': 'ui.navigation', 'label': 'Devices'},
         ],
@@ -184,11 +183,10 @@ globalThis.handle = ({event, granted}) => {
       final manifest = {
         'formatVersion': 1,
         'apiVersion': 1,
-        'id': 'dev.test.import',
-        'publisher': 'dev.test',
+        'name': 'dev.test.import',
         'version': '0.1.1',
         'target': 'client',
-        'entry': 'plugin.js',
+        'main': 'plugin.js',
         'contributions': [
           {'type': 'ui.navigation', 'label': 'Text'},
         ],

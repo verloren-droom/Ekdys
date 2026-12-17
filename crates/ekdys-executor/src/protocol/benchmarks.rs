@@ -16,7 +16,7 @@ fn request_frame_cost() {
     ] {
         let input = format!("\"{}\"", "x".repeat(65_534));
         let request = BorrowedRequest {
-            entry: None,
+            main: None,
             protocol_version: 1,
             mode: InvocationMode::Call,
             source: &source,

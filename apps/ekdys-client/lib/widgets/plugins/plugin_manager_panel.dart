@@ -161,14 +161,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
       context,
       kind: NoticeKind.warning,
       title: s.uninstallPlugin,
-      message: '${plugin.id}\n\n${s.uninstallPluginConsent}',
+      message: '${plugin.name}\n\n${s.uninstallPluginConsent}',
       dismissLabel: s.cancel,
       confirmLabel: s.uninstallPlugin,
       confirmKey: const ValueKey('confirm-uninstall-plugin'),
     );
     if (mounted && confirmed == true) {
       final bridge = widget.ownerFor?.call(plugin) ?? this.bridge;
-      if (bridge.plugin == plugin.id) await bridge.stop();
+      if (bridge.plugin == plugin.name) await bridge.stop();
       await bridge.library.uninstall(plugin);
       await _showFailure(bridge.library.error, s.uninstallPlugin);
     }
@@ -177,7 +177,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
   Future<void> _about(InstalledPlugin plugin, String title) => showPluginAbout(
     context,
     strings: strings,
-    id: plugin.id,
+    name: plugin.name,
     iconLabel: title,
     logo: bridge.library.logo(plugin),
     version: plugin.version,
@@ -190,7 +190,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final candidate = await showPluginUpdateDialog<PluginUpdate>(
       context,
       strings: s,
-      plugin: plugin.id,
+      plugin: plugin.name,
       check: bridge.library.checkUpdate(plugin),
       progress: bridge.library.progress,
       failure: (_) => [
@@ -205,7 +205,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     );
     if (!mounted || candidate == null || !bridge.canManage(plugin)) return;
     final owner = widget.activateOwner?.call(plugin) ?? bridge;
-    setState(() => _updating = plugin.id);
+    setState(() => _updating = plugin.name);
     bool updated;
     try {
       updated = await owner.updateInstalled(plugin, candidate);
@@ -237,7 +237,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
           final view =
               bridge.widgetGeneration == generation &&
                   bridge.status == BridgeStatus.active &&
-                  bridge.plugin == plugin.id
+                  bridge.plugin == plugin.name
               ? bridge.view
               : null;
           return AlertDialog(
@@ -253,7 +253,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                     plugin.localizedLabel(
                           s.selectedLanguage.locale.languageCode,
                         ) ??
-                        plugin.id,
+                        plugin.name,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
@@ -304,13 +304,13 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final active = activeView != null;
     final title =
         plugin.localizedLabel(s.selectedLanguage.locale.languageCode) ??
-        plugin.id;
+        plugin.name;
     final identity = Row(
       children: [
         IconTheme.merge(
           data: IconThemeData(color: foreground ?? colors.primary),
           child: NavigationGraphic(
-            id: plugin.id,
+            id: plugin.name,
             label: title,
             logo: bridge.library.logo(plugin),
             size: 24,
@@ -336,9 +336,9 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                 runSpacing: 2,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (title != plugin.id)
+                  if (title != plugin.name)
                     Text(
-                      plugin.id,
+                      plugin.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -371,9 +371,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
       spacing: 6,
       children: [
         if (active || plugin.canEnable)
-          _pluginSwitch(plugin.id, active: active, busy: busy, plugin: plugin),
+          _pluginSwitch(
+            plugin.name,
+            active: active,
+            busy: busy,
+            plugin: plugin,
+          ),
         PopupMenuButton<_PluginAction>(
-          key: ValueKey('plugin-menu-${plugin.id}'),
+          key: ValueKey('plugin-menu-${plugin.name}'),
           enabled: !busy,
           tooltip: s.pluginActions,
           icon: const Icon(Icons.more_horiz),
@@ -395,7 +400,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                   builder: (_) => PluginStorageDialog(
                     strings: s,
                     plugin: title,
-                    target: plugin.id,
+                    target: plugin.name,
                     cleanupBlocked:
                         bridge.isActive(plugin) && !bridge.usesAccount
                         ? s.pluginLibraryError('plugin_storage_in_use')
@@ -415,19 +420,19 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
               case _PluginAction.hideNavigation:
               case _PluginAction.showNavigation:
                 widget.onNavigationHidden?.call(
-                  plugin.id,
+                  plugin.name,
                   action == _PluginAction.hideNavigation,
                 );
               case _PluginAction.hideBadge:
               case _PluginAction.showBadge:
                 widget.onBadgeHidden?.call(
-                  plugin.id,
+                  plugin.name,
                   action == _PluginAction.hideBadge,
                 );
               case _PluginAction.hideStatus:
               case _PluginAction.showStatus:
                 widget.onStatusHidden?.call(
-                  plugin.id,
+                  plugin.name,
                   action == _PluginAction.hideStatus,
                 );
               case _PluginAction.workspace:
@@ -442,9 +447,9 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
           },
           itemBuilder: (_) {
             final navigationHidden =
-                widget.navigationHidden?.call(plugin.id) ?? false;
-            final statusHidden = widget.statusHidden?.call(plugin.id);
-            final badgeHidden = widget.badgeHidden(plugin.id);
+                widget.navigationHidden?.call(plugin.name) ?? false;
+            final statusHidden = widget.statusHidden?.call(plugin.name);
+            final badgeHidden = widget.badgeHidden(plugin.name);
             return [
               if (activeView?.settings.isNotEmpty == true)
                 clientMenuItem(
@@ -452,7 +457,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                   _PluginAction.settings,
                   Icons.tune,
                   s.pluginSettings,
-                  key: 'settings-${plugin.id}',
+                  key: 'settings-${plugin.name}',
                 ),
               if (active || widget.onOpenInstalled != null)
                 clientMenuItem(
@@ -460,21 +465,21 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                   _PluginAction.workspace,
                   Icons.open_in_new,
                   s.openWorkspace,
-                  key: 'workspace-${plugin.id}',
+                  key: 'workspace-${plugin.name}',
                 ),
               clientMenuItem(
                 context,
                 _PluginAction.about,
                 Icons.info_outline,
                 s.pluginAbout,
-                key: 'about-${plugin.id}',
+                key: 'about-${plugin.name}',
               ),
               clientMenuItem(
                 context,
                 _PluginAction.update,
                 Icons.update_outlined,
                 s.checkUpdates,
-                key: 'check-update-${plugin.id}',
+                key: 'check-update-${plugin.name}',
               ),
               if (plugin.canEnable)
                 clientMenuItem(
@@ -482,14 +487,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                   _PluginAction.permissions,
                   Icons.shield_outlined,
                   s.permission,
-                  key: 'details-${plugin.id}',
+                  key: 'details-${plugin.name}',
                 ),
               clientMenuItem(
                 context,
                 _PluginAction.storage,
                 Icons.storage_outlined,
                 s.pluginStorage,
-                key: 'storage-${plugin.id}',
+                key: 'storage-${plugin.name}',
               ),
               if (plugin.navigationLabel != null &&
                   widget.onNavigationHidden != null)
@@ -504,7 +509,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                   navigationHidden
                       ? s.showPluginNavigation
                       : s.hidePluginNavigation,
-                  key: 'hide-plugin-navigation-${plugin.id}',
+                  key: 'hide-plugin-navigation-${plugin.name}',
                 ),
               if (widget.onBadgeHidden != null)
                 clientMenuItem(
@@ -516,7 +521,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                       ? Icons.notifications_outlined
                       : Icons.notifications_off_outlined,
                   badgeHidden ? s.showPluginBadge : s.hidePluginBadge,
-                  key: 'hide-plugin-badge-${plugin.id}',
+                  key: 'hide-plugin-badge-${plugin.name}',
                 ),
               if (statusHidden != null)
                 clientMenuItem(
@@ -529,7 +534,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                       : Icons.visibility_off_outlined,
                   statusHidden ? s.showPluginStatus : s.hidePluginStatus,
                   enabled: widget.onStatusHidden != null,
-                  key: 'hide-plugin-status-${plugin.id}',
+                  key: 'hide-plugin-status-${plugin.name}',
                 ),
               const PopupMenuDivider(height: 8),
               clientMenuItem(
@@ -537,7 +542,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                 _PluginAction.uninstall,
                 Icons.delete_outline,
                 s.uninstallPlugin,
-                key: 'uninstall-${plugin.id}',
+                key: 'uninstall-${plugin.name}',
                 destructive: true,
               ),
             ];
@@ -546,14 +551,14 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
       ],
     );
     return PluginListCard(
-      cardKey: ValueKey('installed-${plugin.id}'),
+      cardKey: ValueKey('installed-${plugin.name}'),
       active: active,
       highlighted: highlighted,
       identity: identity,
       footer: stage == null
           ? null
           : PluginProgressIndicator.stage(
-              key: ValueKey('plugin-startup-progress-${plugin.id}'),
+              key: ValueKey('plugin-startup-progress-${plugin.name}'),
               initial: stage,
               strings: s,
             ),
@@ -574,7 +579,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
         : items
               .where(
                 (plugin) =>
-                    plugin.id.contains(query) ||
+                    plugin.name.contains(query) ||
                     displayVersion(plugin.version).contains(query) ||
                     (plugin
                             .localizedLabel(language)
@@ -586,7 +591,9 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final target = widget.pluginToEnable;
     final targetIndex = target == null
         ? -1
-        : matching.indexWhere((plugin) => (plugin.id, plugin.sha256) == target);
+        : matching.indexWhere(
+            (plugin) => (plugin.name, plugin.sha256) == target,
+          );
     final locatingTarget = targetIndex >= 0 && !_targetLocated;
     final busy = bridge.busy || library.busy;
     final runtimeUnavailable =
@@ -708,7 +715,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                         child: Text(s.noMatchingPlugins),
                       ),
                     if (current != null &&
-                        !items.any((plugin) => plugin.id == bridge.plugin))
+                        !items.any((plugin) => plugin.name == bridge.plugin))
                       Wrap(
                         children: [
                           TextButton(
@@ -740,7 +747,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
             final row = targetRow
                 ? KeyedSubtree(key: _enableTarget, child: card)
                 : card;
-            if (_updating != plugin.id) return row;
+            if (_updating != plugin.name) return row;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

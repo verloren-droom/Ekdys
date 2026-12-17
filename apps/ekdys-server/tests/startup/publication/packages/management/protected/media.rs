@@ -29,7 +29,7 @@ fn exercise(cli: &Path, worker: &Path, allowed: bool) {
     let manifest = package.manifest();
     let mut payload: serde_json::Value = serde_json::from_str(&bootstrap_payload()).unwrap();
     payload["authorization"] = serde_json::json!([{
-        "id":manifest.id, "packageHash":hex(package.sha256()),
+        "id":manifest.name, "packageHash":hex(package.sha256()),
         "capabilities":manifest.permissions.iter().map(|p| p.capability).collect::<Vec<_>>()
     }]);
     payload["subjects"][0]["id"] =
@@ -41,7 +41,7 @@ fn exercise(cli: &Path, worker: &Path, allowed: bool) {
     let database = crate::accounts::Directory::new();
     let context = Context::new(
         [73; 16],
-        &manifest.id,
+        &manifest.name,
         user,
         Limits::new(4, 262144).unwrap(),
     )
@@ -51,19 +51,19 @@ fn exercise(cli: &Path, worker: &Path, allowed: bool) {
     let hash = plan
         .create(&reference.path(), Zeroizing::new([31; 32]))
         .unwrap();
-    let selected = StorageReference::load(&reference.path(), &hash, &manifest.id).unwrap();
+    let selected = StorageReference::load(&reference.path(), &hash, &manifest.name).unwrap();
     let mut host = Host::new().unwrap();
     host.install(manifest.clone()).unwrap();
     for capability in [Capability::AppHandle, Capability::StorageWrite] {
         host.decide(
-            &manifest.id,
+            &manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(60),
         )
         .unwrap();
     }
-    host.enable(&manifest.id).unwrap();
+    host.enable(&manifest.name).unwrap();
     let mut store = Store::create(
         selected.database_path(),
         selected.unseal(Zeroizing::new([31; 32])).unwrap(),

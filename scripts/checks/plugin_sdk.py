@@ -1,5 +1,6 @@
 """Verify a packaged TypeScript plugin SDK in an isolated consumer."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,6 @@ from scripts import ROOT
 from scripts.ekdys_tools.processes import run_process_group
 
 
-SDK = ROOT / "sdk/ts"
 PUBLIC_FILES = (
     "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs", "README.md",
 )
@@ -49,12 +49,12 @@ def verify(archive):
         (consumer / "probe.mts").write_text(PROBE)
         run(["npm", "install", "--prefer-offline", "--ignore-scripts", "--no-audit", "--no-fund",
              str(archive)], consumer)
-        run(["node", str(SDK / "node_modules/typescript/bin/tsc"), "--strict", "--module",
+        run(["node", str(ROOT / "node_modules/typescript/bin/tsc"), "--strict", "--module",
              "nodenext", "--target", "es2022", "probe.mts"], consumer)
         run(["node", "probe.mjs"], consumer)
         tool = consumer / "node_modules/.bin/ekdys-plugin"
         path = consumer / "package.json"
-        metadata = dict(name="org.example.tasks", version="1.2.3", description="团队任务", publisher="dev.publisher")
+        metadata = dict(name="org.example.tasks", version="1.2.3", description="团队任务", author="示例团队")
         options = [arg for key, value in metadata.items() for arg in ("--" + key, value)]
         run(["node", str(tool), "init", *options], consumer)
         project = json.loads(path.read_bytes())
@@ -71,13 +71,16 @@ def verify(archive):
             if (set(manifest) - {"formatVersion", "apiVersion", "permissions", "contributions"}
                     or manifest["formatVersion"] != 1 or manifest["apiVersion"] != 1 or manifest["permissions"]
                     or set(path.name for path in source.iterdir()) != {
-                        "plugin.json", entry, "resources", "languages"}
+                        "plugin.json", entry, f"preview{Path(entry).suffix}", "resources", "languages"}
+                    or (source / f"preview{Path(entry).suffix}").read_text() != 'import "./plugin.js";\n'
                     or (source / entry).stat().st_size
                     or any(any((source / name).iterdir()) for name in ("resources", "languages"))):
                 raise ValueError("plugin initialization must create an empty target")
-            (source / entry).write_text(
-                'Object.assign(globalThis, { handle: () => EKDYS_LANGUAGES.catalogs.zh.title });\n', encoding="utf-8",
-            )
+            script = 'globalThis.handle = () => EKDYS_LANGUAGES.catalogs.zh.title;\n'
+            if target == "client":
+                script += ('import { resources } from "@ekdys/plugin-sdk";\n'
+                           'globalThis.message = () => resources.readText("message.txt");\n')
+            (source / entry).write_text(script, encoding="utf-8")
             (source / "languages/index.json").write_text('{"fallback":"en","languages":["en","zh"]}', encoding="utf-8")
             for locale, title in (("en", "Tasks"), ("zh", "任务")):
                 (source / f"languages/{locale}.json").write_text(
@@ -85,10 +88,19 @@ def verify(archive):
                 )
         resource = b"hello from the exported plugin"
         (consumer / "src/client/resources/message.txt").write_bytes(resource)
-        run(["node", str(tool), "build"], consumer)
+        (consumer / "src/client/resources/unused.txt").write_bytes(b"unused")
+        run(["npm", "run", "build"], consumer)
         local = consumer / "dist/org.example.tasks-v1.2.3"
-        if set(path.name for path in local.iterdir()) != {"client", "server"}:
-            raise ValueError("local export should produce two installable target directories")
+        if set(path.name for path in local.iterdir()) != {"client", "server", "release"}:
+            raise ValueError("local export should produce installable directories and archives")
+        receipts = json.loads((local / "release/checksums.json").read_bytes())
+        if receipts["plugin"] != metadata["name"] or [item["target"] for item in receipts["packages"]] != ["client", "server"]:
+            raise ValueError("the local build omitted a plugin archive")
+        run(["npm", "run", "build"], consumer)
+        for item in receipts["packages"]:
+            asset = local / "release" / item["asset"]
+            if hashlib.sha256(asset.read_bytes()).hexdigest() != item["archiveSha256"]:
+                raise ValueError("the archive digest changed between identical builds")
         # A finished package is for installation. Reject it before launching a desktop client.
         run(["node", str(tool), "dev", "--project", str(local / "client")], consumer, expected=1)
         run(["node", str(tool), "build", "--replace", "--output", "src"], consumer, expected=1)
@@ -121,9 +133,9 @@ def verify(archive):
             directory = exported / target
             built = json.loads((directory / "plugin.json").read_bytes())
             if (built["formatVersion"] != 1 or built["apiVersion"] != 1
-                    or built["id"] != metadata["name"] or built["target"] != target
+                    or built["name"] != metadata["name"] or built["target"] != target or built["main"] != "plugin.js"
                     or built["repository"] != "https://github.com/example/tools#release=my-plugin"
-                    or any(built[key] != metadata[key] for key in ("version", "publisher", "description"))
+                    or any(built[key] != metadata[key] for key in ("version", "author", "description"))
                     or "dependencies" in built):
                 raise ValueError("The built manifest did not use the project metadata")
             with tarfile.open(exported / "release" / item["asset"], "r:gz") as package:

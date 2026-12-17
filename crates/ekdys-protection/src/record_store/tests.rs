@@ -8,8 +8,8 @@ const PLUGIN: &str = "dev.ekdys.protection";
 const RECORD: &str = "draft";
 const TTL: Duration = Duration::from_secs(900);
 const MANIFEST: &str = r#"{
-    "formatVersion": 1, "id": "dev.ekdys.protection", "version": "0.1.1",
-    "publisher": "dev.ekdys", "apiVersion": 1, "target": "server", "entry": "plugin.js",
+    "formatVersion": 1, "name": "dev.ekdys.protection", "version": "0.1.1",
+    "apiVersion": 1, "target": "server", "main": "plugin.js",
     "permissions": [
         {"capability": "host.record.read", "scope": "self",
          "purpose": "Read synthetic in-memory records", "required": true},

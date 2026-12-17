@@ -293,15 +293,15 @@ void main() {
       var bindingOnly = false;
       Map<String, Object?>? maintenancePlan;
       var stopped = false;
-      Map<String, Object> package(String id, String sha256) => {
-        'id': id,
+      Map<String, Object> package(String name, String sha256) => {
+        'name': name,
         'version': '0.1.1',
-        'publisher': 'dev.test',
         'sha256': sha256,
         'packageBytes': 12288,
       };
       final applicationPackage = {
         ...package(plugin, '01' * 32),
+        'author': 'Example Team',
         'description': 'Sample server application',
         'repository': _ServerUpdateRuntime.repository,
       };
@@ -914,6 +914,10 @@ void main() {
       expect(find.text(plugin), findsOneWidget);
       expect(find.text(extension), findsOneWidget);
       final search = find.byKey(const ValueKey('search-server-plugins'));
+      await tester.enterText(search, 'example team');
+      await tester.pumpAndSettle();
+      expect(find.text(plugin), findsOneWidget);
+      expect(find.text(extension), findsNothing);
       await tester.enterText(search, 'extension');
       await tester.pumpAndSettle();
       expect(find.text(plugin), findsNothing);
@@ -928,6 +932,8 @@ void main() {
       await pluginAction(strings.pluginAbout);
       await tap(find.text(strings.serverPluginClientBinding));
       expect(find.text('ab' * 32), findsOneWidget);
+      expect(find.text(strings.pluginAuthor), findsOneWidget);
+      expect(find.text('Example Team'), findsOneWidget);
       expect(find.text('Sample server application'), findsOneWidget);
       expect(find.text('01' * 32), findsNothing);
       await tap(find.text('SHA-256'));
@@ -1937,8 +1943,7 @@ class _ServerUpdateRuntime extends TestServerRuntime {
       );
     }
     expect(fields, {
-      'id': 'dev.test.application',
-      'publisher': 'dev.test',
+      'name': 'dev.test.application',
       'sha256': '01' * 32,
       'version': '0.1.1',
       'repository': repository,

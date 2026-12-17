@@ -258,7 +258,7 @@ fn raw_exchange(
 
 fn load_plugin(path: &Path) -> Result<(ClientPlugins, String, String), &'static str> {
     let package = Package::read(path)?;
-    let id = package.manifest().id.clone();
+    let id = package.manifest().name.clone();
     let hash = encode_hex(package.sha256());
     let mut plugins = ClientPlugins::new()?;
     plugins.install(package)?;

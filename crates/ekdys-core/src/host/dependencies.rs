@@ -12,7 +12,7 @@ impl Host {
         candidate: &Manifest,
     ) -> Result<(), HostError> {
         for dependency in &candidate.dependencies {
-            if let Some(provider) = self.plugins.get(&dependency.id)
+            if let Some(provider) = self.plugins.get(&dependency.name)
                 && (dependency.version != provider.manifest.version
                     || candidate.target != provider.manifest.target)
             {
@@ -21,7 +21,7 @@ impl Host {
         }
         for consumer in self.plugins.values() {
             if consumer.manifest.dependencies.iter().any(|dependency| {
-                dependency.id == candidate.id
+                dependency.name == candidate.name
                     && (dependency.version != candidate.version
                         || consumer.manifest.target != candidate.target)
             }) {
@@ -30,7 +30,7 @@ impl Host {
         }
         let mut visited = HashSet::new();
         for dependency in &candidate.dependencies {
-            if self.dependency_reaches(&dependency.id, &candidate.id, &mut visited) {
+            if self.dependency_reaches(&dependency.name, &candidate.name, &mut visited) {
                 return Err(HostError::DependencyCycle);
             }
         }
@@ -56,7 +56,7 @@ impl Host {
             .manifest
             .dependencies
             .iter()
-            .any(|dependency| self.dependency_reaches(&dependency.id, destination, visited))
+            .any(|dependency| self.dependency_reaches(&dependency.name, destination, visited))
     }
 
     /// Binding is explicit and does not enable, approve or retain a provider.
@@ -72,7 +72,7 @@ impl Host {
         let mut generations = Vec::new();
         let mut checked = HashSet::new();
         for dependency in &plugin.manifest.dependencies {
-            let Some(provider) = self.plugins.get(&dependency.id) else {
+            let Some(provider) = self.plugins.get(&dependency.name) else {
                 if dependency.required {
                     return Err(HostError::DependencyMissing);
                 }
@@ -116,7 +116,7 @@ impl Host {
         now: Instant,
         checked: &mut HashSet<&'a str>,
     ) -> Result<(), HostError> {
-        if !checked.insert(&plugin.manifest.id) {
+        if !checked.insert(&plugin.manifest.name) {
             return Ok(());
         }
         if plugin.state != PluginState::Enabled
@@ -149,7 +149,7 @@ impl Host {
             let generation = generations.next().ok_or(HostError::DependencyUnavailable)?;
             let provider = self
                 .plugins
-                .get(&dependency.id)
+                .get(&dependency.name)
                 .ok_or(HostError::DependencyUnavailable)?;
             if provider.generation != *generation
                 || provider.manifest.version != dependency.version

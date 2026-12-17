@@ -82,7 +82,7 @@ impl Work {
             MANIFEST
         })?;
         let widget = if self.widget {
-            let session = WidgetSession::mount(&host, &manifest.id, |input| {
+            let session = WidgetSession::mount(&host, &manifest.name, |input| {
                 let payload =
                     self.evaluate(&host, &manifest, input, &mut ExecutionReport::default())?;
                 serde_json::to_string(&payload).map_err(|_| "invalid_output".into())
@@ -131,7 +131,7 @@ impl Work {
             .map_err(CallError::from)
         };
         if self.authorized {
-            execute_authorized(host, &manifest.id, Capability::Echo, evaluate)
+            execute_authorized(host, &manifest.name, Capability::Echo, evaluate)
         } else {
             serde_json::from_str(&evaluate()?).map_err(|_| "invalid_output".into())
         }
@@ -185,13 +185,13 @@ fn sample_host(source: &str) -> Result<(Host, Manifest), CallError> {
     host.install(manifest.clone())
         .map_err(|error| error.code())?;
     host.decide(
-        &manifest.id,
+        &manifest.name,
         Capability::Echo,
         Consent::Allow,
         Duration::from_secs(300),
     )
     .map_err(|error| error.code())?;
-    host.enable(&manifest.id).map_err(|error| error.code())?;
+    host.enable(&manifest.name).map_err(|error| error.code())?;
     Ok((host, manifest))
 }
 
@@ -863,7 +863,7 @@ fn recovery_failure_and_panic_preserve_original_error_and_expected_cases_do_no_e
                 let mut state = work.state()?;
                 state
                     .host
-                    .disable(&state.manifest.id)
+                    .disable(&state.manifest.name)
                     .map_err(|error| error.code())?;
                 work.invoke(&mut state)
             });

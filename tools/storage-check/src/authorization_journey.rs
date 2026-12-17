@@ -24,12 +24,12 @@ fn manifest() -> Manifest {
     Manifest {
         format_version: 1,
         description: None,
-        id: STORAGE_PLUGIN.into(),
+        name: STORAGE_PLUGIN.into(),
         version: "0.1.1".into(),
-        publisher: "dev.ekdys".into(),
+        author: None,
         api_version: 1,
         target: "server".into(),
-        entry: ekdys_core::PluginEntry::JavaScript,
+        main: ekdys_core::PluginEntry::JavaScript,
         dependencies: Vec::new(),
         permissions: [
             Capability::RecordRead,

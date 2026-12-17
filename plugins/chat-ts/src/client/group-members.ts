@@ -1,5 +1,5 @@
 import { accountName, accountRoleLabel } from "./account-name.js";
-import { displayTitle, parseJsonValue, type WidgetInput, type WidgetView, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { displayTitle, parseJsonValue, type WidgetInput, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { canManageMember, isAssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
 import { contactId } from "./contact-id.js";
 

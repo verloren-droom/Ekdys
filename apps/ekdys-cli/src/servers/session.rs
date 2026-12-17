@@ -78,7 +78,7 @@ impl Registry {
         control: &Control<'_>,
     ) -> Result<bool, &'static str> {
         let active = self.0.as_ref().ok_or("server_registry_retired")?;
-        let id = &package.manifest().id;
+        let id = &package.manifest().name;
         if !package.manifest().has_server_connection() {
             return Ok(false);
         }
@@ -93,7 +93,7 @@ impl Registry {
         };
         let login = match override_package {
             Some(owner) if owner.sha256() != package.sha256() => return Ok(false),
-            Some(package) => active.selected(package, &package.manifest().id, control)?,
+            Some(package) => active.selected(package, &package.manifest().name, control)?,
             None => active.configuration.default_server()?,
         };
         Ok(login.connection_reference() == destination.connection_reference())
@@ -324,13 +324,13 @@ impl Registry {
                 let manifest = target.package.manifest();
                 if !manifest.has_server_connection()
                     || !active.configuration.bindings.iter().any(|binding| {
-                        binding.instance == manifest.id
+                        binding.instance == manifest.name
                             && matches!(binding.route, Destination::Server(_))
                     })
                 {
                     return Err("server_override_required");
                 }
-                let server = active.selected(target.package, &manifest.id, control)?;
+                let server = active.selected(target.package, &manifest.name, control)?;
                 if server.connection_reference()["connectionSha256"] != target.connection_sha256 {
                     return Err("server_origin_mismatch");
                 }

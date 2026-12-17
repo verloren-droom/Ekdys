@@ -164,7 +164,7 @@ impl Engine {
         self.check_data_backend(subject)?;
         let ticket = self
             .host
-            .begin_call(&self.app.manifest().id, Capability::AppHandle)
+            .begin_call(&self.app.manifest().name, Capability::AppHandle)
             .map_err(|error| error.code())?;
         let job = self.selection_job(self.serialize_storage_request(
             subject,
@@ -311,7 +311,7 @@ impl Engine {
         Self::check_request(control)?;
         self.host
             .validate_call(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 &pending.ticket,
                 Capability::AppHandle,
             )

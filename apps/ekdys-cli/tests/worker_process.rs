@@ -167,7 +167,7 @@ fn authorized_host() -> (Host, String) {
         "../../../tests/fixtures/plugins/probe-js/plugin.json"
     ))
     .unwrap();
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest).unwrap();
     host.decide(

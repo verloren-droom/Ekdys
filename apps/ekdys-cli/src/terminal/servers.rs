@@ -266,7 +266,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
                 };
                 Some(Change::Bind {
                     package,
-                    instance: &package.manifest().id,
+                    instance: &package.manifest().name,
                     destination: server,
                 })
             }

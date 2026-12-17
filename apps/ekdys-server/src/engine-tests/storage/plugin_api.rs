@@ -13,11 +13,11 @@ fn plugin_api_rejects_writes_extra_fields_and_late_account_revocation() {
         "output":[{"name":"title","maxBytes":32}]}]);
     let app = admitted_package(&manifest.to_string(), app.source());
     let consumer = admitted_package(
-        &json!({"formatVersion":1,"id":CONSUMER,"version":"0.1.1","publisher":"dev.test",
-            "apiVersion":1,"target":"server","entry":"plugin.js",
+        &json!({"formatVersion":1,"name":CONSUMER,"version":"0.1.1",
+            "apiVersion":1,"target":"server","main":"plugin.js",
             "permissions":[{"capability":"host.app.invoke","scope":API_SCOPE,
                 "purpose":"Read the selected document title","required":true}],
-            "dependencies":[{"id":APPLICATION,"version":"0.1.1","required":true}]})
+            "dependencies":[{"name":APPLICATION,"version":"0.1.1","required":true}]})
         .to_string(),
         "consumer",
     );

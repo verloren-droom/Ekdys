@@ -1,14 +1,13 @@
 {
   "formatVersion": 1,
-  "id": "dev.ekdys.autoreply",
+  "name": "dev.ekdys.autoreply",
   "version": "0.1.1",
-  "publisher": "dev.ekdys",
   "apiVersion": 1,
   "target": "server",
-  "entry": "plugin.js",
+  "main": "plugin.js",
   "dependencies": [
     {
-      "id": "dev.ekdys.chat",
+      "name": "dev.ekdys.chat",
       "version": "0.1.1",
       "required": true
     }

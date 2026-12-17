@@ -270,7 +270,7 @@ fn storage_selection_checks_exact_input_and_key_roles_before_saving_an_authentic
     let reference = StorageReference::load(
         &selection.target.reference,
         &selection.target.reference_hash,
-        &selection.fixture.storage.manifest.id,
+        &selection.fixture.storage.manifest.name,
     )
     .unwrap();
     drop(
@@ -382,7 +382,7 @@ fn storage_selection_preserves_owner_boundaries_and_confirms_unknown_output_with
     let mut different: serde_json::Value = serde_json::from_slice(&original).unwrap();
     let context = Context::new(
         STORE_ID,
-        &selection.fixture.storage.manifest.id,
+        &selection.fixture.storage.manifest.name,
         "subject:other-selection",
         selection.fixture.storage.context.limits(),
     )

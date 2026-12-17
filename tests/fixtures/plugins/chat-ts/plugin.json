@@ -1,6 +1,6 @@
 {
-  "formatVersion": 1, "id": "dev.ekdys.chat", "version": "0.1.1",
-  "publisher": "dev.ekdys", "apiVersion": 1, "target": "server", "entry": "plugin.js",
+  "formatVersion": 1, "name": "dev.ekdys.chat", "version": "0.1.1",
+  "apiVersion": 1, "target": "server", "main": "plugin.js",
   "permissions": [
     { "capability": "host.app.handle", "scope": "self", "purpose": "Handle synthetic input and keep the last 16 synthetic messages in memory", "required": true }
   ]

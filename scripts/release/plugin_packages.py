@@ -37,26 +37,29 @@ def project_identity(project, repository):
     if isinstance(location, dict):
         location = location['url']
     url, separator, selector = location.removeprefix('git+').partition('#release=')
-    publisher, _, default = name.rpartition('.')
-    slug = selector if separator else default
+    slug = selector if separator else name.rsplit('.', 1)[-1]
+    author = project.get('author', '')
+    name_only = author['name'] if isinstance(author, dict) else re.split(r'[<(]', author, maxsplit=1)[0]
+    byline = name_only.strip()
     if (url.removesuffix('.git') != f'https://github.com/{repository}'
             or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug)
             or not re.fullmatch(VERSION, version)):
         raise ValueError('Invalid first-party plugin release source.')
-    return slug, dict(id=name, publisher=project.get('publisher', publisher), version=version,
+    return slug, dict(name=name, version=version,
+                      author=byline if byline and not re.search(r'\S@\S|://', byline) else None,
                       description=project.get('description') or None, repository=f'https://github.com/{repository}#release={slug}')
 
 
 def verify_target(directory, identity, role, archive):
     raw = read_file(directory / 'plugin.json', MANIFEST_BYTES)
     built = manifest(raw)
-    if any(built.get(key) != value for key, value in dict(identity, target=role, entry='plugin.js').items()):
+    if any(built.get(key) != value for key, value in dict(identity, target=role, main='plugin.js').items()):
         raise ValueError(f'Built plugin identity differs from its project for {archive.name}.')
     digest = package_sha256(raw, read_file(directory / 'plugin.js', SOURCE_BYTES))
     # The CLI checked the archive, including its resource table, in the read-only job.
     report = manifest(read_file(archive.with_name(archive.name + '.inspect.json'), 4096))
     archive_digest = file_sha256(archive)
-    if report != dict(id=identity['id'], version=identity['version'], sha256=digest, archiveSha256=archive_digest):
+    if report != dict(name=identity['name'], version=identity['version'], sha256=digest, archiveSha256=archive_digest):
         raise ValueError(f'Plugin fingerprint mismatch for {archive.name}.')
     return dict(target=role, asset=archive.name, packageSha256=digest, archiveSha256=archive_digest)
 

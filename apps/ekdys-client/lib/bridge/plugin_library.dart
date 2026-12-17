@@ -12,7 +12,7 @@ import 'plugin_progress.dart';
 
 class InstalledPlugin {
   const InstalledPlugin(
-    this.id,
+    this.name,
     this.version,
     this.sha256,
     this.canEnable, {
@@ -26,7 +26,7 @@ class InstalledPlugin {
   factory InstalledPlugin.parse(Object? value) {
     if (value
         case {
-          'id': final String id,
+          'name': final String name,
           'version': final String version,
           'sha256': final String digest,
           'canEnable': final bool canEnable,
@@ -40,11 +40,11 @@ class InstalledPlugin {
             (navigationLabel == null ||
                 canEnable && navigationLabel is String) &&
             (navigationLabels == null || navigationLabel is String) &&
-            isPluginId(id) &&
+            isPluginName(name) &&
             isPluginVersion(version) &&
             isSha256Hex(digest)) {
       return InstalledPlugin(
-        id,
+        name,
         version,
         digest,
         canEnable,
@@ -79,7 +79,7 @@ class InstalledPlugin {
     return List.unmodifiable(value.map((name) => types[name]!));
   }
 
-  final String id;
+  final String name;
   final String version;
   final String sha256;
   final bool canEnable;
@@ -278,29 +278,27 @@ class PluginLibrary extends ChangeNotifier {
     final values = await runtime.request('plugin_about', {
       'sha256': plugin.sha256,
     });
-    final publisher = values['publisher'];
+    final author = values['author'];
     final description = values['description'];
     final repository = values['repository'];
     if (!exactFields(values, {
           'sequence',
           'status',
-          'id',
+          'name',
           'version',
-          'publisher',
+          'author',
           'description',
           'repository',
         }) ||
         values['status'] != 'plugin_about' ||
-        values['id'] != plugin.id ||
+        values['name'] != plugin.name ||
         values['version'] != plugin.version ||
-        publisher is! String ||
-        !isPluginId(publisher) ||
         (repository != null &&
             (repository is! String || repository.length > 1024))) {
       throw const FormatException('plugin_library_response_invalid');
     }
     return (
-      publisher: publisher,
+      author: author == null ? null : pluginAuthor(author),
       description: description == null
           ? null
           : displayTitle(boundedText(description, 512), maxCharacters: 512),

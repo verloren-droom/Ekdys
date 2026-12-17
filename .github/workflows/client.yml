@@ -137,7 +137,7 @@ jobs:
         if: matrix.platform == 'windows' || matrix.platform == 'linux'
         shell: bash
         run: |
-          npm --prefix sdk/ts ci --ignore-scripts
+          npm ci --ignore-scripts
           npm --prefix sdk/ts run build:fixtures
       - name: Verify Windows plugin builds
         if: matrix.platform == 'windows'
@@ -324,7 +324,7 @@ jobs:
       - name: Build and verify the SDK
         run: |
           python3 -m scripts.release.version --preview "$GITHUB_REF_NAME"
-          npm --prefix sdk/ts ci --ignore-scripts
+          npm ci --ignore-scripts
           npm --prefix sdk/ts run package -- --output preview-sdk
           python3 -m scripts.checks.plugin_sdk preview-sdk/*.tgz
           python3 - <<'PY'

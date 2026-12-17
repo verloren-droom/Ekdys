@@ -14,7 +14,7 @@ fn public_payload(allowed: bool) -> serde_json::Value {
     let application = package(MANIFEST, SOURCE);
     let mut value = payload();
     value["authorization"] = serde_json::json!([{
-        "id": application.manifest().id,
+        "id": application.manifest().name,
         "packageHash": encode_hex(application.sha256()),
         "capabilities": if allowed { vec![Capability::AppHandle] } else { vec![] },
     }]);

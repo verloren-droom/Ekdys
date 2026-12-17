@@ -8,7 +8,7 @@
 
 本契约最初参考执行为本机macOS ARM64及受信CLI交互；当前Linux aarch64-musl参考组合的实际隔离／硬资源及运行证据见[进度](../../development/history/performance.md#linux参考组合与回复背压修复)，实体NAS、正式部署和安装客户端仍分别待验。插件复用[统一账号](../../product/accounts.md)的稳定主体及受控上下文；认证经server本地CLI与ekdys-cli，GUI经CLI获取客户端能力。管理员、普通用户和游客的角色权限与Host grant分别检查，本地及受限远端账号已有[实现](accounts.md)，完整账号准入与其他管理API仍待实现。
 - Rust 可移植核心与独立 JS 适配 crate；TypeScript 在开发时转 JS，生产适配不依赖 Node。CLI 的实际调用通过 [独立 worker](worker.md) 执行，默认构建为 JS 入口选用 QuickJS 适配器，OS隔离按目标及进度分别验收，独立安全评估仍待完成，不据此执行外来不可信包。
-- [包契约](package-admission.md)定义文件边界、完整字节摘要和不可变快照。发布者字段是声明。已安装包在启用前重新核对，服务端按签名部署策略校验。Host 独立管理运行授权和停用。
+- [包契约](package-admission.md)定义文件边界、完整字节摘要和不可变快照。作者署名仅供展示。已安装包在启用前重新核对，服务端按签名部署策略校验。Host 独立管理运行授权和停用。
 - 空宿主无业务模型和后台任务；正常空状态是零插件。权限只由受信 Rust 控制面登记，JS 不取得批准/管理接口。
 
 ## Manifest 版本 1
@@ -18,15 +18,17 @@ JSON文本最大16,384 UTF-8字节，manifest根、权限项、依赖项及贡�
 | 字段 | 约束 |
 | --- | --- |
 | `formatVersion` / `apiVersion` | JSON 解析后的数值均精确为 `1`（含 `1.0`/`1e0` 表示），不做隐式版本降级 |
-| `id` / `publisher` | 1–96 ASCII 字节、至少两段，以点分隔；每段 `[a-z][a-z0-9-]*` |
+| `name` | 取自项目 `package.json`，用作插件唯一标识。1–96 ASCII 字节、至少两段，以点分隔；每段 `[a-z][a-z0-9-]*` |
 | `version` | 规范三段数字包版本，各段最多五位，无前导零；格式和 Host API 兼容性仍分别核验 |
+| `author` | 可省略。作者署名使用可见单行纯文本，最多 128 UTF-8 字节，沿用导航标题校验。更新时核对 `name`、`target` 和 `repository`。 |
+| `repository` | 可省略。填写 HTTPS 仓库地址，可附加 `#release=插件标识` 指定发布系列。详见[插件包来源](package-sources.md)。 |
 | `description` | 可省略。填写时须为含可见内容的单行纯文本，最多 512 UTF-8 字节，沿用显示标题的隐藏控制字符检查 |
-| `target` / `entry` | `server`或`client` / 清单选择固定文件名 `plugin.js` 或 `plugin.lua`，当前仅 JS 有执行后端；`host.echo` 只供服务端清单声明。client 支持[前台设备按钮](widgets.md#前台设备按钮)、[文字剪贴板](clipboard.md)、账号调用与[可选P2P连接／监听](peer-connections.md)，不搜索模块、加载原生包或运行安装脚本 |
+| `target` / `main` | `server`或`client` / 清单选择固定文件名 `plugin.js` 或 `plugin.lua`，当前仅 JS 有执行后端；`host.echo` 只供服务端清单声明。client 支持[前台设备按钮](widgets.md#前台设备按钮)、[文字剪贴板](clipboard.md)、账号调用与[可选P2P连接／监听](peer-connections.md)，不搜索模块、加载原生包或运行安装脚本 |
 | `resources` | 可选。声明当前插件包的只读资源，格式、限额和摘要见[包准入](package-admission.md#受控来源的单次解析) |
 | `permissions` | 最多 8 项，每种 capability 仅一次，可为空 |
 | 权限项 | 精确包含 `capability`、`scope`、`purpose`、`required` 四字段 |
 | `dependencies` | 可省略，省略等同空数组；至多8项，不接受`null`或其他类型 |
-| 依赖项 | 精确包含`id`、`version`、`required`三字段；`id`遵守上述插件标识规则，不得为自身ID或在同一manifest重复；`version`为规范三段数字版本，并要求实际提供方版本精确相等，`required`为布尔值 |
+| 依赖项 | 精确包含 `name`、`version`、`required` 三字段。`name` 遵守上述插件标识规则，须与自身及其他依赖的名称互异。`version`为规范三段数字版本，并要求实际提供方版本精确相等，`required`为布尔值 |
 | `contributions` | 可省略，最多 8 项。每项必须用 `type` 标明类型：`ui.navigation`（导航入口）、`ui.server-connection`（客户端服务器连接）、`ui.administration`（服务端插件管理入口）、`api.export`（导出接口）或 `event.subscription`（事件订阅）。导航入口与启停行为见[客户端契约](client-ui.md#管理页工作区与外壳贡献)，连接约束见[服务器连接契约](server-connections.md)。 |
 | `capability` / `scope` | 默认范围为 `self`。事件订阅、读取和应用调用使用 `app:<应用ID>/main`。应用调用还可以限定到 `api:<提供方ID>/<接口>/1/<操作>`，最长 168 字节。 |
 | `purpose` | 非空白、最多 256 UTF-8 字节，无 C0/DEL/C1 控制字符；空白按 ECMAScript 语义 |
@@ -54,7 +56,7 @@ CLI的`inspect PACKAGE_DIR`、`run PACKAGE_DIR`、`fixture PACKAGE_DIR`及`widge
 权限遵守[不得继承或转授](../../security/permissions.md#权限不得继承或转授)：每项grant只属于当前明确授权的插件；依赖、相同发布者、调用链、OS应用级批准、父子任务及恢复均不传播grant。跨插件调用的原调用方与提供者必须分别具有自身所需许可，票据不能改作其他插件使用。
 
 1. 安装只登记校验过的 manifest，不求值脚本、不授予权限；重名安装拒绝，已有状态不变。每个 Host 最多安装 128 个插件，超限返回 `plugin_limit`；卸载释放名额。M3增量允许先安装依赖尚未齐全的消费者；已安装组合的版本／目标冲突和依赖循环按下节在安装提交前拒绝。
-2. 受信宿主展示插件、发布者声明、能力/范围/用途，逐项记录明确允许或拒绝；空输入、EOF、超时或缺少界面不能转为允许。CLI 执行该批准流程；图形界面与平台可信输入仍须单独验收。
+2. 受信宿主展示插件、可选作者署名、能力/范围/用途，逐项记录明确允许或拒绝；空输入、EOF、超时或缺少界面不能转为允许。CLI 执行该批准流程；图形界面与平台可信输入仍须单独验收。
 3. 所有必需能力获准且未过期才可启用；可选拒绝不阻断其他已获准能力。M3增量还要求必需依赖提供者当前就绪，并在显式启用时绑定其代次，规则见下节。未声明能力不可申请/授予/调用。Allow 的期限必须大于零且不超过 3,600 秒，使用单调时钟计时，并且不跨本次进程会话；零期限、超限或期限计算溢出返回 `invalid_lifetime`，不改变已有授权或票据。Deny 不建立期限。
 4. 启用获得新实例代次；调用票据为不可由脚本构造的 Rust 对象，绑定宿主实例、插件、代次、授权修订与具体能力，不能跨宿主/插件/代次使用。
 5. `check_call` 只检查当前启用状态、声明、代次未耗尽及全部必需/目标能力的有效授权，返回成功或原Host错误，不构造票据、不预留执行许可、不推进代次或延长期限。错误顺序与`begin_call`相同：未安装→全局锁→部署上限→未启用→未声明→代次耗尽→授权缺失／拒绝／到期，M3增量随后复核必需依赖绑定；不是逐项grant明细。真正执行仍由`begin_call`检查同一前提并取得票据；执行返回后 `finish_call` 再核验票据、当前状态/期限/授权修订及最终 action capability，保留票据的调用方继续用`validate_call`复核。任何一次只读检查成功均不替代后续执行/提交检查，插件更换目标不复用先前检查。

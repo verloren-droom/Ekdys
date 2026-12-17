@@ -327,12 +327,12 @@ impl<'a> Arguments<'a> {
             return Err("permission_undeclared");
         }
         let reference =
-            ekdys_server::bootstrap::storage::StorageReference::load(path, hash, &app.id)?;
+            ekdys_server::bootstrap::storage::StorageReference::load(path, hash, &app.name)?;
         self.check_storage_reference(&reference)?;
         let copy = if let Some((path, hash)) = self.storage_copy {
             reference.require_separate_from(path)?;
             let copy =
-                ekdys_server::bootstrap::storage::StorageReference::load(path, hash, &app.id)?;
+                ekdys_server::bootstrap::storage::StorageReference::load(path, hash, &app.name)?;
             reference.require_separate_from(copy.database_path())?;
             self.check_storage_reference(&copy)?;
             if copy.context() != reference.context() {

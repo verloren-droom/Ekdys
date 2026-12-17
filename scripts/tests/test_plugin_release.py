@@ -25,7 +25,7 @@ class PluginReleaseTests(unittest.TestCase):
             source = project / 'src/client'
             source.mkdir(parents=True)
             (root / 'plugins/packages.txt').write_text('test-project/dist/client\n')
-            metadata = dict(name='dev.test.example', publisher='org.test', version='0.2.0',
+            metadata = dict(name='dev.test.example', author=dict(name='Example Team', email='team@example.org'), version='0.2.0',
                             description='Test project', repository=dict(type='git',
                                 url='git+https://github.com/owner/repo.git#release=chat'))
             (project / 'package.json').write_text(json.dumps(metadata))

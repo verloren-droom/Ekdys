@@ -2,7 +2,7 @@ import {
   displayTitle, formatMessage, languageAlternatives, languageMessages, utf8Bytes, validUnicode,
   type DeviceResult, type LanguageTable, type WidgetAction, type WidgetHandler,
   type WidgetLocalization, type WidgetSnapshot, type WidgetView,
-} from "../../../../sdk/ts/dist/ekdys-sdk.js";
+} from "@ekdys/plugin-sdk";
 import {
   providerIds, providerName, validGateway,
   type catalogRequest, type modelRequest, type readCatalog, type readReply,

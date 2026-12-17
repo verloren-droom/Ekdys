@@ -415,7 +415,7 @@ fn a_lost_recovery_root_is_replaced_and_its_selected_snapshot_retired_before_rea
     let reference = StorageReference::load(
         &fixture.storage.reference(),
         &fixture.storage.reference_hash,
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
     )
     .unwrap();
     let mut host = fixture.storage.host(false);
@@ -444,7 +444,7 @@ fn a_lost_recovery_root_is_replaced_and_its_selected_snapshot_retired_before_rea
     );
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
         host.decide(
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(30),
@@ -505,7 +505,7 @@ fn a_lost_recovery_root_is_replaced_and_its_selected_snapshot_retired_before_rea
     drop(store);
     assert_encrypted_database(
         fixture.storage.database().parent().unwrap(),
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         &[&fixture.wrapping_key, &new_root, &rewrapped_root],
     );
 }

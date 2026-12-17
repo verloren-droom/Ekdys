@@ -143,7 +143,7 @@ pub(crate) fn acquire_client(
                 }
                 control.stage(Stage::Source)?;
                 utf8(fetch(
-                    &format!("{directory}/{}", manifest.entry.filename()),
+                    &format!("{directory}/{}", manifest.main.filename()),
                     MAX_SOURCE_BYTES,
                     Some(Stage::Source),
                 )?)

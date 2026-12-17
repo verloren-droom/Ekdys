@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dts } from "rolldown-plugin-dts";
 import { compile, bundle } from "./build-tools.mjs";
@@ -29,3 +29,4 @@ await bundle({
   platform: "node",
   external: ["rolldown", "../dist/ekdys-sdk.js"],
 }, { file: `${root}dist/ekdys-plugin.mjs`, format: "es", codeSplitting: false, sourcemap: false });
+await chmod(new URL("dist/ekdys-plugin.mjs", import.meta.url), 0o755);

@@ -190,7 +190,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            SelectableText(report.id),
+            SelectableText(report.name),
             const SizedBox(height: 4),
             Text('${s.pluginVersion} ${report.version}'),
             if (digest != null) ...[
@@ -238,7 +238,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       await showPluginUpdateDialog<Never>(
         context,
         strings: s,
-        plugin: report.id,
+        plugin: report.name,
         check: pending,
         failure: (error) => switch (error) {
           FormatException(message: 'package_reference_mismatch') =>

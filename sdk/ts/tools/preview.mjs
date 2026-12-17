@@ -4,7 +4,7 @@ import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { jsonBytes } from "./files.mjs";
+import { jsonBytes, readJson } from "./files.mjs";
 import { readProject } from "./project.mjs";
 import { prepareResources } from "./resources.mjs";
 import { compileTarget, locateTarget, readTarget } from "./build.mjs";
@@ -20,24 +20,35 @@ export function previewOptions(args) {
   return values;
 }
 
+function requirePreviewEntry(target, { contributions }) {
+  const client = target === "client";
+  const entry = client ? "ui.navigation" : "ui.administration";
+  if (!Array.isArray(contributions) || !contributions.some(item => item?.type === entry)) {
+    const example = client ? { type: entry, label: "My plugin" } : { type: entry };
+    const reason = client ? "Missing navigation entry (preview_navigation_required)" : "Missing administration entry";
+    throw new Error(`Cannot preview ${target} plugin. ${reason}. Add ${JSON.stringify(example)} to contributions in src/${target}/plugin.json.`);
+  }
+}
+
 async function build(project, target, cached, onInputs) {
   const files = cached?.files ?? await readTarget(project, target, await readProject(project));
   if (!files) throw new Error(`Preview requires src/${target}/plugin.json and a plugin entry.`);
   const { parsed } = files;
   const administration = target === "server";
-  if (administration && !parsed.contributions?.some(item => item.type === "ui.administration")) {
-    throw new Error("Server settings preview requires ui.administration in src/server/plugin.json.");
+  requirePreviewEntry(target, parsed);
+  const { code, selected } = await compileTarget(project, files, { preview: true, onInputs });
+  const source = Buffer.from(code);
+  if (cached && (selected === cached.selected || selected && cached.selected &&
+      selected.size === cached.selected.size && selected.isSubsetOf(cached.selected))) {
+    return { ...cached, source };
   }
-  const source = Buffer.from(await compileTarget(project, files, { preview: true, onInputs }));
-  if (cached) return { ...cached, source };
-
-  const prepared = await prepareResources(files.directory, parsed, join(project, "resources"));
+  const prepared = await prepareResources(files.directory, parsed, { shared: join(project, "resources"), selected });
   // Validate the complete source manifest first. Only the temporary copy has zero grants.
   const contributions = parsed.contributions?.filter(item =>
     administration ? item.type === "ui.administration" : item.type.startsWith("ui."));
   const metadata = parsed.permissions.length || contributions?.length !== parsed.contributions?.length
     ? jsonBytes({ ...prepared.parsed, permissions: [], contributions }) : prepared.manifest;
-  return { files, source, manifest: metadata, resources: prepared.resources };
+  return { files, source, selected, manifest: metadata, resources: prepared.resources };
 }
 
 function send(stream, result) {
@@ -60,7 +71,9 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   let target;
   const candidates = selected ? [selected] : ["client", "server"];
   for (const candidate of candidates) {
-    if (await locateTarget(project, candidate)) {
+    const files = await locateTarget(project, candidate);
+    if (files) {
+      requirePreviewEntry(candidate, await readJson(files.manifestPath));
       target = candidate;
       break;
     }

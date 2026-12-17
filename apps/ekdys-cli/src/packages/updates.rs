@@ -8,11 +8,16 @@ use ekdys_package::source::Origin;
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub(crate) fn validate_candidate(old: &Manifest, next: &Manifest) -> Result<(), &'static str> {
-    if old.id != next.id || old.publisher != next.publisher || old.target != next.target {
+pub(crate) fn validate_candidate(
+    name: &str,
+    target: &str,
+    source: Option<&str>,
+    next: &Manifest,
+) -> Result<(), &'static str> {
+    if name != next.name || target != next.target {
         return Err("plugin_update_identity");
     }
-    if old.repository != next.repository {
+    if source != next.repository.as_deref() {
         return Err("plugin_update_source_changed");
     }
     Ok(())
@@ -65,24 +70,24 @@ pub(crate) fn check_update(
             slug,
             version: &manifest.version,
         },
-        manifest.target.as_str(),
+        &manifest.name,
+        &manifest.target,
+        value,
         current.sha256(),
         control,
-        |next| validate_candidate(manifest, next),
     )
 }
 
 #[cfg(any(unix, windows))]
 pub(crate) fn check_server_update(
-    id: &str,
-    publisher: &str,
+    name: &str,
     sha256: &str,
-    repository: &str,
+    source: &str,
     version: &str,
     control: &Control<'_>,
 ) -> Result<Value, &'static str> {
     let digest = ekdys_core::encoding::parse_hex::<32>(sha256).ok_or("package_digest_invalid")?;
-    let declared = Repository::parse(repository).ok_or("package_source_invalid")?;
+    let declared = Repository::parse(source).ok_or("package_source_invalid")?;
     let Some(repository) = declared.github_name() else {
         return Ok(json!({"status":"plugin_update_unsupported_repository"}));
     };
@@ -95,41 +100,34 @@ pub(crate) fn check_server_update(
             slug,
             version,
         },
+        name,
         "server",
+        source,
         &digest,
         control,
-        |manifest| {
-            if manifest.id != id || manifest.publisher != publisher || manifest.target != "server" {
-                return Err("plugin_update_identity");
-            }
-            Ok(())
-        },
     )?;
     Ok(report)
 }
 
 fn find_update(
     selection: Selection<'_>,
+    name: &str,
     target: &str,
+    source: &str,
     digest: &[u8; 32],
     control: &Control<'_>,
-    verify: impl FnOnce(&Manifest) -> Result<(), &'static str>,
 ) -> Result<CheckedUpdate, &'static str> {
     let unchanged = || (json!({"status":"plugin_update_current"}), None);
     let Some((tag, origin, package)) = releases::acquire_update(selection, target, control)? else {
         return Ok(unchanged());
     };
-    verify(package.manifest())?;
+    let manifest = package.manifest();
+    validate_candidate(name, target, Some(source), manifest)?;
     if digest == package.sha256() {
         return Ok(unchanged());
     }
-    let url = package
-        .manifest()
-        .repository
-        .as_deref()
-        .ok_or("package_source_invalid")?;
     let response = json!({"status":"plugin_update_available","sha256":encode_hex(package.sha256()),
-        "tag":tag, "repository":url, "version":package.manifest().version});
+        "tag":tag, "repository":source, "version":manifest.version});
     Ok((response, Some((origin, package))))
 }
 

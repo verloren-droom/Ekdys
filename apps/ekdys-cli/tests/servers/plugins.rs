@@ -15,7 +15,7 @@ fn run(lose_reply: bool) {
     let directory = Directory::new(&pki);
     let package_dir = package();
     let package = Package::read(&package_dir).unwrap();
-    let package_id = &package.manifest().id;
+    let package_id = &package.manifest().name;
     let digest = package.sha256();
     let network = Network::new(Instant::now(), &|| false);
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), &network).unwrap();

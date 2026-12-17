@@ -1,4 +1,4 @@
-import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput } from "@ekdys/plugin-sdk";
 import {
   attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentFile,
   MAX_ATTACHMENT_COUNT, type AttachmentFile, type AttachmentReference,

@@ -47,7 +47,7 @@ impl PreparedPlugins {
             return Err("invalid_application_package");
         }
         if let Some(extension) = &extension {
-            let scope = format!("app:{}/main", manifest.id);
+            let scope = format!("app:{}/main", manifest.name);
             let consumer = extension.manifest();
             let compatible = if let Some(import) = consumer.api_import() {
                 cfg!(feature = "sqlcipher")
@@ -76,10 +76,10 @@ impl PreparedPlugins {
             host.install(package.manifest().clone())
                 .map_err(HostError::code)?;
         }
-        let app_limit = (manifest.id.as_str(), app_allowed);
+        let app_limit = (manifest.name.as_str(), app_allowed);
         match extension.as_ref().zip(extension_allowed) {
             Some((extension, allowed)) => host
-                .restrict_capabilities(&[app_limit, (extension.manifest().id.as_str(), allowed)]),
+                .restrict_capabilities(&[app_limit, (extension.manifest().name.as_str(), allowed)]),
             None => host.restrict_capabilities(&[app_limit]),
         }
         .map_err(HostError::code)?;
@@ -112,7 +112,7 @@ impl PreparedPlugins {
     pub fn omit_extension(&mut self) {
         if let Some(extension) = self.extension.take() {
             self.host
-                .uninstall(&extension.package.manifest().id)
+                .uninstall(&extension.package.manifest().name)
                 .expect("preflight installed the selected extension");
         }
     }
@@ -138,7 +138,7 @@ impl PreparedPlugins {
         // app itself; the extension can only depend on the app as a provider.
         if let Some(dependency) = app.manifest().dependencies.iter().find(|dep| dep.required) {
             return Err(
-                if extension.is_some_and(|(package, _)| package.manifest().id == dependency.id) {
+                if extension.is_some_and(|(package, _)| package.manifest().name == dependency.name) {
                     HostError::DependencyUnavailable.code()
                 } else {
                     HostError::DependencyMissing.code()
@@ -150,7 +150,7 @@ impl PreparedPlugins {
                 .manifest()
                 .dependencies
                 .iter()
-                .any(|dep| dep.required && dep.id != app.manifest().id)
+                .any(|dep| dep.required && dep.name != app.manifest().name)
         }) {
             return Err(HostError::DependencyMissing.code());
         }

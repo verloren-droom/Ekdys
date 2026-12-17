@@ -1,11 +1,11 @@
-import { displayTitle, MAX_WIDGET_ATTACHMENT_COUNT, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { displayTitle, MAX_WIDGET_ATTACHMENT_COUNT, type JsonValue } from "@ekdys/plugin-sdk";
 import { MAX_MESSAGES } from "./limits.js";
 
 export {
   MAX_WIDGET_ATTACHMENT_COUNT as MAX_ATTACHMENT_COUNT,
   SMALL_WIDGET_ATTACHMENT_BYTES as SMALL_ATTACHMENT_BYTES,
   attachmentPartCount, isAttachmentPart,
-} from "../../../../sdk/ts/dist/ekdys-sdk.js";
+} from "@ekdys/plugin-sdk";
 export const ATTACHMENT_MESSAGE = "Attachment";
 export const attachmentFormats = ["png", "txt", "csv", "json", "m4a", "mp4", "pdf", "jpeg"] as const;
 export type AttachmentFormat = typeof attachmentFormats[number];

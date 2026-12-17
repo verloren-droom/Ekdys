@@ -19,7 +19,7 @@ impl Engine {
         control: &RequestControl<'_>,
     ) -> Result<DataResult, &'static str> {
         control.check_commit()?;
-        if self.app.manifest().id != plugin || !self.app.manifest().has_administration() {
+        if self.app.manifest().name != plugin || !self.app.manifest().has_administration() {
             return Err("management_plugin_unavailable");
         }
         let input = Input {
@@ -41,7 +41,7 @@ impl Engine {
                 Directory::Accounts => {
                     let ticket = self
                         .host
-                        .begin_call(&self.app.manifest().id, Capability::StorageRead)
+                        .begin_call(&self.app.manifest().name, Capability::StorageRead)
                         .map_err(|error| error.code())?;
                     store.check_available(&self.host)?;
                     let mut ids = if let Some(read) = accounts {
@@ -64,7 +64,7 @@ impl Engine {
                     ids.sort_unstable();
                     ids.dedup();
                     self.host
-                        .finish_call(&self.app.manifest().id, ticket, Capability::StorageRead)
+                        .finish_call(&self.app.manifest().name, ticket, Capability::StorageRead)
                         .map_err(|error| error.code())?;
                     (ids, None)
                 }
@@ -74,7 +74,7 @@ impl Engine {
             };
             self.host
                 .finish_call(
-                    &self.app.manifest().id,
+                    &self.app.manifest().name,
                     pending.ticket,
                     Capability::AppHandle,
                 )

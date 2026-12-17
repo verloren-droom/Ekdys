@@ -1,4 +1,4 @@
-import { parseJsonValue, utf8Bytes, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, utf8Bytes, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput, type JsonValue } from "@ekdys/plugin-sdk";
 import { attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentReference, MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, isAttachmentSha256, isAttachmentName } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import type { Message } from "./message.js";

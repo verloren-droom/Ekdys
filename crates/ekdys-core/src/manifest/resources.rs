@@ -16,7 +16,7 @@ pub struct PluginResource {
 
 #[derive(Clone, Copy)]
 pub struct PluginProgram<'a> {
-    pub entry: super::PluginEntry,
+    pub main: super::PluginEntry,
     pub source: &'a str,
     pub resources: &'a [PluginResource],
     pub resource_bytes: &'a [u8],
@@ -25,7 +25,7 @@ pub struct PluginProgram<'a> {
 impl<'a> From<&'a str> for PluginProgram<'a> {
     fn from(source: &'a str) -> Self {
         Self {
-            entry: super::PluginEntry::JavaScript,
+            main: super::PluginEntry::JavaScript,
             source,
             resources: &[],
             resource_bytes: &[],

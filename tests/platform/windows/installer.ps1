@@ -149,7 +149,7 @@ Write-Host 'Verify the installed CLI and isolated worker'
 $fixture = (Resolve-Path 'tests/fixtures/plugins/widget-js').Path
 $manifest = Get-Content -LiteralPath (Join-Path $fixture 'plugin.json') -Raw | ConvertFrom-Json
 $report = & $cli inspect --json $fixture | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $report.id -cne $manifest.id -or $report.version -cne $manifest.version -or
+if ($LASTEXITCODE -ne 0 -or $report.name -cne $manifest.name -or $report.version -cne $manifest.version -or
     $report.sha256 -cnotmatch '^[0-9a-f]{64}$') {
   throw 'Installed Windows CLI could not inspect the shared plugin fixture.'
 }
@@ -159,7 +159,7 @@ if ($LASTEXITCODE -ne 0 -or $packed.sha256 -cne $report.sha256) { throw 'Plugin 
 $archive = Join-Path $archiveDirectory 'ekdys-plugin.tar.gz'
 $archivedReport = & $cli inspect --json --archive $archive | ConvertFrom-Json
 $archiveSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($LASTEXITCODE -ne 0 -or $archivedReport.id -cne $report.id -or
+if ($LASTEXITCODE -ne 0 -or $archivedReport.name -cne $report.name -or
     $archivedReport.version -cne $report.version -or $archivedReport.sha256 -cne $report.sha256 -or
     $archivedReport.archiveSha256 -cne $archiveSha256 -or $packed.archiveSha256 -cne $archiveSha256) {
   throw 'The installed Windows CLI reported an incorrect archive identity.'

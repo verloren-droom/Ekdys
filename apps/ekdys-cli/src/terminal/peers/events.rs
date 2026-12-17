@@ -63,7 +63,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
         let pairing = material::Material::read(channel)?.pairing(reference, crl)?;
         let package = |package: &Package| {
             serde_json::json!({
-                "id": package.manifest().id,
+                "id": package.manifest().name,
                 "sha256": encode_hex(package.sha256()),
                 "permissions": package.manifest().permissions,
             })

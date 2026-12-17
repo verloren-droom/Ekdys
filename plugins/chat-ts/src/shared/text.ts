@@ -1,4 +1,4 @@
-import { utf8Bytes, validUnicode } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { utf8Bytes, validUnicode } from "@ekdys/plugin-sdk";
 import { MAX_QUERY_BYTES } from "./limits.js";
 
 export function messageText(value: unknown, maxBytes: number): value is string {

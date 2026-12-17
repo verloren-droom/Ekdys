@@ -2,7 +2,7 @@ use super::*;
 
 fn policy_manifest(id: &str) -> Manifest {
     let mut manifest = access_manifest(Capability::Echo, true);
-    manifest.id = id.into();
+    manifest.name = id.into();
     let mut optional = manifest.permissions[0].clone();
     optional.capability = Capability::Status;
     optional.required = false;

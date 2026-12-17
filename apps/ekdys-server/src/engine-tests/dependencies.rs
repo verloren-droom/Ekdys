@@ -4,7 +4,7 @@ fn dependent_extension() -> Package {
     let package = extension();
     let mut manifest = serde_json::to_value(package.manifest()).unwrap();
     manifest["dependencies"] = json!([
-        {"id":"dev.test.application","version":"0.1.1","required":true}
+        {"name":"dev.test.application","version":"0.1.1","required":true}
     ]);
     admitted_package(&manifest.to_string(), package.source())
 }
@@ -74,8 +74,8 @@ fn restricted_provider_leaves_optional_extension_installed_and_management_usable
     let app = application();
     let extension = dependent_extension();
     let policy = crate::authorization::policy::AuthorizationPolicy::from_value(json!([
-        {"id":app.manifest().id,"packageHash":crate::encoding::encode_hex(app.sha256()),"capabilities":[]},
-        {"id":extension.manifest().id,"packageHash":crate::encoding::encode_hex(extension.sha256()),
+        {"id":app.manifest().name,"packageHash":crate::encoding::encode_hex(app.sha256()),"capabilities":[]},
+        {"id":extension.manifest().name,"packageHash":crate::encoding::encode_hex(extension.sha256()),
         "capabilities":EXTENSION_CAPS}
     ]))
     .unwrap();
@@ -184,10 +184,10 @@ fn optional_provider_authorization_changes_cancel_obsolete_work_and_preserve_fre
                         let consumer = engine.extension.as_ref().unwrap();
                         let policy =
                             crate::authorization::policy::AuthorizationPolicy::from_value(json!([
-                                {"id":engine.app.manifest().id,
+                                {"id":engine.app.manifest().name,
                                  "packageHash":crate::encoding::encode_hex(engine.app.sha256()),
                                  "capabilities":allowed},
-                                {"id":consumer.manifest().id,
+                                {"id":consumer.manifest().name,
                                  "packageHash":crate::encoding::encode_hex(consumer.sha256()),
                                  "capabilities":EXTENSION_CAPS}
                             ]))

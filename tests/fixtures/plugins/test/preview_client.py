@@ -55,6 +55,15 @@ def main():
     entry.write_bytes(code)
     receive(original)
 
+    settings = entry.with_name("plugin.json")
+    initial = settings.read_bytes()
+    modified = json.loads(initial)
+    del modified["contributions"]
+    settings.write_text(json.dumps(modified))
+    receive(failed)
+    settings.write_bytes(initial)
+    receive(original)
+
     # Neither saving unchanged source nor writing to a server target should
     # replace the live widget. Include an editor's atomic rename.
     temporary = entry.with_suffix(".tmp")
@@ -71,7 +80,7 @@ def main():
     receive(failed)
     dependency.write_bytes(b'export const label = "preview-only";')
     manifest, script, resources = read_build()
-    if manifest != original[0] or resources != original[2] or b"preview-only" not in script or b"Tasks" in script:
+    if "resources" in json.loads(manifest) or resources or b"preview-only" not in script or b"Tasks" in script:
         raise ValueError("Fixing the imported module did not restore the preview")
     print("preview-ready", flush=True)
     duplicate = entry.with_name("preview.js")
@@ -83,7 +92,7 @@ def main():
 
     project = root / "package.json"
     previous = project.read_bytes()
-    changes = {"version": "2.0.0", "description": "更新简介", "publisher": "dev.updated"}
+    changes = {"version": "2.0.0", "description": "更新简介", "author": "更新署名"}
     project.write_text(json.dumps({**json.loads(previous), **changes}))
     manifest, script, resources = read_build()
     if json.loads(manifest) != {**json.loads(original[0]), **changes} or (script, resources) != original[1:]:

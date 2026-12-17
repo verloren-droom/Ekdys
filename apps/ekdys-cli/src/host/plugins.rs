@@ -43,7 +43,8 @@ impl ClientPlugins {
         self.host
             .install(package.manifest().clone())
             .map_err(|e| e.code())?;
-        self.packages.insert(package.manifest().id.clone(), package);
+        self.packages
+            .insert(package.manifest().name.clone(), package);
         Ok(())
     }
     pub fn enable(&mut self, plugin: &str) -> Result<(), &'static str> {

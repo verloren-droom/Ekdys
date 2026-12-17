@@ -76,7 +76,7 @@ fn archive_binds_the_single_script_filename_to_the_manifest_in_either_order() {
     for entries in [[declared, script], [script, declared]] {
         let bytes = compress(&tar(&entries));
         let (package, _) = Package::load_archive_bytes(bytes, None, &|| Ok(())).unwrap();
-        assert_eq!(package.program().entry, ekdys_core::PluginEntry::Lua);
+        assert_eq!(package.program().main, ekdys_core::PluginEntry::Lua);
         assert_eq!(package.source().as_bytes(), text);
     }
     for entries in [
@@ -167,7 +167,7 @@ fn admitted_archive_publishes_exact_bytes_and_still_requires_authorization() {
     let mut host = ekdys_core::Host::new().unwrap();
     host.install(package.manifest().clone()).unwrap();
     assert!(
-        host.begin_call(&package.manifest().id, ekdys_core::Capability::Echo)
+        host.begin_call(&package.manifest().name, ekdys_core::Capability::Echo)
             .is_err()
     );
     let reversed = compress(&tar(&[

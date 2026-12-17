@@ -8,14 +8,14 @@ import { previewOptions, previewPlugin } from "./preview.mjs";
 
 const usage = `Usage
   ekdys-plugin init [--target client|server] [--language ts|js] [--project DIRECTORY]
-                    [--name NAME] [--version VERSION] [--description TEXT] [--publisher PUBLISHER] [--repository URL]
+                    [--name NAME] [--version VERSION] [--author NAME] [--description TEXT] [--repository URL]
   ekdys-plugin pack SOURCE OUTPUT
   ekdys-plugin dev [--target client|server] [--project DIRECTORY]
   ekdys-plugin build [--output DIRECTORY] [--replace] [--project DIRECTORY]
 
 Dev previews client widgets or server administration settings. Save changes to refresh the desktop window.
 Build reads package.json and each target’s plugin.json and plugin.ts or plugin.js.
-A GitHub repository in package.json enables Release attachments.`;
+Build writes installable directories, compressed archives and SHA-256 checksums.`;
 
 try {
   const [operation, ...args] = process.argv.slice(2);

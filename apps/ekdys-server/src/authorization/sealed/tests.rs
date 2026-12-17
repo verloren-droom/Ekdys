@@ -20,7 +20,7 @@ fn public_policy(allowed: bool) -> AuthorizationPolicy {
         json!([])
     };
     AuthorizationPolicy::from_value(json!([{
-        "id": package.manifest().id,
+        "id": package.manifest().name,
         "packageHash": encode_hex(package.sha256()),
         "capabilities": capabilities,
     }]))
@@ -47,24 +47,24 @@ fn restart_keeps_confidential_restriction_and_fresh_host_cannot_restore_revoked_
     let mut host = Host::new().unwrap();
     host.install(package.manifest().clone()).unwrap();
     host.restrict_capabilities(&[(
-        &package.manifest().id,
+        &package.manifest().name,
         policy.allowed_capabilities(&package).unwrap(),
     )])
     .unwrap();
     assert_eq!(
-        host.enable(&package.manifest().id).unwrap_err().code(),
+        host.enable(&package.manifest().name).unwrap_err().code(),
         "permission_denied"
     );
     host.decide(
-        &package.manifest().id,
+        &package.manifest().name,
         Capability::AppHandle,
         Consent::Allow,
         Duration::from_secs(60),
     )
     .unwrap();
-    host.enable(&package.manifest().id).unwrap();
+    host.enable(&package.manifest().name).unwrap();
     let old = host
-        .begin_call(&package.manifest().id, Capability::AppHandle)
+        .begin_call(&package.manifest().name, Capability::AppHandle)
         .unwrap();
     let revoked = sealed(&original, false, 2);
     revoked
@@ -72,12 +72,12 @@ fn restart_keeps_confidential_restriction_and_fresh_host_cannot_restore_revoked_
         .unwrap();
     let restriction = original.open(&revoked, &BINDING).unwrap();
     host.restrict_capabilities(&[(
-        &package.manifest().id,
+        &package.manifest().name,
         restriction.allowed_capabilities(&package).unwrap(),
     )])
     .unwrap();
     assert!(
-        host.finish_call(&package.manifest().id, old, Capability::AppHandle)
+        host.finish_call(&package.manifest().name, old, Capability::AppHandle)
             .is_err()
     );
     drop(original);
@@ -89,13 +89,13 @@ fn restart_keeps_confidential_restriction_and_fresh_host_cannot_restore_revoked_
     let mut host = Host::new().unwrap();
     host.install(package.manifest().clone()).unwrap();
     host.restrict_capabilities(&[(
-        &package.manifest().id,
+        &package.manifest().name,
         policy.allowed_capabilities(&package).unwrap(),
     )])
     .unwrap();
     assert_eq!(
         host.decide(
-            &package.manifest().id,
+            &package.manifest().name,
             Capability::AppHandle,
             Consent::Allow,
             Duration::from_secs(60),

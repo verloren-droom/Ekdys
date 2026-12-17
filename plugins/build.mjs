@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, ensureSdk } from "../sdk/ts/build-tools.mjs";
 
@@ -15,7 +15,7 @@ for (const line of selection.trim().split(/\r?\n/u)) {
   targets.push(target);
   packages.set(name, targets);
 }
-const requested = process.argv.slice(2);
+const requested = process.argv.slice(2).map(name => name === "." ? relative(root, process.cwd()) : name);
 if (requested.some(name => !packages.has(name))) {
   throw new Error("Select a first-party plugin from plugins/packages.txt.");
 }

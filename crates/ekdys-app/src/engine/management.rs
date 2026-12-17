@@ -74,9 +74,9 @@ impl Engine {
             .as_ref()
             .map(|package| policy.allowed_capabilities(package))
             .transpose()?;
-        let mut limits = vec![(self.app.manifest().id.as_str(), app_capabilities)];
+        let mut limits = vec![(self.app.manifest().name.as_str(), app_capabilities)];
         if let Some((extension, allowed)) = self.extension.as_ref().zip(extension_capabilities) {
-            limits.push((extension.manifest().id.as_str(), allowed));
+            limits.push((extension.manifest().name.as_str(), allowed));
         }
         self.host
             .restrict_capabilities(&limits)
@@ -112,11 +112,11 @@ impl Engine {
     /// Observe current lifecycle and call prerequisites without obtaining permits
     /// or touching delivery owners. A successful check reserves no future call.
     pub fn status(&self) -> Result<Status<'_>, &'static str> {
-        let app_id = &self.app.manifest().id;
+        let app_id = &self.app.manifest().name;
         let app_state = self.host.status(app_id).map_err(|e| e.code())?.state;
         let application_check = self.view().map(|_| ());
         let extension = if let Some(package) = &self.extension {
-            let id = &package.manifest().id;
+            let id = &package.manifest().name;
             let state = self.host.status(id).map_err(|e| e.code())?.state;
             Some(StatusEntry {
                 id,
@@ -149,12 +149,12 @@ impl Engine {
             &self.app
         };
         let manifest = package.manifest();
-        let status = self.host.status(&manifest.id).map_err(|e| e.code())?;
+        let status = self.host.status(&manifest.name).map_err(|e| e.code())?;
         Ok(serde_json::json!({
-            "id": manifest.id, "sha256": ekdys_core::encoding::encode_hex(package.sha256()),
+            "id": manifest.name, "sha256": ekdys_core::encoding::encode_hex(package.sha256()),
             "generation": status.generation, "enabled": status.state == PluginState::Enabled,
             "lifetimeSeconds": super::SERVER_GRANT_LIFETIME.as_secs(), "permissions": manifest.permissions,
-            "granted": self.host.granted_capabilities(&manifest.id).map_err(|e| e.code())?,
+            "granted": self.host.granted_capabilities(&manifest.name).map_err(|e| e.code())?,
         }))
     }
 
@@ -225,7 +225,7 @@ impl Engine {
         }
         self.host
             .decide(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 capability,
                 Consent::Allow,
                 super::SERVER_GRANT_LIFETIME,
@@ -247,7 +247,7 @@ impl Engine {
         }
         self.host
             .decide(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 capability,
                 Consent::Deny,
                 Duration::ZERO,
@@ -272,7 +272,7 @@ impl Engine {
             .as_ref()
             .ok_or("extension_unavailable")?
             .manifest()
-            .id;
+            .name;
         self.host
             .decide(id, capability, Consent::Allow, super::SERVER_GRANT_LIFETIME)
             .map_err(|error| error.code())?;
@@ -311,7 +311,7 @@ impl Engine {
             }
             "stop app" => {
                 self.host
-                    .disable(&self.app.manifest().id)
+                    .disable(&self.app.manifest().name)
                     .map_err(|e| e.code())?;
                 self.clear_uploads();
                 self.clear_application();
@@ -322,13 +322,13 @@ impl Engine {
                     return Err("application_already_running");
                 }
                 self.host
-                    .enable(&self.app.manifest().id)
+                    .enable(&self.app.manifest().name)
                     .map_err(|e| e.code())?;
                 self.clear_uploads();
                 self.state = Value::Null;
                 if let Err(error) = self.apply(Value::Null, None, None, control) {
                     self.host
-                        .disable(&self.app.manifest().id)
+                        .disable(&self.app.manifest().name)
                         .map_err(|e| e.code())?;
                     return Err(error.code());
                 }
@@ -340,7 +340,7 @@ impl Engine {
                     .as_ref()
                     .ok_or("extension_unavailable")?
                     .manifest()
-                    .id;
+                    .name;
                 self.host.disable(id).map_err(|e| e.code())?;
                 self.cancel_extension();
                 Ok(ControlEffect::Unchanged)
@@ -351,7 +351,7 @@ impl Engine {
                     .as_ref()
                     .ok_or("extension_unavailable")?
                     .manifest()
-                    .id;
+                    .name;
                 if self.host.status(id).map_err(|e| e.code())?.state
                     == ekdys_core::PluginState::Enabled
                     && self.check_extension_access() != Err("dependency_unavailable")
@@ -374,7 +374,7 @@ impl Engine {
                     .as_ref()
                     .ok_or("extension_unavailable")?
                     .manifest()
-                    .id;
+                    .name;
                 self.host
                     .decide(id, capability, Consent::Deny, Duration::ZERO)
                     .map_err(|e| e.code())?;

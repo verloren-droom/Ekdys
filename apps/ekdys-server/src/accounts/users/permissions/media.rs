@@ -17,7 +17,7 @@ pub struct SharedMediaObject {
 impl SharedMediaObject {
     pub fn new(package: &Package, store: &Store, request: Request) -> Result<Self, &'static str> {
         let context = store.context();
-        if context.plugin() != package.manifest().id
+        if context.plugin() != package.manifest().name
             || !context.namespace().starts_with("media:")
             || context.namespace().len() == 6
         {

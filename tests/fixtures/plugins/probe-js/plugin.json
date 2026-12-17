@@ -1,11 +1,10 @@
 {
   "formatVersion": 1,
-  "id": "dev.ekdys.probe-js",
+  "name": "dev.ekdys.probe-js",
   "version": "0.1.1",
-  "publisher": "dev.ekdys",
   "apiVersion": 1,
   "target": "server",
-  "entry": "plugin.js",
+  "main": "plugin.js",
   "permissions": [
     {
       "capability": "host.echo",

@@ -1,5 +1,5 @@
 import { languageAlternatives, parseJsonValue, utf8Bytes, type WidgetInput, type WidgetListItem, type WidgetSnapshot, type WidgetView, type JsonValue }
-  from "../../../../sdk/ts/dist/ekdys-sdk.js";
+  from "@ekdys/plugin-sdk";
 import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask, type AttachmentFormat } from "../shared/attachments.js";
 import { attachmentAction, readAttachment, sendAttachment, type AttachmentUpload } from "./attachments.js";
 

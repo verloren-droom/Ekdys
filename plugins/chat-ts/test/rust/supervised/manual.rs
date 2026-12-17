@@ -573,13 +573,13 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     assert_eq!(status["state"], "ready");
     assert_eq!(
         status["plugins"]["application"]["id"],
-        package.manifest().id
+        package.manifest().name
     );
     assert_eq!(status["plugins"]["application"]["state"], "enabled");
     assert!(status["resources"]["residentBytes"].as_u64().unwrap() > 0);
     assert!(status["resources"]["cpuBasisPoints"].is_u64());
     let policy = plugin_command(
-        &package.manifest().id,
+        &package.manifest().name,
         serde_json::json!({"operation":"policy"}),
     );
     assert_eq!(operator(&policy)["status"], "read");
@@ -1019,7 +1019,7 @@ fn confirm_proposal(
             message,
             format!(
                 "consent {} {} {} 900s {:?} [yes/deny]",
-                manifest.id,
+                manifest.name,
                 capability.as_str(),
                 permission.scope,
                 permission.purpose

@@ -61,7 +61,7 @@ API Key、提供方地址和模型选择只在当前工作区的内存中使用�
 在仓库根目录构建本地插件包。插件清单和工作区处理器通过检查后，本地安装目录为 `plugins/ai-agent/dist/client`，归档和校验清单位于 `plugins/ai-agent/dist/release`。从早期本机适配器版本迁移时，先更新到支持 HTTPS 请求的标准客户端，再启用新插件并确认权限。此后提供方协议和界面可随插件包独立更新。
 
 ```sh
-npm ci --prefix sdk/ts --ignore-scripts
+npm ci --ignore-scripts
 npm --prefix plugins/ai-agent run build
 ```
 

@@ -1,4 +1,4 @@
-import {parseJsonValue, utf8Bytes, type DeviceResult, type JsonValue} from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import {parseJsonValue, utf8Bytes, type DeviceResult, type JsonValue} from "@ekdys/plugin-sdk";
 import providers from "../providers.json";
 
 type JsonObject = {[key: string]: JsonValue};

@@ -1,4 +1,4 @@
-import { parseJsonValue, utf8Bytes, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, utf8Bytes, type DataInput } from "@ekdys/plugin-sdk";
 import { account, exact, groupId, identifier, invalid, object, pair, reply, select, type Fields } from "./records.js";
 import { friendshipDirectory, FRIENDS_RECORD } from "./friends.js";
 

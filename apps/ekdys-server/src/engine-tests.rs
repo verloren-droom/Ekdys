@@ -81,7 +81,7 @@ fn package(id: &str, source: &str, extension: bool) -> Package {
             json!({"capability":"host.app.handle","scope":"self","purpose":"synthetic test","required":true}),
         ]
     };
-    let mut manifest = json!({"formatVersion":1,"id":id,"version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":permissions});
+    let mut manifest = json!({"formatVersion":1,"name":id,"version":"0.1.1","apiVersion":1,"target":"server","main":"plugin.js","permissions":permissions});
     if extension {
         manifest["contributions"] = json!([
             {"type":"event.subscription","id":"on-changed","topic":"changed"}
@@ -333,9 +333,9 @@ fn assert_management_status(
         serde_json::to_value(engine.metrics()).unwrap(),
     );
     let lifecycle = || {
-        json!({"application":engine.host.status(&engine.app.manifest().id).unwrap(),
+        json!({"application":engine.host.status(&engine.app.manifest().name).unwrap(),
         "extension":engine.extension.as_ref().map(|package| {
-            engine.host.status(&package.manifest().id).unwrap()
+            engine.host.status(&package.manifest().name).unwrap()
         })})
     };
     let observe_delivery = |delivery: &Delivery| {
@@ -344,7 +344,7 @@ fn assert_management_status(
             delivery.revision,
             delivery.input_revision,
             engine.host.validate_call(
-                &engine.app.manifest().id,
+                &engine.app.manifest().name,
                 &delivery.app_ticket,
                 Capability::AppHandle,
             ),
@@ -595,12 +595,12 @@ fn exact_artifact_admission_precedes_execution_and_preserves_capability_control(
     let mut host = Host::new().unwrap();
     host.install(snapshot.manifest().clone()).unwrap();
     assert_eq!(
-        host.begin_call(&snapshot.manifest().id, Capability::AppHandle)
+        host.begin_call(&snapshot.manifest().name, Capability::AppHandle)
             .err(),
         Some(ekdys_core::HostError::Disabled)
     );
     assert_eq!(
-        host.enable(&snapshot.manifest().id),
+        host.enable(&snapshot.manifest().name),
         Err(ekdys_core::HostError::PermissionDenied)
     );
     assert_eq!(calls.load(Ordering::Relaxed), 0);

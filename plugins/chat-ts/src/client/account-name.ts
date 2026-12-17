@@ -1,4 +1,4 @@
-import { utf8Bytes, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { utf8Bytes, type JsonValue } from "@ekdys/plugin-sdk";
 import { utf8Prefix } from "../shared/message-excerpt.js";
 
 export function accountName(body: Record<string, JsonValue> | null | undefined, id: string): string {

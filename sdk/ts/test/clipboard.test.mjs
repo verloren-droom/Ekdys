@@ -16,7 +16,7 @@ test("clipboard messages keep types, unicode, budgets and exact shapes", () => {
 });
 
 test("clipboard client declarations cannot become server permissions", () => {
-  const manifest = { formatVersion:1, id:"dev.test.clipboard", version:"0.1.1", publisher:"dev.test", apiVersion:1, target:"client", entry:"plugin.js", permissions:[{ capability:"client.clipboard.read", scope:"self", purpose:"Paste when requested", required:false }] };
+  const manifest = { formatVersion:1, name:"dev.test.clipboard", version:"0.1.1", apiVersion:1, target:"client", main:"plugin.js", permissions:[{ capability:"client.clipboard.read", scope:"self", purpose:"Paste when requested", required:false }] };
   assert.equal(parseManifest(JSON.stringify(manifest)).permissions[0].required, false);
   assert.throws(() => parseManifest(JSON.stringify({...manifest, target:"server"})));
   assert.throws(() => parseManifest(JSON.stringify({...manifest, permissions:[{...manifest.permissions[0], capability:"host.app.handle"}]})));

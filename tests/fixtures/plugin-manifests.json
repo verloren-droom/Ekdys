@@ -1,238 +1,243 @@
 [
-  {"name":"client-widget-internal-permission","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.clipboard.read","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.clipboard.read","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.clipboard.write","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.clipboard.write","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.https.request","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.https.request","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.notification.show","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.notification.show","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.peer.connect","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.peer.connect","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.peer.listen","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.peer.listen","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"allowed-client.file.read","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"server-media-decode","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"server","entry":"plugin.js","permissions":[{"capability":"host.media.decode","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"file-required","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":true}]}},
-  {"name":"file-server","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"server","entry":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":false}]}},
-  {"name":"file-path","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"id":"dev.example.permissions","publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js","permissions":[{"capability":"client.file.read","scope":"file:notes.txt","purpose":"Use selected data","required":false}]}},
-  {"name":"required-account-access-with-server-connection","valid":true,"manifest":{"formatVersion":1,"id":"dev.example.workspace","version":"0.1.1","publisher":"dev.example","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}],"contributions":[{"type":"ui.server-connection"}]}},
-  {"name":"required-account-access-without-server-connection","valid":false,"manifest":{"formatVersion":1,"id":"dev.example.workspace","version":"0.1.1","publisher":"dev.example","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}]}},
-  {"name":"lua-source-entry","valid":true,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"plugin.lua"}},
-  {"name":"entry-traversal","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"../plugin.lua"}},
-  {"name":"entry-engine-name","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":"quickjs"}},
-  {"name":"entry-object","valid":false,"manifest":{"formatVersion":1,"id":"dev.test.entry","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","permissions":[],"entry":{"plugin.lua":null}}},
-  {"name": "resources-at-byte-limits","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
-  {"name": "single-resource-one-over","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194305,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
-  {"name": "combined-resources-one-over","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-2.bin","bytes": 1,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
-  {"name": "device-optional-client.camera.capture","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
-  {"name": "device-optional-client.microphone.record","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
-  {"name": "device-server-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
-  {"name": "device-server-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
-  {"name": "device-required-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": true}]}},
-  {"name": "device-required-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": true}]}},
-  {"name": "device-scope-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
-  {"name": "device-scope-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
-  {"name": "device-optional-client.bluetooth.scan","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-optional-client.nfc.read","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-optional-client.haptics.pulse","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-optional-client.location.approximate","valid": true,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-server-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-server-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-server-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-server-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "server","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-scope-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-scope-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-scope-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-scope-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
-  {"name": "device-required-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": true,"purpose": "Foreground action"}]}},
-  {"name": "device-required-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": true,"purpose": "Foreground action"}]}},
-  {"name": "device-required-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": true,"purpose": "Foreground action"}]}},
-  {"name": "device-required-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"id": "dev.example.devices","version": "0.1.1","publisher": "dev.example","apiVersion": 1,"target": "client","entry": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name":"author","valid":true,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"示例团队"}},
+  {"name":"author-null","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":null}},
+  {"name":"author-blank","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"  "}},
+  {"name":"author-bytes-limit","valid":true,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例AB"}},
+  {"name":"author-bytes-over","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例例"}},
+  {"name":"client-widget-internal-permission","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"host.echo","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.clipboard.read","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.clipboard.read","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.clipboard.write","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.clipboard.write","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.https.request","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.https.request","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.notification.show","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.notification.show","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.peer.connect","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.peer.connect","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.peer.listen","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.peer.listen","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"allowed-client.file.read","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"server-media-decode","valid":true,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"server","main":"plugin.js","permissions":[{"capability":"host.media.decode","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"file-required","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":true}]}},
+  {"name":"file-server","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"server","main":"plugin.js","permissions":[{"capability":"client.file.read","scope":"self","purpose":"Use selected data","required":false}]}},
+  {"name":"file-path","valid":false,"manifest":{"formatVersion":1,"apiVersion":1,"name":"dev.example.permissions","version":"0.1.1","target":"client","main":"plugin.js","permissions":[{"capability":"client.file.read","scope":"file:notes.txt","purpose":"Use selected data","required":false}]}},
+  {"name":"required-account-access-with-server-connection","valid":true,"manifest":{"formatVersion":1,"name":"dev.example.workspace","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}],"contributions":[{"type":"ui.server-connection"}]}},
+  {"name":"required-account-access-without-server-connection","valid":false,"manifest":{"formatVersion":1,"name":"dev.example.workspace","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[{"capability":"client.account.invoke","scope":"self","purpose":"Access the signed-in account","required":true}]}},
+  {"name":"lua-source-entry","valid":true,"manifest":{"formatVersion":1,"name":"dev.test.entry","version":"0.1.1","apiVersion":1,"target":"server","permissions":[],"main":"plugin.lua"}},
+  {"name":"main-traversal","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.entry","version":"0.1.1","apiVersion":1,"target":"server","permissions":[],"main":"../plugin.lua"}},
+  {"name":"main-engine-name","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.entry","version":"0.1.1","apiVersion":1,"target":"server","permissions":[],"main":"quickjs"}},
+  {"name":"main-object","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.entry","version":"0.1.1","apiVersion":1,"target":"server","permissions":[],"main":{"plugin.lua":null}}},
+  {"name": "resources-at-byte-limits","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "single-resource-one-over","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194305,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "combined-resources-one-over","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [],"resources": [{"name": "asset-0.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-1.bin","bytes": 4194304,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},{"name": "asset-2.bin","bytes": 1,"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]}},
+  {"name": "device-optional-client.camera.capture","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-optional-client.microphone.record","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-server-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-server-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": false}]}},
+  {"name": "device-required-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "self","purpose": "Use once","required": true}]}},
+  {"name": "device-required-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "self","purpose": "Use once","required": true}]}},
+  {"name": "device-scope-client.camera.capture","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.camera.capture","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
+  {"name": "device-scope-client.microphone.record","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.microphone.record","scope": "app:dev.test.example/main","purpose": "Use once","required": false}]}},
+  {"name": "device-optional-client.bluetooth.scan","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.nfc.read","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.haptics.pulse","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-optional-client.location.approximate","valid": true,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-server-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "server","main": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-scope-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "app:dev.example.chat/main","required": false,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.bluetooth.scan","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.bluetooth.scan","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.nfc.read","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.nfc.read","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.haptics.pulse","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.haptics.pulse","scope": "self","required": true,"purpose": "Foreground action"}]}},
+  {"name": "device-required-client.location.approximate","valid": false,"manifest": {"formatVersion": 1,"name": "dev.example.devices","version": "0.1.1","apiVersion": 1,"target": "client","main": "plugin.js","permissions": [{"capability": "client.location.approximate","scope": "self","required": true,"purpose": "Foreground action"}]}},
   {
     "name": "repository-repository", "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/verloren-droom/Ekdys"
     }
   },
   {
     "name": "repository-option-release", "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/owner/repo#release=chat-ts"
     }
   },
   {
     "name": "repository-option-release-mixed", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/owner/repo#release=chat-ts&release=second"
     }
   },
   {
     "name": "repository-option-empty", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/owner/repo#"
     }
   },
   {
     "name": "repository-option-unknown", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/owner/repo#token=key"
     }
   },
   {
     "name": "repository-null", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": null
     }
   },
   {
     "name": "repository-named-fields", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": {"github": "owner/repo"}
     }
   },
   {
     "name": "repository-link", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "owner/repo"
     }
   },
   {
     "name": "repository-directory", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "owner/repo/dir"
     }
   },
   {
     "name": "repository-credentials", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "user@host/repo"
     }
   },
   {
     "name": "repository-query", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "owner/repo?x"
     }
   },
   {
     "name": "repository-encoded", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "owner/x%2fy"
     }
   },
   {
     "name": "repository-traversal", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "../repo"
     }
   },
   {
     "name": "repository-missing-owner", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "/repo"
     }
   },
   {
     "name": "repository-dot-git", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "owner/repo.git"
     }
   },
   {
     "name": "repository-gitlab", "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://gitlab.com/org/group/repo"
     }
   },
   {
     "name": "repository-self-hosted", "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://code.example.org/team/tool"
     }
   },
   {
     "name": "repository-credentials-in-url", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://user@github.com/a/b"
     }
   },
   {
     "name": "repository-branch-page", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://github.com/a/b/tree/main"
     }
   },
   {
     "name": "repository-encoded-query", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://git.example.org/a%2fb"
     }
   },
   {
     "name": "repository-fragment", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://git.example.org/repo#key"
     }
   },
   {
     "name": "repository-plaintext", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "http://git.example.org/a/b"
     }
   },
   {
     "name": "repository-dot-path", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://git.example.org/org/../repo"
     }
   },
   {
     "name": "repository-query-url", "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "repository": "https://git.example.org/repo?token=key"
     }
   },
@@ -240,8 +245,8 @@
     "name": "description-visible-unicode",
     "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "description": "朋友和群聊 · Friends and groups"
     }
   },
@@ -249,8 +254,8 @@
     "name": "description-null",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "description": null
     }
   },
@@ -258,8 +263,8 @@
     "name": "description-no-visible-text",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "description": " \u200d "
     }
   },
@@ -267,8 +272,8 @@
     "name": "description-hidden-override",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "client", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "client", "main": "plugin.js", "permissions": [],
       "description": "Description\u202e"
     }
   },
@@ -276,8 +281,8 @@
     "name": "navigation-label",
     "valid": true,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "server", "main": "plugin.js", "permissions": [],
       "contributions": [{ "type": "ui.navigation", "label": "聊天" }]
     }
   },
@@ -285,8 +290,8 @@
     "name": "navigation-duplicate-labels",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "server", "main": "plugin.js", "permissions": [],
       "contributions": [{ "type": "ui.navigation", "label": "Chat" }, { "type": "ui.navigation", "label": "Other" }]
     }
   },
@@ -294,8 +299,8 @@
     "name": "navigation-hidden-override",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "server", "main": "plugin.js", "permissions": [],
       "contributions": [{ "type": "ui.navigation", "label": "\u202eChat" }]
     }
   },
@@ -303,8 +308,8 @@
     "name": "navigation-cannot-supply-a-command",
     "valid": false,
     "manifest": {
-      "formatVersion": 1, "id": "dev.example.chat", "version": "0.1.1", "publisher": "dev.example",
-      "apiVersion": 1, "target": "server", "entry": "plugin.js", "permissions": [],
+      "formatVersion": 1, "name": "dev.example.chat", "version": "0.1.1",
+      "apiVersion": 1, "target": "server", "main": "plugin.js", "permissions": [],
       "contributions": [{ "type": "ui.navigation", "label": "Chat", "action": "settings" }]
     }
   },
@@ -313,12 +318,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -340,12 +344,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": []
     }
   },
@@ -354,12 +357,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -381,12 +383,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 2,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -408,12 +409,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 2,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -435,12 +435,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "01.0.0",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -462,12 +461,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "web",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -485,16 +483,15 @@
     }
   },
   {
-    "name": "reject-entry",
+    "name": "reject-main",
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "../plugin.js",
+      "main": "../plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -512,16 +509,15 @@
     }
   },
   {
-    "name": "reject-id",
+    "name": "reject-name",
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "Invalid.id",
+      "name": "Invalid.id",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -539,16 +535,16 @@
     }
   },
   {
-    "name": "reject-publisher",
+    "name": "reject-hidden-author",
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "nodomain",
+      "author": "Test\u202eTeam",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -570,12 +566,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -598,12 +593,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "network.any",
@@ -625,12 +619,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -652,12 +645,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -679,12 +671,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -706,12 +697,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -733,12 +723,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -761,12 +750,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -788,12 +776,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -821,12 +808,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.read",
@@ -842,12 +828,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.write",
@@ -863,12 +848,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.read",
@@ -890,12 +874,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -953,12 +936,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.read",
@@ -974,12 +956,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.write",
@@ -995,12 +976,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.write",
@@ -1022,12 +1002,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.records",
+      "name": "dev.ekdys.records",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": {
@@ -1045,12 +1024,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.storage.read",
@@ -1066,12 +1044,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.storage.write",
@@ -1087,12 +1064,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.record.read",
@@ -1126,12 +1102,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.storage.read",
@@ -1147,12 +1122,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.storage.write",
@@ -1168,12 +1142,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.storage.write",
@@ -1195,12 +1168,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.storage",
+      "name": "dev.ekdys.storage",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1264,12 +1236,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1286,12 +1257,12 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.optional",
+          "name": "dev.example.optional",
           "version": "0.1.1",
           "required": false
         }
@@ -1303,12 +1274,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1331,12 +1301,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1353,42 +1322,42 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.p0",
+          "name": "dev.example.p0",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p1",
+          "name": "dev.example.p1",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p2",
+          "name": "dev.example.p2",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p3",
+          "name": "dev.example.p3",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p4",
+          "name": "dev.example.p4",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p5",
+          "name": "dev.example.p5",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p6",
+          "name": "dev.example.p6",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p7",
+          "name": "dev.example.p7",
           "version": "0.1.1",
           "required": true
         }
@@ -1400,12 +1369,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1428,12 +1396,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1456,12 +1423,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1478,47 +1444,47 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.p0",
+          "name": "dev.example.p0",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p1",
+          "name": "dev.example.p1",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p2",
+          "name": "dev.example.p2",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p3",
+          "name": "dev.example.p3",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p4",
+          "name": "dev.example.p4",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p5",
+          "name": "dev.example.p5",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p6",
+          "name": "dev.example.p6",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p7",
+          "name": "dev.example.p7",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.p8",
+          "name": "dev.example.p8",
           "version": "0.1.1",
           "required": true
         }
@@ -1530,12 +1496,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1552,12 +1517,12 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1",
           "required": true
         },
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1",
           "required": false
         }
@@ -1569,12 +1534,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1591,7 +1555,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.ekdys.probe-js",
+          "name": "dev.ekdys.probe-js",
           "version": "0.1.1",
           "required": true
         }
@@ -1603,12 +1567,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1625,7 +1588,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.*",
+          "name": "dev.example.*",
           "version": "0.1.1",
           "required": true
         }
@@ -1637,12 +1600,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1659,7 +1621,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "^0.1.1",
           "required": true
         }
@@ -1671,12 +1633,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1693,7 +1654,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1",
           "required": true,
           "grant": true
@@ -1706,12 +1667,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1728,7 +1688,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1",
           "required": 1
         }
@@ -1740,12 +1700,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",
@@ -1762,7 +1721,7 @@
       ],
       "dependencies": [
         {
-          "id": "dev.example.provider",
+          "name": "dev.example.provider",
           "version": "0.1.1"
         }
       ]
@@ -1773,12 +1732,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -1806,12 +1764,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [],
       "contributions": []
     }
@@ -1821,12 +1778,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -1861,12 +1817,11 @@
     "valid": true,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -1936,12 +1891,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2016,12 +1970,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2050,12 +2003,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2084,12 +2036,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2120,12 +2071,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2160,12 +2110,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2201,12 +2150,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2240,12 +2188,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2280,12 +2227,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2320,12 +2266,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2360,12 +2305,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2400,12 +2344,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2445,12 +2388,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2490,12 +2432,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.read",
@@ -2524,12 +2465,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2564,12 +2504,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2598,12 +2537,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2638,12 +2576,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2672,12 +2609,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.event.subscribe",
@@ -2739,12 +2675,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         [
           "host.echo",
@@ -2766,12 +2701,11 @@
     "valid": false,
     "manifest": {
       "formatVersion": 1,
-      "id": "dev.ekdys.probe-js",
+      "name": "dev.ekdys.probe-js",
       "version": "0.1.1",
-      "publisher": "dev.ekdys",
       "apiVersion": 1,
       "target": "server",
-      "entry": "plugin.js",
+      "main": "plugin.js",
       "permissions": [
         {
           "capability": "host.echo",

@@ -1,5 +1,5 @@
 import { accountName, accountRoleLabel } from "./account-name.js";
-import { parseJsonValue, type WidgetInput, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue, type WidgetInput, type JsonValue } from "@ekdys/plugin-sdk";
 import { backToGroup, type GroupRequest } from "./group-members.js";
 
 export const openAdmission = "open-group-admission";

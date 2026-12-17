@@ -37,6 +37,34 @@ fn fixture() -> (String, String, String) {
     (manifest, script, expected)
 }
 
+#[test]
+fn updates_bind_the_name_target_and_release_source_independently_of_the_author() {
+    let (manifest, _, _) = fixture();
+    let mut candidate = ekdys_core::Manifest::parse(&manifest).unwrap();
+    let source = "https://github.com/example/plugins#release=probe";
+    candidate.repository = Some(source.into());
+    candidate.author = Some("Example Team".into());
+    let validate =
+        |name, target, repository| validate_candidate(name, target, Some(repository), &candidate);
+    assert_eq!(validate(&candidate.name, "server", source), Ok(()));
+    assert_eq!(
+        validate("dev.example.other", "server", source),
+        Err("plugin_update_identity")
+    );
+    assert_eq!(
+        validate(&candidate.name, "client", source),
+        Err("plugin_update_identity")
+    );
+    assert_eq!(
+        validate(
+            &candidate.name,
+            "server",
+            "https://github.com/example/plugins#release=other"
+        ),
+        Err("plugin_update_source_changed")
+    );
+}
+
 fn archive_fixture() -> (Vec<u8>, String) {
     let vector: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/package-archives.json"

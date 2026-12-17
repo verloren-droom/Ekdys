@@ -228,17 +228,17 @@ def _package_authorization(directory):
     try:
         manifest_bytes = read_file(directory / "plugin.json", MANIFEST_BYTES)
         manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=_unique_fields)
-        if (type(manifest) is not dict or type(manifest.get("id")) is not str
-                or manifest.get("entry") not in SCRIPT_ENTRIES or type(manifest.get("permissions")) is not list
+        if (type(manifest) is not dict or type(manifest.get("name")) is not str
+                or manifest.get("main") not in SCRIPT_ENTRIES or type(manifest.get("permissions")) is not list
                 or len(manifest["permissions"]) > 8):
             raise ValueError
         capabilities = [permission["capability"] for permission in manifest["permissions"]]
         if any(type(value) is not str for value in capabilities) or len(set(capabilities)) != len(capabilities):
             raise ValueError
-        source_bytes = read_file(directory / manifest["entry"], SOURCE_BYTES)
+        source_bytes = read_file(directory / manifest["main"], SOURCE_BYTES)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError):
         raise RuntimeError("authorization_package_invalid") from None
-    return {"id": manifest["id"], "packageHash": package_sha256(manifest_bytes, source_bytes),
+    return {"id": manifest["name"], "packageHash": package_sha256(manifest_bytes, source_bytes),
             "capabilities": capabilities}
 
 
@@ -549,12 +549,12 @@ class ServerProcess:
         try:
             manifest = json.loads((package / "plugin.json").read_text())
             permissions = [item for item in manifest["permissions"] if item["capability"] == capability]
-            if (len(permissions) != 1 or not isinstance(manifest["id"], str) or not manifest["id"]
+            if (len(permissions) != 1 or not isinstance(manifest["name"], str) or not manifest["name"]
                     or any(not isinstance(permissions[0][field], str) or not permissions[0][field]
                            for field in ("scope", "purpose"))):
                 raise ValueError("invalid_reference_permission")
             permission = permissions[0]
-            expected = (f"consent {manifest['id']} {capability} {permission['scope']} 900s "
+            expected = (f"consent {manifest['name']} {capability} {permission['scope']} 900s "
                         f"{json.dumps(permission['purpose'], ensure_ascii=False)} [yes/deny]")
         except (OSError, ValueError, KeyError, TypeError):
             raise RuntimeError("server_approval_manifest_invalid") from None

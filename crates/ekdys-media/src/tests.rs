@@ -7,7 +7,7 @@ fn host() -> Host {
         "../../../tests/fixtures/plugins/probe-js/plugin.json"
     ))
     .unwrap();
-    manifest.id = PLUGIN.into();
+    manifest.name = PLUGIN.into();
     manifest.permissions.truncate(1);
     manifest.permissions[0].capability = Capability::MediaDecode;
     manifest.permissions[0].required = false;

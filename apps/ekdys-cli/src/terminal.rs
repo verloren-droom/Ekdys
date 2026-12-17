@@ -83,7 +83,7 @@ fn execute(
     input: &str,
     requested: Capability,
 ) -> Result<Value, CallError> {
-    execute_authorized(host, &package.manifest().id, requested, || {
+    execute_authorized(host, &package.manifest().name, requested, || {
         execution::evaluate(package.program(), input)
     })
 }
@@ -91,7 +91,7 @@ fn execute(
 fn approve_fixture(host: &mut Host, manifest: &Manifest) -> Result<(), &'static str> {
     for permission in &manifest.permissions {
         host.decide(
-            &manifest.id,
+            &manifest.name,
             permission.capability,
             if permission.required {
                 Consent::Allow
@@ -110,9 +110,9 @@ const RUN_USAGE: &str = "ekdys-cli run PACKAGE_DIR [--action host.echo|host.stat
 fn run_fixture(path: &Path) -> Result<(), CallError> {
     let package = Package::read(path)?;
     let manifest = package.manifest();
-    let expected = match manifest.id.as_str() {
-        "dev.ekdys.probe-js" => "55994d8d635ed120949463828744744f7678067e943f2f96b2b05ae5f9720257",
-        "dev.ekdys.probe-ts" => "a70392382400b8c88772fcad51069d17abd0f0a92a32b418ac83ccdf6f7bd6f4",
+    let expected = match manifest.name.as_str() {
+        "dev.ekdys.probe-js" => "6da4ebe6454ed744e5cdd316a8e46c0d185a45ef416b15e698273d59f7c06ab4",
+        "dev.ekdys.probe-ts" => "2c9c0c279b22003ba3bb0eb2d7962b0b24f7c89383f33fb018832806367fe875",
         _ => return Err("fixture_package_mismatch".into()),
     };
     package.require_sha256(expected)?;
@@ -123,7 +123,7 @@ fn run_fixture(path: &Path) -> Result<(), CallError> {
         "M1 first-party fixture: synthetic input; no identity/OS sandbox qualification.\n"
     ))?;
     approve_fixture(&mut host, manifest)?;
-    host.enable(&manifest.id).map_err(|error| error.code())?;
+    host.enable(&manifest.name).map_err(|error| error.code())?;
     run_echo(&mut host, &package)
 }
 
@@ -181,10 +181,10 @@ fn authorize_local(manifest: &Manifest, requested: Capability) -> Result<Host, C
     }
     write_stdout(format_args!(
         "Local first-party plugin host; use only source you have reviewed.\n\
-         Plugin: {}\nDeclared publisher (not verified): {}\nTarget: {}\nAction: {}\n\
+         Plugin: {}\nAuthor: {}\nTarget: {}\nAction: {}\n\
          No network, persistent data, Node, or device capabilities are exposed.\n",
-        manifest.id,
-        manifest.publisher,
+        manifest.name,
+        manifest.author.as_deref().unwrap_or("—"),
         manifest.target,
         requested.as_str()
     ))?;
@@ -204,14 +204,14 @@ fn authorize_local(manifest: &Manifest, requested: Capability) -> Result<Host, C
             Consent::Deny
         };
         host.decide(
-            &manifest.id,
+            &manifest.name,
             permission.capability,
             consent,
             Duration::from_secs(3600),
         )
         .map_err(|error| error.code())?;
     }
-    host.enable(&manifest.id).map_err(|error| error.code())?;
+    host.enable(&manifest.name).map_err(|error| error.code())?;
     Ok(host)
 }
 
@@ -226,24 +226,24 @@ fn run_echo(host: &mut Host, package: &Package) -> Result<(), CallError> {
         "Probe completed; result matched synthetic input (payload not logged).\n"
     ))?;
     let old = host
-        .begin_call(&manifest.id, Capability::Echo)
+        .begin_call(&manifest.name, Capability::Echo)
         .map_err(|e| e.code())?;
     host.decide(
-        &manifest.id,
+        &manifest.name,
         Capability::Echo,
         Consent::Deny,
         Duration::ZERO,
     )
     .map_err(|e| e.code())?;
     if host
-        .finish_call(&manifest.id, old, Capability::Echo)
+        .finish_call(&manifest.name, old, Capability::Echo)
         .is_ok()
     {
         return Err("revocation_failed".into());
     }
     write_stdout(format_args!(
         "Revoked host.echo; in-flight ticket rejected; plugin state: {:?}.\n",
-        host.status(&manifest.id).map_err(|e| e.code())?.state
+        host.status(&manifest.name).map_err(|e| e.code())?.state
     ))
     .map_err(CallError::from)
 }
@@ -251,12 +251,12 @@ fn run_echo(host: &mut Host, package: &Package) -> Result<(), CallError> {
 fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     let package = Package::read(path)?;
     let manifest = package.manifest();
-    if manifest.id != "dev.ekdys.widget" {
+    if manifest.name != "dev.ekdys.widget" {
         return Err("fixture_package_mismatch".into());
     }
     // Only the original synthetic fixtures qualify for automatic test consent.
-    const JS: &str = "0471e6518ac27ef4418660f4a9c3420a713f02cc0a279b2ef96ad6917720fde4";
-    const TS: &str = "769474565589baf962f1166fe031517809500e12354e0a3519154c893af9b06e";
+    const JS: &str = "cd1162ad9b9867b188a368fe7277a862a933bf87bcc3a55e21d020cd71c835f6";
+    const TS: &str = "0f7272d9e6a171245d943cfe00015c11bf7cc5718bba7ca44a39b26d07d22640";
     if package.require_sha256(JS).is_err() {
         package.require_sha256(TS)?;
     }
@@ -264,11 +264,11 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     host.install(manifest.clone())
         .map_err(|error| error.code())?;
     approve_fixture(&mut host, manifest)?;
-    host.enable(&manifest.id).map_err(|error| error.code())?;
+    host.enable(&manifest.name).map_err(|error| error.code())?;
     let evaluate = |input: &str| {
         execute(&host, &package, input, Capability::Echo).map(|payload| payload.to_string())
     };
-    let mut session = WidgetSession::mount(&host, &manifest.id, evaluate)?;
+    let mut session = WidgetSession::mount(&host, &manifest.name, evaluate)?;
     let first = session.action(&host, session.revision(), "increment")?;
     let stale = session.action(&host, session.revision(), "increment")?;
     session.dispatch(&host, first, evaluate)?;
@@ -283,7 +283,7 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
         return Err("widget_probe_mismatch".into());
     }
     host.decide(
-        &manifest.id,
+        &manifest.name,
         Capability::Echo,
         Consent::Deny,
         Duration::ZERO,
@@ -325,7 +325,7 @@ fn inspect_json(args: &[OsString]) -> Result<(), CallError> {
     )?;
     let manifest = package.manifest();
     let mut report = serde_json::json!({
-        "id": manifest.id,
+        "name": manifest.name,
         "version": manifest.version,
         "sha256": encode_hex(package.sha256()),
     });
@@ -440,8 +440,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CallError> {
             Package::read(Path::new(path)).and_then(|package| {
                 let manifest = package.manifest();
                 write_stdout(format_args!(
-                    "Allowed M1 package: {} (publisher declaration: {}), {} permissions. No code executed or permissions granted.\nPackage SHA-256: {}\n",
-                    manifest.id, manifest.publisher, manifest.permissions.len(), encode_hex(package.sha256())
+                    "Allowed M1 package: {} (author: {}), {} permissions. No code executed or permissions granted.\nPackage SHA-256: {}\n",
+                    manifest.name, manifest.author.as_deref().unwrap_or("—"), manifest.permissions.len(), encode_hex(package.sha256())
                 ))
             }).map_err(CallError::from)
         }

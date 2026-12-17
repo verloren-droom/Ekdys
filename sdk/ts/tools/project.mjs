@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { API_VERSION, MANIFEST_VERSION, parseManifest } from "../dist/ekdys-sdk.js";
 import { fileInfo, jsonBytes, readJson } from "./files.mjs";
 
-export const projectFields = ["name", "version", "description", "publisher", "repository"];
+export const projectFields = ["name", "version", "author", "description", "repository"];
 const scripts = { dev: "ekdys-plugin dev", build: "ekdys-plugin build --replace" };
 
 function repositoryUrl(repository, slug) {
@@ -16,13 +16,23 @@ function repositoryUrl(repository, slug) {
   return github && !location.includes("#") ? `${location}#release=${slug}` : location;
 }
 
-function projectMetadata({ name, version, description, publisher, repository }) {
+function authorName(author) {
+  if (author === undefined) return;
+  const value = typeof author === "string" ? author : author?.name;
+  if (typeof value !== "string") throw new Error("Set author to a name or an object with a name in package.json.");
+  // npm person strings may append a private email and a homepage.
+  const name = (typeof author === "string" ? value.split(/[<(]/u, 1)[0] : value).trim();
+  if (!name || /\S@\S|:\/\//u.test(name)) return;
+  return name;
+}
+
+function projectMetadata({ name, version, author, description, repository }) {
   if (typeof name !== "string") throw new Error("Set a reverse-domain name in package.json.");
-  const parts = name.split(".");
-  const slug = parts.pop();
+  const slug = name.split(".").at(-1);
   return {
-    id: name, version,
-    publisher: publisher ?? parts.join("."), description: description === "" ? undefined : description,
+    name, version,
+    author: authorName(author),
+    description: description === "" ? undefined : description,
     repository: repositoryUrl(repository, slug),
   };
 }
@@ -37,7 +47,7 @@ export function targetManifest(metadata, target, settings) {
       throw new Error(`src/${target}/plugin.json: unknown field ${field}`);
     }
   }
-  return { ...metadata, target, entry: "plugin.js", ...settings };
+  return { ...metadata, target, main: "plugin.js", ...settings };
 }
 
 export async function initialize(project, options) {
@@ -58,16 +68,16 @@ export async function initialize(project, options) {
   if (metadata.name === undefined || npmName) {
     const folder = basename(project).toLowerCase();
     const slug = metadata.name ?? (shortName.test(folder) ? folder : "my-plugin");
-    metadata.name = `${metadata.publisher ?? "dev.example"}.${slug}`;
+    metadata.name = `dev.example.${slug}`;
   }
   metadata.version ??= "0.1.0";
-  if (metadata.description === undefined) metadata.description = "";
+  metadata.type ??= "module";
   metadata.scripts ??= {};
   for (const [key, command] of Object.entries(scripts)) metadata.scripts[key] ??= command;
   const identity = projectMetadata(metadata);
   const settings = { formatVersion: MANIFEST_VERSION, apiVersion: API_VERSION, permissions: [] };
   if (target === "client") {
-    settings.contributions = [{ type: "ui.navigation", label: identity.id.split(".").at(-1) }];
+    settings.contributions = [{ type: "ui.navigation", label: identity.name.split(".").at(-1) }];
   }
   parseManifest(JSON.stringify(targetManifest(identity, target, settings)));
   const temporary = join(project, `.package-${randomUUID()}.json`);
@@ -76,6 +86,7 @@ export async function initialize(project, options) {
   try {
     await writeFile(join(source, "plugin.json"), jsonBytes(settings), { flag: "wx" });
     await writeFile(join(source, `plugin.${language}`), "", { flag: "wx" });
+    await writeFile(join(source, `preview.${language}`), 'import "./plugin.js";\n', { flag: "wx" });
     await mkdir(join(source, "resources"));
     await mkdir(join(source, "languages"));
     await writeFile(temporary, jsonBytes(metadata), { flag: "wx" });

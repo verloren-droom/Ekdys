@@ -51,7 +51,7 @@ AdministrationTarget? administrationTarget(AccountConnection connection) {
     'packageSelection': final Object selection,
   }) {
     final package = ServerPluginSelection.parse(selection).application;
-    if (package != null && package.id == id) {
+    if (package != null && package.name == id) {
       return (package: package, generation: generation);
     }
   }
@@ -370,7 +370,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           connection.session == session &&
           administrationTarget(connection) == target,
       command: (command) async => connection.management?.pluginCommand(
-        plugin: target.package.id,
+        plugin: target.package.name,
         command: command,
       ),
       busy: connection.busy,
@@ -816,7 +816,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         : ServerPluginSelection.parse(selected);
     final target = management['packageTarget'];
     final pending = target == null ? null : ServerPluginSelection.parse(target);
-    final plugin = administrationTarget(widget.connection)?.package.id;
+    final plugin = administrationTarget(widget.connection)?.package.name;
     final query = _pluginQuery;
     final visible = [
       if (packages != null)
@@ -824,9 +824,9 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           if (packages[role] case final package?
               when query.isEmpty ||
                   [
-                    package.id,
+                    package.name,
                     displayVersion(package.version),
-                    package.publisher,
+                    ?package.author,
                     _roleLabel(role),
                   ].any((text) => text.toLowerCase().contains(query)))
             role,
@@ -900,13 +900,13 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                 package,
                 active: switch (status?[role.name]) {
                   {'id': final String id, 'state': 'enabled'} =>
-                    id == package.id,
+                    id == package.name,
                   _ => false,
                 },
-                available: status?[role.name]?['id'] == package.id,
+                available: status?[role.name]?['id'] == package.name,
                 settings:
                     role == ServerPluginRole.application &&
-                    plugin == package.id,
+                    plugin == package.name,
                 accountPlugin: role == ServerPluginRole.application
                     ? packages.accountPlugin
                     : null,
@@ -966,7 +966,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           context,
           kind: NoticeKind.warning,
           title: s.disablePlugin,
-          message: package.id,
+          message: package.name,
           dismissLabel: s.cancel,
           confirmLabel: s.disablePlugin,
         );
@@ -975,7 +975,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         selection = await showDialog<List<String>>(
           context: context,
           builder: (_) => PluginConsentDialog(
-            plugin: package.id,
+            plugin: package.name,
             permissions: review.permissions,
             initialGrants: review.enabled ? review.granted : null,
             lifetimeSeconds: review.lifetimeSeconds,
@@ -1046,7 +1046,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
   }) {
     final s = widget.strings;
     final theme = Theme.of(context);
-    final iconLabel = widget.pluginLabel?.call(package.id) ?? package.id;
+    final iconLabel = widget.pluginLabel?.call(package.name) ?? package.name;
     final phase = _pluginPermissionTarget == (role, package.sha256)
         ? _pluginPermissionStage
         : null;
@@ -1065,7 +1065,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           IconTheme.merge(
             data: IconThemeData(color: theme.colorScheme.primary),
             child: NavigationGraphic(
-              id: package.id,
+              id: package.name,
               label: iconLabel,
               logo: _logoSession == widget.connection.session
                   ? _logos[package.sha256]
@@ -1080,7 +1080,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               spacing: 4,
               children: [
                 Text(
-                  package.id,
+                  package.name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall,
@@ -1207,14 +1207,14 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                   showPluginAbout(
                     context,
                     strings: s,
-                    id: package.id,
+                    name: package.name,
                     iconLabel: iconLabel,
                     logo: _logoSession == widget.connection.session
                         ? _logos[package.sha256]
                         : null,
                     version: package.version,
                     details: Future.value((
-                      publisher: package.publisher,
+                      author: package.author,
                       description: package.description,
                       repository: package.repository,
                     )),
@@ -1243,8 +1243,8 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       context: context,
       builder: (_) => PluginStorageDialog(
         strings: s,
-        plugin: displayTitle(package.id),
-        target: package.id,
+        plugin: displayTitle(package.name),
+        target: package.name,
         server: true,
         read: (clear, revision) async {
           if (connection.session != session) {
@@ -1299,7 +1299,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     final owner = widget.connection.session;
     final hasPlan =
         updatePlan != null &&
-        updatePlan.id == package.id &&
+        updatePlan.name == package.name &&
         updatePlan.sha256 != package.sha256;
     final repository = package.repository;
     final progress = ValueNotifier<PluginProgress?>(null);
@@ -1309,8 +1309,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       final reply = await widget.connection.runtime.request(
         'server_plugin_check_update',
         {
-          'id': package.id,
-          'publisher': package.publisher,
+          'name': package.name,
           'sha256': package.sha256,
           'repository': repository,
           'version': package.version,
@@ -1328,7 +1327,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       publish = await showPluginUpdateDialog<bool>(
         context,
         strings: s,
-        plugin: package.id,
+        plugin: package.name,
         check: check(),
         progress: progress,
         summary: hasPlan ? s.serverPluginUpdateReady(updatePlan.version) : null,
@@ -1530,7 +1529,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           for (final (sign, package) in [('−', before), ('+', after)])
             if (package != null)
               SelectableText(
-                '$sign ${package.id} · ${displayVersion(package.version)} · ${package.sha256.substring(0, 12)}',
+                '$sign ${package.name} · ${displayVersion(package.version)} · ${package.sha256.substring(0, 12)}',
               ),
           if (after == null) Text(s.serverPluginDataRetained),
         ],

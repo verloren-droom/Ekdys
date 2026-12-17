@@ -235,7 +235,7 @@ impl Fixture {
             "administrator":administrator(),
             "authorizationState":null,
             "authorization":[{
-                "id":manifest.id,
+                "id":manifest.name,
                 "packageHash":ekdys_package::package_sha256(MANIFEST, SOURCE).unwrap(),
                 "capabilities":manifest.permissions.iter()
                     .map(|permission|permission.capability).collect::<Vec<_>>(),
@@ -261,7 +261,7 @@ impl Fixture {
         }
         let context = Context::new(
             STORE_ID,
-            &manifest.id,
+            &manifest.name,
             NAMESPACE,
             Limits::new(4, 262_144).unwrap(),
         )
@@ -328,7 +328,7 @@ impl Fixture {
         for permission in &self.manifest.permissions {
             if approved || permission.required {
                 host.decide(
-                    &self.manifest.id,
+                    &self.manifest.name,
                     permission.capability,
                     Consent::Allow,
                     Duration::from_secs(30),
@@ -336,7 +336,7 @@ impl Fixture {
                 .unwrap();
             }
         }
-        host.enable(&self.manifest.id).unwrap();
+        host.enable(&self.manifest.name).unwrap();
         host
     }
 
@@ -359,7 +359,7 @@ impl Fixture {
     fn assert_encrypted(&self) {
         assert_encrypted_database(
             &self.startup.0.join("database"),
-            &self.manifest.id,
+            &self.manifest.name,
             &[&self.root],
         );
     }
@@ -490,7 +490,7 @@ impl Fixture {
             Capability::StorageWrite,
         ] {
             host.decide(
-                &self.manifest.id,
+                &self.manifest.name,
                 capability,
                 Consent::Allow,
                 Duration::from_secs(30),
@@ -585,7 +585,7 @@ fn reference_arguments(fixture: &Fixture, mode: &str, reference: &Path) -> Vec<O
         reference.as_os_str().to_owned(),
         "../database/records.db".into(),
         hex(fixture.context.store_id()).into(),
-        fixture.manifest.id.clone().into(),
+        fixture.manifest.name.clone().into(),
         fixture.context.namespace().into(),
         fixture.context.limits().max_records().to_string().into(),
         fixture.context.limits().max_bytes().to_string().into(),
@@ -848,7 +848,7 @@ fn prepared_reference_confirms_lost_output_then_creates_and_reopens_with_fresh_a
     assert_eq!(fixture.deployment_identity(), deployment);
 
     let key = || {
-        StorageReference::load(&reference, &expected_hash, &fixture.manifest.id)
+        StorageReference::load(&reference, &expected_hash, &fixture.manifest.name)
             .unwrap()
             .unseal(Zeroizing::new(*fixture.root))
             .unwrap()
@@ -873,7 +873,7 @@ fn prepared_reference_confirms_lost_output_then_creates_and_reopens_with_fresh_a
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -950,7 +950,7 @@ fn prepared_reference_confirms_lost_output_then_creates_and_reopens_with_fresh_a
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageRead,
         Consent::Allow,
         Duration::from_secs(30),
@@ -977,7 +977,7 @@ fn prepared_reference_confirms_lost_output_then_creates_and_reopens_with_fresh_a
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -1254,7 +1254,7 @@ impl ProtectedFixture {
             self.storage.reference().into_os_string(),
             target.reference.as_os_str().to_owned(),
             target.reference_hash.clone().into(),
-            self.storage.manifest.id.clone().into(),
+            self.storage.manifest.name.clone().into(),
         ]
     }
 
@@ -1945,7 +1945,7 @@ fn protected_creation_requires_the_snapshot_key_and_fresh_persisted_write_consen
     }
     assert_encrypted_database(
         &fixture.storage.startup.0.join("database"),
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         &[
             &fixture.storage.root,
             &fixture.authorization_key,
@@ -1968,7 +1968,7 @@ fn protected_creation_requires_the_snapshot_key_and_fresh_persisted_write_consen
         Some("permission_denied")
     );
     host.decide(
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         Capability::StorageRead,
         Consent::Allow,
         Duration::from_secs(30),
@@ -1995,7 +1995,7 @@ fn protected_creation_requires_the_snapshot_key_and_fresh_persisted_write_consen
         Some("permission_denied")
     );
     host.decide(
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -2532,7 +2532,7 @@ fn protected_storage_credentials_reauthenticate_without_raw_root_fallback_and_re
     let reference = StorageReference::load(
         &target.reference,
         &target.reference_hash,
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
     )
     .unwrap();
     let mut host = fixture.storage.host(false);
@@ -2551,7 +2551,7 @@ fn protected_storage_credentials_reauthenticate_without_raw_root_fallback_and_re
     );
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
         host.decide(
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(30),
@@ -2630,7 +2630,7 @@ fn protected_storage_credentials_reauthenticate_without_raw_root_fallback_and_re
     for directory in ["database", "copy-database"] {
         assert_encrypted_database(
             &fixture.storage.startup.0.join(directory),
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             &[
                 &fixture.storage.root,
                 &target.root,
@@ -2974,7 +2974,7 @@ fn independent_recovery_restores_real_storage_after_the_original_wrapping_key_is
     let reference = StorageReference::load(
         &fixture.storage.reference(),
         &fixture.storage.reference_hash,
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
     )
     .unwrap();
     let mut host = fixture.storage.host(false);
@@ -2993,7 +2993,7 @@ fn independent_recovery_restores_real_storage_after_the_original_wrapping_key_is
     );
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
         host.decide(
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(30),
@@ -3079,7 +3079,7 @@ fn independent_recovery_restores_real_storage_after_the_original_wrapping_key_is
     }
     assert_encrypted_database(
         &fixture.storage.startup.0.join("database"),
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         &[
             &fixture.storage.root,
             &fixture.authorization_key,
@@ -3222,7 +3222,7 @@ fn actual_service_rejects_a_validly_sealed_different_copy_context_before_key_sup
     let fixture = Fixture::new();
     let different = Context::new(
         STORE_ID,
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         "subject:copy-other",
         fixture.context.limits(),
     )
@@ -3505,7 +3505,7 @@ fn actual_service_copies_and_hands_off_only_with_both_grants_then_new_owner_veri
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageRead,
         Consent::Allow,
         Duration::from_secs(30),
@@ -3532,7 +3532,7 @@ fn actual_service_copies_and_hands_off_only_with_both_grants_then_new_owner_veri
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -3632,7 +3632,7 @@ fn actual_service_copies_and_hands_off_only_with_both_grants_then_new_owner_veri
     for directory in ["database", "copy-database"] {
         assert_encrypted_database(
             &fixture.startup.0.join(directory),
-            &fixture.manifest.id,
+            &fixture.manifest.name,
             &[&fixture.root, &target.root],
         );
     }
@@ -3780,7 +3780,7 @@ fn actual_service_handoff_rejects_equal_usage_but_different_records_and_source_c
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageRead,
         Consent::Allow,
         Duration::from_secs(30),
@@ -3810,7 +3810,7 @@ fn actual_service_handoff_rejects_equal_usage_but_different_records_and_source_c
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -3877,7 +3877,7 @@ fn actual_service_handoff_rejects_equal_usage_but_different_records_and_source_c
     for directory in ["database", "copy-database"] {
         assert_encrypted_database(
             &fixture.startup.0.join(directory),
-            &fixture.manifest.id,
+            &fixture.manifest.name,
             &[&fixture.root, &target.root],
         );
     }
@@ -3999,7 +3999,7 @@ fn actual_service_creates_only_after_fresh_write_consent_and_never_reinitializes
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),
@@ -4067,7 +4067,7 @@ fn actual_service_creates_only_after_fresh_write_consent_and_never_reinitializes
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageRead,
         Consent::Allow,
         Duration::from_secs(30),
@@ -4094,7 +4094,7 @@ fn actual_service_creates_only_after_fresh_write_consent_and_never_reinitializes
         Some("permission_denied")
     );
     host.decide(
-        &fixture.manifest.id,
+        &fixture.manifest.name,
         Capability::StorageWrite,
         Consent::Allow,
         Duration::from_secs(30),

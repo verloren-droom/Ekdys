@@ -77,7 +77,7 @@ impl Package {
         let receipt = serde_json::to_vec(&receipt).map_err(|_| "package_publication_failed")?;
         publish(
             [
-                (self.manifest.entry.filename(), self.source.as_bytes()),
+                (self.manifest.main.filename(), self.source.as_bytes()),
                 (PLUGIN_RESOURCES_FILE, self.resources()),
                 (INSTALL_RECEIPT_FILE, &receipt),
                 (PENDING_MANIFEST, self.manifest_text.as_bytes()),

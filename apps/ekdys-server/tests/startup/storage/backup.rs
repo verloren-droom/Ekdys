@@ -549,7 +549,7 @@ fn encrypted_backup_rebuilds_a_new_deployment_after_the_original_files_and_norma
     let reference = StorageReference::load(
         &reference_path,
         &target.reference_hash,
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
     )
     .unwrap();
     assert_eq!(
@@ -582,7 +582,7 @@ fn encrypted_backup_rebuilds_a_new_deployment_after_the_original_files_and_norma
     );
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
         host.decide(
-            &fixture.storage.manifest.id,
+            &fixture.storage.manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(30),
@@ -655,7 +655,7 @@ fn encrypted_backup_rebuilds_a_new_deployment_after_the_original_files_and_norma
     drop(store);
     assert_encrypted_database(
         database_path.parent().unwrap(),
-        &fixture.storage.manifest.id,
+        &fixture.storage.manifest.name,
         &[&fixture.wrapping_key, &recovery_key],
     );
     assert_eq!(identity(&recovery.path).sha256, recovery.hash);

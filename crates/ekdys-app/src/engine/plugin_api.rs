@@ -79,7 +79,7 @@ impl Engine {
         let consumer = self
             .extension
             .as_ref()
-            .filter(|package| package.manifest().id == consumer_id)
+            .filter(|package| package.manifest().name == consumer_id)
             .cloned()
             .ok_or(UNAVAILABLE)?;
         let provider = Arc::clone(&self.app);

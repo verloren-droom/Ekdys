@@ -126,25 +126,25 @@
   {
     "name": "manifest-version-below-one",
     "kind": "manifest",
-    "text": "{\"formatVersion\":0.99999999999999994,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "text": "{\"formatVersion\":0.99999999999999994,\"name\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"apiVersion\":1,\"target\":\"server\",\"main\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
     "valid": false
   },
   {
     "name": "manifest-api-version-below-one",
     "kind": "manifest",
-    "text": "{\"formatVersion\":1,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":0.99999999999999994,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "text": "{\"formatVersion\":1,\"name\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"apiVersion\":0.99999999999999994,\"target\":\"server\",\"main\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
     "valid": false
   },
   {
     "name": "manifest-version-rounds-to-one",
     "kind": "manifest",
-    "text": "{\"formatVersion\":1.0000000000000001,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "text": "{\"formatVersion\":1.0000000000000001,\"name\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"apiVersion\":1,\"target\":\"server\",\"main\":\"plugin.js\",\"permissions\":[{\"capability\":\"host.echo\",\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
     "valid": true
   },
   {
     "name": "manifest-capability-object-is-not-a-string",
     "kind": "manifest",
-    "text": "{\"formatVersion\":1,\"id\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"publisher\":\"dev.ekdys\",\"apiVersion\":1,\"target\":\"server\",\"entry\":\"plugin.js\",\"permissions\":[{\"capability\":{\"host.echo\":null},\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
+    "text": "{\"formatVersion\":1,\"name\":\"dev.ekdys.probe-js\",\"version\":\"0.1.1\",\"apiVersion\":1,\"target\":\"server\",\"main\":\"plugin.js\",\"permissions\":[{\"capability\":{\"host.echo\":null},\"scope\":\"self\",\"purpose\":\"Return the explicitly supplied M1 probe payload\",\"required\":true},{\"capability\":\"host.status\",\"scope\":\"self\",\"purpose\":\"Inspect this plugin's M1 host status when separately authorized\",\"required\":false}]}",
     "valid": false
   }
 ]

@@ -53,9 +53,14 @@ fn read_optional_string<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<St
 pub struct Manifest {
     #[serde(deserialize_with = "version_one")]
     pub format_version: u8,
-    pub id: String,
+    pub name: String,
     pub version: String,
-    pub publisher: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_optional_string"
+    )]
+    pub author: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -71,7 +76,7 @@ pub struct Manifest {
     #[serde(deserialize_with = "version_one")]
     pub api_version: u8,
     pub target: String,
-    pub entry: PluginEntry,
+    pub main: PluginEntry,
     #[serde(deserialize_with = "crate::deserialize_objects")]
     pub permissions: Vec<Permission>,
     #[serde(
@@ -93,7 +98,7 @@ pub struct Manifest {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dependency {
-    pub id: String,
+    pub name: String,
     pub version: String,
     pub required: bool,
 }
@@ -107,7 +112,7 @@ pub struct Permission {
     pub required: bool,
 }
 
-/// Validate the bounded dotted namespace shared by plugin and publisher IDs.
+/// Validate a dotted plugin identifier.
 pub fn valid_plugin_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 96
@@ -134,8 +139,11 @@ impl Manifest {
     pub fn validate(&self) -> Result<(), ManifestError> {
         if self.format_version != 1
             || self.api_version != 1
-            || !valid_plugin_id(&self.id)
-            || !valid_plugin_id(&self.publisher)
+            || !valid_plugin_id(&self.name)
+            || self
+                .author
+                .as_deref()
+                .is_some_and(|name| !contributions::valid_display_title(name))
             || self
                 .description
                 .as_deref()
@@ -171,10 +179,10 @@ impl Manifest {
         }
         let mut dependencies = HashSet::new();
         for dependency in &self.dependencies {
-            if !valid_plugin_id(&dependency.id)
-                || dependency.id == self.id
+            if !valid_plugin_id(&dependency.name)
+                || dependency.name == self.name
                 || crate::version_parts(&dependency.version).is_none()
-                || !dependencies.insert(dependency.id.as_str())
+                || !dependencies.insert(dependency.name.as_str())
             {
                 return Err(ManifestError);
             }
@@ -197,7 +205,7 @@ impl Manifest {
     }
 
     pub fn api_export(&self, scope: ApiScope<'_>) -> Option<&ApiExport> {
-        if self.id != scope.provider {
+        if self.name != scope.provider {
             return None;
         }
         self.contributions.iter().find_map(|item| match item {
@@ -248,8 +256,8 @@ mod capability_tests {
     #[test]
     fn notification_permission_is_optional_and_client_only() {
         let manifest = serde_json::json!({
-            "formatVersion": 1, "apiVersion": 1, "id": "dev.example.notice",
-            "publisher": "dev.example", "version": "0.1.1", "target": "client", "entry": "plugin.js",
+            "formatVersion": 1, "apiVersion": 1, "name": "dev.example.notice",
+            "version": "0.1.1", "target": "client", "main": "plugin.js",
             "permissions": [{"capability": "client.notification.show", "required": false,
                 "scope": "self", "purpose": "Show a system notification"}]
         });
@@ -309,8 +317,8 @@ mod capability_tests {
     #[test]
     fn peer_capabilities_require_optional_self_scoped_client_declarations() {
         for capability in [Capability::PeerConnect, Capability::PeerListen] {
-            let value = serde_json::json!({"formatVersion":1,"id":"dev.test.peer","version":"0.1.1",
-                "publisher":"dev.test","apiVersion":1,"target":"client","entry":"plugin.js",
+            let value = serde_json::json!({"formatVersion":1,"name":"dev.test.peer","version":"0.1.1",
+                "apiVersion":1,"target":"client","main":"plugin.js",
                 "permissions":[{"capability":capability,"scope":"self","purpose":"Exchange selected data","required":false}]});
             assert!(Manifest::parse(&value.to_string()).is_ok());
             for (field, replacement) in [

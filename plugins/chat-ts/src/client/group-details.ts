@@ -1,4 +1,4 @@
-import { languageAlternatives, displayTitle, parseJsonValue, type WidgetInput, type WidgetLocalization, type WidgetView } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { languageAlternatives, displayTitle, parseJsonValue, type WidgetInput, type WidgetLocalization, type WidgetView } from "@ekdys/plugin-sdk";
 
 import { admissionAction, admissionView, openAdmission, syncAdmission, type AdmissionMessages, type AdmissionPanel } from "./group-admission.js";
 import { backToGroup, manageMembers, memberLabel, membersAction, membersView, parseGroupDetails,

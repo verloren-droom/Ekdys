@@ -256,7 +256,7 @@ Future<bool> runChatJourney(
     await tap(entry);
     await frames();
     final secondPackage = bridge.library.items.singleWhere(
-      (item) => item.id == secondId,
+      (item) => item.name == secondId,
     );
     await selectPage('plugins');
     await tap('plugin-switch-$secondId');
@@ -273,7 +273,7 @@ Future<bool> runChatJourney(
   }
 
   await install(chat);
-  final id = bridge.library.items.single.id;
+  final id = bridge.library.items.single.name;
   final entry = 'navigation-$id';
   if (id != 'dev.ekdys.chat-ts' ||
       bridge.library.logo(bridge.library.items.single) == null ||
@@ -287,7 +287,7 @@ Future<bool> runChatJourney(
     return true;
   }
   final about = await bridge.library.about(bridge.library.items.single);
-  if (about.publisher != 'dev.ekdys' ||
+  if (about.author != 'benfach' ||
       about.description?.contains('group conversations') != true) {
     throw StateError('chat_about_manifest_missing');
   }

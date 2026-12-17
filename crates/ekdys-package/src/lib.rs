@@ -32,7 +32,7 @@ pub struct Package {
 impl fmt::Debug for Package {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Package")
-            .field("id", &self.manifest.id)
+            .field("name", &self.manifest.name)
             .finish_non_exhaustive()
     }
 }
@@ -103,7 +103,7 @@ impl Package {
 
     pub fn program(&self) -> PluginProgram<'_> {
         PluginProgram {
-            entry: self.manifest.entry,
+            main: self.manifest.main,
             source: self.source(),
             resources: &self.manifest.resources,
             resource_bytes: self.resources(),
@@ -247,7 +247,7 @@ impl PackageSource {
         expected: Option<&str>,
     ) -> Result<Self, &'static str> {
         let package = Self::read(Cow::Owned(text), |manifest| {
-            directory.read(manifest.entry.filename(), MAX_SOURCE_BYTES)
+            directory.read(manifest.main.filename(), MAX_SOURCE_BYTES)
         })?;
         if let Some(expected) = expected {
             compare_sha256(package.sha256, expected)?;

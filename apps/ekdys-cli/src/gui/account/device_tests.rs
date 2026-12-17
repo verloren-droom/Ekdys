@@ -36,8 +36,8 @@ impl PluginConnection for NoNetwork {
 
 #[test]
 fn account_must_still_be_current_when_the_system_answers() {
-    let manifest = json!({"formatVersion":1,"apiVersion":1,"id":"dev.example.camera",
-            "publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js",
+    let manifest = json!({"formatVersion":1,"apiVersion":1,"name":"dev.example.camera",
+            "version":"0.1.1","target":"client","main":"plugin.js",
             "contributions":[{"type":"ui.navigation","label":"Test"}],
             "permissions":[
                 {"capability":"client.camera.capture","required":false,"scope":"self","purpose":"Take one photo"}]});

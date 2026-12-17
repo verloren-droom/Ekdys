@@ -15,7 +15,7 @@ fn engine(
         include_str!("../../../../../../../tests/fixtures/plugins/media-ts/plugin.json"),
         include_str!("../../../../../../../tests/fixtures/plugins/media-ts/plugin.js"),
     );
-    let plugin = package.manifest().id.clone();
+    let plugin = package.manifest().name.clone();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let evaluate: Arc<Evaluation> = Arc::new(move |_, input, _, _| {

@@ -126,7 +126,7 @@ class CliConsentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory)
             manifest = json.loads((ROOT / "tests/fixtures/plugins/probe-js/plugin.json").read_text())
-            manifest["id"] = "dev.test.local"
+            manifest["name"] = "dev.test.local"
             manifest["permissions"][0]["required"] = False
             (package / "plugin.json").write_text(json.dumps(manifest))
             program = package / "plugin.js"

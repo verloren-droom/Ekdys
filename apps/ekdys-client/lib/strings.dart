@@ -1,5 +1,5 @@
 import 'bridge/plugin_progress.dart';
-import 'bridge/plugin_metadata.dart' show isPluginId;
+import 'bridge/plugin_metadata.dart' show isPluginName;
 
 import 'package:flutter/widgets.dart';
 
@@ -168,11 +168,11 @@ final class ClientStrings {
     final target = switch (scope.split('/')) {
       ['self'] => _text('permissionScopeSelf'),
       [final app, 'main']
-          when app.startsWith('app:') && isPluginId(app.substring(4)) =>
+          when app.startsWith('app:') && isPluginName(app.substring(4)) =>
         _text('permissionScopeApp').replaceFirst('{app}', app.substring(4)),
       [final app, final api, '1', final operation]
           when app.startsWith('api:') &&
-              isPluginId(app.substring(4)) &&
+              isPluginName(app.substring(4)) &&
               _operationName.hasMatch(api) &&
               _operationName.hasMatch(operation) =>
         _text('permissionScopeApi')
@@ -457,9 +457,9 @@ final class ClientStrings {
       _text('pluginUpdateVersion')
           .replaceAll('{version}', displayVersion(version))
           .replaceAll('{tag}', tag);
-  String get pluginPackageId => _text('pluginPackageId');
+  String get pluginPackageName => _text('pluginPackageName');
   String get pluginVersion => _text('pluginVersion');
-  String get pluginPublisher => _text('pluginPublisher');
+  String get pluginAuthor => _text('pluginAuthor');
   String get pluginActions => _text('pluginActions');
   String get applicationEvaluations => _text('applicationEvaluations');
   String get rejectedRequests => _text('rejectedRequests');

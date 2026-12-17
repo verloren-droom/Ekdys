@@ -1,11 +1,10 @@
 {
   "formatVersion": 1,
-  "id": "dev.ekdys.test.chat-group-overview",
+  "name": "dev.ekdys.test.chat-group-overview",
   "version": "0.1.1",
-  "publisher": "dev.ekdys.test",
   "apiVersion": 1,
   "target": "server",
-  "entry": "plugin.js",
+  "main": "plugin.js",
   "permissions": [
     {
       "capability": "host.app.invoke",
@@ -14,5 +13,5 @@
       "required": true
     }
   ],
-  "dependencies": [{ "id": "dev.ekdys.chat-ts", "version": "0.1.1", "required": true }]
+  "dependencies": [{ "name": "dev.ekdys.chat-ts", "version": "0.1.1", "required": true }]
 }

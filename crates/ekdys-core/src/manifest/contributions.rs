@@ -215,13 +215,13 @@ impl Manifest {
                     navigation = true;
                 }
                 Contribution::ServerConnection => {
-                    if server_connection || self.target != "client" || self.id.len() > 64 {
+                    if server_connection || self.target != "client" || self.name.len() > 64 {
                         return Err(ManifestError);
                     }
                     server_connection = true;
                 }
                 Contribution::Administration => {
-                    if administration || self.target != "server" || self.id.len() > 64 {
+                    if administration || self.target != "server" || self.name.len() > 64 {
                         return Err(ManifestError);
                     }
                     administration = true;

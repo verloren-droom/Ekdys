@@ -212,7 +212,7 @@ fn policy(
 ) -> AuthorizationPolicy {
     let entry = |package: &Package, capabilities: &[Capability]| {
         json!({
-            "id":package.manifest().id,
+            "id":package.manifest().name,
             "packageHash":crate::encoding::encode_hex(package.sha256()),
             "capabilities":capabilities,
         })

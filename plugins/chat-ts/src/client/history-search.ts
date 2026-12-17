@@ -1,5 +1,5 @@
-import type { WidgetView, WidgetLocalization, JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
-import { languageAlternatives } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { WidgetView, WidgetLocalization, JsonValue } from "@ekdys/plugin-sdk";
+import { languageAlternatives } from "@ekdys/plugin-sdk";
 import { MAX_QUERY_BYTES, MESSAGE_PAGE_SIZE } from "../shared/limits.js";
 
 export type SearchMessages = Record<"searchHistory" | "searchHint" | "searchResults" | "noMatches" | "moreMatches", string>;

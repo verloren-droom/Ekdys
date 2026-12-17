@@ -30,7 +30,7 @@ impl Runtime<'_> {
         action: WidgetActionTicket,
         text: Option<String>,
     ) -> Result<Value, CallError> {
-        let plugin = &self.package.manifest().id;
+        let plugin = &self.package.manifest().name;
         let Ok(permit) = self.host.begin_call(plugin, capability) else {
             return Ok(self.action_rejected(revision, "device_permission_denied"));
         };
@@ -96,7 +96,7 @@ impl Pending {
         runtime
             .host
             .validate_call(
-                &runtime.package.manifest().id,
+                &runtime.package.manifest().name,
                 &self.permit,
                 self.capability,
             )
@@ -257,8 +257,8 @@ mod tests {
     }
 
     fn mounted(selected: &[Capability]) -> Runtime<'static> {
-        let manifest = json!({"formatVersion":1,"apiVersion":1,"id":"dev.example.device",
-            "publisher":"dev.example","version":"0.1.1","target":"client","entry":"plugin.js",
+        let manifest = json!({"formatVersion":1,"apiVersion":1,"name":"dev.example.device",
+            "version":"0.1.1","target":"client","main":"plugin.js",
             "contributions":[{"type":"ui.navigation","label":"Test"}],
             "permissions":[
                 {"capability":OP,"required":false,"scope":"self","purpose":"Synthetic test"}]});

@@ -66,7 +66,7 @@ Release宿主为1,808,688字节、SHA256 `001ee534c0df312e935e1be82e77adaeeaf52b
 
 ## 问题与结果
 
-原入口在严格解析 manifest 后仍可执行同名包的另一份 JS，plugin ID、publisher 和能力同意不能绑定实际产物。本轮在安装、批准及执行前加入精确字节允许名单，完整 manifest（含空白、权限与用途）和实际执行 JS 共同决定 SHA-256；TS 校验编译后的 JS。未匹配返回 `package_not_allowed`，不自动加入策略，不以可选扩展为由静默跳过。
+原入口在严格解析 manifest 后仍可执行同名包的另一份 JS，plugin ID、作者署名和能力同意不能绑定实际产物。本轮在安装、批准及执行前加入精确字节允许名单，完整 manifest（含空白、权限与用途）和实际执行 JS 共同决定 SHA-256；TS 校验编译后的 JS。未匹配返回 `package_not_allowed`，不自动加入策略，不以可选扩展为由静默跳过。
 
 当时策略由内置摘要清单维护并编译进宿主，显式允许七个第一方参考产物：probe-js、probe-ts、component-js、component-ts、chat-ts、autoreply-ts、storage-js。更新时先构建并审查实际产物，再显式修改摘要、重建并重启；构建和启动脚本不会更新名单。它们是宿主基础能力合成夹具；storage-js仅用于显式SQLCipher的服务供钥验收，其他包沿原M1范围，不表示业务插件已经实现或开放。
 

@@ -94,7 +94,7 @@ impl Host {
             .iter()
             .find(|p| p.capability == request.ticket.capability)
             .ok_or(HostError::Undeclared)?;
-        Ok((&p.manifest.id, permission))
+        Ok((&p.manifest.name, permission))
     }
 
     /// Atomically consume the original application request on this Host owner.

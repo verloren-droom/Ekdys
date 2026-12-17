@@ -1,4 +1,4 @@
-import type { DataInput, ManagementDirectory } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { DataInput, ManagementDirectory } from "@ekdys/plugin-sdk";
 import { adminView } from "./language.js";
 import { manageGroup } from "./groups.js";
 import { managePolicy, MODERATION } from "./moderation.js";

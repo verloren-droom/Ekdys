@@ -87,7 +87,7 @@ fn reference_authorization() -> serde_json::Value {
     serde_json::Value::Array(packages.map(|(manifest, source)| {
         let parsed = ekdys_core::Manifest::parse(manifest).unwrap();
         serde_json::json!({
-            "id":parsed.id,
+            "id":parsed.name,
             "packageHash":ekdys_package::package_sha256(manifest, source).unwrap(),
             "capabilities":parsed.permissions.iter().map(|permission| permission.capability).collect::<Vec<_>>(),
         })

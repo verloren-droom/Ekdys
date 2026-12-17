@@ -78,8 +78,8 @@ impl Drop for Fixture {
 }
 
 fn engine(evaluate: Arc<Evaluation>) -> Engine {
-    let manifest = json!({"formatVersion":1,"id":APPLICATION,"version":"0.1.1",
-    "publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js",
+    let manifest = json!({"formatVersion":1,"name":APPLICATION,"version":"0.1.1",
+    "apiVersion":1,"target":"server","main":"plugin.js",
     "permissions":[
         {"capability":"host.app.handle","scope":"self","purpose":"Synthetic selector","required":true},
         {"capability":"host.storage.read","scope":"self","purpose":"Confirm synthetic events","required":false},

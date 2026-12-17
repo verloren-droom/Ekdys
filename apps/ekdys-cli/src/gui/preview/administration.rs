@@ -35,8 +35,8 @@ pub(in crate::gui) fn mount(
     let previous = active.as_mut().filter(|old| {
         !reset
             && old.deadline > Instant::now()
-            && old.package.manifest().id == manifest.id
-            && old.package.manifest().publisher == manifest.publisher
+            && old.package.manifest().name == manifest.name
+            && old.package.manifest().repository == manifest.repository
     });
     let mut next = Administration {
         id,
@@ -60,7 +60,7 @@ pub(in crate::gui) fn mount(
         return Err(INVALID.into());
     }
     let response = json!({"status": "administration", "widgetId": id, "sequence": id,
-        "plugin": next.package.manifest().id, "description": description,
+        "plugin": next.package.manifest().name, "description": description,
         "resumed": previous.is_some(),
         "lifetimeSeconds": next.deadline.saturating_duration_since(Instant::now()).as_secs()});
     crate::gui_frames::encode(&response)?;

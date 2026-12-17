@@ -18,7 +18,7 @@ fn execute_in_vm(
     input: &str,
     requested: Capability,
 ) -> Result<Value, CallError> {
-    execute_authorized(host, &manifest.id, requested, || {
+    execute_authorized(host, &manifest.name, requested, || {
         ekdys_runtime::evaluate(
             ekdys_runtime_quickjs::evaluate,
             source,
@@ -110,13 +110,13 @@ fn sample() -> (Host, Manifest) {
     let mut host = Host::new().unwrap();
     host.install(manifest.clone()).unwrap();
     host.decide(
-        &manifest.id,
+        &manifest.name,
         Capability::Echo,
         Consent::Allow,
         Duration::from_secs(30),
     )
     .unwrap();
-    host.enable(&manifest.id).unwrap();
+    host.enable(&manifest.name).unwrap();
     (host, manifest)
 }
 
@@ -197,11 +197,12 @@ fn shared_action_boundary_checks_raw_adapter_output_and_recovers() {
         format!("{exact} "),
     ] {
         assert_eq!(
-            execute_authorized(&host, &manifest.id, Capability::Echo, || Ok(output)),
+            execute_authorized(&host, &manifest.name, Capability::Echo, || Ok(output)),
             Err("invalid_action".into())
         );
     }
-    let payload = execute_authorized(&host, &manifest.id, Capability::Echo, || Ok(exact)).unwrap();
+    let payload =
+        execute_authorized(&host, &manifest.name, Capability::Echo, || Ok(exact)).unwrap();
     assert_eq!(
         payload.as_str().unwrap().len(),
         ekdys_core::MAX_JSON_BYTES - empty.len()
@@ -227,7 +228,7 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
     let mut host = Host::new().unwrap();
     host.install(snapshot.manifest().clone()).unwrap();
     assert_eq!(
-        host.enable(&snapshot.manifest().id),
+        host.enable(&snapshot.manifest().name),
         Err(ekdys_core::HostError::PermissionDenied)
     );
     assert_eq!(
@@ -241,7 +242,7 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
         Err("plugin_disabled".into())
     );
     approve_fixture(&mut host, snapshot.manifest()).unwrap();
-    host.enable(&snapshot.manifest().id).unwrap();
+    host.enable(&snapshot.manifest().name).unwrap();
     assert_eq!(
         execute_in_vm(
             &host,
@@ -262,10 +263,10 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
     fs::write(files.0.join("plugin.json"), SAMPLE_MANIFEST).unwrap();
     let restored = Package::read(&files.0).unwrap();
     drop(files); // Loaded snapshots own their bytes independently of disk.
-    host.uninstall(&snapshot.manifest().id).unwrap();
+    host.uninstall(&snapshot.manifest().name).unwrap();
     host.install(restored.manifest().clone()).unwrap();
     assert_eq!(
-        host.enable(&restored.manifest().id),
+        host.enable(&restored.manifest().name),
         Err(ekdys_core::HostError::PermissionDenied)
     );
     assert_eq!(
@@ -279,7 +280,7 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
         Err("plugin_disabled".into())
     );
     approve_fixture(&mut host, restored.manifest()).unwrap();
-    host.enable(&restored.manifest().id).unwrap();
+    host.enable(&restored.manifest().name).unwrap();
     assert_eq!(
         execute_in_vm(
             &host,
@@ -295,7 +296,7 @@ fn changed_fixture_bytes_cannot_receive_automatic_test_consent() {
 #[test]
 fn revoked_plugin_is_rejected_before_source_evaluation() {
     let (mut host, manifest) = sample();
-    host.disable(&manifest.id).unwrap();
+    host.disable(&manifest.name).unwrap();
     assert_eq!(
         execute_in_vm(
             &host,
@@ -317,7 +318,7 @@ fn status_provider_requires_its_own_ticket_and_returns_only_own_state() {
         Err("permission_denied".into())
     );
     host.decide(
-        &manifest.id,
+        &manifest.name,
         Capability::Status,
         Consent::Allow,
         Duration::from_secs(30),
@@ -325,7 +326,7 @@ fn status_provider_requires_its_own_ticket_and_returns_only_own_state() {
     .unwrap();
     assert_eq!(
         execute_in_vm(&host, &manifest, source, "null", Capability::Status).unwrap(),
-        serde_json::json!({"id":manifest.id,"state":"enabled"})
+        serde_json::json!({"id":manifest.name,"state":"enabled"})
     );
 }
 

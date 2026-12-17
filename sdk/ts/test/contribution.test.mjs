@@ -6,14 +6,14 @@ import {
   MAX_CONTRIBUTIONS, ValidationError, createExtensionHandler, createPluginApiRequest, parseManifest,
 } from "../dist/ekdys-sdk.js";
 
-const manifestFields = { formatVersion: 1, version: "0.1.1", publisher: "dev.example",
-  apiVersion: 1, target: "server", entry: "plugin.js" };
+const manifestFields = { formatVersion: 1, version: "0.1.1",
+  apiVersion: 1, target: "server", main: "plugin.js" };
 const sourceId = "dev.example.source";
 const sourceScope = `app:${sourceId}/main`;
 const contribution = { type: "event.subscription", id: "handle-event", topic: "message" };
 const base = {
-  ...manifestFields, id: "dev.example.listener",
-  dependencies: [{ id: sourceId, version: manifestFields.version, required: true }],
+  ...manifestFields, name: "dev.example.listener",
+  dependencies: [{ name: sourceId, version: manifestFields.version, required: true }],
   permissions: ["host.event.subscribe", "host.event.read", "host.app.invoke"].map(capability => ({
     capability, scope: sourceScope, purpose: "Process a synthetic event", required: true,
   })),
@@ -42,15 +42,15 @@ test("plugin API exports require exact schemas and the caller binds a selected o
   const scope = `api:${providerId}/metadata/1/title`;
   const exported = { type: "api.export", api: "metadata", version: 1, operation: "title",
     input: [{ name: "id", maxBytes: 32 }], output: [{ name: "label", maxBytes: 80 }] };
-  const provider = { ...manifestFields, id: providerId,
+  const provider = { ...manifestFields, name: providerId,
     permissions: [
       { capability: "host.app.handle", scope: "self", purpose: "Handle selected records", required: true },
       { capability: "host.storage.read", scope: "self", purpose: "Read selected records", required: false },
     ],
     contributions: [exported, { ...exported, operation: "description" }] };
-  const consumer = { ...manifestFields, id: "dev.example.reader",
+  const consumer = { ...manifestFields, name: "dev.example.reader",
     permissions: [{ capability: "host.app.invoke", scope, purpose: "Read a record title", required: true }],
-    dependencies: [{ id: providerId, version: manifestFields.version, required: true }] };
+    dependencies: [{ name: providerId, version: manifestFields.version, required: true }] };
   const encode = manifest => parseManifest(JSON.stringify(manifest));
   assert.deepEqual(encode(provider).contributions, provider.contributions);
   assert.deepEqual(encode(consumer).dependencies, consumer.dependencies);
@@ -66,7 +66,7 @@ test("plugin API exports require exact schemas and the caller binds a selected o
   assert.throws(() => encode({ ...provider, contributions: [exported, exported] }), ValidationError);
   assert.throws(() => encode({ ...provider, permissions: provider.permissions.slice(0, 1) }), ValidationError);
   assert.throws(() => encode({ ...consumer, dependencies: [] }), ValidationError);
-  const selection = { consumer: consumer.id, scope, input: { id: "sample" } };
+  const selection = { consumer: consumer.name, scope, input: { id: "sample" } };
   assert.equal(createPluginApiRequest(selection), "api " + JSON.stringify(selection));
   assert.throws(() => createPluginApiRequest({ ...selection, scope: selection.scope.replace("/1/", "/2/") }));
   assert.throws(() => createPluginApiRequest({ ...selection, input: { id: "\u200b" } }));
@@ -82,7 +82,7 @@ test("cross-app event permissions require an exact app scope and app handling re
     assert.throws(() => validate(scope), ValidationError);
   }
   const app = scope => parseManifest(JSON.stringify({
-    ...manifestFields, id: sourceId,
+    ...manifestFields, name: sourceId,
     permissions: [{ capability: "host.app.handle", scope, purpose: "Handle synthetic input", required: true }],
   }));
   assert.equal(app("self").permissions[0].scope, "self");

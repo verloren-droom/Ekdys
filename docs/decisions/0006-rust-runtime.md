@@ -9,7 +9,7 @@
 
 当前嵌入式 JS 后端使用 rquickjs，每次调用新建 VM，全局状态随调用结束而释放。普通调用同步返回；[交互式客户端调用](../contracts/host/worker.md#交互式客户端计算)允许在同一 VM 内发起一次受限的对端请求并继续执行。插件无法在运行时加载模块，热升级仍待验证。操作系统隔离与第三方插件准入由宿主单独控制。
 
-2026-11-30 补充：插件包用固定的 `entry` 文件名标明语言。受信 worker 负责按入口选择已编入的执行后端。`ekdys-runtime` 定义 `Backend` 和单次 `Invocation`；具体引擎负责执行期间的内存、栈、时限与语言语义。当前 `quickjs` 是 worker 的默认 Cargo feature；运行 `cargo build --locked --offline -p ekdys-worker --no-default-features` 可构建无引擎 worker。增加替代引擎时实现相同的后端函数，并在 worker 中为对应语言接线。无相应后端的调用返回 `runtime_backend_unavailable`。Lua 入口现仅供交付和完整性校验。兼容的 npm 库可在开发时合入 JS，运行时能力取决于已验证的 worker 后端。
+2026-11-30 补充：插件包用固定的 `main` 文件名标明语言。受信 worker 负责按入口选择已编入的执行后端。`ekdys-runtime` 定义 `Backend` 和单次 `Invocation`；具体引擎负责执行期间的内存、栈、时限与语言语义。当前 `quickjs` 是 worker 的默认 Cargo feature；运行 `cargo build --locked --offline -p ekdys-worker --no-default-features` 可构建无引擎 worker。增加替代引擎时实现相同的后端函数，并在 worker 中为对应语言接线。无相应后端的调用返回 `runtime_backend_unavailable`。Lua 入口现仅供交付和完整性校验。兼容的 npm 库可在开发时合入 JS，运行时能力取决于已验证的 worker 后端。
 
 当前 CLI 的脚本执行已接入独立 worker，进程监督、有界本地通道及回收取舍由 [ADR-0007](0007-worker-process.md) 维护；核心授权和本 ADR 的依赖边界继续适用。
 

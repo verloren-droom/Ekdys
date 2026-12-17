@@ -422,7 +422,7 @@ Future<void> main() async {
       throw StateError('install_started_runtime_${bridge.library.error}');
     }
     final plugin = bridge.library.items.single;
-    await tap('plugin-switch-${plugin.id}');
+    await tap('plugin-switch-${plugin.name}');
     await waitFor(BridgeStatus.consent);
     await tap('allow-session');
     await waitFor(BridgeStatus.active);
@@ -481,12 +481,12 @@ Future<void> main() async {
     if (bridge.view?.text != 'Count: 2' || bridge.view?.revision != 3) {
       throw StateError('status_action_mismatch');
     }
-    if (control('navigation-${plugin.id}') != null) {
+    if (control('navigation-${plugin.name}') != null) {
       throw StateError('unregistered_plugin_has_navigation');
     }
     await snapshot('EKDYS_UI_IMAGE');
     await trayAction('plugins');
-    await tap('plugin-switch-${plugin.id}');
+    await tap('plugin-switch-${plugin.name}');
     await waitFor(BridgeStatus.disconnected);
     if (bridge.view != null || bridge.library.items.length != 1) {
       throw StateError('disable_removed_install_or_kept_runtime');
@@ -510,19 +510,19 @@ Future<void> main() async {
       throw StateError('current_tray_entry_did_not_open_workspace');
     }
     await trayAction('plugins');
-    await tap('plugin-menu-${plugin.id}');
-    await tap('details-${plugin.id}');
-    await tap('revoke-${plugin.id}');
+    await tap('plugin-menu-${plugin.name}');
+    await tap('details-${plugin.name}');
+    await tap('revoke-${plugin.name}');
     await waitFor(BridgeStatus.revoked);
     await bridge.enable(plugin);
     await waitFor(BridgeStatus.consent);
     await tap('deny-session');
     await waitFor(BridgeStatus.disconnected);
-    await tap('plugin-menu-${plugin.id}');
-    await tap('details-${plugin.id}');
+    await tap('plugin-menu-${plugin.name}');
+    await tap('details-${plugin.name}');
     await tap('deny-session');
-    await tap('plugin-menu-${plugin.id}');
-    await tap('uninstall-${plugin.id}');
+    await tap('plugin-menu-${plugin.name}');
+    await tap('uninstall-${plugin.name}');
     await tap('confirm-uninstall-plugin');
     await frames();
     if (bridge.library.items.isNotEmpty || control('search-plugins') != null) {

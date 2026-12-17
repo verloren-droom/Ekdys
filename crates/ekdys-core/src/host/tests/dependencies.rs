@@ -7,11 +7,11 @@ const DOWNSTREAM: &str = "dev.test.downstream";
 
 fn manifest(id: &str, dependencies: &[(&str, bool)]) -> Manifest {
     let mut manifest = access_manifest(Capability::Echo, true);
-    manifest.id = id.into();
+    manifest.name = id.into();
     manifest.dependencies = dependencies
         .iter()
         .map(|(id, required)| Dependency {
-            id: (*id).into(),
+            name: (*id).into(),
             version: "0.1.1".into(),
             required: *required,
         })
@@ -31,7 +31,7 @@ fn installed_chain() -> Host {
         manifest(CONSUMER, &[(PROVIDER, true)]),
         manifest(DOWNSTREAM, &[(CONSUMER, true)]),
     ] {
-        let id = manifest.id.clone();
+        let id = manifest.name.clone();
         host.install(manifest).unwrap();
         authorize(&mut host, &id, Capability::Echo);
     }

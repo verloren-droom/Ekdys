@@ -51,7 +51,7 @@
 从 Ekdys 仓库根目录运行。两端清单和处理器检查通过后，构建分别写入 `plugins/chat-ts/dist/client` 和 `plugins/chat-ts/dist/server`。 [SDK 构建指南](../../sdk/ts/GUIDE.md#在仓库中构建与测试)
 
 ```sh
-npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund
+npm ci --ignore-scripts --no-audit --no-fund
 npm --prefix plugins/chat-ts run build
 ```
 

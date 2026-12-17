@@ -107,7 +107,7 @@ impl Peer {
             call.input.write_all(field).unwrap();
         }
         let description = call.frame(4, 4096);
-        assert_eq!(description["plugin"], package.manifest().id);
+        assert_eq!(description["plugin"], package.manifest().name);
         assert_eq!(description["packageSha256"], encode_hex(package.sha256()));
         assert_eq!(description["mode"], mode);
         assert_eq!(description["address"], address.to_string());

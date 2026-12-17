@@ -82,7 +82,7 @@ fn request_requires_one_exact_frame_with_strict_types_and_fields() {
     let original = request_text("synthetic-secret-source", "null");
     let request = read_request(Cursor::new(frame(original.as_bytes()))).unwrap();
     assert_eq!(request.mode, ekdys_executor::InvocationMode::Call);
-    assert_eq!(request.entry, ekdys_core::PluginEntry::JavaScript);
+    assert_eq!(request.main, ekdys_core::PluginEntry::JavaScript);
     assert_eq!(request.source, "synthetic-secret-source");
     assert_eq!(&*request.input, "null");
     assert!(!format!("{request:?}").contains("synthetic-secret"));
@@ -96,11 +96,11 @@ fn request_requires_one_exact_frame_with_strict_types_and_fields() {
         r#""request""#,
         "{}",
         r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","extra":true}"#,
-        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","entry":null}"#,
-        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","entry":"../plugin.js"}"#,
-        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","entry":"quickjs"}"#,
-        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","entry":{"plugin.lua":null}}"#,
-        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","entry":"plugin.js","entry":"plugin.lua"}"#,
+        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","main":null}"#,
+        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","main":"../plugin.js"}"#,
+        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","main":"quickjs"}"#,
+        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","main":{"plugin.lua":null}}"#,
+        r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","main":"plugin.js","main":"plugin.lua"}"#,
         r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","input":"true"}"#,
         r#"{"protocolVersion":1,"mode":"call","source":"","input":"null","\u0069nput":"true"}"#,
         r#"{"protocolVersion":"1","source":"","input":"null"}"#,

@@ -301,13 +301,13 @@ impl Engine {
                 if !allowed.contains(&permission.capability) {
                     continue;
                 }
-                if package.manifest().id == app.package.manifest().id
+                if package.manifest().name == app.package.manifest().name
                     && permission.capability != Capability::AppHandle
                 {
                     continue;
                 }
                 host.decide(
-                    &package.manifest().id,
+                    &package.manifest().name,
                     permission.capability,
                     Consent::Allow,
                     ttl,
@@ -319,11 +319,11 @@ impl Engine {
                 .permissions
                 .iter()
                 .all(|p| !p.required || allowed.contains(&p.capability))
-                && let Err(error) = host.enable(&package.manifest().id)
+                && let Err(error) = host.enable(&package.manifest().name)
             {
                 // An optional extension remains installed when its required
                 // provider is not ready; management and the app stay usable.
-                if package.manifest().id == app.package.manifest().id
+                if package.manifest().name == app.package.manifest().name
                     || !matches!(
                         error,
                         ekdys_core::HostError::DependencyMissing
@@ -474,7 +474,7 @@ impl Engine {
     /// Reading it still checks the application's current authorization.
     pub fn view(&self) -> Result<&Value, &'static str> {
         self.host
-            .check_call(&self.app.manifest().id, Capability::AppHandle)
+            .check_call(&self.app.manifest().name, Capability::AppHandle)
             .map_err(|e| e.code())?;
         self.view.as_ref().ok_or("application_unavailable")
     }
@@ -675,7 +675,7 @@ impl Engine {
         }
         let ticket = self
             .host
-            .begin_call(&self.app.manifest().id, Capability::AppHandle)
+            .begin_call(&self.app.manifest().name, Capability::AppHandle)
             .map_err(|e| e.code())?;
         let input = Zeroizing::new(
             serde_json::to_string(&HandlerInput {
@@ -711,7 +711,7 @@ impl Engine {
             }
         }
         self.host
-            .finish_call(&self.app.manifest().id, ticket, Capability::AppHandle)
+            .finish_call(&self.app.manifest().name, ticket, Capability::AppHandle)
             .map_err(|e| e.code())?;
         if let Some(tickets) = invocation_tickets {
             self.check_delivery(tickets)?;

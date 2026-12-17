@@ -288,13 +288,13 @@ fn request_startup_consent<I: InputSource>(
         if !permitted(permission.capability) {
             write_stdout(format_args!(
                 "policy_denied {} {} {}\n",
-                manifest.id,
+                manifest.name,
                 permission.capability.as_str(),
                 permission.scope
             ))?;
             continue;
         }
-        match request_permission(&manifest.id, permission, input, owners)? {
+        match request_permission(&manifest.name, permission, input, owners)? {
             Some(consent) => approved &= consent,
             None => return Ok(None),
         }
@@ -887,7 +887,7 @@ fn run_startup(
             .zip(account_bus.zip(account_notification.zip(account_deadline)))
     {
         let stopped = shutdown.clone();
-        let application = Arc::<str>::from(app_manifest.id.as_str());
+        let application = Arc::<str>::from(app_manifest.name.as_str());
         match thread::Builder::new()
             .name("account-plugins".into())
             .spawn(move || {
@@ -1179,7 +1179,7 @@ impl BackgroundThreads {
                     let response = actor_response(
                         ControlAction::Participant {
                             account: account.into(),
-                            application: app_manifest.id.to_string(),
+                            application: app_manifest.name.to_string(),
                             action: action.to_string(),
                             value: Zeroizing::new(value.to_owned()),
                         },
@@ -1244,7 +1244,7 @@ impl BackgroundThreads {
                     match declared_permission((app_manifest, extension_manifest), capability) {
                         Err(code) => format!("control_rejected {code}"),
                         Ok((manifest, permission)) if approval => {
-                            match request_permission(&manifest.id, permission, input, owners)? {
+                            match request_permission(&manifest.name, permission, input, owners)? {
                                 Some(true) => actor_response(
                                     if application_capability(capability) {
                                         ControlAction::ApproveApplication(capability)

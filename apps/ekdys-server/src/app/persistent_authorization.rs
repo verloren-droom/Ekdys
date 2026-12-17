@@ -179,7 +179,8 @@ impl PersistentAuthorization<'_> {
             return Ok(Some("control_rejected authorization_locked".into()));
         }
         let allow = if approval {
-            let Some(consent) = request_permission(&manifest.id, permission, input, owners)? else {
+            let Some(consent) = request_permission(&manifest.name, permission, input, owners)?
+            else {
                 return Ok(None);
             };
             consent

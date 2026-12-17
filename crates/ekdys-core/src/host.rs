@@ -215,7 +215,7 @@ impl Host {
     }
 
     fn install_validated(&mut self, manifest: Manifest) -> Result<(), HostError> {
-        if self.plugins.contains_key(&manifest.id) {
+        if self.plugins.contains_key(&manifest.name) {
             return Err(HostError::Conflict);
         }
         if self.plugins.len() >= MAX_PLUGINS {
@@ -224,7 +224,7 @@ impl Host {
         self.validate_dependency_install(&manifest)?;
         let generation = self.allocate_generation()?;
         self.plugins.insert(
-            manifest.id.clone(),
+            manifest.name.clone(),
             Plugin {
                 allowed_capabilities: manifest.permissions.iter().map(|p| p.capability).collect(),
                 manifest,

@@ -1,11 +1,10 @@
 {
   "formatVersion": 1,
-  "id": "dev.ekdys.widget",
+  "name": "dev.ekdys.widget",
   "version": "0.1.1",
-  "publisher": "dev.ekdys",
   "apiVersion": 1,
   "target": "server",
-  "entry": "plugin.js",
+  "main": "plugin.js",
   "permissions": [
     {
       "capability": "host.echo",

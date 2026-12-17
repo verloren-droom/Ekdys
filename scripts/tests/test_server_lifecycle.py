@@ -79,7 +79,7 @@ for command in sys.stdin:
         manifest = json.loads((package / "plugin.json").read_text())
         index = 0 if is_app else {"subscribe": 0, "read": 1, "invoke": 2}[command.split()[-1]]
         permission = manifest["permissions"][index]
-        fields = {"id": manifest["id"], "capability": permission["capability"],
+        fields = {"id": manifest["name"], "capability": permission["capability"],
                   "scope": permission["scope"], "purpose": json.dumps(permission["purpose"], ensure_ascii=False),
                   "ttl": "900s", "choice": "[yes/deny]"}
         if mode in fields:
@@ -472,7 +472,7 @@ class ServerProcessLifecycleTests(unittest.TestCase):
             plugin = directory / "drafts"
             plugin.mkdir()
             manifest = json.loads((server_fixture.REFERENCE_APPLICATION_PACKAGE / "plugin.json").read_text())
-            manifest["id"] = "dev.ekdys.drafts"
+            manifest["name"] = "dev.ekdys.drafts"
             manifest["permissions"] = [
                 {"capability": capability, "scope": "self", "purpose": "Synthetic drafts",
                  "required": capability == "host.app.handle"}

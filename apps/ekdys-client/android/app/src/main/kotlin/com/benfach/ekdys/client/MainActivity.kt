@@ -602,9 +602,9 @@ class MainActivity : FlutterActivity() {
                 return null
             }
             val manifest = readDocumentBytes(manifestUri, 16 * 1024) ?: return null
-            val entry = JSONObject(manifest.decodeToString(throwOnInvalidSequence = true)).optString("entry")
-            if (entry != "plugin.js" && entry != "plugin.lua") return null
-            val source = files[entry]?.let { readDocumentBytes(it, 1024 * 1024) } ?: return null
+            val main = JSONObject(manifest.decodeToString(throwOnInvalidSequence = true)).optString("main")
+            if (main != "plugin.js" && main != "plugin.lua") return null
+            val source = files[main]?.let { readDocumentBytes(it, 1024 * 1024) } ?: return null
             buildMap {
                 put("manifest", manifest)
                 put("source", source)

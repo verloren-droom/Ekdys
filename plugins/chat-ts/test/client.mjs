@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseWidgetSnapshot } from "../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseWidgetSnapshot } from "@ekdys/plugin-sdk";
 import { loadHandler } from "./bundle.mjs";
 
 export function checkPreview(source) {

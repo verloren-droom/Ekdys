@@ -1,6 +1,6 @@
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
-import { displayTitle, parseJsonValue, type DataInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { displayTitle, parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { mentionedAccounts } from "../shared/mentions.js";
 import { canManageMember, isAssignableGroupRole, type AssignableGroupRole, type GroupRole } from "../shared/group-roles.js";

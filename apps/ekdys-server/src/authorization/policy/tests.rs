@@ -6,7 +6,7 @@ const MANIFEST: &str = include_str!("../../../../../tests/fixtures/plugins/chat-
 const SOURCE: &str = include_str!("../../../../../tests/fixtures/plugins/chat-ts/plugin.js");
 
 fn rule(package: &Package, capabilities: &[Capability]) -> Value {
-    json!({"id":package.manifest().id,"packageHash":encode_hex(package.sha256()),"capabilities":capabilities})
+    json!({"id":package.manifest().name,"packageHash":encode_hex(package.sha256()),"capabilities":capabilities})
 }
 
 #[test]

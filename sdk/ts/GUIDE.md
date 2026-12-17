@@ -13,12 +13,14 @@ SDK无第三方运行时依赖。Node.js 24.22.2、TypeScript 7、Rolldown 1.3.1
 在仓库根目录执行：
 
 ```sh
-npm ci --prefix sdk/ts --ignore-scripts --no-audit --no-fund
+npm ci --ignore-scripts --no-audit --no-fund
 npm --prefix sdk/ts test
 npm --prefix sdk/ts run package -- --output .cache/plugin-sdk
 ```
 
-`build` 生成 SDK 制品。包根入口 `@ekdys/plugin-sdk` 由 `dist/ekdys-sdk.js`（ESM）和 `dist/ekdys-sdk.d.ts` 提供函数和类型。`package` 构建并生成可安装的 `.tgz`。`dist/ekdys-plugin.mjs` 集成初始化、预览、构建和归档命令。SDK 和插件构建都使用 Node.js。运行 `python3 -m scripts.checks.plugin_sdk .cache/plugin-sdk/*.tgz` 可在仓库外的临时项目中单独验收。 [开箱构建与导出](README.md#构建并导出插件)
+仓库根目录的 `npm ci` 安装 npm 工作区依赖，`npm test` 执行 SDK 测试，`npm run build` 批量构建第一方插件。各插件从 `@ekdys/plugin-sdk` 导入类型和函数。
+
+SDK 目录的 `build` 生成 SDK 制品。包根入口 `@ekdys/plugin-sdk` 由 `dist/ekdys-sdk.js`（ESM）和 `dist/ekdys-sdk.d.ts` 提供函数和类型。`package` 构建并生成可安装的 `.tgz`。`dist/ekdys-plugin.mjs` 集成初始化、预览、构建和归档命令。SDK 和插件构建都使用 Node.js。运行 `python3 -m scripts.checks.plugin_sdk .cache/plugin-sdk/*.tgz` 可在仓库外的临时项目中单独验收。 [开箱构建与导出](README.md#构建并导出插件)
 
 `build:fixtures` 先构建 SDK，再用公开类型声明构建合成测试夹具。使用 SDK 运行时函数的夹具将依赖打成单文件，只向 worker 暴露 `globalThis.handle`。`typecheck` 构建 SDK 并检查夹具类型，省略夹具 JS 生成。 [测试夹具](../../tests/fixtures/plugins/README.md)
 
@@ -30,9 +32,9 @@ npm --prefix sdk/ts run package -- --output .cache/plugin-sdk
 
 公开入口包括 `PluginManifest`、`PluginDependency`、`PermissionRequest`、`PluginHandler`、`PluginAction`、`JsonValue`、`parseManifest(text)` 和 `parseJsonValue(text)`。JSON 校验从有字节上限的文本开始，拒绝重复对象键（包括转义后相同的键）、非有限数、超出 JavaScript 安全整数范围的整数、深度大于 32 或无效 Unicode 标量；manifest 另拒绝未知字段与重复能力。原始 JSON 文本样例在 `tests/fixtures/json-text.json` 与 Rust 共用，避免测试重序列化时掩盖重复键或改变数值字面量。
 
-各端 `plugin.json` 用 `formatVersion` 指定清单格式、`apiVersion` 指定宿主接口版本，当前均为 `1`。插件自身的三段数字版本来自 `package.json` 的 `version`。目标由 `server` 或 `client` 源码目录确定。入口为 `plugin.js` 或 `plugin.lua`，当前 worker 执行 JS。客户端控件通过 `ui.navigation` 注册界面，返回视图时使用的 `host.echo` 由宿主内部授权。每份清单最多申请 8 种能力，逐项填写用途、范围和是否必需。SDK 导出 `CAPABILITIES` 和可用于设备操作的 `DEVICE_OPERATIONS`。直连、监听和剪贴板以外的设备操作必须设为可选。事件订阅和正文读取分别授权。跨应用请求限定到具体应用或其导出的单个操作。 [权限声明和范围](../../docs/contracts/host/plugin-host.md)
+各端 `plugin.json` 用 `formatVersion` 指定清单格式、`apiVersion` 指定宿主接口版本，当前均为 `1`。插件自身的三段数字版本来自 `package.json` 的 `version`。目标由 `server` 或 `client` 源码目录确定。SDK 将各端源码分别编译为 `plugin.js` 并写入安装清单的 `main`。打包已有目录时，`main` 也必须指向 `plugin.js`。`package.json` 的可选 `author` 提供展示用署名，SDK 只导出作者名称。客户端控件通过 `ui.navigation` 注册界面，返回视图时使用的 `host.echo` 由宿主内部授权。每份清单最多申请 8 种能力，逐项填写用途、范围和是否必需。SDK 导出 `CAPABILITIES` 和可用于设备操作的 `DEVICE_OPERATIONS`。直连、监听和剪贴板以外的设备操作必须设为可选。事件订阅和正文读取分别授权。跨应用请求限定到具体应用或其导出的单个操作。 [权限声明和范围](../../docs/contracts/host/plugin-host.md)
 
-可选字段 `dependencies` 为至多8项的 `PluginDependency[]`，每项精确包含 `{id,version:string,required:boolean}`；ID使用与插件相同的命名规则，拒绝自依赖、重复ID、未知或缺失字段及非规范版本。字段缺省表示没有依赖，`parseManifest`的结果也省略该字段；显式空数组保持空数组。SDK只校验单份声明；依赖是否存在、就绪、版本相容及循环由Rust Host检查，声明不安装或启用提供者，也不授予能力。只读插件 API 使用 `host.app.invoke` 的精确 `api:<提供方ID>/<API名称>/1/<操作>` 范围。
+可选字段 `dependencies` 为至多8项的 `PluginDependency[]`，每项精确包含 `{name:string,version:string,required:boolean}`。`name` 使用与插件相同的命名规则，拒绝自依赖、重复ID、未知或缺失字段及非规范版本。字段缺省表示没有依赖，`parseManifest`的结果也省略该字段；显式空数组保持空数组。SDK只校验单份声明；依赖是否存在、就绪、版本相容及循环由Rust Host检查，声明不安装或启用提供者，也不授予能力。只读插件 API 使用 `host.app.invoke` 的精确 `api:<提供方ID>/<API名称>/1/<操作>` 范围。
 
 ### 调用其他插件的只读 API
 

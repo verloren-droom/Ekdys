@@ -50,7 +50,7 @@ Future<void> _openRepository(
 Future<void> showPluginAbout(
   BuildContext context, {
   required ClientStrings strings,
-  required String id,
+  required String name,
   required String iconLabel,
   Uint8List? logo,
   required String version,
@@ -113,7 +113,7 @@ Future<void> showPluginAbout(
                       IconTheme.merge(
                         data: IconThemeData(color: colors.primary),
                         child: NavigationGraphic(
-                          id: id,
+                          id: name,
                           label: iconLabel,
                           logo: logo,
                           size: 24,
@@ -124,11 +124,11 @@ Future<void> showPluginAbout(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              strings.pluginPackageId,
+                              strings.pluginPackageName,
                               style: theme.textTheme.labelMedium,
                             ),
                             SelectableText(
-                              id,
+                              name,
                               style: theme.textTheme.titleSmall,
                             ),
                           ],
@@ -141,7 +141,8 @@ Future<void> showPluginAbout(
                   const Divider(height: 1),
                   for (final (label, value) in [
                     (strings.pluginVersion, displayVersion(version)),
-                    (strings.pluginPublisher, about.publisher),
+                    if (about.author case final author?)
+                      (strings.pluginAuthor, author),
                   ])
                     Row(
                       children: [

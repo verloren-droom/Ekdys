@@ -5,7 +5,7 @@ use std::cell::Cell;
 fn host() -> Host {
     let mut host = Host::new().unwrap();
     for id in ["dev.test.chat", "dev.test.other"] {
-        host.install(Manifest::parse(&format!(r#"{{"formatVersion":1,"id":"{id}","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"client","entry":"plugin.js","permissions":[{{"capability":"client.clipboard.read","scope":"self","purpose":"Paste text on request","required":false}},{{"capability":"client.clipboard.write","scope":"self","purpose":"Copy selected text","required":false}}]}}"#)).unwrap()).unwrap();
+        host.install(Manifest::parse(&format!(r#"{{"formatVersion":1,"name":"{id}","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[{{"capability":"client.clipboard.read","scope":"self","purpose":"Paste text on request","required":false}},{{"capability":"client.clipboard.write","scope":"self","purpose":"Copy selected text","required":false}}]}}"#)).unwrap()).unwrap();
         // Optional permissions do not block the rest of this plugin.
         host.enable(id).unwrap();
     }

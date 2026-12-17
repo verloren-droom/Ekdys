@@ -1,4 +1,4 @@
-import type { WidgetHandler } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { WidgetHandler } from "@ekdys/plugin-sdk";
 import { connected, navigationCount } from "./connected.js";
 import { offline, social, type Messages } from "./social.js";
 

@@ -72,7 +72,7 @@ test("decoded peer requests snapshot own data fields and reject changing accesso
   assert.throws(() => parsePeerRequest(JSON.stringify(snapshot).replace('"peerVersion":1','"peerVersion":1,"peerVersion":1')));
 });
 test("peer declarations are optional, self scoped and client only", () => {
-  const manifest = {formatVersion:1,id:"dev.test.peer",version:"0.1.1",publisher:"dev.test",apiVersion:1,target:"client",entry:"plugin.js",permissions:[]};
+  const manifest = {formatVersion:1,name:"dev.test.peer",version:"0.1.1",apiVersion:1,target:"client",main:"plugin.js",permissions:[]};
   for (const capability of ["client.peer.connect","client.peer.listen"]) {
     const permission = {capability,scope:"self",purpose:"Exchange selected data",required:false};
     assert.equal(parseManifest(JSON.stringify({...manifest,permissions:[permission]})).permissions[0].capability,capability);

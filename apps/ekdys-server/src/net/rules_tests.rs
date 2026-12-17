@@ -652,7 +652,7 @@ fn trusted_session_revocation_during_evaluation_rejects_commit_and_fresh_login_r
     let counts = Arc::new(Mutex::new(Vec::new()));
     let candidates = Arc::clone(&counts);
     let mut engine = crate::test_support::engine(
-        package(r#"{"formatVersion":1,"id":"dev.test.application","version":"0.1.1","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[{"capability":"host.app.handle","scope":"self","purpose":"synthetic application","required":true}]}"#, "controlled application"),
+        package(r#"{"formatVersion":1,"name":"dev.test.application","version":"0.1.1","apiVersion":1,"target":"server","main":"plugin.js","permissions":[{"capability":"host.app.handle","scope":"self","purpose":"synthetic application","required":true}]}"#, "controlled application"),
         None,
         Duration::from_secs(900),
         Arc::new(move |_, raw, _, _| {

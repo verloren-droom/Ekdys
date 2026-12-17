@@ -31,7 +31,7 @@ pub(super) fn manage(
     let reference = StorageReference::load(
         Path::new(reference_path.as_str()),
         &encode_hex(&*reference_hash),
-        &package.manifest().id,
+        &package.manifest().name,
     )?;
     reference.require_separate_from(users_path)?;
     if !reference.context().namespace().starts_with("media:")
@@ -76,7 +76,7 @@ pub(super) fn manage(
         "Exact media.preview policy\nUser: {}\nPackage SHA256: {}\nPlugin: {}\nStore: {}\nNamespace: {}\nRecord: {}\nRevision: {}\nPreview type: {}\nOperation: {}\nLifetime seconds: {seconds}\nHost permissions remain a separate runtime gate.\n",
         user.as_str(),
         encode_hex(package.sha256()),
-        package.manifest().id,
+        package.manifest().name,
         encode_hex(reference.context().store_id()),
         reference.context().namespace(),
         record.as_str(),

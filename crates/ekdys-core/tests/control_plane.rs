@@ -8,7 +8,7 @@ const TTL: Duration = Duration::from_secs(30);
 
 fn installed() -> (Host, String) {
     let manifest = Manifest::parse(MANIFEST).unwrap();
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest).unwrap();
     (host, id)
@@ -51,7 +51,7 @@ fn retained_lease_checks_share_commit_validation_without_consuming_the_ticket() 
 fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activation() {
     let application = Manifest::parse(MANIFEST).unwrap();
     let mut storage = application.clone();
-    storage.id = "dev.ekdys.storage".into();
+    storage.name = "dev.ekdys.storage".into();
     for (permission, capability) in storage
         .permissions
         .iter_mut()
@@ -61,41 +61,43 @@ fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activatio
         permission.required = false;
     }
     let mut removed = application.clone();
-    removed.id = "dev.ekdys.removed".into();
+    removed.name = "dev.ekdys.removed".into();
     let mut host = Host::new().unwrap();
     for manifest in [&application, &storage, &removed] {
         host.install(manifest.clone()).unwrap();
         for permission in &manifest.permissions {
-            host.decide(&manifest.id, permission.capability, Consent::Allow, TTL)
+            host.decide(&manifest.name, permission.capability, Consent::Allow, TTL)
                 .unwrap();
         }
-        host.enable(&manifest.id).unwrap();
+        host.enable(&manifest.name).unwrap();
     }
     for (id, capability) in [
-        (&application.id, Capability::Echo),
-        (&storage.id, Capability::StorageWrite),
+        (&application.name, Capability::Echo),
+        (&storage.name, Capability::StorageWrite),
     ] {
         let completed = host.begin_call(id, capability).unwrap();
         host.finish_call(id, completed, capability).unwrap();
     }
     let pending: Vec<_> = [
-        (&application.id, Capability::Echo),
-        (&application.id, Capability::Status),
-        (&storage.id, Capability::StorageWrite),
-        (&storage.id, Capability::StorageRead),
-        (&removed.id, Capability::Echo),
+        (&application.name, Capability::Echo),
+        (&application.name, Capability::Status),
+        (&storage.name, Capability::StorageWrite),
+        (&storage.name, Capability::StorageRead),
+        (&removed.name, Capability::Echo),
     ]
     .into_iter()
     .map(|(id, capability)| (id, capability, host.begin_call(id, capability).unwrap()))
     .collect();
-    let application_generation = host.status(&application.id).unwrap().generation;
-    let storage_generation = host.status(&storage.id).unwrap().generation;
-    let committing = host.begin_call(&application.id, Capability::Echo).unwrap();
+    let application_generation = host.status(&application.name).unwrap().generation;
+    let storage_generation = host.status(&storage.name).unwrap().generation;
+    let committing = host
+        .begin_call(&application.name, Capability::Echo)
+        .unwrap();
 
     host.lock_authorization();
     assert!(host.authorization_locked());
     assert_eq!(
-        host.finish_call(&application.id, committing, Capability::Echo),
+        host.finish_call(&application.name, committing, Capability::Echo),
         Err(HostError::AuthorizationLocked)
     );
     for (id, capability, ticket) in &pending {
@@ -128,12 +130,17 @@ fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activatio
         Err(HostError::Missing)
     );
     assert_eq!(
-        host.decide(&application.id, Capability::EventRead, Consent::Allow, TTL),
+        host.decide(
+            &application.name,
+            Capability::EventRead,
+            Consent::Allow,
+            TTL
+        ),
         Err(HostError::Undeclared)
     );
     assert_eq!(
         host.decide(
-            &application.id,
+            &application.name,
             Capability::Echo,
             Consent::Allow,
             Duration::ZERO
@@ -141,71 +148,71 @@ fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activatio
         Err(HostError::InvalidLifetime)
     );
     assert_eq!(
-        host.validate_call(&storage.id, &pending[0].2, Capability::Echo),
+        host.validate_call(&storage.name, &pending[0].2, Capability::Echo),
         Err(HostError::StaleTicket)
     );
     assert_eq!(
-        host.validate_call(&application.id, &pending[0].2, Capability::Status),
+        host.validate_call(&application.name, &pending[0].2, Capability::Status),
         Err(HostError::CapabilityChanged)
     );
     // The trusted owner can still deny, stop and remove a plugin while all
     // protected execution is suspended. These commands cannot add approval.
     host.decide(
-        &removed.id,
+        &removed.name,
         Capability::Status,
         Consent::Deny,
         Duration::ZERO,
     )
     .unwrap();
-    host.disable(&removed.id).unwrap();
-    host.uninstall(&removed.id).unwrap();
+    host.disable(&removed.name).unwrap();
+    host.uninstall(&removed.name).unwrap();
     assert_eq!(host.plugin_count(), 2);
 
     host.unlock_authorization().unwrap();
     assert!(!host.authorization_locked());
     assert_eq!(
-        host.check_call(&application.id, Capability::Echo),
+        host.check_call(&application.name, Capability::Echo),
         Err(HostError::Disabled)
     );
     assert_eq!(
-        host.enable(&application.id),
+        host.enable(&application.name),
         Err(HostError::PermissionDenied)
     );
-    host.decide(&application.id, Capability::Echo, Consent::Allow, TTL)
+    host.decide(&application.name, Capability::Echo, Consent::Allow, TTL)
         .unwrap();
     assert_eq!(
-        host.status(&application.id).unwrap().state,
+        host.status(&application.name).unwrap().state,
         PluginState::Disabled
     );
-    host.enable(&application.id).unwrap();
+    host.enable(&application.name).unwrap();
     assert_ne!(
-        host.status(&application.id).unwrap().generation,
+        host.status(&application.name).unwrap().generation,
         application_generation
     );
     assert_eq!(
-        host.check_call(&application.id, Capability::Status),
+        host.check_call(&application.name, Capability::Status),
         Err(HostError::PermissionDenied)
     );
 
     // A plugin with no required permissions still needs explicit activation;
     // activation gets a new generation without restoring optional grants.
     assert_eq!(
-        host.status(&storage.id).unwrap().state,
+        host.status(&storage.name).unwrap().state,
         PluginState::Disabled
     );
-    host.enable(&storage.id).unwrap();
+    host.enable(&storage.name).unwrap();
     assert_ne!(
-        host.status(&storage.id).unwrap().generation,
+        host.status(&storage.name).unwrap().generation,
         storage_generation
     );
     assert_eq!(
-        host.check_call(&storage.id, Capability::StorageWrite),
+        host.check_call(&storage.name, Capability::StorageWrite),
         Err(HostError::PermissionDenied)
     );
-    host.decide(&storage.id, Capability::StorageWrite, Consent::Allow, TTL)
+    host.decide(&storage.name, Capability::StorageWrite, Consent::Allow, TTL)
         .unwrap();
     assert_eq!(
-        host.check_call(&storage.id, Capability::StorageRead),
+        host.check_call(&storage.name, Capability::StorageRead),
         Err(HostError::PermissionDenied)
     );
 
@@ -220,8 +227,8 @@ fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activatio
         );
     }
     for (id, capability) in [
-        (&application.id, Capability::Echo),
-        (&storage.id, Capability::StorageWrite),
+        (&application.name, Capability::Echo),
+        (&storage.name, Capability::StorageWrite),
     ] {
         let fresh = host.begin_call(id, capability).unwrap();
         host.finish_call(id, fresh, capability).unwrap();
@@ -233,7 +240,7 @@ fn authorization_lock_requires_each_plugin_to_receive_new_approval_and_activatio
 #[test]
 fn repeated_lifecycle_churn_rejects_old_work_and_never_inherits_grants() {
     let manifest = Manifest::parse(MANIFEST).unwrap();
-    let id = &manifest.id;
+    let id = &manifest.name;
     let mut host = Host::new().unwrap();
     for _ in 0..1024 {
         host.install(manifest.clone()).unwrap();
@@ -296,6 +303,10 @@ fn shared_manifest_fixtures_match_rust() {
                 case["manifest"]["repository"]
             );
             assert_eq!(
+                manifest.author.as_deref(),
+                case["manifest"]["author"].as_str()
+            );
+            assert_eq!(
                 manifest.description.as_deref(),
                 case["manifest"]["description"].as_str()
             );
@@ -349,11 +360,11 @@ fn exact_byte_identifier_and_unicode_boundaries_are_enforced() {
     assert!(Manifest::parse(&(text + " ")).is_err());
 
     let mut manifest = Manifest::parse(MANIFEST).unwrap();
-    manifest.id = format!("dev.{}", "a".repeat(92));
+    manifest.name = format!("dev.{}", "a".repeat(92));
     assert!(manifest.validate().is_ok());
-    manifest.id.push('a');
+    manifest.name.push('a');
     assert!(manifest.validate().is_err());
-    manifest.id = "dev.ekdys.probe".into();
+    manifest.name = "dev.ekdys.probe".into();
     manifest.permissions[0].purpose = "字".repeat(85) + "a";
     assert!(manifest.validate().is_ok());
     manifest.permissions[0].purpose.push('a');
@@ -374,7 +385,7 @@ fn manifest_rejects_raw_duplicates_bad_unicode_and_size() {
             "\"formatVersion\": 1",
             "\"formatVersion\": 1, \"formatVersion\": 1",
         ),
-        MANIFEST.replace("\"id\":", "\"\\u0069d\":\"dev.ekdys.other\", \"id\":"),
+        MANIFEST.replace("\"name\":", "\"\\u006eame\":\"dev.ekdys.other\", \"name\":"),
         MANIFEST.replace(
             "\"scope\": \"self\"",
             "\"scope\":\"self\",\"scope\":\"self\"",
@@ -471,7 +482,7 @@ fn optional_denial_does_not_grant_it_or_block_required_capability() {
 #[test]
 fn storage_access_requires_separate_current_grants_and_recovers_without_old_tickets() {
     let mut manifest = Manifest::parse(MANIFEST).unwrap();
-    manifest.id = "dev.ekdys.storage".into();
+    manifest.name = "dev.ekdys.storage".into();
     manifest.permissions = [
         Capability::RecordRead,
         Capability::RecordWrite,
@@ -486,7 +497,7 @@ fn storage_access_requires_separate_current_grants_and_recovers_without_old_tick
         permission
     })
     .collect();
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest).unwrap();
     for capability in [Capability::RecordRead, Capability::RecordWrite] {
@@ -584,7 +595,7 @@ fn undeclared_grants_and_programmatically_invalid_manifests_are_rejected() {
     manifest
         .permissions
         .retain(|p| p.capability == Capability::Echo);
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest.clone()).unwrap();
     assert_eq!(
@@ -598,7 +609,7 @@ fn undeclared_grants_and_programmatically_invalid_manifests_are_rejected() {
         host.begin_call(&id, Capability::Status),
         Err(HostError::Undeclared)
     ));
-    manifest.id = "invalid".into();
+    manifest.name = "invalid".into();
     assert_eq!(host.install(manifest), Err(HostError::InvalidManifest));
 }
 
@@ -671,7 +682,7 @@ fn disable_reenable_and_uninstall_reinstall_never_resurrect_tickets() {
 fn tickets_cannot_cross_hosts_or_plugins() {
     let (mut host, id) = enabled();
     let mut second = Manifest::parse(MANIFEST).unwrap();
-    second.id = "dev.ekdys.second".into();
+    second.name = "dev.ekdys.second".into();
     host.install(second).unwrap();
     host.decide("dev.ekdys.second", Capability::Echo, Consent::Allow, TTL)
         .unwrap();
@@ -710,11 +721,11 @@ fn conflicts_limits_and_invalid_grant_lifetime_preserve_existing_state() {
     host.finish_call(&id, ticket, Capability::Echo).unwrap();
     for index in 1..128 {
         let mut m = Manifest::parse(MANIFEST).unwrap();
-        m.id = format!("dev.ekdys.p{index}");
+        m.name = format!("dev.ekdys.p{index}");
         host.install(m).unwrap();
     }
     let mut m = Manifest::parse(MANIFEST).unwrap();
-    m.id = "dev.ekdys.over-limit".into();
+    m.name = "dev.ekdys.over-limit".into();
     assert_eq!(host.install(m.clone()), Err(HostError::Capacity));
     assert_eq!(host.plugin_count(), 128);
     host.uninstall(&id).unwrap();

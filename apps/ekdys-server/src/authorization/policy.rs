@@ -117,7 +117,7 @@ impl AuthorizationPolicy {
     }
 
     /// Resolve only the exact admitted artifact. Its manifest digest binds the
-    /// capability scopes, purposes, publisher and actual source bytes as well.
+    /// capability scopes, purposes, attribution and actual source bytes as well.
     /// Absence means deny all; an explicit but different artifact is an error.
     pub fn allowed_capabilities(&self, package: &Package) -> Result<&[Capability], &'static str> {
         if package.manifest().target != "server" {
@@ -128,7 +128,7 @@ impl AuthorizationPolicy {
         };
         let Some(policy) = packages
             .iter()
-            .find(|policy| policy.id == package.manifest().id)
+            .find(|policy| policy.id == package.manifest().name)
         else {
             return Ok(&[]);
         };
@@ -159,7 +159,7 @@ impl AuthorizationPolicy {
         };
         for policy in packages {
             if !application.into_iter().chain(extension).any(|package| {
-                package.manifest().id == policy.id && *package.sha256() == policy.package_hash
+                package.manifest().name == policy.id && *package.sha256() == policy.package_hash
             }) {
                 return Err("authorization_package_selection_mismatch");
             }

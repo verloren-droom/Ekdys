@@ -63,7 +63,7 @@ impl Package {
         drop(bytes);
         check()?;
         let package = Self::from_parts_with_resources(manifest, source, resources)?;
-        if package.manifest().entry != entry {
+        if package.manifest().main != entry {
             return Err(INVALID);
         }
         check()?;

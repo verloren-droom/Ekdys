@@ -59,7 +59,7 @@ fn host() -> Host {
         "../../../../tests/fixtures/plugins/probe-js/plugin.json"
     ))
     .unwrap();
-    manifest.id = PLUGIN.into();
+    manifest.name = PLUGIN.into();
     manifest.permissions = [
         Capability::MediaDecode,
         Capability::StorageRead,

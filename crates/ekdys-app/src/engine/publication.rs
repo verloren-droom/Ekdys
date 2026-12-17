@@ -278,7 +278,7 @@ impl Engine {
         let (_, _, _, key) = request.identity();
         let ticket = self
             .host
-            .begin_call(&self.app.manifest().id, Capability::AppHandle)
+            .begin_call(&self.app.manifest().name, Capability::AppHandle)
             .map_err(|error| error.code())?;
         let identity = EventKey::new(
             *self.app.sha256(),
@@ -297,7 +297,7 @@ impl Engine {
             // No earlier selection owner exists, so no management or Store work
             // can interleave this read with its final authorization and receipt.
             self.host
-                .finish_call(&self.app.manifest().id, ticket, Capability::AppHandle)
+                .finish_call(&self.app.manifest().name, ticket, Capability::AppHandle)
                 .map_err(|error| error.code())?;
             Self::check_request(control)?;
             let Request::Publish {
@@ -437,11 +437,11 @@ impl Engine {
             debug_assert!(evaluated.is_none());
             Self::check_request(control)?;
             self.host
-                .validate_call(&self.app.manifest().id, &ticket, Capability::AppHandle)
+                .validate_call(&self.app.manifest().name, &ticket, Capability::AppHandle)
                 .map_err(|error| error.code())?;
             let record = self.read_publication(&subject, key, &identity)?;
             self.host
-                .finish_call(&self.app.manifest().id, ticket, Capability::AppHandle)
+                .finish_call(&self.app.manifest().name, ticket, Capability::AppHandle)
                 .map_err(|error| error.code())?;
             Self::check_request(control)?;
             return match (record, &request) {
@@ -470,7 +470,7 @@ impl Engine {
         let output = PublishedEvent::parse(&raw)?;
         Self::check_request(control)?;
         self.host
-            .validate_call(&self.app.manifest().id, &ticket, Capability::AppHandle)
+            .validate_call(&self.app.manifest().name, &ticket, Capability::AppHandle)
             .map_err(|error| error.code())?;
         if self.revision != revision || self.input_revision != input_revision {
             return Err("stale_revision");
@@ -510,7 +510,7 @@ impl Engine {
             .begin_event_write(&self.host, &identity, &encoded)?;
         let authorized = self
             .host
-            .finish_call(&self.app.manifest().id, ticket, Capability::AppHandle)
+            .finish_call(&self.app.manifest().name, ticket, Capability::AppHandle)
             .map_err(|error| error.code())
             .and_then(|()| Self::check_request(control));
         if let Err(error) = authorized {

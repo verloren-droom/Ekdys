@@ -1,4 +1,4 @@
-import type { JsonValue, StorageAction, StorageTransform } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { JsonValue, StorageAction, StorageTransform } from "@ekdys/plugin-sdk";
 
 export type Fields = Record<string, JsonValue>;
 

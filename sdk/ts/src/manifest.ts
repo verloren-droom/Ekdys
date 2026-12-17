@@ -75,7 +75,7 @@ export interface PermissionRequest {
  * data or APIs. A required provider must be enabled and remain authorized.
  */
 export interface PluginDependency {
-  id: string;
+  name: string;
   version: string;
   required: boolean;
 }
@@ -91,15 +91,15 @@ export interface PluginResource {
 
 export interface PluginManifest {
   formatVersion: typeof MANIFEST_VERSION;
-  id: string;
+  name: string;
   version: string;
-  publisher: string;
+  author?: string;
   description?: string;
   /** HTTPS repository URL with an optional #release=PLUGIN_SLUG selector. */
   repository?: string;
   apiVersion: typeof API_VERSION;
   target: "server" | "client";
-  entry: "plugin.js" | "plugin.lua";
+  main: "plugin.js";
   permissions: PermissionRequest[];
   dependencies?: PluginDependency[];
   contributions?: PluginContribution[];
@@ -165,15 +165,14 @@ export function parseManifest(text: string): PluginManifest {
   const manifest = record(readJson(text, MAX_MANIFEST_BYTES, "invalid_manifest"), "$");
   rejectDuplicateKeys(text, "invalid_manifest");
   exactFields(manifest, [
-    "formatVersion", "id", "version", "publisher", "apiVersion", "target", "entry", "permissions",
-  ], "$", ["description", "repository", "dependencies", "contributions", "resources"]);
+    "formatVersion", "name", "version", "apiVersion", "target", "main", "permissions",
+  ], "$", ["author", "description", "repository", "dependencies", "contributions", "resources"]);
   if (manifest.formatVersion !== MANIFEST_VERSION) invalid("$.formatVersion", "unsupported manifest version");
-  identifier(manifest.id, "$.id");
+  identifier(manifest.name, "$.name");
   if (!validVersion(manifest.version)) invalid("$.version", "invalid product version");
-  identifier(manifest.publisher, "$.publisher");
   if (manifest.apiVersion !== API_VERSION) invalid("$.apiVersion", "unsupported host API version");
   if (manifest.target !== "server" && manifest.target !== "client") invalid("$.target", "unsupported execution target");
-  if (manifest.entry !== "plugin.js" && manifest.entry !== "plugin.lua") invalid("$.entry", "unknown script entry");
+  if (manifest.main !== "plugin.js") invalid("$.main", "expected plugin.js");
   if (!Array.isArray(manifest.permissions) || manifest.permissions.length > 8) {
     invalid("$.permissions", "expected an array of at most 8 permissions");
   }
@@ -203,17 +202,16 @@ export function parseManifest(text: string): PluginManifest {
       invalid(`${path}.purpose`, "expected nonempty text of at most 256 UTF-8 bytes without controls");
     }
     if (typeof permission.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
-    if (permission.required && (optionalDevices.some(id => id === capability) || peer.some(id => id === capability))) invalid(`${path}.required`, "capability requires optional access");
+    if (permission.required && (optionalDevices.some(name => name === capability) || peer.some(name => name === capability))) invalid(`${path}.required`, "capability requires optional access");
     permissions.push({ capability, scope: permission.scope as PermissionRequest["scope"], purpose: permission.purpose, required: permission.required });
   }
   const result: PluginManifest = {
     formatVersion: manifest.formatVersion,
-    id: manifest.id,
+    name: manifest.name,
     version: manifest.version,
-    publisher: manifest.publisher,
     apiVersion: manifest.apiVersion,
     target: manifest.target,
-    entry: manifest.entry,
+    main: manifest.main,
     permissions,
   };
   if (Object.hasOwn(manifest, "resources")) {
@@ -248,6 +246,12 @@ export function parseManifest(text: string): PluginManifest {
     if (typeof url !== "string" || !validRepositoryLocation(url)) invalid("$.repository", "expected an HTTPS repository and a valid release selector");
     result.repository = url;
   }
+  if (Object.hasOwn(manifest, "author")) {
+    if (!displayTitle(manifest.author)) {
+      invalid("$.author", "expected a visible name of at most 128 UTF-8 bytes");
+    }
+    result.author = manifest.author;
+  }
   if (Object.hasOwn(manifest, "description")) {
     if (!displayTitle(manifest.description, 512)) {
       invalid("$.description", "expected visible single-line text of at most 512 UTF-8 bytes");
@@ -259,18 +263,18 @@ export function parseManifest(text: string): PluginManifest {
       invalid("$.dependencies", "expected an array of at most 8 dependencies");
     }
     const dependencies: PluginDependency[] = [];
-    const dependencyIds = new Set<string>();
+    const dependencyNames = new Set<string>();
     for (const [index, raw] of manifest.dependencies.entries()) {
       const path = `$.dependencies[${index}]`;
       const dependency = record(raw, path);
-      exactFields(dependency, ["id", "version", "required"], path);
-      identifier(dependency.id, `${path}.id`);
-      if (dependency.id === manifest.id) invalid(`${path}.id`, "self dependency");
-      if (dependencyIds.has(dependency.id)) invalid(`${path}.id`, "duplicate dependency");
+      exactFields(dependency, ["name", "version", "required"], path);
+      identifier(dependency.name, `${path}.name`);
+      if (dependency.name === manifest.name) invalid(`${path}.name`, "self dependency");
+      if (dependencyNames.has(dependency.name)) invalid(`${path}.name`, "duplicate dependency");
       if (!validVersion(dependency.version)) invalid(`${path}.version`, "invalid dependency version");
       if (typeof dependency.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
-      dependencyIds.add(dependency.id);
-      dependencies.push({ id: dependency.id, version: dependency.version, required: dependency.required });
+      dependencyNames.add(dependency.name);
+      dependencies.push({ name: dependency.name, version: dependency.version, required: dependency.required });
     }
     result.dependencies = dependencies;
   }
@@ -278,11 +282,11 @@ export function parseManifest(text: string): PluginManifest {
     const contributions = validateContributions(manifest.contributions, () =>
       invalid("$.contributions", "invalid contribution declaration"));
     if (contributions.some(contribution => contribution.type === "ui.server-connection") &&
-        (manifest.target !== "client" || manifest.id.length > 64)) {
+        (manifest.target !== "client" || manifest.name.length > 64)) {
       invalid("$.contributions", "server connection requires a client plugin ID of at most 64 bytes");
     }
     if (contributions.some(contribution => contribution.type === "ui.administration") &&
-        (manifest.target !== "server" || manifest.id.length > 64)) {
+        (manifest.target !== "server" || manifest.name.length > 64)) {
       invalid("$.contributions", "administration requires a server plugin ID of at most 64 bytes");
     }
     if (contributions.some(contribution => contribution.type === "api.export") &&
@@ -304,7 +308,7 @@ export function parseManifest(text: string): PluginManifest {
     invalid("$.contributions", "account invocation requires a server connection declaration");
   }
   const provider = apiProvider(permissions.find(item => item.capability === "host.app.invoke")?.scope);
-  if (provider && !result.dependencies?.some(dependency => dependency.id === provider)) {
+  if (provider && !result.dependencies?.some(dependency => dependency.name === provider)) {
     invalid("$.dependencies", "API invocation requires a declared provider dependency");
   }
   return result;

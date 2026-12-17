@@ -90,7 +90,7 @@ test("JS and compiled TS widgets produce the same mount and action transitions",
   for (const directory of ["widget-js", "widget-ts"]) {
     const source = await read(`tests/fixtures/plugins/${directory}/plugin.js`);
     const manifest = parseManifest(await read(`tests/fixtures/plugins/${directory}/plugin.json`));
-    assert.equal(manifest.id, "dev.ekdys.widget");
+    assert.equal(manifest.name, "dev.ekdys.widget");
     assert.deepEqual(manifest.permissions.map(({ capability, scope, required }) => ({ capability, scope, required })), [
       { capability: "host.echo", scope: "self", required: true },
     ]);

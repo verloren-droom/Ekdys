@@ -123,23 +123,23 @@ fn administer_chat(with_registration: bool) {
         Action::StartApplication,
         Action::Status,
         plugin_command(
-            &manifest.id,
+            &manifest.name,
             json!({"operation":"word_add","value":"fixture"}),
         ),
         storage(hex(package.sha256()), Inspect),
         storage(hex(package.sha256()), ClearCache),
         storage(hex(package.sha256()), DeleteData),
-        plugin_command(&manifest.id, json!({"operation":"policy"})),
-        plugin_command(&manifest.id, json!({"operation":"account_list"})),
-        plugin_command(&manifest.id, json!({"operation":"mute","value":first})),
-        plugin_command(&manifest.id, json!({"operation":"mute_states"})),
-        plugin_command(&manifest.id, json!({"operation":"unmute","value":first})),
-        plugin_command(&manifest.id, json!({"operation":"group_list"})),
+        plugin_command(&manifest.name, json!({"operation":"policy"})),
+        plugin_command(&manifest.name, json!({"operation":"account_list"})),
+        plugin_command(&manifest.name, json!({"operation":"mute","value":first})),
+        plugin_command(&manifest.name, json!({"operation":"mute_states"})),
+        plugin_command(&manifest.name, json!({"operation":"unmute","value":first})),
+        plugin_command(&manifest.name, json!({"operation":"group_list"})),
         Action::StopApplication,
         storage(hex(package.sha256()), Inspect),
         storage(hex(package.sha256()), DeleteData),
         Action::StartApplication,
-        plugin_command(&manifest.id, json!({"operation":"policy"})),
+        plugin_command(&manifest.name, json!({"operation":"policy"})),
         Action::Stop,
     ];
     if with_registration {
@@ -446,7 +446,7 @@ fn administer_chat(with_registration: bool) {
                 assert_eq!(
                     result["plugins"]["application"],
                     json!({
-                        "id":manifest.id, "state":"enabled", "call_error":null, "administration":true
+                        "id":manifest.name, "state":"enabled", "call_error":null, "administration":true
                     })
                 );
             }
@@ -622,7 +622,7 @@ pub(super) fn chat_deployment(
     let mut deployment = Deployment::new();
     deployment.payload["authorization"] = Value::Array(
         std::iter::once(package).chain(consumer).map(|package| json!({
-            "id": package.manifest().id,
+            "id": package.manifest().name,
             "packageHash": hex(package.sha256()),
             "capabilities": package.manifest().permissions.iter().map(|p| p.capability).collect::<Vec<_>>()
         })).collect()
@@ -723,7 +723,7 @@ fn prepare_store(directory: &Path, manifest: &ekdys_core::Manifest) -> (PathBuf,
     }
     let context = Context::new(
         [73; 16],
-        &manifest.id,
+        &manifest.name,
         "subject:chat",
         Limits::new(4096, 64 * 1024 * 1024).unwrap(),
     )
@@ -733,19 +733,19 @@ fn prepare_store(directory: &Path, manifest: &ekdys_core::Manifest) -> (PathBuf,
         .unwrap()
         .create(&path, Zeroizing::new(STORAGE_ROOT))
         .unwrap();
-    let reference = StorageReference::load(&path, &hash, &manifest.id).unwrap();
+    let reference = StorageReference::load(&path, &hash, &manifest.name).unwrap();
     let mut host = Host::new().unwrap();
     host.install(manifest.clone()).unwrap();
     for capability in [Capability::AppHandle, Capability::StorageWrite] {
         host.decide(
-            &manifest.id,
+            &manifest.name,
             capability,
             Consent::Allow,
             Duration::from_secs(60),
         )
         .unwrap();
     }
-    host.enable(&manifest.id).unwrap();
+    host.enable(&manifest.name).unwrap();
     let mut store = Store::create(
         reference.database_path(),
         reference.unseal(Zeroizing::new(STORAGE_ROOT)).unwrap(),

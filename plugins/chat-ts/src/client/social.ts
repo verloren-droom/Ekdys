@@ -1,4 +1,4 @@
-import { languageAlternatives,type WidgetHandler, type WidgetInput, type WidgetLocalization, type WidgetSnapshot, type WidgetView, type JsonValue, parseJsonValue, utf8Bytes} from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { languageAlternatives,type WidgetHandler, type WidgetInput, type WidgetLocalization, type WidgetSnapshot, type WidgetView, type JsonValue, parseJsonValue, utf8Bytes} from "@ekdys/plugin-sdk";
 
 import {connected, resumableConversation, type ConnectionMessages} from "./connected.js";
 import {accountName} from "./account-name.js";

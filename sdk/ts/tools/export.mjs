@@ -20,7 +20,7 @@ async function previousBuild(output, replace) {
     const entries = await readdir(join(output, item.name), { withFileTypes: true });
     if (item.name === "release") {
       if (entries.some(file => !file.isFile() ||
-          !/^(?:checksums\.json|[a-z0-9-]+-(?:client|server)-v\d+\.\d+\.\d+\.tar\.gz|\.DS_Store)$/u.test(file.name))) {
+          !/^(?:checksums\.json|[a-z0-9-]+(?:\.[a-z][a-z0-9-]*)*-(?:client|server)-v\d+\.\d+\.\d+\.tar\.gz|\.DS_Store)$/u.test(file.name))) {
         throw invalid;
       }
       continue;
@@ -86,28 +86,26 @@ export async function checkDestination(project, output, replace) {
 }
 
 export async function writePackage(directory, { manifest, resources, parsed }, source, archive) {
-  const files = { "plugin.json": manifest, [parsed.entry]: source };
+  const files = { "plugin.json": manifest, [parsed.main]: source };
   if (resources.length) files["resources.bin"] = resources;
   for (const [name, data] of Object.entries(files)) {
     await writeFile(join(directory, name), data, { flag: "wx" });
   }
-  if (archive) {
-    return {
-      packageSha256: packageSha256(manifest, source),
-      archiveSha256: await writeArchive(archive, files),
-    };
-  }
+  return {
+    packageSha256: packageSha256(manifest, source),
+    archiveSha256: await writeArchive(archive, files),
+  };
 }
 
-// Package an already compiled JS or Lua entry without rewriting its identity.
+// Preserve the compiled script and manifest bytes when repacking a build.
 export async function packDirectory(directory, output) {
   const manifest = await readBytes(join(directory, "plugin.json"), MAX_MANIFEST_BYTES);
   const parsed = parseManifest(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(manifest));
-  const source = await readBytes(join(directory, parsed.entry), maxScriptBytes);
-  if (!isUtf8(source)) throw new Error(`Invalid UTF-8 in ${parsed.entry}`);
+  const source = await readBytes(join(directory, parsed.main), maxScriptBytes);
+  if (!isUtf8(source)) throw new Error(`Invalid UTF-8 in ${parsed.main}`);
   const prepared = parsed.resources
     ? { parsed, manifest, resources: await verifiedResources(directory, parsed) }
-    : await prepareResources(directory, parsed, undefined, manifest);
+    : await prepareResources(directory, parsed, { original: manifest });
   const digests = await publish(output, false, staging =>
     writePackage(staging, prepared, source, join(staging, "ekdys-plugin.tar.gz")));
   return { sha256: digests.packageSha256, archiveSha256: digests.archiveSha256 };

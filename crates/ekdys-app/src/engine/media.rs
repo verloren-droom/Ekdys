@@ -128,7 +128,7 @@ impl Engine {
         self.validate_input_revisions(view, input.revision, input.input_revision)
             .map_err(authorize)?;
         Self::validate_public_input(view, &input.action, &input.value).map_err(authorize)?;
-        let plugin = self.app.manifest().id.clone();
+        let plugin = self.app.manifest().name.clone();
         let retained = [
             self.host
                 .begin_call(&plugin, CAPS[0])

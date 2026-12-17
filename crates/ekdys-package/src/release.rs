@@ -209,7 +209,7 @@ impl SelectedRelease {
 impl Package {
     fn require_selected_release(&self, release: &SelectedRelease) -> Result<(), &'static str> {
         if encode_hex(&self.sha256) != release.package_sha256
-            || self.manifest.id != release.plugin_id
+            || self.manifest.name != release.plugin_id
             || self.manifest.version != release.package_version
         {
             return Err("package_release_artifact_mismatch");

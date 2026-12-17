@@ -759,7 +759,7 @@ class _InspectionConnection extends CliConnection {
           throw const FormatException('package_reference_mismatch');
         }
         return (
-          id: 'dev.ekdys.fixture',
+          name: 'dev.ekdys.fixture',
           version: '1.0.0',
           sha256: packageSha256,
           archiveSha256: archiveSha256,
@@ -1879,7 +1879,7 @@ void main() {
       bridge.library.items = [plugin];
       bridge
         ..status = BridgeStatus.active
-        ..plugin = plugin.id
+        ..plugin = plugin.name
         ..view = PluginView(
           1,
           'Chat service is offline',
@@ -1978,7 +1978,7 @@ void main() {
                 'sequence': 1,
                 'widgetId': 1,
                 'status': 'consent',
-                'plugin': plugin.id,
+                'plugin': plugin.name,
                 'confirmationSeconds': 60,
                 'lifetimeSeconds': 1800,
                 'permissions': [
@@ -2646,7 +2646,7 @@ void main() {
       await highlight([]);
       expect(pluginHighlight, findsNothing);
       final bytes = Uint8List.fromList([1, 2, 3]);
-      final manifest = utf8.encode('{"id":"dev.ekdys.chat-ts"}');
+      final manifest = utf8.encode('{"name":"dev.ekdys.chat-ts"}');
       for (final archive in [false, true]) {
         final response = messenger.handlePlatformMessage(
           platform.name,
@@ -2862,7 +2862,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(badgeReads, isEmpty);
       expect(entryReads, isEmpty);
-      final id = plugins.first.id;
+      final id = plugins.first.name;
       await tester.tap(find.byKey(ValueKey('plugin-menu-$id')));
       await tester.pumpAndSettle();
       expect(badgeReads, [id]);

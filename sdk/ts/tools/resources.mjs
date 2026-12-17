@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { MAX_PLUGIN_RESOURCES, MAX_RESOURCE_BYTES, MAX_RESOURCES_BYTES, parseManifest } from "../dist/ekdys-sdk.js";
-import { info, jsonBytes, readBytes } from "./files.mjs";
+import { info, readBytes } from "./files.mjs";
 
 function digest(data) {
   return createHash("sha256").update(data).digest("hex");
 }
 
-export async function prepareResources(directory, manifest, shared, original) {
+export async function prepareResources(directory, manifest, { shared, original, selected } = {}) {
   const files = new Map();
   let size = 0;
   for (const folder of [join(directory, "resources"), shared]) {
@@ -18,6 +18,7 @@ export async function prepareResources(directory, manifest, shared, original) {
     if (!metadata.isDirectory()) throw new Error(`${folder}: expected source resources only`);
     for await (const item of await opendir(folder)) {
       const { name } = item;
+      if (selected && !selected.has(name)) continue;
       if (!item.isFile() || files.has(name)) throw new Error(`${folder}: expected a distinct regular file: ${name}`);
       const path = join(folder, name);
       const bytes = (await info(path))?.size;
@@ -40,7 +41,7 @@ export async function prepareResources(directory, manifest, shared, original) {
     table.push({ name, bytes, sha256: digest(data) });
     offset += bytes;
   }
-  const rendered = jsonBytes(table.length ? { ...manifest, resources: table } : manifest);
+  const rendered = Buffer.from(JSON.stringify(table.length ? { ...manifest, resources: table } : manifest));
   const parsed = parseManifest(rendered.toString("utf8"));
   return { parsed, manifest: rendered, resources };
 }

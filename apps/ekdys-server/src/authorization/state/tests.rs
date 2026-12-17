@@ -809,8 +809,8 @@ fn unsafe_files_and_missing_state_are_rejected_without_initialization_fallback()
 
 fn permission_package(scope: &str, purpose: &str, required: bool, source: &str) -> Package {
     let manifest = serde_json::json!({
-        "formatVersion":1,"id":"dev.test.permissions","version":"0.1.1",
-        "publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js",
+        "formatVersion":1,"name":"dev.test.permissions","version":"0.1.1",
+        "apiVersion":1,"target":"server","main":"plugin.js",
         "permissions":[{"capability":"host.event.read","scope":scope,"purpose":purpose,"required":required}]
     }).to_string();
     crate::test_support::package(&manifest, source)

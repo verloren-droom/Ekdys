@@ -49,15 +49,16 @@ test("package resources retain exact declarations and the SDK calls the current 
   assert.equal(resources.readText("missing.txt"), null);
 });
 
-test("shared manifest fixtures agree with the SDK validator", async () => {
+test("the SDK accepts valid JavaScript manifests from the shared host fixtures", async () => {
   const cases = JSON.parse(await read("tests/fixtures/plugin-manifests.json"));
   const covered = new Set(cases.filter(item => item.valid)
     .flatMap(item => item.manifest.permissions.map(p => p.capability)));
   assert.deepEqual([...covered].sort(), [...CAPABILITIES].sort());
   for (const fixture of cases) {
     const run = () => parseManifest(JSON.stringify(fixture.manifest));
-    if (fixture.valid) {
+    if (fixture.valid && fixture.manifest.main === "plugin.js") {
       const parsed = run();
+      assert.equal(parsed.author, fixture.manifest.author, fixture.name);
       assert.equal(parsed.description, fixture.manifest.description, fixture.name);
       assert.equal(parsed.repository, fixture.manifest.repository, fixture.name);
     } else assert.throws(run, ValidationError, fixture.name);
@@ -91,7 +92,7 @@ test("manifest parser rejects malformed, oversized, unknown, and duplicate reque
   assert.throws(() => parseManifest(JSON.stringify({ ...value, confirmed: true })), ValidationError);
   assert.throws(() => parseManifest(JSON.stringify({ ...value, permissions: [value.permissions[0], value.permissions[0]] })), ValidationError);
   assert.throws(() => parseManifest(manifest.replace('"formatVersion": 1', '"formatVersion": 1, "formatVersion": 1')), ValidationError);
-  assert.throws(() => parseManifest(manifest.replace('"id":', '"\\u0069d":"dev.ekdys.other", "id":')), ValidationError);
+  assert.throws(() => parseManifest(manifest.replace('"name":', '"\\u006eame":"dev.ekdys.other", "name":')), ValidationError);
   assert.throws(() => parseManifest(manifest.replace('"scope": "self"', '"scope": "self", "scope": "self"')), ValidationError);
 });
 
@@ -102,7 +103,7 @@ test("manifest dependencies preserve omission and accept bounded required and op
     ...value, dependencies: [],
   });
   const dependencies = Array.from({ length: 8 }, (_, index) => ({
-    id: `dev.ekdys.provider-${index}`,
+    name: `dev.ekdys.provider-${index}`,
     version: "0.1.1",
     required: index % 2 === 0,
   }));
@@ -113,21 +114,21 @@ test("manifest dependencies preserve omission and accept bounded required and op
 
 test("manifest dependencies reject invalid shapes, identities, versions and duplicate declarations", () => {
   const value = JSON.parse(manifest);
-  const dependency = { id: "dev.ekdys.provider", version: "0.1.1", required: true };
+  const dependency = { name: "dev.ekdys.provider", version: "0.1.1", required: true };
   for (const dependencies of [
     null, {}, true, "dev.ekdys.provider", [null], [[]], ["dev.ekdys.provider"],
-    Array.from({ length: 9 }, (_, index) => ({ ...dependency, id: `dev.ekdys.provider-${index}` })),
-    [{ ...dependency, id: value.id }],
+    Array.from({ length: 9 }, (_, index) => ({ ...dependency, name: `dev.ekdys.provider-${index}` })),
+    [{ ...dependency, name: value.name }],
     [dependency, { ...dependency, required: false }],
-    [{ ...dependency, id: "dev.Upper" }],
-    [{ ...dependency, id: "provider" }],
-    [{ ...dependency, id: "dev." + "a".repeat(93) }],
-    [{ ...dependency, id: "dev.provider\ud800" }],
+    [{ ...dependency, name: "dev.Upper" }],
+    [{ ...dependency, name: "provider" }],
+    [{ ...dependency, name: "dev." + "a".repeat(93) }],
+    [{ ...dependency, name: "dev.provider\ud800" }],
     [{ ...dependency, version: "^0.1.1" }],
     [{ ...dependency, version: "0.02.0" }],
     [{ ...dependency, required: "true" }],
-    [{ id: dependency.id, version: dependency.version }],
-    [{ id: dependency.id, required: true }],
+    [{ name: dependency.name, version: dependency.version }],
+    [{ name: dependency.name, required: true }],
     [{ version: dependency.version, required: true }],
     [{ ...dependency, target: "server" }],
   ]) {
@@ -142,7 +143,7 @@ test("manifest dependencies reject invalid shapes, identities, versions and dupl
 test("manifest and exact dependency versions are independent of the SDK version", () => {
   const value = JSON.parse(manifest);
   const next = { ...value, version: "2.10.3", dependencies: [
-    { id: "dev.ekdys.provider", version: "1.0.0", required: true },
+    { name: "dev.ekdys.provider", version: "1.0.0", required: true },
   ] };
   assert.deepEqual(parseManifest(JSON.stringify(next)), next);
   for (const version of ["02.10.3", "2.10.3\n", "2.10", "v2.10.3", "2.10.3-beta"]) {
@@ -153,10 +154,10 @@ test("manifest and exact dependency versions are independent of the SDK version"
 test("manifest dependency JSON rejects ambiguous keys before normalization", () => {
   const value = JSON.parse(manifest);
   const prefix = JSON.stringify(value).slice(0, -1);
-  const dependency = '{"id":"dev.ekdys.provider","version":"0.1.1","required":true}';
+  const dependency = '{"name":"dev.ekdys.provider","version":"0.1.1","required":true}';
   for (const text of [
     `${prefix},"dependencies":[],"dependencies":[${dependency}]}`,
-    `${prefix},"dependencies":[${dependency.replace('"id":', '"\\u0069d":"dev.ekdys.other","id":')}]}`,
+    `${prefix},"dependencies":[${dependency.replace('"name":', '"\\u006eame":"dev.ekdys.other","name":')}]}`,
     `${prefix},"dependencies":[${dependency.replace('"required":true', '"required":false,"required":true')}]}`,
   ]) {
     assert.throws(() => parseManifest(text), ValidationError);

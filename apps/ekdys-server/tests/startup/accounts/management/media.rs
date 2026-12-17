@@ -20,7 +20,7 @@ fn administrator_media_terminal_rejects_bad_selections_and_commits_grant_revoke_
     let storage_directory = Directory::new();
     let context = Context::new(
         [31; 16],
-        &package.manifest().id,
+        &package.manifest().name,
         "media:terminal",
         Limits::new(4, 262144).unwrap(),
     )
@@ -35,21 +35,21 @@ fn administrator_media_terminal_rejects_bad_selections_and_commits_grant_revoke_
     let reference = StorageReference::load(
         &reference_directory.path(),
         &reference_hash,
-        &package.manifest().id,
+        &package.manifest().name,
     )
     .unwrap();
     let mut host = Host::new().unwrap();
     host.install(package.manifest().clone()).unwrap();
     for capability in [Capability::AppHandle, Capability::StorageWrite] {
         host.decide(
-            &package.manifest().id,
+            &package.manifest().name,
             capability,
             Consent::Allow,
             Duration::from_secs(60),
         )
         .unwrap();
     }
-    host.enable(&package.manifest().id).unwrap();
+    host.enable(&package.manifest().name).unwrap();
     let mut store = Store::create(
         reference.database_path(),
         reference.unseal(zeroize::Zeroizing::new([31; 32])).unwrap(),
@@ -76,7 +76,7 @@ fn administrator_media_terminal_rejects_bad_selections_and_commits_grant_revoke_
     let private_storage = Directory::new();
     let private_context = Context::new(
         [32; 16],
-        &package.manifest().id,
+        &package.manifest().name,
         current["id"].as_str().unwrap(),
         Limits::new(4, 262144).unwrap(),
     )
@@ -95,7 +95,7 @@ fn administrator_media_terminal_rejects_bad_selections_and_commits_grant_revoke_
             "package":package_path,"packageHash":hex(package.sha256()),
             "reference":reference_directory.path(),"referenceHash":reference_hash,
         "privateReference":private_reference.path(),"privateReferenceHash":private_hash,
-            "store":storage_directory.path(),"plugin":package.manifest().id,"storeId":hex(&[31;16]),"archive":archive.path(),
+            "store":storage_directory.path(),"plugin":package.manifest().name,"storeId":hex(&[31;16]),"archive":archive.path(),
         }))
         .unwrap(),
     );

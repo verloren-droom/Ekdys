@@ -14,8 +14,8 @@ fn actual_account_plugin_sessions_isolate_suspend_and_reopen() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/plugins/peer-ts");
     let chat_package = ekdys_package::Package::read(&chat).unwrap();
     let peer_package = ekdys_package::Package::read(&peer).unwrap();
-    let chat_id = &chat_package.manifest().id;
-    let peer_id = &peer_package.manifest().id;
+    let chat_id = &chat_package.manifest().name;
+    let peer_id = &peer_package.manifest().name;
     let chat_hash = hex(chat_package.sha256());
     let peer_hash = hex(peer_package.sha256());
     let mut policy = vec![2];

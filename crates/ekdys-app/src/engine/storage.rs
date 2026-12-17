@@ -12,7 +12,7 @@ impl Engine {
         if self.storage.is_some() {
             return Err("storage_attached");
         }
-        if context.plugin() != self.app.manifest().id {
+        if context.plugin() != self.app.manifest().name {
             return Err("storage_wrong_application");
         }
         if !self.app.manifest().permissions.iter().any(|permission| {

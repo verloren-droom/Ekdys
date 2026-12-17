@@ -167,8 +167,8 @@ mod tests {
     #[test]
     fn registered_account_receives_the_revision_and_only_its_own_draft() {
         let manifest = json!({
-            "formatVersion": 1, "id": "dev.test.drafts", "version": "0.1.1",
-            "publisher": "dev.test", "apiVersion": 1, "target": "server", "entry": "plugin.js",
+            "formatVersion": 1, "name": "dev.test.drafts", "version": "0.1.1",
+            "apiVersion": 1, "target": "server", "main": "plugin.js",
             "permissions": [
                 {"capability":"host.app.handle","scope":"self","purpose":"Drafts","required":true},
                 {"capability":"host.record.read","scope":"self","purpose":"Read draft","required":false},

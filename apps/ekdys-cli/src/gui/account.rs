@@ -440,7 +440,7 @@ impl<'a> Workspace<'a> {
                 if self
                     .windows
                     .values()
-                    .any(|w| w.runtime.package.manifest().id == package.manifest().id)
+                    .any(|w| w.runtime.package.manifest().name == package.manifest().name)
                 {
                     return Err("gui_widget_stale".into());
                 }
@@ -480,7 +480,7 @@ impl<'a> Workspace<'a> {
                                 }
                             };
                             response["remembered"] = true.into();
-                            response["plugin"] = runtime.package.manifest().id.as_str().into();
+                            response["plugin"] = runtime.package.manifest().name.as_str().into();
                             response["lifetimeSeconds"] = WIDGET_LIFETIME.as_secs().into();
                             response["granted"] = json!(selected);
                         }
@@ -724,7 +724,7 @@ fn evaluate(
     lease: &mut Option<Zeroizing<[u8; 32]>>,
     decisions: Option<&(&dyn Decisions, String)>,
 ) -> Result<String, CallError> {
-    let plugin = &runtime.package.manifest().id;
+    let plugin = &runtime.package.manifest().name;
     let Ok(ticket) = runtime.host.begin_call(plugin, Capability::AccountInvoke) else {
         return runtime.evaluate(input);
     };

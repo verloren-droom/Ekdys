@@ -7,7 +7,7 @@ const MANIFEST: &str = include_str!("../../../../../tests/fixtures/plugins/probe
 
 fn enabled() -> (Host, String) {
     let manifest = Manifest::parse(MANIFEST).unwrap();
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest).unwrap();
     host.decide(
@@ -422,7 +422,7 @@ fn text_input_reuses_revision_and_authorization_with_utf8_limits() {
 #[test]
 fn mount_requires_authorization_before_evaluation_and_rejects_invalid_output() {
     let manifest = Manifest::parse(MANIFEST).unwrap();
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     let mut host = Host::new().unwrap();
     host.install(manifest).unwrap();
     assert_eq!(
@@ -517,18 +517,18 @@ fn tickets_cannot_cross_sessions_hosts_or_plugins() {
     );
     let mut plugin_host = host;
     let mut manifest = Manifest::parse(MANIFEST).unwrap();
-    manifest.id = "dev.ekdys.other".into();
+    manifest.name = "dev.ekdys.other".into();
     plugin_host.install(manifest.clone()).unwrap();
     plugin_host
         .decide(
-            &manifest.id,
+            &manifest.name,
             Capability::Echo,
             Consent::Allow,
             Duration::from_secs(300),
         )
         .unwrap();
-    plugin_host.enable(&manifest.id).unwrap();
-    let mut plugin_session = mounted(&plugin_host, &manifest.id);
+    plugin_host.enable(&manifest.name).unwrap();
+    let mut plugin_session = mounted(&plugin_host, &manifest.name);
     let action = session.action(&plugin_host, 1, "increment").unwrap();
     assert_eq!(
         plugin_session.dispatch(&plugin_host, action, |_| panic!("wrong plugin")),

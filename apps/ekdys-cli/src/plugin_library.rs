@@ -166,11 +166,11 @@ impl Library {
         let mut ids = std::collections::HashSet::new();
         for digest in catalog.packages {
             let manifest = self.selected_manifest(&digest)?;
-            if !ids.insert(manifest.id.clone()) {
+            if !ids.insert(manifest.name.clone()) {
                 return Err(INVALID);
             }
             let can_enable = crate::host::widget::supports_widget(&manifest);
-            let mut item = json!({"id":manifest.id, "version":manifest.version, "sha256":digest,
+            let mut item = json!({"name":manifest.name, "version":manifest.version, "sha256":digest,
                 "canEnable":can_enable, "navigationLabel":manifest.navigation_label().filter(|_| can_enable),
                 "navigationLabels":manifest.navigation_labels().filter(|_| can_enable),
                 "badgeOrder":manifest.navigation_badge_order().filter(|_| can_enable),
@@ -245,7 +245,7 @@ impl Library {
         }
         let mut catalog = self.catalog()?;
         for digest in &catalog.packages {
-            if self.selected_manifest(digest)?.id == package.manifest().id {
+            if self.selected_manifest(digest)?.name == package.manifest().name {
                 return Err("plugin_already_installed");
             }
         }
@@ -272,7 +272,12 @@ impl Library {
         let index = catalog.index(previous)?;
         let old = self.selected_manifest(previous)?;
         let _change = self.lock_package_change(previous)?;
-        packages::validate_candidate(&old, package.manifest())?;
+        packages::validate_candidate(
+            &old.name,
+            &old.target,
+            old.repository.as_deref(),
+            package.manifest(),
+        )?;
         let digest = encode_hex(package.sha256());
         if digest == previous || catalog.packages.contains(&digest) {
             return Err("plugin_update_stale");
@@ -306,7 +311,7 @@ impl Library {
     fn retire(&self, digest: &str, manifest: &Manifest) -> Result<(), &'static str> {
         let names = [
             ekdys_package::PLUGIN_MANIFEST_FILE,
-            manifest.entry.filename(),
+            manifest.main.filename(),
             "source.json",
             ekdys_core::PLUGIN_RESOURCES_FILE,
         ];
@@ -412,9 +417,9 @@ mod tests {
         let source = "globalThis.handle = () => null;";
         for id in ["dev.example.zebra", "dev.example.alpha"] {
             let manifest = json!({
-                "formatVersion": 1, "id": id, "version": "0.1.1",
-                "publisher": "dev.example", "apiVersion": 1, "target": "client",
-                "entry": "plugin.js", "permissions": [],
+                "formatVersion": 1, "name": id, "version": "0.1.1",
+                "apiVersion": 1, "target": "client",
+                "main": "plugin.js", "permissions": [],
             })
             .to_string();
             let digest = ekdys_package::package_sha256(&manifest, source).unwrap();
@@ -428,8 +433,8 @@ mod tests {
         let list = reopened.list().unwrap();
         let rows = list["plugins"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["id"], "dev.example.zebra");
-        assert_eq!(rows[1]["id"], "dev.example.alpha");
+        assert_eq!(rows[0]["name"], "dev.example.zebra");
+        assert_eq!(rows[1]["name"], "dev.example.alpha");
         let first = rows[0]["sha256"].as_str().unwrap();
         let second = rows[1]["sha256"].as_str().unwrap();
         let cancelled_catalog = Catalog {
@@ -465,15 +470,17 @@ mod tests {
         let old = reopened.selected(first).unwrap();
         assert!(matches!(reopened.origin(first).unwrap(), Origin::Local));
         assert_eq!(
-            reopened.installed_manifest(first).unwrap().id,
+            reopened.installed_manifest(first).unwrap().name,
             "dev.example.zebra"
         );
         assert_eq!(
-            reopened.installed_metadata(first).unwrap().0.id,
+            reopened.installed_metadata(first).unwrap().0.name,
             "dev.example.zebra"
         );
         assert!(reopened.logo(first).unwrap().is_none());
-        let manifest = serde_json::to_string(old.manifest()).unwrap();
+        let mut next = old.manifest().clone();
+        next.author = Some("Example Team".into());
+        let manifest = serde_json::to_string(&next).unwrap();
         let updated =
             Package::from_parts(&manifest, "globalThis.handle = () => 1;".into()).unwrap();
         let digest = encode_hex(updated.sha256());
@@ -537,7 +544,7 @@ mod tests {
         let reopened = Library::open(&directory.0).unwrap();
         assert_eq!(reopened.list().unwrap()["plugins"][0]["sha256"], digest);
         assert_eq!(
-            reopened.list().unwrap()["plugins"][1]["id"],
+            reopened.list().unwrap()["plugins"][1]["name"],
             "dev.example.alpha"
         );
         reopened.uninstall(&digest, || Ok(())).unwrap();

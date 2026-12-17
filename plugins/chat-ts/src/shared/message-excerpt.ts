@@ -1,4 +1,4 @@
-import { utf8Bytes } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { utf8Bytes } from "@ekdys/plugin-sdk";
 
 /** Keep complete Unicode code points within the field's encoded byte limit. */
 export function utf8Prefix(text: string, limit: number): string {

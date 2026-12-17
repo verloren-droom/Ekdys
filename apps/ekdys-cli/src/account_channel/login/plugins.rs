@@ -39,7 +39,7 @@ impl PluginSessions {
         if widget_id == 0 || (!self.foreground && !background) {
             return Ok(None);
         }
-        let plugin = &package.manifest().id;
+        let plugin = &package.manifest().name;
         let digest = package.sha256();
         if let Some(index) = self
             .leases

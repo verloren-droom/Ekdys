@@ -31,7 +31,7 @@ fn manifest() -> Manifest {
 }
 
 fn enable(host: &mut Host, manifest: Manifest) -> String {
-    let id = manifest.id.clone();
+    let id = manifest.name.clone();
     host.install(manifest).unwrap();
     host.decide(&id, Capability::Echo, Consent::Allow, TTL)
         .unwrap();
@@ -251,7 +251,7 @@ fn unknown_stale_and_cross_session_host_or_plugin_actions_are_rejected() {
     );
 
     let mut other_manifest = manifest();
-    other_manifest.id = "dev.ekdys.other-widget".into();
+    other_manifest.name = "dev.ekdys.other-widget".into();
     let other_id = enable(&mut host, other_manifest);
     let mut other_plugin = mount(&host, &other_id, &source);
     let cross_plugin = session.action(&host, 1, "increment").unwrap();

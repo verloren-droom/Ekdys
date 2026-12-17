@@ -34,7 +34,7 @@ jobs:
         id: verified
         run: |
           python3 -m scripts.release.version "$RELEASE_TAG"
-          npm --prefix sdk/ts ci --ignore-scripts
+          npm ci --ignore-scripts
           npm --prefix sdk/ts run package -- --output release-sdk
           python3 -m scripts.checks.plugin_sdk release-sdk/*.tgz
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

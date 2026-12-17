@@ -976,7 +976,7 @@ void main() {
                   'sequence': sequence,
                   'widgetId': sequence,
                   'status': 'consent',
-                  'plugin': plugin.id,
+                  'plugin': plugin.name,
                   'confirmationSeconds': 60,
                   'lifetimeSeconds': 1800,
                   'permissions': [

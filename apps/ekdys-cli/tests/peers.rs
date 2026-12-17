@@ -600,8 +600,8 @@ fn local(port: u16) -> std::net::SocketAddrV4 {
 fn plugin_host() -> ekdys_core::Host {
     let mut host = ekdys_core::Host::new().unwrap();
     for id in ["dev.test.first", "dev.test.second"] {
-        let manifest = serde_json::json!({"formatVersion":1,"id":id,"version":"0.1.1",
-        "publisher":"dev.test","apiVersion":1,"target":"client","entry":"plugin.js",
+        let manifest = serde_json::json!({"formatVersion":1,"name":id,"version":"0.1.1",
+        "apiVersion":1,"target":"client","main":"plugin.js",
         "permissions":[
             {"capability":"client.peer.connect","scope":"self","purpose":"Exchange selected data","required":false},
             {"capability":"client.peer.listen","scope":"self","purpose":"Accept one selected peer","required":false}

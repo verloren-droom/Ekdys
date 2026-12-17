@@ -1,4 +1,4 @@
-import { parseJsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { parseJsonValue } from "@ekdys/plugin-sdk";
 import { attachmentFormat, type AttachmentFile, type AttachmentFormat } from "../shared/attachments.js";
 import { invalid } from "./records.js";
 

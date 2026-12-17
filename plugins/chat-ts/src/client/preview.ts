@@ -1,4 +1,4 @@
-import type { WidgetHandler, WidgetInput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { WidgetHandler, WidgetInput } from "@ekdys/plugin-sdk";
 import { MESSAGE_PAGE_SIZE } from "../shared/limits.js";
 import { normalizeForMatch, searchQuery } from "../shared/text.js";
 import {

@@ -145,7 +145,7 @@ fn authenticated_structure_time_bounds_and_monotonic_expiration_fail_closed() {
 #[test]
 fn signed_package_version_must_match_the_actual_manifest() {
     let package = Package::from_parts(
-        r#"{"formatVersion":1,"id":"ekdys.probe-js","version":"0.2.0","publisher":"dev.test","apiVersion":1,"target":"server","entry":"plugin.js","permissions":[]}"#,
+        r#"{"formatVersion":1,"name":"ekdys.probe-js","version":"0.2.0","apiVersion":1,"target":"server","main":"plugin.js","permissions":[]}"#,
         "globalThis.handle = x => x;".into(),
     ).unwrap();
     let mut value = record();

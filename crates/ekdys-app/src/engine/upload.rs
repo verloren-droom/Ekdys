@@ -427,11 +427,11 @@ impl Engine {
                 Self::validate_public_input(view, &action, &value)?;
                 let app_ticket = self
                     .host
-                    .begin_call(&self.app.manifest().id, Capability::AppHandle)
+                    .begin_call(&self.app.manifest().name, Capability::AppHandle)
                     .map_err(|error| error.code())?;
                 let write_ticket = self
                     .host
-                    .begin_call(&self.app.manifest().id, Capability::StorageWrite)
+                    .begin_call(&self.app.manifest().name, Capability::StorageWrite)
                     .map_err(|error| error.code())?;
                 Self::check_request(Some(control))?;
                 let job = self
@@ -567,10 +567,10 @@ impl Engine {
                     write_ticket,
                 } => {
                     self.host
-                        .validate_call(&self.app.manifest().id, &app_ticket, Capability::AppHandle)
+                        .validate_call(&self.app.manifest().name, &app_ticket, Capability::AppHandle)
                         .and_then(|()| {
                             self.host.validate_call(
-                                &self.app.manifest().id,
+                                &self.app.manifest().name,
                                 &write_ticket,
                                 Capability::StorageWrite,
                             )
@@ -643,13 +643,13 @@ impl Engine {
         let authorized = self
             .host
             .finish_call(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 upload.app_ticket,
                 Capability::AppHandle,
             )
             .and_then(|()| {
                 self.host.finish_call(
-                    &self.app.manifest().id,
+                    &self.app.manifest().name,
                     upload.write_ticket,
                     Capability::StorageWrite,
                 )
@@ -697,13 +697,13 @@ impl Engine {
         Self::validate_public_input(view, &upload.selection.action, &upload.selection.value)?;
         self.host
             .validate_call(
-                &self.app.manifest().id,
+                &self.app.manifest().name,
                 &upload.app_ticket,
                 Capability::AppHandle,
             )
             .and_then(|()| {
                 self.host.validate_call(
-                    &self.app.manifest().id,
+                    &self.app.manifest().name,
                     &upload.write_ticket,
                     Capability::StorageWrite,
                 )

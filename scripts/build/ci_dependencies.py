@@ -27,7 +27,7 @@ def main():
          "--component", "rustfmt,clippy"], environment)
     run(["rustup", "run", version, "cargo", "fetch", "--locked"], environment)
     if not args.rust_only:
-        run(["npm", "--prefix", "sdk/ts", "ci", "--ignore-scripts"], environment)
+        run(["npm", "ci", "--ignore-scripts"], environment)
 
 
 if __name__ == "__main__":

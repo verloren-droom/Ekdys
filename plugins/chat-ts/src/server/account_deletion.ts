@@ -1,4 +1,4 @@
-import { MAX_RECORD_BYTES, utf8Bytes, type JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { MAX_RECORD_BYTES, utf8Bytes, type JsonValue } from "@ekdys/plugin-sdk";
 import { MAX_ATTACHMENT_COUNT, attachmentPartCount } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import { parseBatch, parseBatchPage } from "./attachment_batches.js";

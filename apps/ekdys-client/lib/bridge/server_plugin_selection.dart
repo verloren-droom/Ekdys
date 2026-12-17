@@ -2,9 +2,9 @@ import '../sha256.dart';
 import 'plugin_metadata.dart';
 
 typedef ServerPluginPackage = ({
-  String id,
+  String name,
   String version,
-  String publisher,
+  String? author,
   String? description,
   String? repository,
   String sha256,
@@ -67,17 +67,16 @@ final class ServerPluginSelection {
     if (raw == null) return null;
     if (raw
         case {
-          'id': final String id,
+          'name': final String name,
           'version': final String version,
-          'publisher': final String publisher,
           'sha256': final String sha256,
           'packageBytes': final int packageBytes,
         }
         when raw.keys.every(
               (key) => const {
-                'id',
+                'name',
                 'version',
-                'publisher',
+                'author',
                 'sha256',
                 'packageBytes',
                 'description',
@@ -94,14 +93,13 @@ final class ServerPluginSelection {
                     (raw['repository'] as String).length <= 1024) &&
             packageBytes > 0 &&
             packageBytes <= maxPluginStorageBytes &&
-            isPluginId(id) &&
-            isPluginId(publisher) &&
+            isPluginName(name) &&
             isPluginVersion(version) &&
             isSha256Hex(sha256)) {
       return (
-        id: id,
+        name: name,
         version: version,
-        publisher: publisher,
+        author: raw.containsKey('author') ? pluginAuthor(raw['author']) : null,
         sha256: sha256,
         packageBytes: packageBytes,
         hasLogo: raw['hasLogo'] == true,
@@ -145,7 +143,7 @@ ServerPluginReview parseServerPluginReview(
           (value['plugin'] as Map).length == 7 &&
           lifetime >= 1 &&
           lifetime <= 3600 &&
-          id == package.id &&
+          id == package.name &&
           sha256 == package.sha256 &&
           revision > 0 &&
           isSha256Hex(digest)) {

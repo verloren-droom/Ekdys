@@ -7,7 +7,7 @@ import 'bundled_cli_command.dart';
 import 'plugin_metadata.dart';
 
 typedef PluginInspection = ({
-  String id,
+  String name,
   String version,
   String sha256,
   String? archiveSha256,
@@ -79,16 +79,16 @@ Future<PluginInspection> inspectBundledPlugin(
   }
   if (report
       case {
-        'id': final String id,
+        'name': final String name,
         'version': final String version,
         'sha256': final String digest,
       }
       when report.length == (archive ? 4 : 3) &&
-          isPluginId(id) &&
+          isPluginName(name) &&
           isPluginVersion(version) &&
           isSha256Hex(digest)) {
     return (
-      id: id,
+      name: name,
       version: version,
       sha256: digest,
       archiveSha256: archiveDigest as String?,

@@ -1,11 +1,16 @@
 {
   "name": "dev.ekdys.chat-ts",
   "version": "0.1.1",
+  "author": "benfach",
   "description": "Friend requests, direct messages, group conversations, and chat moderation.",
   "repository": "https://github.com/verloren-droom/Ekdys",
   "private": true,
   "scripts": {
     "dev": "node ../dev.mjs",
-    "build": "node ../build.mjs chat-ts"
+    "build": "node ../build.mjs ."
+  },
+  "type": "module",
+  "devDependencies": {
+    "@ekdys/plugin-sdk": "*"
   }
 }

@@ -1,4 +1,4 @@
-import type { DataInput, JsonValue } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { DataInput, JsonValue } from "@ekdys/plugin-sdk";
 import { attachmentFormat, ATTACHMENT_MESSAGE, type AttachmentReference } from "../shared/attachments.js";
 import { applyMessage, type Message } from "./message.js";
 import { attachmentPolicy, messagePolicy } from "./moderation.js";

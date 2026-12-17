@@ -1,4 +1,4 @@
-import type { WidgetHandler } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import type { WidgetHandler } from "@ekdys/plugin-sdk";
 import { catalogRequest, modelRequest, readCatalog, readReply, readResponse } from "./providers.js";
 import { workspace } from "./workspace.js";
 

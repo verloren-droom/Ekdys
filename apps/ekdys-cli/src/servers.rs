@@ -177,7 +177,7 @@ impl Active {
             .iter()
             .find(|b| b.instance == instance);
         if let Some(binding) = binding
-            && (binding.package != package.manifest().id
+            && (binding.package != package.manifest().name
                 || binding.package_sha256 != encode_hex(package.sha256()))
         {
             return Err("server_binding_package_changed");
@@ -347,9 +347,9 @@ impl Registry {
         let binding = configuration
             .bindings
             .iter()
-            .find(|binding| binding.instance == manifest.id);
+            .find(|binding| binding.instance == manifest.name);
         let selected = match binding {
-            Some(binding) if binding.package != manifest.id => {
+            Some(binding) if binding.package != manifest.name => {
                 return Err("server_binding_invalid");
             }
             Some(binding) if binding.package_sha256 != encode_hex(package.sha256()) => None,
@@ -441,7 +441,7 @@ impl Registry {
                     };
                     let binding = Binding {
                         instance: instance.into(),
-                        package: package.manifest().id.clone(),
+                        package: package.manifest().name.clone(),
                         package_sha256: encode_hex(package.sha256()),
                         route,
                     };
