@@ -339,7 +339,7 @@ class ClientPalette {
 }
 
 class NavigationAppearance {
-  static const minSidebarWidth = 72.0;
+  static const sidebarIconWidth = 72.0;
   static const maxSidebarWidth = 320.0;
   static const sidebarTitleWidth = 144.0;
 
@@ -348,7 +348,7 @@ class NavigationAppearance {
     this.iconSize = 21,
     this.itemWidth = 64,
     this.sidebarWidth = 208,
-    this.compactSidebarWidth = 72,
+    this.compactSidebarWidth = sidebarIconWidth,
     this.labelSize = 14,
     this.bottomLabelSize = 11,
     this.animationMs = 160,
@@ -386,9 +386,10 @@ class NavigationAppearance {
       iconSize: reader.number('iconSize', 16, 28) ?? defaults.iconSize,
       itemWidth: reader.number('itemWidth', 64, 104) ?? defaults.itemWidth,
       sidebarWidth:
-          reader.number('sidebarWidth', 168, 320) ?? defaults.sidebarWidth,
+          reader.number('sidebarWidth', 168, maxSidebarWidth) ??
+          defaults.sidebarWidth,
       compactSidebarWidth:
-          reader.number('compactSidebarWidth', 72, 104) ??
+          reader.number('compactSidebarWidth', sidebarIconWidth, 104) ??
           defaults.compactSidebarWidth,
       labelSize: reader.number('labelSize', 12, 20) ?? defaults.labelSize,
       bottomLabelSize:

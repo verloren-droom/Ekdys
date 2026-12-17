@@ -14,7 +14,6 @@ import '../../theme/theme.dart';
 import '../account/account_entry.dart';
 import 'navigation_entry.dart';
 import '../ordered_control.dart';
-import '../resize_edge.dart';
 
 enum NavigationGroup { plugin, builtIn }
 
@@ -42,9 +41,6 @@ class ClientNavigation extends StatelessWidget {
     this.onDetach,
     this.pluginActions,
     this.sidebarWidth,
-    this.sidebarDragging = false,
-    this.onResizeSidebar,
-    this.onResizeEnd,
   });
   final ClientStrings strings;
   final List<NavigationItem> builtInEntries;
@@ -74,9 +70,6 @@ class ClientNavigation extends StatelessWidget {
   final List<PopupMenuEntry<VoidCallback>> Function(BuildContext, String)?
   pluginActions;
   final double? sidebarWidth;
-  final bool sidebarDragging;
-  final ValueChanged<double>? onResizeSidebar;
-  final ValueChanged<bool>? onResizeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -413,102 +406,69 @@ class ClientNavigation extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: child,
     );
-    final sidebar = AnimatedSize(
-      duration: sidebarDragging || MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : Duration(milliseconds: appearance.animationMs),
-      curve: Curves.easeOutCubic,
-      alignment: AlignmentDirectional.topStart,
-      child: SizedBox(
-        width: width,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            border: BorderDirectional(
-              end: BorderSide(color: colors.outlineVariant),
-            ),
+    return SizedBox(
+      width: width,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: BorderDirectional(
+            end: BorderSide(color: colors.outlineVariant),
           ),
-          child: Material(
-            color: colors.surfaceContainerLow,
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final rowHeight =
-                    NavigationEntry.heightFor(context, compact: compact) + 8;
-                final slots = ((bounds.maxHeight - 28) / rowHeight).floor() - 1;
-                final builtInsFit =
-                    slots >=
-                    orderedBuiltIns.length + (orderedPlugins.isEmpty ? 0 : 1);
-                final placement = opensUserPage
-                    ? arrange(builtInsFit ? orderedBuiltIns.length : 0)
-                    : arrange(slots - orderedPlugins.length);
-                final scrollableBuiltIns = opensUserPage
-                    ? placement.overflow
-                    : const <NavigationItem>[];
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 16),
-                    Expanded(
-                      child: ScrollConfiguration(
-                        behavior: scrolling,
-                        child: ListView.builder(
-                          key: const ValueKey('navigation-shortcuts'),
-                          primary: false,
-                          itemExtent: rowHeight,
-                          itemCount:
-                              orderedPlugins.length + scrollableBuiltIns.length,
-                          itemBuilder: (_, index) => entry(
-                            index < orderedPlugins.length
-                                ? shortcut(
-                                    orderedPlugins[index],
-                                    NavigationGroup.plugin,
-                                  )
-                                : shortcut(
-                                    scrollableBuiltIns[index -
-                                        orderedPlugins.length],
-                                    NavigationGroup.builtIn,
-                                  ),
-                          ),
+        ),
+        child: Material(
+          color: colors.surfaceContainerLow,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final rowHeight =
+                  NavigationEntry.heightFor(context, compact: compact) + 8;
+              final slots = ((bounds.maxHeight - 28) / rowHeight).floor() - 1;
+              final builtInsFit =
+                  slots >=
+                  orderedBuiltIns.length + (orderedPlugins.isEmpty ? 0 : 1);
+              final placement = opensUserPage
+                  ? arrange(builtInsFit ? orderedBuiltIns.length : 0)
+                  : arrange(slots - orderedPlugins.length);
+              final scrollableBuiltIns = opensUserPage
+                  ? placement.overflow
+                  : const <NavigationItem>[];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: ScrollConfiguration(
+                      behavior: scrolling,
+                      child: ListView.builder(
+                        key: const ValueKey('navigation-shortcuts'),
+                        primary: false,
+                        itemExtent: rowHeight,
+                        itemCount:
+                            orderedPlugins.length + scrollableBuiltIns.length,
+                        itemBuilder: (_, index) => entry(
+                          index < orderedPlugins.length
+                              ? shortcut(
+                                  orderedPlugins[index],
+                                  NavigationGroup.plugin,
+                                )
+                              : shortcut(
+                                  scrollableBuiltIns[index -
+                                      orderedPlugins.length],
+                                  NavigationGroup.builtIn,
+                                ),
                         ),
                       ),
                     ),
-                    for (final item in placement.direct)
-                      entry(shortcut(item, NavigationGroup.builtIn)),
-                    entry(
-                      account(opensUserPage ? const [] : placement.overflow),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                );
-              },
-            ),
+                  ),
+                  for (final item in placement.direct)
+                    entry(shortcut(item, NavigationGroup.builtIn)),
+                  entry(account(opensUserPage ? const [] : placement.overflow)),
+                  const SizedBox(height: 12),
+                ],
+              );
+            },
           ),
         ),
       ),
-    );
-    final resize = onResizeSidebar;
-    if (resize == null) return sidebar;
-    return Stack(
-      children: [
-        sidebar,
-        PositionedDirectional(
-          top: 0,
-          bottom: 0,
-          end: 0,
-          width: 12,
-          child: ResizeEdge(
-            key: const ValueKey('resize-navigation-edge'),
-            highlightKey: const ValueKey('navigation-edge-highlight'),
-            extent: width,
-            onResize: resize,
-            onEnd: onResizeEnd!,
-            color:
-                appearance.edgeHighlight ??
-                ClientAppearance.of(context).highlight(Theme.of(context)),
-            lineWidth: appearance.edgeHighlightWidth,
-          ),
-        ),
-      ],
     );
   }
 }

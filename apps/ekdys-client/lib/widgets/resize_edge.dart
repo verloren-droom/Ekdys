@@ -11,6 +11,7 @@ class ResizeEdge extends StatefulWidget {
     required this.color,
     required this.lineWidth,
     this.axis = Axis.horizontal,
+    this.leftBoundary,
     this.child,
   });
 
@@ -21,6 +22,7 @@ class ResizeEdge extends StatefulWidget {
   final Color color;
   final double lineWidth;
   final Axis axis;
+  final double? leftBoundary;
   final Widget? child;
 
   @override
@@ -41,6 +43,13 @@ class _ResizeEdgeState extends State<ResizeEdge> {
       _startExtent = widget.extent;
     });
     void update(DragUpdateDetails details) {
+      // The grab area sits inside the panel. At the screen edge there is no
+      // room to drag the remaining distance between the pointer and the line.
+      if (widget.leftBoundary case final left?) {
+        final x = details.globalPosition.dx;
+        widget.onResize(x <= left ? 0 : _startExtent + x - _startPosition!);
+        return;
+      }
       final direction =
           horizontal && Directionality.of(context) == TextDirection.ltr
           ? 1
@@ -50,6 +59,7 @@ class _ResizeEdgeState extends State<ResizeEdge> {
     }
 
     void finish(bool commit) {
+      if (_startPosition == null) return;
       setState(() => _startPosition = null);
       widget.onEnd(commit);
     }
@@ -61,29 +71,33 @@ class _ResizeEdgeState extends State<ResizeEdge> {
           : SystemMouseCursors.resizeUpDown,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        dragStartBehavior: DragStartBehavior.down,
-        onHorizontalDragStart: horizontal ? start : null,
-        onHorizontalDragUpdate: horizontal ? update : null,
-        onHorizontalDragEnd: horizontal ? (_) => finish(true) : null,
-        onHorizontalDragCancel: horizontal ? () => finish(false) : null,
-        onVerticalDragStart: horizontal ? null : start,
-        onVerticalDragUpdate: horizontal ? null : update,
-        onVerticalDragEnd: horizontal ? null : (_) => finish(true),
-        onVerticalDragCancel: horizontal ? null : () => finish(false),
-        child: Align(
-          alignment: horizontal
-              ? AlignmentDirectional.centerEnd
-              : Alignment.center,
-          child: highlighted
-              ? SizedBox(
-                  key: widget.highlightKey,
-                  width: horizontal ? widget.lineWidth : 32,
-                  height: horizontal ? double.infinity : widget.lineWidth,
-                  child: ColoredBox(color: widget.color),
-                )
-              : widget.child,
+      // A recognized drag can report an end even for a cancelled pointer.
+      child: Listener(
+        onPointerCancel: (_) => finish(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: horizontal ? start : null,
+          onHorizontalDragUpdate: horizontal ? update : null,
+          onHorizontalDragEnd: horizontal ? (_) => finish(true) : null,
+          onHorizontalDragCancel: horizontal ? () => finish(false) : null,
+          onVerticalDragStart: horizontal ? null : start,
+          onVerticalDragUpdate: horizontal ? null : update,
+          onVerticalDragEnd: horizontal ? null : (_) => finish(true),
+          onVerticalDragCancel: horizontal ? null : () => finish(false),
+          child: Align(
+            alignment: horizontal
+                ? AlignmentDirectional.centerEnd
+                : Alignment.center,
+            child: highlighted
+                ? SizedBox(
+                    key: widget.highlightKey,
+                    width: horizontal ? widget.lineWidth : 32,
+                    height: horizontal ? double.infinity : widget.lineWidth,
+                    child: ColoredBox(color: widget.color),
+                  )
+                : widget.child,
+          ),
         ),
       ),
     );

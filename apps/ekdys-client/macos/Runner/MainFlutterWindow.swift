@@ -15,6 +15,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
   private var detaching = false
   private var reopenRequested = false
+  private let sidebarButton = SidebarButton()
+  private var sidebarChannel: FlutterMethodChannel?
+  private var sidebarAccessory: NSTitlebarAccessoryViewController?
   private var clientChannel: FlutterMethodChannel?
   private var screenPrivacyEnabled = false
   private enum DropKind: String {
@@ -86,6 +89,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       center()
       return
     }
+    titleVisibility = .hidden
     tray = DesktopTray(window: self)
     startInterface()
     super.awakeFromNib()
@@ -186,6 +190,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         self.workspaceChannel = nil
         self.dropChannel?.setMethodCallHandler(nil)
         self.dropChannel = nil
+        self.sidebarChannel?.setMethodCallHandler(nil)
+        self.sidebarChannel = nil
+        self.sidebarButton.send = nil
+        self.sidebarAccessory?.removeFromParent()
+        self.sidebarAccessory = nil
         self.clientChannel?.setMethodCallHandler(nil)
         self.clientChannel = nil
         self.supportsWorkspaceWindow = false
@@ -199,6 +208,37 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
           app?.startTrayAnnouncements(self.account, labels: labels)
         }
       }
+    }
+  }
+
+  private func attachSidebar(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "app.ekdys/sidebar", binaryMessenger: messenger)
+    sidebarChannel = channel
+    sidebarButton.send = { [weak channel] action in
+      channel?.invokeMethod(action, arguments: nil)
+    }
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "update" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if let value = call.arguments as? [String: Any],
+         let label = value["label"] as? String,
+         let hidden = value["hidden"] as? Bool,
+         let enabled = value["enabled"] as? Bool {
+        self.sidebarButton.update(label: label, hidden: hidden, enabled: enabled)
+        if self.sidebarAccessory == nil {
+          let accessory = NSTitlebarAccessoryViewController()
+          accessory.layoutAttribute = .left
+          accessory.view = self.sidebarButton
+          self.addTitlebarAccessoryViewController(accessory)
+          self.sidebarAccessory = accessory
+        }
+      } else {
+        self.sidebarAccessory?.removeFromParent()
+        self.sidebarAccessory = nil
+      }
+      result(nil)
     }
   }
 
@@ -227,6 +267,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     flutterViewController.registrar(forPlugin: "LocalMediaPlayback")
       .register(LocalMediaPlayback(messenger: messenger), withId: "app.ekdys/media")
     keyboard = KeyboardPresence(messenger: messenger, active: NSApplication.didBecomeActiveNotification)
+    attachSidebar(messenger)
     tray?.attach(messenger)
     pluginRuntime.attach(messenger)
     account.attach(messenger)

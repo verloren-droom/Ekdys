@@ -3934,6 +3934,9 @@ void main() {
       await tester.tap(find.text('简体中文').last);
       await tester.pumpAndSettle();
       expect(find.text('外观'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('toggle-navigation')));
+      await tester.pumpAndSettle();
+      expect(before.sidebarHidden, isTrue);
       tester.view.physicalSize = const Size(390, 640);
       await tester.pumpAndSettle();
       expect(shield, findsNothing);
@@ -3951,6 +3954,7 @@ void main() {
       );
       expect(after.keymap.bindings[ClientCommand.plugins], isNull);
       expect(after.sidebarWidth, 110);
+      expect(after.sidebarHidden, isTrue);
       expect(after.screenPrivacy, isTrue);
 
       await tester.pumpWidget(
@@ -3964,6 +3968,12 @@ void main() {
       final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
       expect(app.locale?.toLanguageTag(), 'zh');
       expect(app.themeMode, ThemeMode.dark);
+      expect(find.byType(ClientNavigation), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(after.sidebarHidden, isFalse);
       expect(
         tester.widget<ClientNavigation>(find.byType(ClientNavigation)).compact,
         isTrue,
@@ -7392,7 +7402,7 @@ void main() {
     },
   );
   testWidgets(
-    'sidebar resizes between limits without stopping the current plugin',
+    'sidebar resizes, hides and peeks without stopping the current plugin',
     (tester) async {
       mockKeyboardPresence(false);
       tester.view.devicePixelRatio = 1;
@@ -7470,7 +7480,8 @@ void main() {
       await tester.tapAt(tester.getCenter(edge), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 208);
-      expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+      final toggle = find.byKey(const ValueKey('toggle-navigation'));
+      expect(toggle, findsOneWidget);
       await tester.drag(
         edge,
         const Offset(-65, 0),
@@ -7487,9 +7498,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
       expectAlignedEntries(compact: false);
+      final resize = await tester.startGesture(
+        tester.getCenter(edge),
+        kind: PointerDeviceKind.mouse,
+      );
+      await resize.moveBy(const Offset(-170, 0));
+      await tester.pump();
+      expect(tester.getTopRight(edge).dx, 19);
+      await resize.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await resize.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
+      final touch = await tester.startGesture(tester.getCenter(edge));
+      await touch.moveTo(Offset(0, tester.getCenter(edge).dy));
+      await tester.pump();
+      await touch.up();
+      await tester.pumpAndSettle();
+      expect(edge, findsNothing);
+      expect(find.byType(ClientNavigation), findsNothing);
+      final body = find.byKey(const ValueKey('page-title'));
+      final beforePeek = tester.getRect(body);
+      expect(
+        beforePeek.top,
+        greaterThanOrEqualTo(tester.getBottomLeft(toggle).dy),
+      );
+      await mouse.moveTo(const Offset(1, 100));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
+      expect(tester.getRect(body), beforePeek);
+      await mouse.moveTo(const Offset(500, 100));
+      await tester.pumpAndSettle();
+      expect(find.byType(ClientNavigation), findsNothing);
+      await mouse.moveTo(tester.getCenter(toggle));
+      await tester.pumpAndSettle();
+      expect(find.byType(ClientNavigation), findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(const Offset(500, 100));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.byType(ClientNavigation), findsNothing);
+      tester.view.physicalSize = const Size(759, 520);
+      await tester.pumpAndSettle();
+      expect(toggle, findsNothing);
+      expect(find.byKey(const ValueKey('bottom-navigation')), findsOneWidget);
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pumpAndSettle();
+      expect(find.byType(ClientNavigation), findsNothing);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
       await tester.drag(
         edge,
-        const Offset(-240, 0),
+        const Offset(-117, 0),
         kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
@@ -7554,6 +7618,10 @@ void main() {
         tester.view.physicalSize = size;
         await tester.pumpAndSettle();
         expect(find.text('<b>纯文本 / Plain text</b>'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('toggle-navigation')),
+          size.width >= 760 ? findsOneWidget : findsNothing,
+        );
         if (size.width < 760) {
           expect(find.byKey(const ValueKey('client-status-bar')), findsNothing);
           expect(

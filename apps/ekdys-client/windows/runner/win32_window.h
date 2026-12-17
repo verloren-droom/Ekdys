@@ -63,6 +63,7 @@ class Win32Window {
   // Called when CreateAndShow is called, allowing subclass window-related
   // setup. Subclasses should return false if setup fails.
   virtual bool OnCreate();
+  virtual int CaptionHeight() const { return 0; }
 
   // Called when Destroy is called.
   virtual void OnDestroy();

@@ -28,3 +28,15 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string) {
   }
   return utf8_string;
 }
+
+std::wstring Utf16FromUtf8(const std::string& text) {
+  if (text.empty() || text.find('\0') != std::string::npos) return {};
+  const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                       text.c_str(), -1, nullptr, 0);
+  if (!size) return {};
+  std::wstring value(size, L'\0');
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1,
+                           value.data(), size)) return {};
+  value.pop_back();
+  return value;
+}

@@ -22,6 +22,7 @@ add_executable(${BINARY_NAME} WIN32
   "keyboard_presence.cpp"
   "plugin_runtime.cpp"
   "saved_account.cpp"
+  "sidebar_button.cpp"
   "main.cpp"
   "utf8.cpp"
   "win32_window.cpp"
@@ -48,7 +49,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "dwmapi.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "dwmapi.lib" "comctl32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib" "ole32.lib" "uuid.lib" "setupapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

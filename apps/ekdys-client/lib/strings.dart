@@ -339,6 +339,8 @@ final class ClientStrings {
   String get shortcutSaveFailed => _text('shortcutSaveFailed');
   String get shortcutDisabled => _text('shortcutDisabled');
   String get shortcutConflict => _text('shortcutConflict');
+  String get showSidebar => _text('showSidebar');
+  String get hideSidebar => _text('hideSidebar');
   String get toggleNavigation => _text('toggleNavigation');
   String get newAlerts => _text('newAlerts');
   String get registrationNotificationPrompt =>

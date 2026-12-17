@@ -14,6 +14,7 @@
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "launch_at_login.h"
+#include "sidebar_button.h"
 #include "workspace_windows.h"
 
 struct _EkdysApplication {
@@ -94,6 +95,7 @@ static void ekdys_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  if (!self->plugin_preview) register_sidebar_button(window, view);
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.

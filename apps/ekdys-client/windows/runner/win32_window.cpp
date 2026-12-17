@@ -330,6 +330,7 @@ void Win32Window::SetChildContent(HWND content) {
 RECT Win32Window::GetClientArea() {
   RECT frame;
   GetClientRect(window_handle_, &frame);
+  frame.top = std::min<LONG>(frame.bottom, CaptionHeight());
   return frame;
 }
 

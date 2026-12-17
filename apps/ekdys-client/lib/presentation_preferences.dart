@@ -17,6 +17,7 @@ class PresentationPreferences extends ChangeNotifier {
   static const _badgesKey = 'appearance.hidden-badges';
   static const _languageKey = 'appearance.language';
   static const _modeKey = 'appearance.theme-mode';
+  static const _sidebarHiddenKey = 'appearance.sidebar-hidden';
   static const _sidebarKey = 'appearance.sidebar-width';
   static const _conversationsKey = 'appearance.conversation-list-width';
   static const _editorKey = 'appearance.conversation-editor-expansion';
@@ -38,6 +39,7 @@ class PresentationPreferences extends ChangeNotifier {
   ClientLanguage? _language;
   ThemeMode _themeMode = ThemeMode.system;
   bool _screenPrivacy = false;
+  bool _sidebarHidden = false;
   double? _sidebarWidth;
   double? _conversationListWidth;
   double _conversationEditorExpansion = 0;
@@ -51,6 +53,7 @@ class PresentationPreferences extends ChangeNotifier {
   ClientLanguage? get language => _language;
   ThemeMode get themeMode => _themeMode;
   bool get screenPrivacy => _screenPrivacy;
+  bool get sidebarHidden => _sidebarHidden;
   double? get sidebarWidth => _sidebarWidth;
   double? get conversationListWidth => _conversationListWidth;
   double get conversationEditorExpansion => _conversationEditorExpansion;
@@ -83,6 +86,7 @@ class PresentationPreferences extends ChangeNotifier {
           _modeKey,
           _screenPrivacyKey,
           _sidebarKey,
+          _sidebarHiddenKey,
           _conversationsKey,
           _editorKey,
           _orderKey,
@@ -107,6 +111,7 @@ class PresentationPreferences extends ChangeNotifier {
         if (mode.name == values[_modeKey]) preferences._themeMode = mode;
       }
       preferences._screenPrivacy = values[_screenPrivacyKey] == true;
+      preferences._sidebarHidden = values[_sidebarHiddenKey] == true;
       if (values[_sidebarKey] case final double width when _validWidth(width)) {
         preferences._sidebarWidth = width;
       }
@@ -175,8 +180,10 @@ class PresentationPreferences extends ChangeNotifier {
   );
 
   static bool _validWidth(double value) =>
-      value >= NavigationAppearance.minSidebarWidth &&
-      value <= NavigationAppearance.maxSidebarWidth;
+      value > 0 && value <= NavigationAppearance.maxSidebarWidth;
+
+  Future<void> setSidebarHidden(bool hidden) =>
+      _save(_sidebarHiddenKey, hidden, () => _sidebarHidden = hidden);
 
   Future<void> saveSidebarWidth(double width) {
     if (!_validWidth(width)) {

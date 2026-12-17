@@ -565,7 +565,7 @@ Future<void> main() async {
     previewSize.value = null;
     await frames();
     await resizeEdge('resize-navigation-edge', const Offset(125, 0));
-    final sidebar = (await reveal('resize-navigation-edge'))
+    final sidebar = (await reveal('account-entry'))
         .findAncestorWidgetOfExactType<ClientNavigation>();
     if (sidebar == null || sidebar.compact) {
       throw StateError('sidebar_edge_did_not_expand');
@@ -670,7 +670,11 @@ Future<void> main() async {
       throw StateError('theme_image_cleanup');
     }
     await selectPage('plugins');
-    await resizeEdge('resize-navigation-edge', const Offset(-200, 0));
+    final edge = await reveal('resize-navigation-edge');
+    final sidebarWidth =
+        (edge.findRenderObject()! as RenderBox).localToGlobal(Offset.zero).dx +
+        edge.size!.width;
+    await resizeEdge('resize-navigation-edge', Offset(72 - sidebarWidth, 0));
     await snapshot('EKDYS_COMPACT_IMAGE');
     await resizeEdge('resize-navigation-edge', const Offset(125, 0));
     await bridge.start();

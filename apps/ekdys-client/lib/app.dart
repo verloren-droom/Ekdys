@@ -43,6 +43,7 @@ import 'widgets/page_layout.dart';
 import 'widgets/workspace/plugin_workspace.dart';
 import 'widgets/workspace/plugin_action_icon.dart';
 import 'widgets/navigation/client_navigation.dart';
+import 'widgets/navigation/sidebar_layout.dart';
 import 'widgets/navigation/navigation_folder_menu.dart';
 import 'navigation/navigation_folder.dart';
 import 'widgets/navigation/client_status_bar.dart';
@@ -122,7 +123,7 @@ class _EkdysClientState extends State<EkdysClient> {
   bool _suspending = false;
   bool _retainingTrayInterface = false;
   bool _trayIdleScheduled = false;
-  final _navigation = GlobalKey();
+  final _sidebar = GlobalKey<SidebarLayoutState>();
   final _workspaceKeys = <ClientBridge, GlobalKey>{};
   final _serverSettingsKey = GlobalKey();
   late final WorkspaceWindow _workspaceWindow;
@@ -1349,9 +1350,6 @@ class _EkdysClientState extends State<EkdysClient> {
     setState(_loadTheme);
   }
 
-  double? _draggedSidebarWidth;
-  bool _sidebarWidthSaving = false;
-
   void _preferencesChanged() {
     _scheduleTraySuspension();
     setState(() {});
@@ -1758,12 +1756,6 @@ class _EkdysClientState extends State<EkdysClient> {
                 final defaultWidth = bounds.maxWidth < 1040 || short
                     ? navigationAppearance.compactSidebarWidth
                     : navigationAppearance.sidebarWidth;
-                final sidebarWidth =
-                    _draggedSidebarWidth ??
-                    _preferences.sidebarWidth ??
-                    defaultWidth;
-                final compactNavigation =
-                    sidebarWidth < NavigationAppearance.sidebarTitleWidth;
                 final colors = Theme.of(context).colorScheme;
                 final pending =
                     (_accountConnection.management?.pendingRegistrationCount ??
@@ -1933,20 +1925,6 @@ class _EkdysClientState extends State<EkdysClient> {
                     () => _preferences.saveOrder(group, order),
                   ),
                 );
-                void toggleNavigation() => unawaited(
-                  _savePreference(
-                    context,
-                    () => _preferences.saveSidebarWidth(
-                      compactNavigation
-                          ? navigationAppearance.sidebarWidth
-                          : navigationAppearance.compactSidebarWidth,
-                    ),
-                  ),
-                );
-                final onToggleNavigation =
-                    wide && !_preferences.busy && _draggedSidebarWidth == null
-                    ? toggleNavigation
-                    : null;
                 final detached = _inWindow(bridge);
                 Widget workspace(ClientBridge owner, {InstalledPlugin? entry}) {
                   if (entry != null && !owner.isActive(entry)) {
@@ -2106,95 +2084,67 @@ class _EkdysClientState extends State<EkdysClient> {
                   );
                 }
 
-                Widget navigation({
-                  bool horizontal = false,
-                }) => ClientNavigation(
-                  key: _navigation,
-                  strings: s,
-                  horizontal: horizontal,
-                  builtInEntries: builtInEntries,
-                  pluginEntries: pluginEntries,
-                  pluginActions: shortcutActions,
-                  compact: horizontal || compactNavigation,
-                  onAccountAction: () => _account(context, s),
-                  onUserDetails: () {
-                    if (_accountConnection.id != null) {
-                      _selectPage(ClientPage.account);
-                    }
-                  },
-                  avatar: _accountConnection.avatar,
-                  accountAction: _accountAction,
-                  accountBadge: accountPending > 0
-                      ? NavigationBadge(count: accountPending)
-                      : null,
-                  builtInOrder: _preferences.order('nav-built-in'),
-                  pluginOrder: _preferences.order('nav-plugins'),
-                  folders: folders,
-                  registeredPluginIds: folders.isEmpty
-                      ? null
-                      : bridge.library.items
-                            .where((entry) => entry.navigationLabel != null)
-                            .map((entry) => entry.name),
-                  onEditFolder: _preferences.busy ? null : saveFolder,
-                  isPinned: _preferences.hasPinnedEntries
-                      ? _preferences.isPinned
-                      : null,
-                  onPin: _preferences.busy
-                      ? null
-                      : (id, pinned) => unawaited(
-                          _savePreference(
-                            context,
-                            () => _preferences.pinNavigation(id, pinned),
-                          ),
-                        ),
-                  onDetach: !_canDetach || bridge.busy
-                      ? null
-                      : (item) {
-                          final installed = registered[item.id];
-                          if (installed != null) {
-                            unawaited(_detachWorkspace(installed, item.label));
-                          }
-                        },
-                  sidebarWidth: sidebarWidth,
-                  sidebarDragging: _draggedSidebarWidth != null,
-                  onResizeSidebar: horizontal
-                      ? null
-                      : (width) {
-                          if (_preferences.busy || _sidebarWidthSaving) return;
-                          setState(
-                            () => _draggedSidebarWidth = width.clamp(
-                              NavigationAppearance.minSidebarWidth,
-                              NavigationAppearance.maxSidebarWidth,
+                Widget navigation({bool horizontal = false, double? width}) =>
+                    ClientNavigation(
+                      strings: s,
+                      horizontal: horizontal,
+                      builtInEntries: builtInEntries,
+                      pluginEntries: pluginEntries,
+                      pluginActions: shortcutActions,
+                      compact:
+                          horizontal ||
+                          width! < NavigationAppearance.sidebarTitleWidth,
+                      onAccountAction: () => _account(context, s),
+                      onUserDetails: () {
+                        if (_accountConnection.id != null) {
+                          _selectPage(ClientPage.account);
+                        }
+                      },
+                      avatar: _accountConnection.avatar,
+                      accountAction: _accountAction,
+                      accountBadge: accountPending > 0
+                          ? NavigationBadge(count: accountPending)
+                          : null,
+                      builtInOrder: _preferences.order('nav-built-in'),
+                      pluginOrder: _preferences.order('nav-plugins'),
+                      folders: folders,
+                      registeredPluginIds: folders.isEmpty
+                          ? null
+                          : bridge.library.items
+                                .where((entry) => entry.navigationLabel != null)
+                                .map((entry) => entry.name),
+                      onEditFolder: _preferences.busy ? null : saveFolder,
+                      isPinned: _preferences.hasPinnedEntries
+                          ? _preferences.isPinned
+                          : null,
+                      onPin: _preferences.busy
+                          ? null
+                          : (id, pinned) => unawaited(
+                              _savePreference(
+                                context,
+                                () => _preferences.pinNavigation(id, pinned),
+                              ),
                             ),
-                          );
-                        },
-                  onResizeEnd: (commit) async {
-                    if (_sidebarWidthSaving || _draggedSidebarWidth == null) {
-                      return;
-                    }
-                    _sidebarWidthSaving = true;
-                    try {
-                      if (commit) {
-                        final width = _draggedSidebarWidth!;
-                        await _savePreference(
-                          context,
-                          () => _preferences.saveSidebarWidth(width),
-                        );
-                      }
-                    } finally {
-                      _sidebarWidthSaving = false;
-                      if (mounted) setState(() => _draggedSidebarWidth = null);
-                    }
-                  },
-                  onOrderChanged: _preferences.busy
-                      ? null
-                      : (group, order) => saveOrder(
-                          group == NavigationGroup.plugin
-                              ? 'nav-plugins'
-                              : 'nav-built-in',
-                          order,
-                        ),
-                );
+                      onDetach: !_canDetach || bridge.busy
+                          ? null
+                          : (item) {
+                              final installed = registered[item.id];
+                              if (installed != null) {
+                                unawaited(
+                                  _detachWorkspace(installed, item.label),
+                                );
+                              }
+                            },
+                      sidebarWidth: width,
+                      onOrderChanged: _preferences.busy
+                          ? null
+                          : (group, order) => saveOrder(
+                              group == NavigationGroup.plugin
+                                  ? 'nav-plugins'
+                                  : 'nav-built-in',
+                              order,
+                            ),
+                    );
                 Widget pluginManager() {
                   final target = _pluginToEnable;
                   final panel = PluginManagerPanel(
@@ -2249,235 +2199,229 @@ class _EkdysClientState extends State<EkdysClient> {
                     if (bridge.status == BridgeStatus.active &&
                         bridge.view != null)
                       ClientCommand.workspace: () => _openPage('plugin'),
-                    ClientCommand.toggleNavigation: ?onToggleNavigation,
+                    if (wide)
+                      ClientCommand.toggleNavigation: () =>
+                          _sidebar.currentState?.toggle(),
                   },
                   child: Scaffold(
                     body: SafeArea(
-                      child: Row(
-                        children: [
-                          if (wide) navigation(),
-                          Expanded(
-                            child: Column(
-                              children: [
-                                if (_page != ClientPage.workspace ||
-                                    !showActive ||
-                                    detached ||
-                                    (observedView?.conversation != true &&
-                                        _conversationWorkspaceGeneration !=
-                                            bridge.widgetGeneration))
-                                  PageHeader(
-                                    page: _page,
-                                    strings: s,
-                                    onOpen: _selectPage,
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: wide ? 32 : 20,
-                                      vertical: wide ? 12 : (short ? 4 : 8),
+                      child: SidebarLayout(
+                        key: _sidebar,
+                        wide: wide,
+                        defaultWidth: defaultWidth,
+                        preferences: _preferences,
+                        strings: s,
+                        save: (action) => _savePreference(context, action),
+                        navigation: (width) => navigation(width: width),
+                        child: Column(
+                          children: [
+                            if (_page != ClientPage.workspace ||
+                                !showActive ||
+                                detached ||
+                                (observedView?.conversation != true &&
+                                    _conversationWorkspaceGeneration !=
+                                        bridge.widgetGeneration))
+                              PageHeader(
+                                page: _page,
+                                strings: s,
+                                onOpen: _selectPage,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: wide ? 32 : 20,
+                                  vertical: wide ? 12 : (short ? 4 : 8),
+                                ),
+                                title: _page == ClientPage.workspace
+                                    ? (presented ?? registered[bridge.plugin])
+                                          ?.localizedLabel(
+                                            s
+                                                .selectedLanguage
+                                                .locale
+                                                .languageCode,
+                                          )
+                                    : null,
+                              ),
+                            Expanded(
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (_themes.active.images['background']
+                                      case final path?)
+                                    IgnorePointer(
+                                      child: ThemeImage(
+                                        path: path,
+                                        background: true,
+                                      ),
                                     ),
-                                    title: _page == ClientPage.workspace
-                                        ? (presented ??
-                                                  registered[bridge.plugin])
+                                  PageEntrance(
+                                    page: _page,
+                                    motion: _appearance.pageMotion,
+                                    child: switch (_page) {
+                                      ClientPage.plugins => pluginManager(),
+                                      ClientPage.account =>
+                                        switch (_accountConnection.id) {
+                                          final String id => AccountPanel(
+                                            key: ValueKey(
+                                              _accountConnection.session,
+                                            ),
+                                            connection: _accountConnection,
+                                            owner: id,
+                                            strings: s,
+                                            selectAvatar: _pickAccountAvatar,
+                                            onSignOut: () =>
+                                                _account(context, s),
+                                            onSwitchAccount:
+                                                _accountConnection.supported &&
+                                                    _accountConnection
+                                                            .session !=
+                                                        null
+                                                ? () => _account(
+                                                    context,
+                                                    s,
+                                                    switching: true,
+                                                  )
+                                                : null,
+                                            onChangePassword: () =>
+                                                _changePassword(context, s),
+                                            announcementPending:
+                                                _announcementPending,
+                                            onAnnouncements: () {
+                                              if (_accountConnection.session !=
+                                                  null) {
+                                                _selectPage(
+                                                  ClientPage
+                                                      .accountAnnouncements,
+                                                );
+                                              }
+                                            },
+                                            onServerManagement: () {
+                                              if (_accountConnection
+                                                  .administrator) {
+                                                _selectPage(
+                                                  ClientPage.serverManagement,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                          null => Center(
+                                            child: FilledButton(
+                                              onPressed: () =>
+                                                  _account(context, s),
+                                              child: Text(s.signIn),
+                                            ),
+                                          ),
+                                        },
+                                      ClientPage.accountAnnouncements =>
+                                        AccountAnnouncementsPanel(
+                                          key: ValueKey(
+                                            _accountConnection.session,
+                                          ),
+                                          connection: _accountConnection,
+                                          strings: s,
+                                        ),
+                                      ClientPage.serverManagement ||
+                                      ClientPage.serverLogs ||
+                                      ClientPage.serverUsers ||
+                                      ClientPage.serverRegistration ||
+                                      ClientPage.registrationMailTemplate ||
+                                      ClientPage.registrationApplications ||
+                                      ClientPage.serverPlugins ||
+                                      ClientPage.serverPluginSettings ||
+                                      ClientPage.serverPluginDetails ||
+                                      ClientPage.serverPluginInstallation ||
+                                      ClientPage.serverMaintenance ||
+                                      ClientPage.serverAnnouncements =>
+                                        ServerManagementPanel(
+                                          key: ValueKey((
+                                            _accountConnection.session,
+                                            _page.panelPage,
+                                          )),
+                                          connection: _accountConnection,
+                                          strings: s,
+                                          page: _page,
+                                          onOpen: _selectPage,
+                                          pluginLabel: (id) => bridge
+                                              .library
+                                              .items
+                                              .where((item) => item.name == id)
+                                              .firstOrNull
                                               ?.localizedLabel(
                                                 s
                                                     .selectedLanguage
                                                     .locale
                                                     .languageCode,
-                                              )
-                                        : null,
-                                  ),
-                                Expanded(
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      if (_themes.active.images['background']
-                                          case final path?)
-                                        IgnorePointer(
-                                          child: ThemeImage(
-                                            path: path,
-                                            background: true,
-                                          ),
+                                              ),
                                         ),
-                                      PageEntrance(
-                                        page: _page,
-                                        motion: _appearance.pageMotion,
-                                        child: switch (_page) {
-                                          ClientPage.plugins => pluginManager(),
-                                          ClientPage.account =>
-                                            switch (_accountConnection.id) {
-                                              final String id => AccountPanel(
-                                                key: ValueKey(
-                                                  _accountConnection.session,
+                                      ClientPage.workspace =>
+                                        presented != null || !detached
+                                            ? workspace(
+                                                bridge,
+                                                entry: presented,
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ClientPage.settings => SettingsPanel(
+                                        strings: s,
+                                        preferences: _preferences,
+                                        theme: _preferences.themeMode,
+                                        themes: _themes,
+                                        buildInfo: _buildInfo,
+                                        updates: _updates,
+                                        keyboard: _keyboard,
+                                        account: _accountConnection,
+                                        serverKey: _serverSettingsKey,
+                                        onAccountUpgrade:
+                                            switch (_accountUpgrade) {
+                                              final upgrade?
+                                                  when upgrade.canContinue =>
+                                                () => _continueAccountUpgrade(
+                                                  upgrade,
                                                 ),
-                                                connection: _accountConnection,
-                                                owner: id,
-                                                strings: s,
-                                                selectAvatar:
-                                                    _pickAccountAvatar,
-                                                onSignOut: () =>
-                                                    _account(context, s),
-                                                onSwitchAccount:
-                                                    _accountConnection
-                                                            .supported &&
-                                                        _accountConnection
-                                                                .session !=
-                                                            null
-                                                    ? () => _account(
-                                                        context,
-                                                        s,
-                                                        switching: true,
-                                                      )
-                                                    : null,
-                                                onChangePassword: () =>
-                                                    _changePassword(context, s),
-                                                announcementPending:
-                                                    _announcementPending,
-                                                onAnnouncements: () {
-                                                  if (_accountConnection
-                                                          .session !=
-                                                      null) {
-                                                    _selectPage(
-                                                      ClientPage
-                                                          .accountAnnouncements,
-                                                    );
-                                                  }
-                                                },
-                                                onServerManagement: () {
-                                                  if (_accountConnection
-                                                      .administrator) {
-                                                    _selectPage(
-                                                      ClientPage
-                                                          .serverManagement,
-                                                    );
-                                                  }
-                                                },
-                                              ),
-                                              null => Center(
-                                                child: FilledButton(
-                                                  onPressed: () =>
-                                                      _account(context, s),
-                                                  child: Text(s.signIn),
-                                                ),
-                                              ),
+                                              _ => null,
                                             },
-                                          ClientPage.accountAnnouncements =>
-                                            AccountAnnouncementsPanel(
-                                              key: ValueKey(
-                                                _accountConnection.session,
+                                        onRegistrationApplications:
+                                            _accountConnection.administrator
+                                            ? () => _selectPage(
+                                                ClientPage
+                                                    .registrationApplications,
+                                              )
+                                            : null,
+                                        screenPrivacy: privacy == null
+                                            ? null
+                                            : (
+                                                coverage: privacy.coverage,
+                                                active: privacy.active,
                                               ),
-                                              connection: _accountConnection,
-                                              strings: s,
-                                            ),
-                                          ClientPage.serverManagement ||
-                                          ClientPage.serverLogs ||
-                                          ClientPage.serverUsers ||
-                                          ClientPage.serverRegistration ||
-                                          ClientPage.registrationMailTemplate ||
-                                          ClientPage.registrationApplications ||
-                                          ClientPage.serverPlugins ||
-                                          ClientPage.serverPluginSettings ||
-                                          ClientPage.serverPluginDetails ||
-                                          ClientPage.serverPluginInstallation ||
-                                          ClientPage.serverMaintenance ||
-                                          ClientPage.serverAnnouncements =>
-                                            ServerManagementPanel(
-                                              key: ValueKey((
-                                                _accountConnection.session,
-                                                _page.panelPage,
-                                              )),
-                                              connection: _accountConnection,
-                                              strings: s,
-                                              page: _page,
-                                              onOpen: _selectPage,
-                                              pluginLabel: (id) => bridge
-                                                  .library
-                                                  .items
-                                                  .where(
-                                                    (item) => item.name == id,
-                                                  )
-                                                  .firstOrNull
-                                                  ?.localizedLabel(
-                                                    s
-                                                        .selectedLanguage
-                                                        .locale
-                                                        .languageCode,
-                                                  ),
-                                            ),
-                                          ClientPage.workspace =>
-                                            presented != null || !detached
-                                                ? workspace(
-                                                    bridge,
-                                                    entry: presented,
-                                                  )
-                                                : const SizedBox.shrink(),
-                                          ClientPage.settings => SettingsPanel(
-                                            strings: s,
-                                            preferences: _preferences,
-                                            theme: _preferences.themeMode,
-                                            themes: _themes,
-                                            buildInfo: _buildInfo,
-                                            updates: _updates,
-                                            keyboard: _keyboard,
-                                            account: _accountConnection,
-                                            serverKey: _serverSettingsKey,
-                                            onAccountUpgrade:
-                                                switch (_accountUpgrade) {
-                                                  final upgrade?
-                                                      when upgrade
-                                                          .canContinue =>
-                                                    () =>
-                                                        _continueAccountUpgrade(
-                                                          upgrade,
-                                                        ),
-                                                  _ => null,
-                                                },
-                                            onRegistrationApplications:
-                                                _accountConnection.administrator
-                                                ? () => _selectPage(
-                                                    ClientPage
-                                                        .registrationApplications,
-                                                  )
-                                                : null,
-                                            screenPrivacy: privacy == null
-                                                ? null
-                                                : (
-                                                    coverage: privacy.coverage,
-                                                    active: privacy.active,
-                                                  ),
-                                            onScreenPrivacy:
-                                                privacy == null ||
-                                                    _preferences.busy
-                                                ? null
-                                                : (value) => _savePreference(
-                                                    context,
-                                                    () => _preferences
-                                                        .setScreenPrivacy(
-                                                          value,
-                                                          privacy.apply,
-                                                        ),
-                                                  ),
-                                            onTheme: _preferences.busy
-                                                ? null
-                                                : (value) => _savePreference(
-                                                    context,
-                                                    () => _preferences
-                                                        .selectThemeMode(value),
-                                                  ),
-                                            onLanguage: _preferences.busy
-                                                ? null
-                                                : (value) => _savePreference(
-                                                    context,
-                                                    () => _preferences
-                                                        .selectLanguage(value),
-                                                  ),
-                                          ),
-                                        },
+                                        onScreenPrivacy:
+                                            privacy == null || _preferences.busy
+                                            ? null
+                                            : (value) => _savePreference(
+                                                context,
+                                                () => _preferences
+                                                    .setScreenPrivacy(
+                                                      value,
+                                                      privacy.apply,
+                                                    ),
+                                              ),
+                                        onTheme: _preferences.busy
+                                            ? null
+                                            : (value) => _savePreference(
+                                                context,
+                                                () => _preferences
+                                                    .selectThemeMode(value),
+                                              ),
+                                        onLanguage: _preferences.busy
+                                            ? null
+                                            : (value) => _savePreference(
+                                                context,
+                                                () => _preferences
+                                                    .selectLanguage(value),
+                                              ),
                                       ),
-                                    ],
+                                    },
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     bottomNavigationBar: wide

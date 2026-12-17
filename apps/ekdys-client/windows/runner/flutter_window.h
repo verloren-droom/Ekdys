@@ -15,6 +15,7 @@
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "plugin_runtime.h"
+#include "sidebar_button.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -27,6 +28,7 @@ class FlutterWindow : public Win32Window {
  protected:
   // Win32Window:
   bool OnCreate() override;
+  int CaptionHeight() const override { return sidebar_ ? sidebar_->Height() : 0; }
   void OnDestroy() override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
@@ -39,6 +41,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<SidebarButton> sidebar_;
   std::unique_ptr<AccountWindow> account_;
   std::unique_ptr<DesktopTray> tray_;
   DocumentCopy document_copy_;

@@ -40,6 +40,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::RegisterClientServices() {
   RegisterPlugins(flutter_controller_->engine());
+  sidebar_ = std::make_unique<SidebarButton>(GetHandle(), flutter_controller_->engine()->messenger());
   account_ = std::make_unique<AccountWindow>(GetHandle(), flutter_controller_->engine()->messenger());
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
   tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
@@ -118,6 +119,7 @@ void FlutterWindow::RegisterClientServices() {
 
 void FlutterWindow::OnDestroy() {
   document_copy_.Close();
+  sidebar_.reset();
   account_.reset();
   plugin_runtime_.reset();
   keyboard_.reset();
@@ -141,6 +143,9 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (sidebar_) {
+    if (auto result = sidebar_->HandleMessage(message, wparam, lparam)) return *result;
+  }
   if (message == WM_GETMINMAXINFO) {
     return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
   }
