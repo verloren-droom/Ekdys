@@ -98,8 +98,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     } on PlatformException catch (error) {
       if (mounted) await _reportFailure(widget.strings.addPlugin, error.code);
     } on FormatException catch (error) {
-      if (mounted)
+      if (mounted) {
         await _reportFailure(widget.strings.addPlugin, error.message);
+      }
     } finally {
       if (mounted) setState(() => _choosing = false);
     }
@@ -142,8 +143,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       final PluginInspection report;
       if (inspector != null) {
         final path = selection.path;
-        if (path == null)
+        if (path == null) {
           throw const FormatException('plugin_inspection_failed');
+        }
         report = await inspector(path, archive: selection.archive);
         _inspectedPath = path;
       } else {

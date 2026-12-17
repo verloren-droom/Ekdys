@@ -233,8 +233,9 @@ class PluginLibrary extends ChangeNotifier {
 
   Future<void> discardSelection(PluginSelection selection) async {
     if (runtime.busy) await runtime.waitForIdle();
-    if (_disposed || selection.generation != runtime.generation || !available)
+    if (_disposed || selection.generation != runtime.generation || !available) {
       return;
+    }
     final reply = await runtime.request('plugin_discard_selection', {
       'selection': selection.sequence,
     });
