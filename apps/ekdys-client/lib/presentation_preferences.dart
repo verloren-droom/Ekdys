@@ -180,7 +180,8 @@ class PresentationPreferences extends ChangeNotifier {
   );
 
   static bool _validWidth(double value) =>
-      value > 0 && value <= NavigationAppearance.maxSidebarWidth;
+      value >= NavigationAppearance.minSidebarWidth &&
+      value <= NavigationAppearance.maxSidebarWidth;
 
   Future<void> setSidebarHidden(bool hidden) =>
       _save(_sidebarHiddenKey, hidden, () => _sidebarHidden = hidden);

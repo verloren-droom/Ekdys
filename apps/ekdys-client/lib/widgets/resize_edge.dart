@@ -11,7 +11,7 @@ class ResizeEdge extends StatefulWidget {
     required this.color,
     required this.lineWidth,
     this.axis = Axis.horizontal,
-    this.leftBoundary,
+    this.textDirection,
     this.child,
   });
 
@@ -22,7 +22,7 @@ class ResizeEdge extends StatefulWidget {
   final Color color;
   final double lineWidth;
   final Axis axis;
-  final double? leftBoundary;
+  final TextDirection? textDirection;
   final Widget? child;
 
   @override
@@ -37,25 +37,17 @@ class _ResizeEdgeState extends State<ResizeEdge> {
   @override
   Widget build(BuildContext context) {
     final horizontal = widget.axis == Axis.horizontal;
+    final direction = widget.textDirection ?? Directionality.of(context);
     double position(Offset offset) => horizontal ? offset.dx : offset.dy;
     void start(DragStartDetails details) => setState(() {
       _startPosition = position(details.globalPosition);
       _startExtent = widget.extent;
     });
     void update(DragUpdateDetails details) {
-      // The grab area sits inside the panel. At the screen edge there is no
-      // room to drag the remaining distance between the pointer and the line.
-      if (widget.leftBoundary case final left?) {
-        final x = details.globalPosition.dx;
-        widget.onResize(x <= left ? 0 : _startExtent + x - _startPosition!);
-        return;
-      }
-      final direction =
-          horizontal && Directionality.of(context) == TextDirection.ltr
-          ? 1
-          : -1;
+      if (_startPosition == null) return;
       final delta = position(details.globalPosition) - _startPosition!;
-      widget.onResize(_startExtent + delta * direction);
+      final fromLeft = horizontal && direction == TextDirection.ltr;
+      widget.onResize(_startExtent + (fromLeft ? delta : -delta));
     }
 
     void finish(bool commit) {
@@ -87,7 +79,7 @@ class _ResizeEdgeState extends State<ResizeEdge> {
           onVerticalDragCancel: horizontal ? null : () => finish(false),
           child: Align(
             alignment: horizontal
-                ? AlignmentDirectional.centerEnd
+                ? AlignmentDirectional.centerEnd.resolve(direction)
                 : Alignment.center,
             child: highlighted
                 ? SizedBox(

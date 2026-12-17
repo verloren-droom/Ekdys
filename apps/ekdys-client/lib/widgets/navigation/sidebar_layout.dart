@@ -36,6 +36,7 @@ class SidebarLayout extends StatefulWidget {
 }
 
 class SidebarLayoutState extends State<SidebarLayout> {
+  static const _edgeWidth = 12.0;
   static const _buttonExtent = 48.0;
   static const _titlebar = MethodChannel('app.ekdys/sidebar');
   bool _native = const {
@@ -47,8 +48,11 @@ class SidebarLayoutState extends State<SidebarLayout> {
   Timer? _leaveTitlebar;
   bool _hovered = false;
   double? _dragWidth;
+  bool _reopening = false;
 
-  bool get _hidden => widget.preferences.sidebarHidden;
+  bool get _hidden => _dragWidth == 0 || widget.preferences.sidebarHidden;
+  double get _restingWidth =>
+      widget.preferences.sidebarWidth ?? widget.defaultWidth;
   bool get _enabled =>
       widget.wide && !widget.preferences.busy && _dragWidth == null;
 
@@ -128,8 +132,35 @@ class SidebarLayoutState extends State<SidebarLayout> {
 
   void _resize(double value) {
     if (widget.preferences.busy) return;
-    final width = value.clamp(0.0, NavigationAppearance.maxSidebarWidth);
-    if (_dragWidth != width) setState(() => _dragWidth = width);
+    // Keep the gesture alive across the snap. Reopening takes a deliberate
+    // drag back across the grip so small movements cannot toggle it repeatedly.
+    final threshold =
+        NavigationAppearance.minSidebarWidth +
+        (_dragWidth == 0 ? _edgeWidth : 0);
+    final width = value < threshold
+        ? 0.0
+        : math.min(value, NavigationAppearance.maxSidebarWidth);
+    if (_dragWidth == width) return;
+    setState(() {
+      _reopening = _dragWidth == 0;
+      _dragWidth = width;
+    });
+  }
+
+  double get _panelWidth {
+    final drag = _dragWidth;
+    if (drag == null) return _restingWidth;
+    final start = math.min(
+      _restingWidth,
+      NavigationAppearance.sidebarTitleWidth,
+    );
+    const minimum = NavigationAppearance.minSidebarWidth;
+    if (drag >= start || start == minimum) return math.max(minimum, drag);
+    // Reduce the edge's speed continuously from 1 to 0 near the snap point.
+    // Persist the pointer's target, never the resisted preview width.
+    final target = math.max(minimum, drag);
+    final distance = start - target;
+    return target + distance * distance / (2 * (start - minimum));
   }
 
   Future<void> _finishResize(bool commit) async {
@@ -161,19 +192,19 @@ class SidebarLayoutState extends State<SidebarLayout> {
         ),
       );
     }
-    final width =
-        _dragWidth ?? widget.preferences.sidebarWidth ?? widget.defaultWidth;
-    final reserved = widget.wide && !_hidden ? width : 0.0;
     final button = widget.wide && !_native;
     final top = button ? _buttonExtent : 0.0;
-    final overlay = widget.wide && _hidden;
-    final shown = !overlay || _hovered;
-    final contentWidth = math.max(NavigationAppearance.sidebarIconWidth, width);
+    final overlay =
+        widget.wide && widget.preferences.sidebarHidden && _dragWidth == null;
+    final shown = widget.wide && (!_hidden || _hovered);
+    final width = _panelWidth;
     final visibleWidth =
         overlay && width < NavigationAppearance.sidebarTitleWidth
         ? navigation.sidebarWidth
         : width;
-    final panelWidth = overlay ? visibleWidth : contentWidth;
+    final animate =
+        (_dragWidth == null || _dragWidth == 0 || _reopening) &&
+        !MediaQuery.disableAnimationsOf(context);
     return MouseRegion(
       onExit: overlay ? (_) => _hover(false) : null,
       onHover: overlay
@@ -186,87 +217,82 @@ class SidebarLayoutState extends State<SidebarLayout> {
               _hover(overButton || position.dx < (_hovered ? visibleWidth : 6));
             }
           : null,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(left: reserved, top: top, child: widget.child),
-          if (widget.wide)
-            Positioned(
-              left: 0,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: shown ? visibleWidth : 0),
+        duration: animate
+            ? Duration(milliseconds: navigation.animationMs)
+            : Duration.zero,
+        curve: Curves.easeOutCubic,
+        child: widget.wide
+            ? Material(
+                elevation: overlay ? 6 : 0,
+                child: widget.navigation(visibleWidth),
+              )
+            : null,
+        builder: (_, extent, panel) => Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              left: !widget.wide || overlay ? 0 : extent,
               top: top,
-              bottom: 0,
-              width: visibleWidth,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(end: shown ? 1 : 0),
-                duration:
-                    _dragWidth != null ||
-                        MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : Duration(milliseconds: navigation.animationMs),
-                curve: Curves.easeOutCubic,
-                builder: (_, fraction, child) => fraction == 0
+              child: widget.child,
+            ),
+            if (widget.wide)
+              Positioned(
+                left: extent - visibleWidth,
+                top: top,
+                bottom: 0,
+                width: visibleWidth,
+                child: extent == 0
                     ? const SizedBox.shrink()
-                    : Transform.translate(
-                        offset: Offset((fraction - 1) * visibleWidth, 0),
-                        child: IgnorePointer(ignoring: !shown, child: child),
-                      ),
+                    : IgnorePointer(ignoring: !shown, child: panel),
+              ),
+            if (widget.wide && !overlay)
+              Positioned(
+                left: extent - _edgeWidth,
+                width: _edgeWidth,
+                top: top,
+                bottom: 0,
+                child: ResizeEdge(
+                  key: const ValueKey('resize-navigation-edge'),
+                  highlightKey: const ValueKey('navigation-edge-highlight'),
+                  extent: extent,
+                  textDirection: TextDirection.ltr,
+                  onResize: _resize,
+                  onEnd: _finishResize,
+                  color:
+                      navigation.edgeHighlight ?? appearance.highlight(theme),
+                  lineWidth: navigation.edgeHighlightWidth,
+                ),
+              ),
+            if (button)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: top,
                 child: Material(
-                  elevation: overlay ? 6 : 0,
-                  child: ClipRect(
-                    child: OverflowBox(
-                      alignment: Alignment.centerRight,
-                      minWidth: panelWidth,
-                      maxWidth: panelWidth,
-                      child: widget.navigation(panelWidth),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (widget.wide && !overlay)
-            Positioned(
-              left: math.max(0, width - 12),
-              width: 12,
-              top: top,
-              bottom: 0,
-              child: ResizeEdge(
-                key: const ValueKey('resize-navigation-edge'),
-                highlightKey: const ValueKey('navigation-edge-highlight'),
-                extent: width,
-                leftBoundary: MediaQuery.viewPaddingOf(context).left,
-                onResize: _resize,
-                onEnd: _finishResize,
-                color: navigation.edgeHighlight ?? appearance.highlight(theme),
-                lineWidth: navigation.edgeHighlightWidth,
-              ),
-            ),
-          if (button)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: top,
-              child: Material(
-                color: theme.colorScheme.surfaceContainerLow,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Semantics(
-                    expanded: !_hidden,
-                    child: IconButton(
-                      key: const ValueKey('toggle-navigation'),
-                      tooltip: label,
-                      constraints: const BoxConstraints.tightFor(
-                        width: _buttonExtent,
-                        height: _buttonExtent,
+                  color: theme.colorScheme.surfaceContainerLow,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Semantics(
+                      expanded: !_hidden,
+                      child: IconButton(
+                        key: const ValueKey('toggle-navigation'),
+                        tooltip: label,
+                        constraints: const BoxConstraints.tightFor(
+                          width: _buttonExtent,
+                          height: _buttonExtent,
+                        ),
+                        onPressed: _enabled ? toggle : null,
+                        icon: _SidebarIcon(hidden: _hidden),
                       ),
-                      onPressed: _enabled ? toggle : null,
-                      icon: _SidebarIcon(hidden: _hidden),
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
