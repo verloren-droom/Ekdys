@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { constants } from "node:fs";
+import { constants, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 export const previewProtocol = "ekdys-preview-v2";
@@ -18,13 +19,21 @@ function registeredLocations() {
     if (result.status === 0) return JSON.parse(result.stdout);
   }
   if (windows) {
-    const key = `Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${entry}`;
-    const query = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
-      `[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\${key}', '', $null)`;
-    const shell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query],
-      { encoding: "utf8", windowsHide: true, timeout: 2000 });
-    if (result.status === 0) return [result.stdout.trim()];
+    const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${entry}`;
+    const reg = join(process.env.SystemRoot, "System32", "reg.exe");
+    // A registry export preserves Unicode paths regardless of the console code page.
+    const directory = mkdtempSync(join(tmpdir(), "ekdys-discovery-"));
+    try {
+      const file = join(directory, "client.reg");
+      const result = spawnSync(reg, ["export", key, file], { windowsHide: true, timeout: 2000 });
+      if (result.error) throw result.error;
+      if (result.status !== 0) return [];
+      const section = readFileSync(file, "utf16le").split(/^\[/m, 2)[1];
+      const value = section?.match(/^@="([^"]+)"$/m);
+      return value ? [value[1].replaceAll("\\\\", "\\")] : [];
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
   return [];
 }
