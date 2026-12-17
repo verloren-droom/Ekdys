@@ -2,15 +2,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../bounded_json.dart';
+import '../display_text.dart';
 import '../sha256.dart';
 import 'bundled_cli_command.dart';
 import 'plugin_metadata.dart';
+import 'plugin_progress.dart';
 
 typedef PluginInspection = ({
   String name,
   String version,
   String sha256,
   String? archiveSha256,
+  int packageBytes,
+  String? navigationLabel,
+  Map<String, String> navigationLabels,
 });
 typedef LocalPluginInspector = Future<PluginInspection> Function(
   String path, {
@@ -25,7 +30,7 @@ typedef LocalPluginUpdateChecker = Future<PluginUpdateCheck> Function(
 );
 
 const _timeout = Duration(seconds: 5);
-const _maxOutputBytes = 1024;
+const _maxOutputBytes = 2048;
 
 Future<PluginInspection> inspectBundledPlugin(
   BundledCliCommand cli,
@@ -69,8 +74,16 @@ Future<PluginInspection> inspectBundledPlugin(
   final report = decodeBoundedObject(
     utf8.decode(output),
     maxBytes: _maxOutputBytes,
-    maxDepth: 1,
+    maxDepth: 2,
   );
+  return parsePluginInspection(report, archive: archive);
+}
+
+PluginInspection parsePluginInspection(Object? value, {required bool archive}) {
+  if (value is! Map<String, dynamic>) {
+    throw const FormatException('plugin_inspection_failed');
+  }
+  final report = value;
   final archiveDigest = report['archiveSha256'];
   if (archive
       ? archiveDigest is! String || !isSha256Hex(archiveDigest)
@@ -82,8 +95,17 @@ Future<PluginInspection> inspectBundledPlugin(
         'name': final String name,
         'version': final String version,
         'sha256': final String digest,
+        'packageBytes': final int bytes,
+        'navigationLabel': final label,
+        'navigationLabels': final labels,
       }
-      when report.length == (archive ? 4 : 3) &&
+      when report.length == (archive ? 7 : 6) &&
+          bytes > 0 &&
+          bytes <=
+              maxPluginManifestBytes +
+                  maxPluginSourceBytes +
+                  maxPluginResourcesBytes &&
+          (labels == null || label is String) &&
           isPluginName(name) &&
           isPluginVersion(version) &&
           isSha256Hex(digest)) {
@@ -92,6 +114,16 @@ Future<PluginInspection> inspectBundledPlugin(
       version: version,
       sha256: digest,
       archiveSha256: archiveDigest as String?,
+      packageBytes: bytes,
+      navigationLabel: label == null
+          ? null
+          : displayTitle(boundedText(label, 128)),
+      navigationLabels: labels == null
+          ? const <String, String>{}
+          : parsePresentationLanguages(
+              labels,
+              (text) => displayTitle(boundedText(text, 128)),
+            ),
     );
   }
   throw const FormatException('plugin_inspection_failed');

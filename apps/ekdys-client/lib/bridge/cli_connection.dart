@@ -73,6 +73,7 @@ class CliConnection extends ChangeNotifier {
   String? _session;
   int _sequence = 0;
   int _generation = 0;
+  int get generation => _generation;
   bool _opening = false;
   bool _disposed = false;
   bool _cleanupFailed = false;

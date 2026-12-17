@@ -130,7 +130,10 @@ Future<_Pages> _installedJourney(String cli, String package) async {
   );
   try {
     await bridge.start(cli);
-    await bridge.library.installLocal(package, null);
+    await bridge.library.installSelection(
+      await bridge.library.selectDirectory(package),
+      null,
+    );
     expect(bridge.library.error, isNull);
     final plugin = bridge.library.items.single;
     expect(plugin.hasLogo, isTrue);

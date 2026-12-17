@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/bundled_cli_command.dart';
+import '../../bridge/cli_connection.dart';
 import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
@@ -11,6 +12,7 @@ import '../../selected_file.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import 'local_plugin_picker.dart';
 import 'plugin_package_dialogs.dart';
 import 'plugin_progress_indicator.dart';
 
@@ -36,20 +38,32 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   final _form = GlobalKey<FormState>();
   final _address = TextEditingController();
   final _digest = TextEditingController();
-  late LocalPluginSelection? _selection = widget.selection;
+  SelectedPlugin? _selection;
+  PluginSelection? _candidate;
+  String? _inspectedPath;
+  bool _choosing = false;
+  bool _reading = false;
+  bool get _busy => _working || _choosing || _reading;
+  late bool _showSources = widget.selection == null;
   PluginDirectorySelection? _directory;
   bool _network = false;
   bool _working = false;
-  bool _showDigest = false;
 
   @override
   void initState() {
     super.initState();
-    if (_selection == null) _loadDirectorySelection();
+    _loadDirectorySelection();
+    if (widget.selection case final selection?) {
+      _reading = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _readLocal(selection);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _releaseCandidate();
     _address.dispose();
     _digest.dispose();
     super.dispose();
@@ -60,41 +74,121 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     if (mounted && mode != null) setState(() => _directory = mode);
   }
 
+  void _releaseCandidate() {
+    final candidate = _candidate;
+    _candidate = null;
+    if (candidate != null) {
+      widget.library.discardSelection(candidate).ignore();
+    }
+  }
+
+  void _removeSelection() {
+    _releaseCandidate();
+    _selection = null;
+    _inspectedPath = null;
+    _showSources = true;
+    _digest.clear();
+  }
+
   Future<void> _chooseLocal({bool folder = false}) async {
-    setState(() => _working = true);
+    setState(() => _choosing = true);
     try {
       final selection = await pickLocalPlugin(folder: folder);
-      if (!mounted || selection == null) return;
-      setState(() {
-        _selection = selection;
-        _digest.clear();
-      });
+      if (mounted && selection != null) await _readLocal(selection);
     } on PlatformException catch (error) {
       if (mounted) await _reportFailure(widget.strings.addPlugin, error.code);
     } on FormatException catch (error) {
-      if (mounted) {
+      if (mounted)
         await _reportFailure(widget.strings.addPlugin, error.message);
-      }
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted) setState(() => _choosing = false);
+    }
+  }
+
+  Future<PluginSelection> _selectPackage(LocalPluginSelection selection) async {
+    final library = widget.library;
+    final files = selection.files;
+    if (selection.archive) {
+      final bytes =
+          files?['archive'] ??
+          await readSelectedFile(
+            XFile(selection.path!),
+            limit: maxPluginArchiveBytes,
+            error: 'package_unreadable',
+          );
+      if (!mounted) throw const FormatException('package_selection_invalid');
+      final digest = _digest.text.trim().toLowerCase();
+      return library.selectArchive(
+        bytes,
+        sha256: isSha256Hex(digest) ? digest : null,
+      );
+    }
+    if (files != null) {
+      return library.selectFiles(
+        files['manifest']!,
+        files['source']!,
+        resources: files['resources'],
+      );
+    }
+    return library.selectDirectory(selection.path!);
+  }
+
+  Future<void> _readLocal(LocalPluginSelection selection) async {
+    setState(() => _reading = true);
+    final library = widget.library;
+    final inspector = widget.inspector;
+    String? failure;
+    try {
+      final PluginInspection report;
+      if (inspector != null) {
+        final path = selection.path;
+        if (path == null)
+          throw const FormatException('plugin_inspection_failed');
+        report = await inspector(path, archive: selection.archive);
+        _inspectedPath = path;
+      } else {
+        final candidate = await _selectPackage(selection);
+        if (!mounted) {
+          library.discardSelection(candidate).ignore();
+          return;
+        }
+        _candidate = candidate;
+        report = candidate.package;
+      }
+      _selection = (
+        package: report,
+        source: selection.name,
+        archiveBytes: _candidate?.archiveBytes,
+      );
+    } on CliOperationError catch (error) {
+      failure = error.code;
+    } on FormatException catch (error) {
+      failure = error.message;
+    } on Exception {
+      failure = 'package_unreadable';
+    } finally {
+      if (mounted) setState(() => _reading = false);
+    }
+    if (mounted && failure != null) {
+      setState(() => _showSources = true);
+      await _reportFailure(widget.strings.addPlugin, failure);
     }
   }
 
   Future<void> _submit() async {
-    if (_working || !_form.currentState!.validate()) return;
+    if (_busy || !_form.currentState!.validate()) return;
     final digest = _digest.text.trim().toLowerCase();
     final expected = digest.isEmpty ? null : digest;
-    final inspector = widget.inspector;
-    if (inspector == null) {
+    if (widget.inspector == null) {
       await _install(expected);
     } else if (_selection case final selection?) {
-      await _inspect(inspector, selection, expected);
+      await _inspect(selection.package, _inspectedPath!, expected);
     }
   }
 
   Future<void> _install(String? digest) async {
     final s = widget.strings;
-    final selected = _selection;
+    final candidate = _candidate;
     String? failure;
     setState(() => _working = true);
     try {
@@ -102,30 +196,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       if (!mounted) return;
       if (_network) {
         await widget.library.installNetwork(_address.text.trim(), digest);
-      } else if (selected case (
-        archive: true,
-        name: _,
-        path: final path,
-        files: final files,
-      )) {
-        final bytes =
-            files?['archive'] ??
-            await readSelectedFile(
-              XFile(path!),
-              limit: maxPluginArchiveBytes,
-              error: 'package_unreadable',
-            );
-        if (!mounted) return;
-        await widget.library.installArchive(bytes, digest);
-      } else if (selected?.files case final files?) {
-        await widget.library.installSelected(
-          files['manifest']!,
-          files['source']!,
-          digest,
-          resources: files['resources'],
-        );
-      } else if (selected?.path case final path?) {
-        await widget.library.installLocal(path, digest);
+      } else if (candidate != null) {
+        await widget.library.installSelection(candidate, digest);
+        if (widget.library.error == null) _candidate = null;
       } else {
         return;
       }
@@ -147,37 +220,19 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   }
 
   Future<void> _inspect(
-    LocalPluginInspector inspect,
-    LocalPluginSelection selection,
+    PluginInspection report,
+    String path,
     String? digest,
   ) async {
     final s = widget.strings;
-    final selectedPath = selection.path;
-    final archive = selection.archive;
-    PluginInspection? inspected;
-    var failure = 'plugin_inspection_failed';
-    setState(() => _working = true);
-    try {
-      if (selectedPath != null) {
-        inspected = await inspect(
-          selectedPath,
-          archive: archive,
-          expectedPackageSha256: archive ? null : digest,
-          expectedArchiveSha256: archive ? digest : null,
-        );
-      }
-    } on FormatException catch (error) {
-      if (_isDigestMismatch(error.message)) failure = error.message;
-    } on Exception {
-      // Report the failure once the progress indicator is dismissed.
-    } finally {
-      if (mounted) setState(() => _working = false);
-    }
-    if (!mounted) return;
-    final report = inspected;
-    final path = selectedPath;
-    if (report == null || path == null) {
-      await _reportFailure(s.inspectLocalPlugin, failure);
+    final archive = report.archiveSha256 != null;
+    if (digest != null && digest != (report.archiveSha256 ?? report.sha256)) {
+      await _reportFailure(
+        s.inspectLocalPlugin,
+        archive
+            ? 'package_archive_reference_mismatch'
+            : 'package_reference_mismatch',
+      );
       return;
     }
     final check = archive ? null : widget.library.localUpdateChecker;
@@ -260,75 +315,101 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   Future<bool?> _reportFailure(String title, String code) {
     final s = widget.strings;
     final mismatch = _isDigestMismatch(code);
-    return _notice(
-      mismatch ? s.pluginVerificationWarning : title,
-      s.pluginLibraryError(code),
+    return showClientNotice(
+      context,
       kind: mismatch ? NoticeKind.warning : NoticeKind.error,
+      title: mismatch ? s.pluginVerificationWarning : title,
+      message: s.pluginLibraryError(code),
+      dismissLabel: s.close,
     );
   }
 
-  Future<bool?> _notice(
-    String title,
-    String message, {
-    String? continueLabel,
-    NoticeKind kind = NoticeKind.error,
-  }) => showClientNotice(
-    context,
-    kind: kind,
-    title: title,
-    message: message,
-    dismissLabel: continueLabel == null
-        ? widget.strings.close
-        : widget.strings.cancel,
-    confirmLabel: continueLabel,
-  );
-
   String _digestLabel(ClientStrings strings) {
-    if (!_network) {
-      return _selection?.archive == true
+    if (!_network && _selection != null) {
+      return _selection!.package.archiveSha256 != null
           ? strings.pluginArchiveSha256
           : strings.pluginContentSha256;
     }
-    final address = Uri.tryParse(_address.text.trim());
-    final path = address?.path.toLowerCase() ?? '';
-    if (path.endsWith('.tar.gz') || path.endsWith('.tgz')) {
-      return strings.pluginArchiveSha256;
+    final path = _network
+        ? Uri.tryParse(_address.text.trim())?.path.toLowerCase()
+        : null;
+    if (path != null) {
+      if (path.endsWith('.tar.gz') || path.endsWith('.tgz')) {
+        return strings.pluginArchiveSha256;
+      }
+      if (path.endsWith('/plugin.json')) return strings.pluginContentSha256;
     }
-    return strings.pluginPackageDigest;
+    return strings.pluginSha256;
   }
+
+  void _switchSource(Set<bool> selected) {
+    setState(() {
+      _network = selected.single;
+      _removeSelection();
+    });
+  }
+
+  Widget _networkSource(ClientStrings s) => TextFormField(
+    key: const ValueKey('plugin-input-url'),
+    controller: _address,
+    enabled: !_busy,
+    autocorrect: false,
+    enableSuggestions: false,
+    keyboardType: TextInputType.url,
+    textInputAction: TextInputAction.next,
+    inputFormatters: [LengthLimitingTextInputFormatter(1024)],
+    decoration: InputDecoration(
+      labelText: s.pluginNetworkUrl,
+      prefixIcon: const Icon(Icons.link, size: 20),
+      hintText: 'https://',
+      helperText: s.pluginNetworkUrlHint,
+      helperMaxLines: 3,
+      errorMaxLines: 3,
+    ),
+    validator: (value) => switch (Uri.tryParse(value?.trim() ?? '')) {
+      Uri(scheme: 'https', host: final host) when host.isNotEmpty => null,
+      _ => s.pluginLibraryError('package_source_invalid'),
+    },
+    onChanged: (_) => setState(() {}),
+  );
+
+  Widget _digestInput(ClientStrings s) => TextFormField(
+    key: const ValueKey('plugin-input-sha256'),
+    controller: _digest,
+    enabled: !_busy,
+    autocorrect: false,
+    enableSuggestions: false,
+    textDirection: TextDirection.ltr,
+    decoration: InputDecoration(
+      labelText: s.pluginPackageDigest(_digestLabel(s)),
+      prefixIcon: const Icon(Icons.tag, size: 20),
+      errorMaxLines: 3,
+    ),
+    validator: (value) {
+      final digest = value?.trim().toLowerCase() ?? '';
+      return digest.isEmpty || isSha256Hex(digest)
+          ? null
+          : s.pluginDigestInvalid;
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
     final inspecting = widget.inspector != null;
-    final canChooseFolder =
-        _directory == PluginDirectorySelection.path ||
-        _directory == PluginDirectorySelection.folder;
+    final theme = Theme.of(context);
+    final wide =
+        MediaQuery.sizeOf(context).width >=
+        440 * MediaQuery.textScalerOf(context).scale(1);
+    final ready = _network
+        ? _address.text.trim().isNotEmpty
+        : _selection != null;
     final title = inspecting ? s.inspectLocalPlugin : s.addPlugin;
-    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    final narrow = MediaQuery.sizeOf(context).width < 440 * textScale;
-    final ready = _network || _selection != null;
-    final cancel = TextButton(
-      onPressed: _working ? null : () => Navigator.of(context).pop(),
-      child: Text(s.cancel),
-    );
-    final submit = FilledButton(
-      key: const ValueKey('submit-add-plugin'),
-      onPressed: _working
-          ? null
-          : ready
-          ? _submit
-          : _chooseLocal,
-      child: Text(
-        ready ? title : s.chooseLocalPlugin,
-        textAlign: TextAlign.center,
-      ),
-    );
-
     return PopScope(
-      canPop: !_working,
+      canPop: !_busy,
       child: AlertDialog(
         title: Text(title),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         scrollable: true,
         content: SizedBox(
           width: 420,
@@ -337,147 +418,98 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
+              spacing: 16,
               children: [
-                if (!inspecting && widget.selection == null)
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final (network, label) in [
-                        (false, s.localPlugin),
-                        (true, s.networkPlugin),
-                      ])
-                        ChoiceChip(
-                          label: Text(label),
-                          selected: _network == network,
-                          onSelected: _working
-                              ? null
-                              : (_) {
-                                  setState(() {
-                                    _network = network;
-                                    _showDigest = false;
-                                    _digest.clear();
-                                  });
-                                },
-                        ),
-                    ],
-                  ),
-                if (inspecting) Text(s.pluginExecutionUnavailable),
-                const SizedBox(height: 12),
-                if (_network)
-                  TextFormField(
-                    key: const ValueKey('plugin-input-url'),
-                    controller: _address,
-                    enabled: !_working,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    keyboardType: TextInputType.url,
-                    inputFormatters: [LengthLimitingTextInputFormatter(1024)],
-                    decoration: InputDecoration(
-                      labelText: s.pluginNetworkUrl,
-                      hintText: s.pluginNetworkUrlHint,
-                    ),
-                    validator: (value) =>
-                        switch (Uri.tryParse(value?.trim() ?? '')) {
-                          Uri(scheme: 'https', hasAuthority: true) => null,
-                          _ => s.pluginLibraryError('package_source_invalid'),
-                        },
-                    onChanged: (_) {
-                      if (_showDigest) setState(() {});
-                    },
-                  )
-                else ...[
-                  if (_selection case final selection?)
-                    Text(
-                      selection.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    )
-                  else
-                    Text(s.pluginLocalSelectionHint),
-                  if (widget.selection == null &&
-                      (_selection != null || canChooseFolder))
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        if (_selection != null)
-                          TextButton(
-                            onPressed: _working ? null : _chooseLocal,
-                            child: Text(s.chooseLocalPlugin),
-                          ),
-                        if (canChooseFolder)
-                          TextButton(
-                            onPressed: _working
-                                ? null
-                                : () => _chooseLocal(folder: true),
-                            child: Text(s.chooseFolder),
-                          ),
-                      ],
-                    ),
-                ],
-                if (ready && !_showDigest && !_working)
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: TextButton(
-                      onPressed: () => setState(() => _showDigest = true),
-                      child: Text(s.pluginPackageDigest),
-                    ),
-                  ),
-                if (ready && _showDigest)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: TextFormField(
-                      key: const ValueKey('plugin-input-sha256'),
-                      controller: _digest,
-                      enabled: !_working,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      inputFormatters: [LengthLimitingTextInputFormatter(64)],
-                      decoration: InputDecoration(labelText: _digestLabel(s)),
-                      validator: (value) {
-                        final digest = value?.trim().toLowerCase() ?? '';
-                        return digest.isEmpty || isSha256Hex(digest)
-                            ? null
-                            : s.pluginDigestInvalid;
-                      },
-                    ),
-                  ),
-                if (ready && !inspecting && !_working)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(s.pluginInstallNotice),
-                  ),
-                if (_working)
-                  if (!inspecting)
-                    PluginProgressIndicator(
-                      progress: widget.library.progress,
-                      initial: _network
-                          ? PluginStage.checking
-                          : PluginStage.reading,
-                      strings: s,
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: LinearProgressIndicator(
-                        semanticsLabel: s.pluginProgressLabel(
-                          PluginStage.reading,
-                        ),
+                if (inspecting)
+                  Text(s.pluginExecutionUnavailable)
+                else if (_showSources)
+                  SegmentedButton<bool>(
+                    expandedInsets: EdgeInsets.zero,
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        icon: wide ? const Icon(Icons.folder_outlined) : null,
+                        label: Text(s.localPlugin),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: wide
+                            ? const Icon(Icons.cloud_download_outlined)
+                            : null,
+                        label: Text(s.networkPlugin),
+                      ),
+                    ],
+                    selected: {_network},
+                    onSelectionChanged: _busy ? null : _switchSource,
+                  ),
+                if (_network)
+                  _networkSource(s)
+                else
+                  LocalPluginPicker(
+                    strings: s,
+                    selection: _selection,
+                    directory: _directory,
+                    onChoose: _busy ? null : _chooseLocal,
+                    onRemove: _busy ? null : () => setState(_removeSelection),
+                  ),
+                _digestInput(s),
+                if (_working || _reading)
+                  PluginProgressIndicator(
+                    progress: _reading || inspecting
+                        ? null
+                        : widget.library.progress,
+                    initial: _network
+                        ? PluginStage.checking
+                        : PluginStage.reading,
+                    strings: s,
+                  )
+                else if (!inspecting)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        Icons.shield_outlined,
+                        size: 18,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      Expanded(
+                        child: Text(
+                          s.pluginInstallNotice,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
         ),
         actions: [
-          if (narrow)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [submit, const SizedBox(height: 4), cancel],
-            )
-          else ...[
-            cancel,
-            submit,
-          ],
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('submit-add-plugin'),
+            onPressed: _busy || !ready ? null : _submit,
+            child: Text(
+              inspecting
+                  ? s.inspectLocalPlugin
+                  : _network
+                  ? s.downloadAndInstall
+                  : s.installPlugin,
+              textAlign: TextAlign.center,
+            ),
+          ),
         ],
       ),
     );

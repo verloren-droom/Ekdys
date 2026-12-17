@@ -104,23 +104,25 @@ enum Operation {
         sha256: String,
         kind: library::StorageKind,
     },
-    PluginInstallLocal {
+    PluginSelectLocal {
         directory: String,
-        sha256: Option<String>,
     },
-    PluginInstallSelected {
-        #[serde(rename = "manifestBytes")]
+    PluginSelectFiles {
         manifest_bytes: usize,
-        #[serde(rename = "sourceBytes")]
         source_bytes: usize,
-        #[serde(rename = "resourceBytes", default)]
+        #[serde(default)]
         resource_bytes: usize,
-        sha256: Option<String>,
     },
-    PluginInstallArchive {
-        #[serde(rename = "archiveBytes")]
+    PluginSelectArchive {
         archive_bytes: usize,
         sha256: Option<String>,
+    },
+    PluginInstallSelection {
+        selection: u64,
+        sha256: Option<String>,
+    },
+    PluginDiscardSelection {
+        selection: u64,
     },
     PluginInstallNetwork {
         url: String,
@@ -191,9 +193,7 @@ fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool)
                 | Operation::ServerPluginCheckUpdate { .. }
                 | Operation::PluginUpdate { .. }
                 | Operation::PluginInstallNetwork { .. }
-                | Operation::PluginInstallLocal { .. }
-                | Operation::PluginInstallArchive { .. }
-                | Operation::PluginInstallSelected { .. }
+                | Operation::PluginInstallSelection { .. }
                 | Operation::PluginEnable { .. }
         )
     {
@@ -525,6 +525,42 @@ impl ApprovalStore for SharedDecisions<'_> {
     }
 }
 
+struct LocalSelection {
+    sequence: u64,
+    package: Package,
+    archive: Option<String>,
+}
+
+impl LocalSelection {
+    fn report(&self) -> Value {
+        json!({"status": "plugin_selection", "package": packages::inspection(&self.package, self.archive.as_deref())})
+    }
+
+    fn install(
+        &self,
+        library: &library::Library,
+        expected: Option<&str>,
+        control: &packages::Control<'_>,
+    ) -> Result<Value, &'static str> {
+        if let Some(sha256) = &self.archive {
+            if expected.is_some_and(|value| value != sha256) {
+                return Err("package_archive_reference_mismatch");
+            }
+            library.install(
+                &self.package,
+                &Origin::Archive {
+                    sha256: sha256.clone(),
+                },
+                None,
+                control,
+            )?;
+        } else {
+            library.install(&self.package, &Origin::Local, expected, control)?;
+        }
+        Ok(json!({"status": "plugin_changed"}))
+    }
+}
+
 struct Connection<'a, D> {
     active: Option<Runtime<'a>>,
     windows: HashMap<u64, Runtime<'a>>,
@@ -549,18 +585,6 @@ fn forget_package_permissions(
 impl<D: ApprovalStore> Connection<'_, D> {
     fn library(&self) -> Result<&library::Library, &'static str> {
         self.library.as_ref().ok_or("plugin_library_unavailable")
-    }
-
-    fn install(
-        &self,
-        package: Package,
-        origin: &Origin,
-        expected: Option<&str>,
-        control: &packages::Control<'_>,
-    ) -> Result<Value, &'static str> {
-        self.library()?
-            .install(package, origin, expected, control)?;
-        Ok(json!({"status": "plugin_changed"}))
     }
 
     fn update(
@@ -1063,6 +1087,7 @@ fn run_gui(
         remembered,
         update: None,
     };
+    let mut selection: Option<LocalSelection> = None;
     let mut administration = None;
     for sequence in 1..=MAX_SEQUENCE {
         let Some((text, started)) = channel.receive(
@@ -1121,6 +1146,14 @@ fn run_gui(
             packages::Control::until(deadline, &cancelled)
                 .with_progress(progress.then_some(&report))
         };
+        let mut select = |package: Package, archive| {
+            let selected = selection.insert(LocalSelection {
+                sequence,
+                package,
+                archive,
+            });
+            selected.report()
+        };
         let result = match operation {
             Operation::PreviewCommand { widget_id, command } => {
                 preview::command(administration.as_mut(), worker, widget_id, command)
@@ -1165,7 +1198,7 @@ fn run_gui(
                 source_bytes,
                 resource_bytes,
             }
-            | Operation::PluginInstallSelected {
+            | Operation::PluginSelectFiles {
                 manifest_bytes,
                 source_bytes,
                 resource_bytes,
@@ -1201,13 +1234,12 @@ fn run_gui(
                                 Ok(response)
                             }
                         })
-                } else if let Operation::PluginInstallSelected { sha256, .. } = operation {
-                    let control = package_control(input_deadline);
+                } else if let Operation::PluginSelectFiles { .. } = operation {
                     (|| {
                         connection.library()?;
                         let package =
                             Package::from_parts_with_resources(manifest, source, resources)?;
-                        connection.install(package, &Origin::Local, sha256.as_deref(), &control)
+                        Ok::<_, &'static str>(select(package, None))
                     })()
                     .map_err(CallError::from)
                 } else {
@@ -1216,7 +1248,7 @@ fn run_gui(
                     })
                 }
             }
-            Operation::PluginInstallArchive {
+            Operation::PluginSelectArchive {
                 archive_bytes,
                 sha256,
             } => {
@@ -1231,29 +1263,42 @@ fn run_gui(
                         Package::load_archive_bytes(archive, sha256.as_deref(), &|| {
                             control.check()
                         })?;
-                    connection.install(
+                    Ok::<_, &'static str>(select(
                         package,
-                        &Origin::Archive {
-                            sha256: ekdys_core::encoding::encode_hex(&archive_digest),
-                        },
-                        None,
-                        &control,
-                    )
+                        Some(ekdys_core::encoding::encode_hex(&archive_digest)),
+                    ))
                 })()
                 .map_err(CallError::from)
             }
-            Operation::PluginInstallLocal { directory, sha256 } => {
-                let control = package_control(input_deadline);
-                (|| {
-                    connection.library()?;
-                    let directory = Path::new(&directory);
-                    if !directory.is_absolute() {
-                        return Err("gui_absolute_paths_required");
-                    }
-                    let package = Package::read(directory)?;
-                    connection.install(package, &Origin::Local, sha256.as_deref(), &control)
-                })()
-                .map_err(CallError::from)
+            Operation::PluginSelectLocal { directory } => (|| {
+                connection.library()?;
+                let directory = Path::new(&directory);
+                if !directory.is_absolute() {
+                    return Err("gui_absolute_paths_required");
+                }
+                Ok(select(Package::read(directory)?, None))
+            })()
+            .map_err(CallError::from),
+            Operation::PluginInstallSelection {
+                selection: id,
+                sha256,
+            } => (|| {
+                let selected = selection
+                    .as_ref()
+                    .filter(|item| item.sequence == id)
+                    .ok_or("package_selection_invalid")?;
+                let result = selected.install(
+                    connection.library()?,
+                    sha256.as_deref(),
+                    &package_control(input_deadline),
+                )?;
+                selection = None;
+                Ok::<_, &'static str>(result)
+            })()
+            .map_err(CallError::from),
+            Operation::PluginDiscardSelection { selection: id } => {
+                selection.take_if(|item| item.sequence == id);
+                Ok(json!({"status":"plugin_discarded"}))
             }
             Operation::PluginInstallNetwork { url, sha256 } => {
                 let transport_deadline = started + packages::ACQUISITION_TIMEOUT;
@@ -1262,7 +1307,10 @@ fn run_gui(
                     connection.library()?;
                     let (origin, package) =
                         packages::acquire_client(&url, sha256.as_deref(), &control)?;
-                    connection.install(package, &origin, None, &control)
+                    connection
+                        .library()?
+                        .install(&package, &origin, None, &control)?;
+                    Ok::<_, &'static str>(json!({"status": "plugin_changed"}))
                 })()
                 .map_err(CallError::from)
             }

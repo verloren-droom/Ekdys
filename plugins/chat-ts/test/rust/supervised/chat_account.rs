@@ -759,7 +759,11 @@ pub(in super::super) fn install_client_plugin(
     assert!(session.is_string());
     for (index, (mut request, expected)) in [
         (
-            json!({"operation":"plugin_install_local","directory":package,"sha256":digest}),
+            json!({"operation":"plugin_select_local","directory":package}),
+            "plugin_selection",
+        ),
+        (
+            json!({"operation":"plugin_install_selection","selection":1,"sha256":digest}),
             "plugin_changed",
         ),
         (json!({"operation":"shutdown"}), "closed"),

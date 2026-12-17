@@ -140,8 +140,13 @@ impl Gui {
     fn install_fixture(&mut self) -> String {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/plugins/widget-js");
+        let selected =
+            self.request(json!({"operation":"plugin_select_local", "directory":fixture}));
+        assert_eq!(selected["status"], "plugin_selection");
         assert_eq!(
-            self.request(json!({"operation":"plugin_install_local", "directory":fixture}))["status"],
+            self.request(
+                json!({"operation":"plugin_install_selection","selection":selected["sequence"]})
+            )["status"],
             "plugin_changed",
         );
         self.request(json!({"operation":"plugin_list"}))["plugins"][0]["sha256"]

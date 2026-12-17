@@ -217,22 +217,38 @@ globalThis.handle = (input) => {
     }
     final packageDigest = sha256.convert(fingerprint.takeBytes()).toString();
     final archiveDigest = sha256.convert(bytes).toString();
-    await bridge.library.installArchive(bytes, '0' * 64);
-    expect(bridge.library.error, 'package_archive_reference_mismatch');
-    await bridge.library.installArchive(
+    Future<void> rejectArchive(
+      Uint8List data,
+      String error, {
+      String? expected,
+    }) async {
+      await expectLater(
+        bridge.library.selectArchive(data, sha256: expected),
+        throwsA(isA<CliOperationError>().having((e) => e.code, 'code', error)),
+      );
+    }
+
+    await rejectArchive(
+      bytes,
+      'package_archive_reference_mismatch',
+      expected: '0' * 64,
+    );
+    await rejectArchive(
       buildArchive(
         Uint8List(sourceBytes.length + 1)..setAll(0, sourceBytes),
         resources,
       ),
-      null,
+      'package_archive_too_large',
     );
-    expect(bridge.library.error, 'package_archive_too_large');
     final changedResource = Uint8List.fromList(resources)..[0] ^= 1;
-    await bridge.library.installArchive(
+    await rejectArchive(
       buildArchive(sourceBytes, changedResource),
-      null,
+      'package_resource_mismatch',
     );
-    expect(bridge.library.error, 'package_resource_mismatch');
+    final stale = await bridge.library.selectArchive(bytes);
+    await bridge.library.discardSelection(stale);
+    await bridge.library.installSelection(stale, null);
+    expect(bridge.library.error, 'package_selection_invalid');
     expect(bridge.library.items, isEmpty);
     final stages = <PluginStage>[];
     bridge.library.progress.addListener(() {
@@ -246,7 +262,13 @@ globalThis.handle = (input) => {
       PluginStage.installing,
     ];
     final installTime = Stopwatch()..start();
-    await bridge.library.installArchive(bytes, archiveDigest);
+    final archive = await bridge.library.selectArchive(
+      bytes,
+      sha256: archiveDigest,
+    );
+    expect(archive.package.sha256, packageDigest);
+    expect(archive.archiveBytes, bytes.length);
+    await bridge.library.installSelection(archive, archiveDigest);
     installTime.stop();
     expect(stages, installStages);
     expect(bridge.library.progress.value, isNull);
@@ -329,16 +351,19 @@ globalThis.handle = (input) => {
     await File('${selected.path}/resources.bin').writeAsBytes(resources);
     for (final directoryMode in [true, false]) {
       stages.clear();
-      if (directoryMode) {
-        await bridge.library.installLocal(selected.path, packageDigest);
-      } else {
-        await bridge.library.installSelected(
-          manifestBytes,
-          sourceBytes,
-          packageDigest,
-          resources: resources,
-        );
-      }
+      final candidate = directoryMode
+          ? await bridge.library.selectDirectory(selected.path)
+          : await bridge.library.selectFiles(
+              manifestBytes,
+              sourceBytes,
+              resources: resources,
+            );
+      expect(
+        candidate.package.packageBytes,
+        manifestBytes.length + sourceBytes.length + resources.length,
+      );
+      if (directoryMode) await File('${selected.path}/plugin.js').delete();
+      await bridge.library.installSelection(candidate, packageDigest);
       expect(bridge.library.error, isNull);
       expect(stages, installStages);
       expect(bridge.library.logo(bridge.library.items.single), image);

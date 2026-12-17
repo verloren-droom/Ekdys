@@ -174,7 +174,7 @@ Future<bool> runChatJourney(
       await File('${fixture.path}/plugin.json').readAsString(),
     ) as Map<String, dynamic>;
     manifest.addAll({
-      'id': secondId,
+      'name': secondId,
       'target': 'client',
       'permissions': [],
       'contributions': [
@@ -185,11 +185,11 @@ Future<bool> runChatJourney(
         },
       ],
     });
-    await bridge.library.installSelected(
+    final selection = await bridge.library.selectFiles(
       Uint8List.fromList(utf8.encode(jsonEncode(manifest))),
       await File('${fixture.path}/plugin.js').readAsBytes(),
-      null,
     );
+    await bridge.library.installSelection(selection, null);
     await frames();
     await dragShortcut('navigation-$secondId');
     final secondPlaceholder = control('workspace-disabled-$secondId');

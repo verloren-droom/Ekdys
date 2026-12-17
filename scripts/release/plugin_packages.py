@@ -55,11 +55,16 @@ def verify_target(directory, identity, role, archive):
     built = manifest(raw)
     if any(built.get(key) != value for key, value in dict(identity, target=role, main='plugin.js').items()):
         raise ValueError(f'Built plugin identity differs from its project for {archive.name}.')
-    digest = package_sha256(raw, read_file(directory / 'plugin.js', SOURCE_BYTES))
+    source = read_file(directory / 'plugin.js', SOURCE_BYTES)
+    digest = package_sha256(raw, source)
     # The CLI checked the archive, including its resource table, in the read-only job.
     report = manifest(read_file(archive.with_name(archive.name + '.inspect.json'), 4096))
     archive_digest = file_sha256(archive)
-    if report != dict(name=identity['name'], version=identity['version'], sha256=digest, archiveSha256=archive_digest):
+    navigation = next((item for item in built.get('contributions', []) if item['type'] == 'ui.navigation'), {})
+    package_bytes = len(raw) + len(source) + sum(item['bytes'] for item in built.get('resources', []))
+    if report != dict(name=identity['name'], version=identity['version'], sha256=digest,
+                      archiveSha256=archive_digest, packageBytes=package_bytes,
+                      navigationLabel=navigation.get('label'), navigationLabels=navigation.get('labels') or None):
         raise ValueError(f'Plugin fingerprint mismatch for {archive.name}.')
     return dict(target=role, asset=archive.name, packageSha256=digest, archiveSha256=archive_digest)
 

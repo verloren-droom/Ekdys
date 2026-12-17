@@ -120,7 +120,10 @@ void main() {
         await tester.runAsync(() async {
           await bridge.start(cli);
           final runtimePid = bridge.runtime.processId;
-          await bridge.library.installLocal(chat, null);
+          await bridge.library.installSelection(
+            await bridge.library.selectDirectory(chat),
+            null,
+          );
           await bridge.enable(bridge.library.items.single);
           expect(bridge.permissions.map((p) => (p.capability, p.required)), [
             ('client.account.invoke', true),

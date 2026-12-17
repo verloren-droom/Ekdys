@@ -25,9 +25,7 @@ enum PluginStage {
     'server_plugin_check_update' ||
     'plugin_check_update' ||
     'plugin_install_network' => checking,
-    'plugin_install_local' ||
-    'plugin_install_selected' ||
-    'plugin_install_archive' => reading,
+    'plugin_install_selection' => reading,
     'plugin_update' || 'plugin_enable' => verifying,
     _ => null,
   };

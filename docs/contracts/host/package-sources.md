@@ -67,7 +67,7 @@ CLI 目录的 `catalog.json` 按安装顺序保存最多 64 个精确包摘要�
 
 ## 发布、失败与对账
 
-Unix 和 Windows CLI 共用 `inspect`、`package fingerprint`、`package verify` 和 `package install` 的包校验。`inspect --json` 返回详细结果，`package verify` 核对独立提供的预期摘要。归档先核对压缩字节，再核对包摘要。Windows 持有最终目录句柄，拒绝目录和固定文件的重解析点。祖先路径由调用方选择。拒绝时输出固定诊断并以失败状态退出。
+Unix 和 Windows CLI 共用 `inspect`、`package fingerprint`、`package verify` 和 `package install` 的包校验。`inspect --json` 返回 `name`、`version`、`sha256`、包内容字节数 `packageBytes`、导航标题 `navigationLabel` 和多语言标题 `navigationLabels`，归档另含 `archiveSha256`，`package verify` 核对独立提供的预期摘要。归档先核对压缩字节，再核对包摘要。Windows 持有最终目录句柄，拒绝目录和固定文件的重解析点。祖先路径由调用方选择。拒绝时输出固定诊断并以失败状态退出。
 
 目标必须是不存在的新目录，最终父目录由当前系统用户所有，不得是链接或允许其他普通用户访问。已有目录、文件、链接和失败候选均拒绝覆盖。祖先路径由受信操作者选择，同一系统身份及 Windows 系统管理员仍属于本地信任边界。
 

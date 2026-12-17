@@ -236,11 +236,14 @@ Future<void> main() async {
       bytes.add((ByteData(8)..setUint64(0, field.length)).buffer.asUint8List());
       bytes.add(field);
     }
-    await bridge.library.installSelected(
+    final selection = await bridge.library.selectFiles(
       manifest,
       source,
-      sha256.convert(bytes.takeBytes()).toString(),
       resources: resourceBytes,
+    );
+    await bridge.library.installSelection(
+      selection,
+      sha256.convert(bytes.takeBytes()).toString(),
     );
     await frames();
   }

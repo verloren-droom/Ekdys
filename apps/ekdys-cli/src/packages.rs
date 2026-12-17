@@ -26,6 +26,23 @@ use std::{
 
 pub const ACQUISITION_TIMEOUT: Duration = crate::PACKAGE_OPERATION_TIMEOUT;
 
+/// Read-only package identity shared by the GUI and terminal inspectors.
+pub fn inspection(package: &Package, archive: Option<&str>) -> serde_json::Value {
+    let manifest = package.manifest();
+    let mut report = serde_json::json!({
+        "name": manifest.name,
+        "version": manifest.version,
+        "sha256": ekdys_core::encoding::encode_hex(package.sha256()),
+        "packageBytes": package.byte_len(),
+        "navigationLabel": manifest.navigation_label(),
+        "navigationLabels": manifest.navigation_labels(),
+    });
+    if let Some(digest) = archive {
+        report["archiveSha256"] = digest.into();
+    }
+    report
+}
+
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {

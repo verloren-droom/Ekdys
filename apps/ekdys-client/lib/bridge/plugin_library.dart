@@ -92,6 +92,13 @@ class InstalledPlugin {
   final List<NavigationBadgeType> badgeOrder;
 }
 
+typedef PluginSelection = ({
+  int sequence,
+  int generation,
+  PluginInspection package,
+  int? archiveBytes,
+});
+
 /// Presents the installed packages managed by the private CLI connection.
 class PluginLibrary extends ChangeNotifier {
   PluginLibrary(this.runtime);
@@ -170,35 +177,81 @@ class PluginLibrary extends ChangeNotifier {
     );
   }
 
-  Future<void> installLocal(String directory, String? sha256) => _change(
-    'plugin_install_local',
-    {'directory': directory, 'sha256': ?sha256},
-  );
+  Future<PluginSelection> selectDirectory(String directory) =>
+      _select('plugin_select_local', {'directory': directory});
 
-  Future<void> installSelected(
+  Future<PluginSelection> selectFiles(
     Uint8List manifest,
-    Uint8List source,
-    String? sha256, {
+    Uint8List source, {
     Uint8List? resources,
-  }) => _change(
-    'plugin_install_selected',
+  }) => _select(
+    'plugin_select_files',
     {
       'manifestBytes': manifest.length,
       'sourceBytes': source.length,
       if (resources != null) 'resourceBytes': resources.length,
-      'sha256': ?sha256,
     },
     body: [manifest, source, ?resources],
   );
 
+  Future<PluginSelection> selectArchive(Uint8List bytes, {String? sha256}) =>
+      _select(
+        'plugin_select_archive',
+        {'archiveBytes': bytes.length, 'sha256': ?sha256},
+        body: [bytes],
+      );
+
+  Future<PluginSelection> _select(
+    String operation,
+    Map<String, Object> fields, {
+    List<Uint8List> body = const [],
+  }) async {
+    final generation = runtime.generation;
+    if (runtime.busy) await runtime.waitForIdle();
+    if (_disposed || generation != runtime.generation || !available) {
+      throw const CliOperationError('plugin_library_unavailable');
+    }
+    final reply = await runtime.request(operation, fields, body: body);
+    final sequence = reply['sequence'];
+    final archiveBytes = fields['archiveBytes'] as int?;
+    if (!exactFields(reply, {'sequence', 'status', 'package'}) ||
+        reply['status'] != 'plugin_selection' ||
+        sequence is! int ||
+        sequence <= 0) {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+    return (
+      sequence: sequence,
+      generation: generation,
+      archiveBytes: archiveBytes,
+      package: parsePluginInspection(
+        reply['package'],
+        archive: archiveBytes != null,
+      ),
+    );
+  }
+
+  Future<void> discardSelection(PluginSelection selection) async {
+    if (runtime.busy) await runtime.waitForIdle();
+    if (_disposed || selection.generation != runtime.generation || !available)
+      return;
+    final reply = await runtime.request('plugin_discard_selection', {
+      'selection': selection.sequence,
+    });
+    if (!exactFields(reply, {'sequence', 'status'}) ||
+        reply['status'] != 'plugin_discarded') {
+      throw const FormatException('plugin_library_response_invalid');
+    }
+  }
+
+  Future<void> installSelection(PluginSelection selection, String? sha256) =>
+      _change('plugin_install_selection', {
+        'selection': selection.sequence,
+        'sha256': ?sha256,
+      }, generation: selection.generation);
+
   Future<void> installNetwork(String url, String? sha256) =>
       _change('plugin_install_network', {'url': url, 'sha256': ?sha256});
-
-  Future<void> installArchive(Uint8List bytes, String? sha256) => _change(
-    'plugin_install_archive',
-    {'archiveBytes': bytes.length, 'sha256': ?sha256},
-    body: [bytes],
-  );
 
   Future<void> uninstall(InstalledPlugin plugin) =>
       _change('plugin_uninstall', {'sha256': plugin.sha256});
@@ -236,15 +289,17 @@ class PluginLibrary extends ChangeNotifier {
   Future<void> _change(
     String operation,
     Map<String, Object> fields, {
-    List<Uint8List> body = const [],
+    int? generation,
   }) => _run(() async {
     if (runtime.busy) await runtime.waitForIdle();
+    if (generation != null && generation != runtime.generation) {
+      throw const CliOperationError('package_selection_invalid');
+    }
     final Map<String, dynamic> response;
     try {
       response = await runtime.request(
         operation,
         fields,
-        body: body,
         onProgress: _reportProgress,
       );
     } on CliOperationError catch (failure) {

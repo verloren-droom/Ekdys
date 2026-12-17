@@ -229,7 +229,7 @@ impl Library {
 
     pub(super) fn install(
         &self,
-        package: Package,
+        package: &Package,
         origin: &Origin,
         expected: Option<&str>,
         control: &packages::Control<'_>,
@@ -254,7 +254,7 @@ impl Library {
         }
         let digest = encode_hex(package.sha256());
         control.stage(packages::Stage::Installing)?;
-        self.publish(&package, origin, &digest, control)?;
+        self.publish(package, origin, &digest, control)?;
         catalog.packages.push(digest);
         self.select(&catalog, &|| control.check())
     }
@@ -425,7 +425,7 @@ mod tests {
             let digest = ekdys_package::package_sha256(&manifest, source).unwrap();
             let package = Package::from_parts(&manifest, source.to_owned()).unwrap();
             bridge
-                .install(package, &Origin::Local, Some(&digest), &acquire)
+                .install(&package, &Origin::Local, Some(&digest), &acquire)
                 .unwrap();
         }
         drop(bridge);

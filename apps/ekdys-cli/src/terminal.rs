@@ -301,12 +301,18 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     .map_err(CallError::from)
 }
 
-const INSPECT_JSON_USAGE: &str = "usage: ekdys-cli inspect --json [--sha256 PACKAGE_SHA256] DIRECTORY | inspect --json --archive [--sha256 PACKAGE_SHA256 --archive-sha256 ARCHIVE_SHA256] FILE";
+const INSPECT_JSON_USAGE: &str = "usage: ekdys-cli inspect --json [--sha256 PACKAGE_SHA256] DIRECTORY | inspect --json --archive [--sha256 PACKAGE_SHA256] [--archive-sha256 ARCHIVE_SHA256] FILE";
 
 fn inspect_json(args: &[OsString]) -> Result<(), CallError> {
     let (path, archive, package_sha256, archive_sha256) = match args {
         [path] => (path, false, None, None),
         [archive, path] if archive == "--archive" => (path, true, None, None),
+        [archive, flag, expected, path] if archive == "--archive" && flag == "--archive-sha256" => {
+            (path, true, None, Some(expected))
+        }
+        [archive, flag, expected, path] if archive == "--archive" && flag == "--sha256" => {
+            (path, true, Some(expected), None)
+        }
         [sha256, expected, path] if sha256 == "--sha256" => (path, false, Some(expected), None),
         [archive, sha256, package, archive_flag, compressed, path]
             if archive == "--archive"
@@ -323,15 +329,8 @@ fn inspect_json(args: &[OsString]) -> Result<(), CallError> {
         package_sha256.map(OsString::as_os_str),
         archive_sha256.map(OsString::as_os_str),
     )?;
-    let manifest = package.manifest();
-    let mut report = serde_json::json!({
-        "name": manifest.name,
-        "version": manifest.version,
-        "sha256": encode_hex(package.sha256()),
-    });
-    if let Some(digest) = archive_digest {
-        report["archiveSha256"] = Value::String(encode_hex(&digest));
-    }
+    let archive = archive_digest.map(|digest| encode_hex(&digest));
+    let report = ekdys_cli::packages::inspection(&package, archive.as_deref());
     write_stdout(format_args!("{report}\n")).map_err(CallError::from)
 }
 

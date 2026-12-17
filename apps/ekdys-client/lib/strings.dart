@@ -425,7 +425,20 @@ final class ClientStrings {
   String get chooseFolder => _text('chooseFolder');
   String get sourceRepository => _text('sourceRepository');
   String get sourceRepositoryOpenFailed => _text('sourceRepositoryOpenFailed');
-  String get pluginPackageDigest => _text('pluginPackageDigest');
+  String get pluginFileHint => _text('pluginFileHint');
+  String get pluginDirectoryHint => _text('pluginDirectoryHint');
+  String get pluginDirectory => _text('pluginDirectory');
+  String get showPluginDetails => _text('showPluginDetails');
+  String get hidePluginDetails => _text('hidePluginDetails');
+  String get pluginFileSize => _text('pluginFileSize');
+  String get pluginContentSize => _text('pluginContentSize');
+  String get pluginSource => _text('pluginSource');
+  String get pluginArchive => _text('pluginArchive');
+  String get installPlugin => _text('installPlugin');
+  String get choosePluginFile => _text('choosePluginFile');
+  String get pluginSha256 => _text('pluginSha256');
+  String pluginPackageDigest(String scope) =>
+      _text('pluginPackageDigest').replaceAll('{scope}', scope);
   String get pluginVerificationWarning => _text('pluginVerificationWarning');
   String get pluginDigestVerified => _text('pluginDigestVerified');
   String get pluginInstallNotice => _text('pluginInstallNotice');

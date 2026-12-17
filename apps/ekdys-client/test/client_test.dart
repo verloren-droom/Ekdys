@@ -658,6 +658,7 @@ class _InstallConnection extends CliConnection {
   }
   final operations = <String>[];
   Map<String, dynamic>? networkRequest;
+  Map<String, dynamic>? localSelectionRequest;
   Map<String, dynamic>? localInstallRequest;
   List<Uint8List>? archiveBody;
   String? networkInstallError;
@@ -705,22 +706,38 @@ class _InstallConnection extends CliConnection {
       }
       return {'sequence': 1, 'status': 'plugin_changed'};
     }
-    await finishInstall?.future;
-    expect(
-      fields['sha256'],
-      (operation == 'plugin_install_archive' ? 'b' : 'a') * 64,
-    );
-    if (operation == 'plugin_install_local') {
-      expect(body, isEmpty);
+    if (operation == 'plugin_discard_selection') {
+      return {'sequence': operations.length, 'status': 'plugin_discarded'};
+    }
+    if (operation == 'plugin_install_selection') {
       localInstallRequest = fields;
-    } else if (operation == 'plugin_install_archive') {
+      expect(body, isEmpty);
+      await finishInstall?.future;
+      return {'sequence': operations.length, 'status': 'plugin_changed'};
+    }
+    localSelectionRequest = fields;
+    if (operation == 'plugin_select_local') {
+      expect(body, isEmpty);
+    } else if (operation == 'plugin_select_archive') {
       expect(body, hasLength(1));
       archiveBody = body;
     } else {
-      expect(operation, 'plugin_install_selected');
+      expect(operation, 'plugin_select_files');
       expect(body, hasLength(2));
     }
-    return {'sequence': 1, 'status': 'plugin_changed'};
+    return {
+      'sequence': operations.length,
+      'status': 'plugin_selection',
+      'package': {
+        'name': 'dev.ekdys.chat-ts',
+        'version': '0.1.1',
+        'packageBytes': 74408,
+        'navigationLabel': 'Chat',
+        'navigationLabels': {'zh': '聊天'},
+        'sha256': 'a' * 64,
+        if (operation == 'plugin_select_archive') 'archiveSha256': 'b' * 64,
+      },
+    };
   }
 }
 
@@ -763,6 +780,9 @@ class _InspectionConnection extends CliConnection {
           version: '1.0.0',
           sha256: packageSha256,
           archiveSha256: archiveSha256,
+          packageBytes: 1024,
+          navigationLabel: null,
+          navigationLabels: const <String, String>{},
         );
       };
 }
@@ -1094,7 +1114,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byType(SegmentedButton<bool>), findsNothing);
       if (inspectOnly) {
         expect(tester.getRect(find.text(strings.emptyTitle)), headingBounds);
         expect(tester.getRect(find.byKey(action)), actionBounds);
@@ -1106,8 +1126,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsOneWidget);
       expect(
-        find.byType(ChoiceChip),
-        inspectOnly ? findsNothing : findsNWidgets(2),
+        find.byType(SegmentedButton<bool>),
+        inspectOnly ? findsNothing : findsOneWidget,
       );
       expect(
         find.text(strings.pluginExecutionUnavailable),
@@ -1117,8 +1137,9 @@ void main() {
         find.text(strings.networkPlugin),
         inspectOnly ? findsNothing : findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('plugin-input-sha256')), findsNothing);
-      expect(find.text(strings.chooseLocalPlugin), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-input-sha256')), findsOneWidget);
+      expect(find.text(strings.choosePluginFile), findsOneWidget);
+      expect(find.text(strings.chooseFolder), findsOneWidget);
       await tester.tap(find.text(strings.cancel));
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsNothing);
@@ -1169,6 +1190,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
     await tester.pumpAndSettle();
     final action = find.byKey(const ValueKey('check-local-plugin-update'));
@@ -1249,26 +1271,27 @@ void main() {
     expect(find.byType(AddPluginDialog), findsOneWidget);
     final strings = ClientStrings.resolve(const Locale('en'));
     final submit = find.byKey(const ValueKey('submit-add-plugin'));
-    await tester.tap(find.text(strings.pluginPackageDigest));
-    await tester.pumpAndSettle();
     final digest = find.byKey(const ValueKey('plugin-input-sha256'));
-    expect(find.text(strings.pluginArchiveSha256), findsOneWidget);
+    expect(
+      find.text(strings.pluginPackageDigest(strings.pluginArchiveSha256)),
+      findsOneWidget,
+    );
     await tester.enterText(digest, 'invalid');
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, isNull);
+    expect(runtime.selected, (path, true, null, null));
     expect(find.text(strings.pluginDigestInvalid), findsOneWidget);
     await tester.enterText(digest, 'c' * 64);
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true, null, 'c' * 64));
+    expect(runtime.selected, (path, true, null, null));
     expect(find.text(strings.pluginVerificationWarning), findsOneWidget);
     await tester.tap(find.text(strings.close));
     await tester.pumpAndSettle();
     await tester.enterText(digest, 'b' * 64);
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(runtime.selected, (path, true, null, 'b' * 64));
+    expect(runtime.selected, (path, true, null, null));
     expect(find.text(strings.pluginDigestVerified), findsOneWidget);
     expect(
       find.byKey(const ValueKey('check-local-plugin-update')),
@@ -2478,14 +2501,17 @@ void main() {
         );
         await tester.tap(find.text(strings.addPlugin));
         await tester.pumpAndSettle();
-        expect(find.byType(ChoiceChip), findsNWidgets(2));
+        expect(find.byType(SegmentedButton<bool>), findsOneWidget);
         await tester.tap(find.text(strings.networkPlugin));
         await tester.pumpAndSettle();
+        final submit = find.byKey(const ValueKey('submit-add-plugin'));
+        expect(tester.widget<FilledButton>(submit).onPressed, isNull);
         await tester.enterText(
           find.byKey(const ValueKey('plugin-input-url')),
           url,
         );
-        final submit = find.byKey(const ValueKey('submit-add-plugin'));
+        await tester.pump();
+        expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
         await tester.tap(submit);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
@@ -2576,22 +2602,44 @@ void main() {
       await tester.tap(find.text('Open installation'));
       await tester.pumpAndSettle();
       final submit = find.byKey(const ValueKey('submit-add-plugin'));
-      await tester.tap(submit);
+      final choose = find.text(strings.chooseLocalPlugin);
+      final digest = find.byKey(const ValueKey('plugin-input-sha256'));
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.enterText(digest, 'b' * 64);
+      await tester.tap(choose);
       await tester.pumpAndSettle();
       expect(runtime.operations, isEmpty);
-      await tester.tap(submit);
+      expect(find.text('b' * 64), findsOneWidget);
+      await tester.tap(choose);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(strings.pluginPackageDigest));
+      expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('dev.ekdys.chat-ts'), findsNothing);
+      expect(find.text('0.1.1'), findsNothing);
+      expect(find.textContaining('fixture.tgz'), findsNothing);
+      await tester.tap(find.byTooltip(strings.showPluginDetails));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('plugin-input-sha256')),
-        'b' * 64,
-      );
+      expect(find.text('dev.ekdys.chat-ts'), findsOneWidget);
+      expect(find.text('0.1.1'), findsOneWidget);
+      expect(find.text(strings.storageSize(archive.length)), findsOneWidget);
+      expect(find.textContaining('fixture.tgz'), findsOneWidget);
+      await tester.tap(find.byTooltip(strings.hidePluginDetails));
+      await tester.pumpAndSettle();
+      expect(find.text('0.1.1'), findsNothing);
+      expect(find.text('b' * 64), findsOneWidget);
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(selections, 2);
-      expect(runtime.operations, ['plugin_install_archive', 'plugin_list']);
+      expect(runtime.operations, [
+        'plugin_select_archive',
+        'plugin_install_selection',
+        'plugin_list',
+      ]);
       expect(runtime.archiveBody, [archive]);
+      expect(runtime.localSelectionRequest, {
+        'archiveBytes': 3,
+        'sha256': 'b' * 64,
+      });
+      expect(runtime.localInstallRequest, {'selection': 1, 'sha256': 'b' * 64});
       expect(find.byType(AddPluginDialog), findsNothing);
     },
   );
@@ -2663,12 +2711,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(regions[destination], isNull);
         final strings = ClientStrings.resolve(const Locale('en'));
-        await tester.tap(find.text(strings.pluginPackageDigest));
-        await tester.pumpAndSettle();
         final digest = find.byKey(const ValueKey('plugin-input-sha256'));
         expect(
           find.text(
-            archive ? strings.pluginArchiveSha256 : strings.pluginContentSha256,
+            strings.pluginPackageDigest(
+              archive
+                  ? strings.pluginArchiveSha256
+                  : strings.pluginContentSha256,
+            ),
           ),
           findsOneWidget,
         );
@@ -2696,8 +2746,9 @@ void main() {
         runtime.finishRefresh!.complete();
         await tester.pumpAndSettle();
         await response;
-        expect(runtime.operations.sublist(runtime.operations.length - 2), [
-          archive ? 'plugin_install_archive' : 'plugin_install_selected',
+        expect(runtime.operations.sublist(runtime.operations.length - 3), [
+          archive ? 'plugin_select_archive' : 'plugin_select_files',
+          'plugin_install_selection',
           'plugin_list',
         ]);
       }
@@ -2765,9 +2816,12 @@ void main() {
         null,
       );
       await tester.pumpAndSettle();
-      expect(find.text('plugin.json'), findsOneWidget);
-      await tester.tap(find.text(strings.pluginPackageDigest));
+      expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('plugin.json'), findsNothing);
+      await tester.tap(find.byTooltip(strings.showPluginDetails));
       await tester.pumpAndSettle();
+      expect(find.text(strings.storageSize(74408)), findsOneWidget);
+      expect(find.textContaining('plugin.json'), findsOneWidget);
       await tester.enterText(
         find.byKey(const ValueKey('plugin-input-sha256')),
         'a' * 64,
@@ -2775,11 +2829,13 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
       await tester.pumpAndSettle();
       await dropped;
-      expect(runtime.localInstallRequest, {
-        'directory': folder,
-        'sha256': 'a' * 64,
-      });
-      expect(runtime.operations, ['plugin_install_local', 'plugin_list']);
+      expect(runtime.localSelectionRequest, {'directory': folder});
+      expect(runtime.localInstallRequest, {'selection': 1, 'sha256': 'a' * 64});
+      expect(runtime.operations, [
+        'plugin_select_local',
+        'plugin_install_selection',
+        'plugin_list',
+      ]);
     },
   );
   testWidgets(
@@ -2872,16 +2928,22 @@ void main() {
   );
 
   test('archive installation waits for the current CLI request', () async {
-    final runtime = _InstallConnection()..setBusy(true);
+    final runtime = _InstallConnection()..setBusy(false);
     final library = PluginLibrary(runtime);
     addTearDown(runtime.dispose);
     addTearDown(library.dispose);
-    final install = library.installArchive(Uint8List.fromList([1]), 'b' * 64);
+    final selection = await library.selectArchive(Uint8List.fromList([1]));
+    runtime.setBusy(true);
+    final install = library.installSelection(selection, 'b' * 64);
     expect(library.busy, isTrue);
-    expect(runtime.operations, isEmpty);
+    expect(runtime.operations, ['plugin_select_archive']);
     runtime.setBusy(false);
     await install;
-    expect(runtime.operations, ['plugin_install_archive', 'plugin_list']);
+    expect(runtime.operations, [
+      'plugin_select_archive',
+      'plugin_install_selection',
+      'plugin_list',
+    ]);
     expect(library.error, isNull);
   });
 

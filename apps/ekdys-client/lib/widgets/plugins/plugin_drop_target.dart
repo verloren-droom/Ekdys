@@ -35,9 +35,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
 
   Future<void> _handle(Object? files, String? name) async {
     if (!_accepting || !widget.library.available) return;
-    await _select(
-      () => localPluginFiles(name ?? widget.strings.localPlugin, files),
-    );
+    await _select(() => localPluginFiles(name ?? '', files));
   }
 
   Future<void> _handlePath(String path, bool directory) async {
