@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { createGzip } from "node:zlib";
+import { constants, createGzip } from "node:zlib";
 
 const block = 512;
 const end = Buffer.alloc(2 * block);
@@ -46,10 +46,10 @@ export async function writeArchive(path, files, executable) {
   }
   chunks.push(end);
 
-  async function compress(level) {
+  async function compress(strategy, flags) {
     const hash = createHash("sha256");
-    const output = createWriteStream(path, { flags: level === 0 ? "w" : "wx" });
-    await pipeline(chunks, createGzip({ level }), async function* (stream) {
+    const output = createWriteStream(path, { flags });
+    await pipeline(chunks, createGzip({ strategy }), async function* (stream) {
       for await (const chunk of stream) {
         hash.update(chunk);
         yield chunk;
@@ -58,7 +58,9 @@ export async function writeArchive(path, files, executable) {
     return { bytes: output.bytesWritten, digest: hash.digest("hex") };
   }
 
-  const archive = await compress(6);
-  // The host accepts at most 128 expanded bytes per compressed byte.
-  return expanded <= archive.bytes * 128 ? archive.digest : (await compress(0)).digest;
+  const archive = await compress(constants.Z_DEFAULT_STRATEGY, "wx");
+  if (expanded <= archive.bytes * 128) return archive.digest;
+  // Literal-only coding uses at least one bit per byte, keeping repetitive
+  // resources compressed within the host's expansion budget.
+  return (await compress(constants.Z_HUFFMAN_ONLY, "w")).digest;
 }

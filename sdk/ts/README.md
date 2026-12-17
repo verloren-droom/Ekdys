@@ -4,16 +4,18 @@
 
 ## 在插件项目中使用
 
-从 GitHub Release 或 Product checks 的 `ekdys-plugin-sdk` 制品取得 `.tgz`。
+独立开发时，从 GitHub Release 或 Product checks 的 `ekdys-plugin-sdk` 制品取得 `.tgz`。建议原样放在插件根目录的 `vendor/` 中，与 `src/` 同级。也可以自选目录并调整安装路径。Ekdys 仓库内的第一方插件通过 npm 工作区共享 SDK。
 
 ### 构建并导出插件
 
 使用 Node.js 24.22.2 或兼容的 24.x 版本。安装 SDK 时 npm 会安装匹配的构建依赖。SDK 的构建命令、归档和预览工具都由同一个 `ekdys-plugin.mjs` 提供。
 
 ```sh
-npm install --save-dev ./ekdys-plugin-sdk-0.1.1.tgz
+npm install --save-dev ./vendor/ekdys-plugin-sdk-0.1.1.tgz
 npx --no-install ekdys-plugin init --name dev.yourname.hello --description "向团队成员问好"
 ```
+
+npm 将本地包的相对路径写入 `package.json` 和 `package-lock.json`，并将 SDK 安装到 `node_modules/@ekdys/plugin-sdk/`。源码按包名 `@ekdys/plugin-sdk` 导入。团队和 CI 在运行 `npm ci` 前需要将同一份压缩包放到约定路径。请把开发依赖放在插件资源目录之外。
 
 初始化生成空的 `src/client/plugin.ts`、预览入口 `preview.ts`、目标清单 `plugin.json` 以及空的 `resources/` 和 `languages/` 目录。预览入口仅导入正式入口，示例数据按需添加。使用 `--language js` 可创建 JavaScript 入口。在同一项目中运行 `npx --no-install ekdys-plugin init --target server` 即可添加服务端。填写处理器后运行 `npm run build`。已有自定义构建命令时可直接运行 `npx --no-install ekdys-plugin build`。
 

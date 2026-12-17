@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { gunzipSync } from "node:zlib";
 import { API_VERSION, MANIFEST_VERSION } from "../dist/ekdys-sdk.js";
 
 const tool = fileURLToPath(new URL("../dist/ekdys-plugin.mjs", import.meta.url));
@@ -85,6 +87,25 @@ test("the bundled CLI initializes, builds and packs an npm project without exter
     if (typeof author === "object") assert.equal(built.author, author.name);
     else assert.equal(Object.hasOwn(built, "author"), false);
   }
+});
+
+test("pack compresses repetitive resources within the host expansion budget", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "ekdys-archive-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const source = join(cwd, "client");
+  await mkdir(join(source, "resources"), { recursive: true });
+  const mask = Buffer.alloc(1024 * 1024);
+  await writeFile(join(source, "resources/mask.bin"), mask);
+  await writeFile(join(source, "plugin.js"), "globalThis.handle = () => true;");
+  await writeFile(join(source, "plugin.json"), JSON.stringify({
+    formatVersion: MANIFEST_VERSION, apiVersion: API_VERSION, name: "dev.example.mask",
+    version: "1.0.0", target: "client", main: "plugin.js", permissions: [],
+  }));
+  const receipt = JSON.parse(execFileSync(process.execPath, [tool, "pack", "client", "out"], { cwd }));
+  const archive = await readFile(join(cwd, "out/ekdys-plugin.tar.gz"));
+  assert.equal(createHash("sha256").update(archive).digest("hex"), receipt.archiveSha256);
+  assert.ok(gunzipSync(archive).length <= archive.length * 128);
+  assert.ok(archive.length < mask.length);
 });
 
 test("production bundles preserve reflective calls and trim only statically unused resources", async t => {
