@@ -2400,6 +2400,7 @@ void main() {
       final users = find.byKey(const ValueKey('open-serverUsers'));
       await tester.ensureVisible(manage);
       await tap(manage);
+      await tester.ensureVisible(users);
       await tap(users);
       expect(
         find.byKey(const ValueKey('breadcrumb-serverManagement')),
@@ -7400,6 +7401,55 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.view, isNull);
     },
+  );
+  testWidgets(
+    'desktop sidebar uses the window title bar and releases it on narrow screens',
+    (tester) async {
+      const channel = MethodChannel('app.ekdys/sidebar');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      Map<Object?, Object?>? button;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'update');
+        button = call.arguments as Map<Object?, Object?>?;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1080, 600);
+      await tester.pumpWidget(EkdysClient(bridge: ClientBridge()));
+      await tester.pumpAndSettle();
+      expect(button?['enabled'], isTrue);
+      expect(button?['hidden'], isFalse);
+      expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+      final edge = find.byKey(const ValueKey('resize-navigation-edge'));
+      expect(tester.getTopLeft(edge).dy, 0);
+
+      Future<void> send(String action) async {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall(action)),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await send('toggle');
+      expect(button?['hidden'], isTrue);
+      expect(find.byType(ClientNavigation), findsNothing);
+      await send('enter');
+      expect(find.byType(ClientNavigation), findsOneWidget);
+      expect(edge, findsNothing);
+      await send('toggle');
+      expect(button?['hidden'], isFalse);
+      expect(edge, findsOneWidget);
+      tester.view.physicalSize = const Size(380, 600);
+      await tester.pumpAndSettle();
+      expect(button, isNull);
+      expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.desktop(),
   );
   testWidgets(
     'sidebar resizes, hides and peeks without stopping the current plugin',
