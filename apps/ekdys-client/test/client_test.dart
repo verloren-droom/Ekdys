@@ -7411,6 +7411,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'update');
         button = call.arguments as Map<Object?, Object?>?;
+        return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       addTearDown(tester.view.resetPhysicalSize);
