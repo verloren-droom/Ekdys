@@ -1,208 +1,164 @@
-"""Summary safety and headless failure; no actual secrets or external services."""
+"""Native deployment entry, isolated archive, terminal handoff and diagnostics."""
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from scripts import ROOT
+from scripts.ekdys_tools.checksums import file_sha256
+from scripts.ekdys_tools.rust_toolchain import cargo_target_dir
+from scripts.ekdys_tools.server_fixture import OPENSSL_EC_REQUEST
+from scripts.release.native_archives import NAMES, write_archive
 from tests.support.terminal import Terminal
 
 
-SCRIPT = ("-m", "scripts.setup.private")
+BIN = cargo_target_dir(os.environ) / "debug"
+SERVER = BIN / "ekdys-server"
 
 
-@unittest.skipUnless(os.name == "posix", "Unix launcher")
+@unittest.skipUnless(os.name == "posix" and hasattr(os, "login_tty"), "Unix controlling terminal required")
 class PrivateSetupTests(unittest.TestCase):
-    def guide_answer(self, terminal, answer, prompt="请输入选项数字："):
-        terminal.until(prompt)
-        os.write(terminal.master, answer.encode() + b"\n")
+    def setUp(self):
+        if not SERVER.is_file():
+            self.skipTest("build workspace binaries before terminal integration tests")
+        directory = tempfile.TemporaryDirectory(prefix="ekdys-server-config-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.log = self.root / "summary.json"
 
-    def run_script(self, *arguments):
-        return subprocess.run([sys.executable, *SCRIPT, *map(str, arguments)],
-                              cwd=ROOT, capture_output=True, timeout=10)
+    def run_server(self, *args):
+        return subprocess.run([SERVER, "setup", *args], capture_output=True, start_new_session=True,
+                              cwd=self.root, timeout=10)
 
-    def test_help_invalid_input_and_log_collision_do_not_run_a_tool_or_copy_arguments(self):
+    def terminal(self, *args, program=SERVER):
+        terminal = Terminal(program, ["setup", "--log", self.log, *args], cwd=self.root)
+        self.addCleanup(terminal.close)
+        return terminal
+
+    def test_invalid_command_is_never_copied_and_headless_guide_does_not_create_a_log(self):
+        result = self.run_server("--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"users init", result.stdout)
+        for command in ([], ["bogus"], ["mail", "bogus"], ["users", "bogus", *["x"] * 5]):
+            result = self.run_server("--log", self.log, *command)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn(b"bogus", result.stderr + result.stdout)
+            self.assertIn(b"usage:" if command else b"private_terminal_required", result.stderr)
+            self.assertFalse(self.log.exists())
+
+    def test_log_collisions_and_symlinks_reject_before_private_input(self):
+        self.log.write_text("preserve")
+        link = self.root / "link"
+        link.symlink_to(self.log)
+        for path in (self.log, link):
+            result = self.run_server("--log", path, "admin", "init", self.root / "unused")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"terminal_summary_create_failed", result.stderr)
+            self.assertEqual(self.log.read_text(), "preserve")
+
+    def test_cancel_before_handoff_creates_no_file(self):
+        for answers in (["0"], ["2", "0"], ["3", "0"]):
+            tty = self.terminal()
+            tty.answer("请选择操作", answers[0])
+            if len(answers) > 1:
+                tty.answer("新建部署" if answers[0] == "2" else "管理员密文", answers[1])
+            tty.finish()
+            self.assertFalse(self.log.exists())
+
+    def test_standalone_archive_creates_admin_and_reauthenticates_without_path_tools(self):
+        archive = self.root / "server.tar.gz"
+        entries = [dict(name=name, bytes=(BIN / name).stat().st_size, sha256=file_sha256(BIN / name))
+                   for name in NAMES]
+        write_archive(archive, BIN, entries, NAMES, json.dumps(dict(files=entries)).encode())
+        extracted = self.root / "extracted"
+        with tarfile.open(archive) as package:
+            self.assertEqual(package.getnames(), [*NAMES, "release.json"])
+            package.extractall(extracted, filter="data")
+        deployment = self.root / "临时部署 $(unused)"
+        with patch.dict(os.environ, {"PATH": str(extracted)}):
+            tty = self.terminal(program=extracted / SERVER.name)
+        tty.answer("请选择操作", "1")
+        tty.answer("用于新建部署的目录", str(extracted))
+        tty.answer("用于新建部署的目录", str(deployment))
+        tty.answer("Type PRIVATE", "PRIVATE")
+        self.assertEqual(json.loads(self.log.read_bytes()),
+                         dict(version=1, operation="admin.init", status="running", exitCode=None))
+        tty.answer("Type CREATE:", "CREATE")
+        tty.until("administrator root and recovery seed. Type SAVED:")
+        root = re.search(rb"Administrator root: ([a-f0-9]{64})", tty.data).group(1)
+        os.write(tty.master, b"SAVED\n")
+        tty.until("password and administrator recordHash. Type SAVED:")
+        password = json.loads(re.search(rb'\{"version":1,.*\}', tty.data).group())["password"]
+        os.write(tty.master, b"SAVED\n")
+        tty.answer("Administrator root (", root.decode())
+        tty.answer("Administrator password (", password)
+        diagnostic = tty.finish()
+        self.assertIn(b"Administrator sign-in verified", tty.data)
+        self.assertNotIn(root, diagnostic)
+        self.assertNotIn(password.encode(), diagnostic)
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.log.read_bytes()),
+                         dict(version=1, operation="admin.init", status="succeeded", exitCode=0))
+        record = deployment / "administrator/record.enc"
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(root, record.read_bytes())
+        self.assertNotIn(password.encode(), record.read_bytes())
+        self.assertFalse((deployment / "mail").exists())
+
+    def test_mail_guide_uses_original_terminal_and_keeps_public_paths_out_of_summary(self):
+        generated = subprocess.run([
+            "openssl", "req", "-x509", *OPENSSL_EC_REQUEST, "-subj", "/CN=synthetic-mail.test", "-days", "1",
+            "-keyout", "/dev/stdout", "-out", "/dev/stdout",
+        ], capture_output=True, timeout=10, check=True).stdout
+        roots = self.root / "public ca.pem"
+        roots.write_bytes(generated[generated.index(b"-----BEGIN CERTIFICATE-----"):])
+        deployment = self.root / "new deployment"
+        tty = self.terminal()
+        tty.answer("请选择操作", "2")
+        tty.answer("用于新建部署的目录", str(deployment))
+        tty.answer("公共 SMTP CA", str(roots))
+        tty.answer("Type PRIVATE", "NO")
+        self.assertIn(b"terminal_confirmation", tty.finish(False))
+        self.assertFalse(deployment.exists())
+        self.assertEqual(json.loads(self.log.read_bytes()),
+                         dict(version=1, operation="mail.init", status="failed", exitCode=1))
+        self.log = self.root / "test-summary.json"
+        tty = self.terminal()
+        tty.answer("请选择操作", "3")
+        tty.answer("已有管理员密文", str(roots))
+        tty.answer("独立保存的部署标识", "invalid")
+        tty.answer("独立保存的部署标识", "a" * 64)
+        tty.answer("当前管理员记录摘要", "b" * 64)
+        tty.answer("已有邮件配置密文", str(roots))
+        tty.answer("当前邮件配置摘要", "c" * 64)
+        tty.answer("公共 SMTP CA", str(roots))
+        tty.answer("Type PRIVATE", "NO")
+        self.assertIn(b"terminal_confirmation", tty.finish(False))
+        self.assertEqual(json.loads(self.log.read_bytes()),
+                         dict(version=1, operation="mail.test", status="failed", exitCode=1))
+
+
+class TestAvailabilityReport(unittest.TestCase):
+    def test_declares_only_fixed_choices_and_preserves_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            selected = root / "summary.json"
-            selected.write_text("preserve")
-            result = self.run_script("--help")
+            log = Path(directory) / "report.json"
+            command = [sys.executable, "-m", "scripts.checks.availability", "--log", log,
+                       "--authority", "none", "--mail", "configured", "--target", "linux-arm64",
+                       "--second-endpoint", "yes"]
+            result = subprocess.run(command, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0)
-            self.assertIn(b"{inputs,mail,users,client}", result.stdout)
-            result = self.run_script("--log", root / "unused.json", "guide")
-            self.assertEqual(result.returncode, 2)
-            self.assertIn(b"private_setup_arguments_invalid", result.stderr)
-            self.assertFalse((root / "unused.json").exists())
-            result = self.run_script("--password", "synthetic-misplaced-secret")
-            self.assertEqual(result.returncode, 2)
-            self.assertNotIn(b"synthetic-misplaced-secret", result.stderr)
-            result = self.run_script("--server", "/bin/true", "--log", selected, "mail", "setup", "unused", "unused")
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(selected.read_text(), "preserve")
-            target = root / "target"
-            target.write_text("untouched")
-            link = root / "link"
-            link.symlink_to(target)
-            result = self.run_script("--server", "/bin/true", "--log", link, "mail", "setup", "unused", "unused")
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(target.read_text(), "untouched")
-
-    def test_summary_never_contains_paths_selections_or_program_output_and_preserves_exit_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            tool = root / "trusted-fixture"
-            tool.write_text("#!/bin/sh\nprintf 'synthetic-output-secret'\nprintf 'synthetic-error-secret' >&2\nexit 17\n")
-            tool.chmod(0o700)
-            selected = root / "summary.json"
-            result = self.run_script("--server", tool, "--log", selected, "mail", "setup",
-                                     "synthetic-sensitive-path", "synthetic-root-selection")
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout, b"")
-            self.assertEqual(json.loads(selected.read_text()), dict(
-                version=1, operation="mail.setup", status="failed", exitCode=17))
-            self.assertEqual(selected.stat().st_mode & 0o777, 0o600)
-            for sentinel in ("synthetic", str(root), str(tool)):
-                self.assertNotIn(sentinel, selected.read_text())
-            for operation in ("media-permission", "media-history"):
-                policy_log = root / (operation + ".json")
-                result = self.run_script("--server", tool, "--log", policy_log, "users", operation,
-                                         *["synthetic-sensitive-selection"] * 5)
-                self.assertEqual(result.returncode, 1)
-                self.assertEqual(result.stdout, b"")
-                self.assertEqual(json.loads(policy_log.read_text()), dict(
-                    version=1, operation="users." + operation, status="failed", exitCode=17))
-                for sentinel in ("synthetic", str(root), str(tool)):
-                    self.assertNotIn(sentinel, policy_log.read_text())
-
-    def test_availability_report_requires_allowlisted_choices_and_never_runs_private_tools(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            selected = root / "availability.json"
-            arguments = ("--server", root / "absent-server", "--cli", root / "absent-cli",
-                         "--log", selected, "inputs", "--authority", "none", "--mail", "configured",
-                         "--target", "linux-arm64", "--second-endpoint", "yes")
-            result = self.run_script(*arguments)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(json.loads(selected.read_text()), dict(
+            original = log.read_bytes()
+            self.assertEqual(json.loads(original), dict(
                 version=1, operation="inputs.report", status="declared", availability=dict(
                     authority="none", mail="configured", target="linux-arm64", second_endpoint="yes")))
-            self.assertEqual(selected.stat().st_mode & 0o777, 0o600)
-            original = selected.read_bytes()
-            self.assertEqual(self.run_script(*arguments).returncode, 1)
-            self.assertEqual(selected.read_bytes(), original)
-            invalid = root / "invalid.json"
-            result = self.run_script("--log", invalid, "inputs", "--authority", "synthetic-misplaced-secret")
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(subprocess.run(command, capture_output=True, timeout=10).returncode, 1)
+            self.assertEqual(log.read_bytes(), original)
+            result = subprocess.run([*command[:-1], "misplaced-secret"], capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2)
-            self.assertNotIn(b"synthetic-misplaced-secret", result.stdout + result.stderr)
-            self.assertFalse(invalid.exists())
-
-    def test_default_chinese_guide_reports_fixed_choices_displays_log_and_cancels_without_effects(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            selected = root / "availability.json"
-            terminal = Terminal(sys.executable, [*SCRIPT, "--log", selected,
-                                                 "--server", root / "absent-server"])
-            try:
-                for choice in ("1", "1", "4", "1", "1"):
-                    self.guide_answer(terminal, choice)
-                diagnostic = terminal.finish()
-                self.assertIn(str(selected).encode(), diagnostic)
-                self.assertIn("环境声明已保存".encode(), diagnostic)
-            finally:
-                terminal.close()
-            self.assertEqual(json.loads(selected.read_text()), dict(
-                version=1, operation="inputs.report", status="declared", availability=dict(
-                    authority="none", mail="not-configured", target="macos-arm64", second_endpoint="no")))
-            cancelled = root / "cancelled.json"
-            terminal = Terminal(sys.executable, [*SCRIPT, "--log", cancelled])
-            try:
-                self.guide_answer(terminal, "0")
-                terminal.finish()
-                self.assertIn("已取消".encode(), terminal.data)
-            finally:
-                terminal.close()
-            self.assertFalse(cancelled.exists())
-            partial = root / "partial.json"
-            terminal = Terminal(sys.executable, [*SCRIPT, "--log", partial,
-                                                 "--server", root / "absent-server"])
-            try:
-                for choice in ("1", "1", "4", "1", "2"):
-                    self.guide_answer(terminal, choice)
-                self.guide_answer(terminal, "0", "用于新建部署的目录")
-                terminal.finish()
-            finally:
-                terminal.close()
-            self.assertEqual(json.loads(partial.read_text())["status"], "declared")
-            self.assertFalse((root / "partial-mail.json").exists())
-
-    def test_guide_hands_public_paths_to_original_mail_entry_without_shell_and_log_contains_no_paths(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            captured = root / "public-arguments.json"
-            tool = root / "trusted-fixture"
-            tool.write_text(f"#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\n"
-                            f"Path({str(captured)!r}).write_text(json.dumps(sys.argv[1:]))\n")
-            tool.chmod(0o700)
-            selected = root / "summary.json"
-            deployment = root / "new deployment $(unused)"
-            roots = root / "public ca.pem"
-            roots.write_text("synthetic-public-certificate")
-            terminal = Terminal(sys.executable, [*SCRIPT, "--server", tool, "--log", selected])
-            try:
-                for choice in ("1", "1", "4", "1", "2"):
-                    self.guide_answer(terminal, choice)
-                self.guide_answer(terminal, str(deployment), "用于新建部署的目录")
-                self.guide_answer(terminal, str(roots), "公共SMTP CA证书PEM文件路径")
-                diagnostic = terminal.finish()
-                self.assertIn(str(selected).encode(), diagnostic)
-                self.assertIn("SEND ONCE=确认".encode(), terminal.data)
-            finally:
-                terminal.close()
-            self.assertEqual(json.loads(captured.read_text()), [
-                "--mail-terminal", "setup", str(deployment), str(roots)])
-            self.assertEqual(json.loads(selected.read_text())["status"], "declared")
-            selected = root / "summary-mail.json"
-            self.assertEqual(json.loads(selected.read_text()), dict(
-                version=1, operation="mail.setup", status="succeeded", exitCode=0))
-            self.assertNotIn(str(root), selected.read_text())
-            self.assertFalse(deployment.exists())
-            administrator = root / "administrator.enc"
-            mail = root / "mail.enc"
-            administrator.write_text("synthetic-ciphertext")
-            mail.write_text("synthetic-ciphertext")
-            tool.write_text(tool.read_text() + "sys.exit(17)\n")
-            selected = root / "test-summary.json"
-            terminal = Terminal(sys.executable, [*SCRIPT, "--server", tool, "--log", selected])
-            try:
-                for choice in ("1", "2", "4", "1", "2"):
-                    self.guide_answer(terminal, choice)
-                self.guide_answer(terminal, str(administrator), "已有管理员密文文件路径")
-                self.guide_answer(terminal, "a" * 64, "独立保存的部署标识")
-                self.guide_answer(terminal, "synthetic-misplaced-secret", "独立保存的当前管理员记录摘要")
-                self.guide_answer(terminal, "b" * 64, "64位小写hex，0取消")
-                self.guide_answer(terminal, str(mail), "已有邮件配置密文文件路径")
-                self.guide_answer(terminal, "c" * 64, "独立保存的当前邮件配置摘要")
-                self.guide_answer(terminal, str(roots), "公共SMTP CA证书PEM文件路径")
-                terminal.finish(success=False)
-            finally:
-                terminal.close()
-            self.assertEqual(json.loads(captured.read_text()), [
-                "--mail-terminal", "test", str(administrator), "a" * 64, "b" * 64,
-                str(mail), "c" * 64, str(roots)])
-            self.assertEqual(json.loads(selected.read_text())["status"], "declared")
-            selected = root / "test-summary-mail.json"
-            self.assertEqual(json.loads(selected.read_text()), dict(
-                version=1, operation="mail.test", status="failed", exitCode=17))
-            self.assertNotIn("synthetic", selected.read_text())
-
-    def test_headless_default_requires_foreground_terminal_and_does_not_create_log(self):
-        with tempfile.TemporaryDirectory() as directory:
-            selected = Path(directory) / "summary.json"
-            result = subprocess.run([sys.executable, *SCRIPT, "--log", str(selected)],
-                                    capture_output=True, start_new_session=True, timeout=10)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn(b"stage=public_guide", result.stderr)
-            self.assertFalse(selected.exists())
+            self.assertNotIn(b"misplaced-secret", result.stdout + result.stderr)

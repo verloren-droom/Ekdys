@@ -6,7 +6,8 @@ use super::*;
 fn media_policy_without_component_rejects_before_any_private_terminal_or_file_access() {
     let out = Command::new(env!("CARGO_BIN_EXE_ekdys-server"))
         .args([
-            "--users-terminal",
+            "setup",
+            "users",
             "media-permission",
             "unopened-admin",
             &"a".repeat(64),

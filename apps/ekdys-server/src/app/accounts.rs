@@ -15,6 +15,7 @@ mod channel;
 mod mail;
 mod management;
 mod session;
+mod setup;
 mod terminal;
 mod users;
 use channel::Channel;
@@ -27,11 +28,10 @@ const USAGE: &str = concat!(
     "       ekdys-server --initialize-announcements FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-registration-approvals FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-admin FILE DEPLOYMENT RECOVERY_PUBLIC_KEY\n",
-    "       ekdys-server --admin-terminal setup NEW_DIRECTORY\n",
+    "       ekdys-server setup --help\n",
     "       ekdys-server --check-admin FILE DEPLOYMENT EXPECTED_HASH\n",
     "       ekdys-server --login-admin FILE DEPLOYMENT EXPECTED_HASH\n",
     "       ekdys-server --login-user FILE DEPLOYMENT EXPECTED_HASH USER_ID\n",
-    "       ekdys-server --users-terminal change-email USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM\n",
     "       ekdys-server --login-device FILE DEPLOYMENT EXPECTED_HASH USER_ID DEVICE_GENERATION DEVICE_PUBLIC_KEY\n",
     "       ekdys-server --serve-device FILE DEPLOYMENT EXPECTED_HASH USER_ID DEVICE_GENERATION DEVICE_PUBLIC_KEY\n",
     "       ekdys-server --serve-user FILE DEPLOYMENT EXPECTED_HASH USER_ID [--password-only]\n",
@@ -48,17 +48,10 @@ const USAGE: &str = concat!(
     "       ekdys-server --decide-client-certificate ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID GENERATION FINGERPRINT approve|reject\n",
     "       ekdys-server --inspect-users ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH\n",
     "       ekdys-server --register-user ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM\n",
-    "       ekdys-server --users-terminal initialize|finish-initialization|limits|inspect|disable|revoke-devices|register|recover ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE [USER_HASH | USER_HASH USER_ID | USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM]\n",
-    "       ekdys-server --users-terminal media-permission ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH (requires media build; exact target via private terminal)\n",
-    "       ekdys-server --users-terminal media-history ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH (private archive/revoke or inspect)\n",
-    "       ekdys-server --users-terminal decide-client-certificate ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID GENERATION FINGERPRINT approve|reject\n",
     "       ekdys-server --rotate-admin FILE DEPLOYMENT EXPECTED_HASH\n",
     "       ekdys-server --recover-admin FILE DEPLOYMENT EXPECTED_HASH\n",
     "       ekdys-server --rotate-admin-recovery FILE DEPLOYMENT EXPECTED_HASH NEW_RECOVERY_PUBLIC_KEY\n",
     "       ekdys-server --configure-mail ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE new|MAIL_HASH TRUST_ROOTS_PEM\n",
-    "       ekdys-server --mail-terminal setup NEW_DIRECTORY TRUST_ROOTS_PEM\n",
-    "       ekdys-server --mail-terminal configure ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE new|MAIL_HASH TRUST_ROOTS_PEM\n",
-    "       ekdys-server --mail-terminal sender|limits|finish-initialization|test ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM\n",
     "stdin: verified anonymous AF_UNIX stream socketpair, one 15s deadline (register-user: 300s parent; initial/final operations <=15s)\n",
     "initialize: key32 + enrollment_signature64 then SHUT_WR\n",
     "check: key32 + password64 then SHUT_WR\n",
@@ -108,8 +101,8 @@ pub(super) fn command(arguments: &[OsString]) -> Option<Result<(), &'static str>
     if mode == "--serve-user-email" || mode == "--serve-registration" {
         return Some(users::serve_email(arguments));
     }
-    if mode == "--users-terminal" {
-        return Some(users::terminal_command(arguments));
+    if mode == "setup" {
+        return Some(setup::run(&arguments[1..]));
     }
     if matches!(
         mode.to_str(),
@@ -132,9 +125,6 @@ pub(super) fn command(arguments: &[OsString]) -> Option<Result<(), &'static str>
         || mode == "--serve-user-password"
     {
         return Some(users::serve_device(arguments));
-    }
-    if mode == "--mail-terminal" || mode == "--admin-terminal" {
-        return Some(terminal::command(arguments));
     }
     if mode == "--login-user" || mode == "--login-device" {
         return Some(users::command(arguments));

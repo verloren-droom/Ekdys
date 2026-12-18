@@ -1,11 +1,11 @@
 //! Human terminal adapter for the original account and encrypted mail owners.
 //! No secret files, environment inputs, automatic retries or network listener.
 use super::{
-    USAGE,
     mail::{Selection, read_roots},
+    setup::{TIMEOUT, USAGE},
 };
 use ekdys_core::encoding::{encode_hex, parse_hex};
-use ekdys_private::terminal::Console;
+use ekdys_private::terminal::{Console, summary};
 use ekdys_server::accounts::{
     AccountKey, AdministratorPlan, AdministratorSession, RecoveryKey,
     mail::{
@@ -23,67 +23,67 @@ use ring::{
 };
 use serde::Serialize;
 use std::{
-    ffi::OsString,
-    fs,
-    os::unix::fs::DirBuilderExt,
-    path::Path,
-    sync::atomic::AtomicBool,
-    time::{Duration, Instant},
+    ffi::OsString, fs, os::unix::fs::DirBuilderExt, path::Path, sync::atomic::AtomicBool,
+    time::Instant,
 };
 use zeroize::Zeroizing;
 
-pub(super) fn command(arguments: &[OsString]) -> Result<(), &'static str> {
-    // Reject bad mode/arity/public selections before opening or changing a tty.
-    let mode = arguments.get(1).and_then(|v| v.to_str()).ok_or(USAGE)?;
-    let administrator_only = arguments
-        .first()
-        .is_some_and(|value| value == "--admin-terminal");
-    if administrator_only && (mode != "setup" || arguments.len() != 3) {
+pub(super) fn command(arguments: &[OsString], log: Option<&Path>) -> Result<(), &'static str> {
+    let [area, mode, rest @ ..] = arguments else {
         return Err(USAGE);
-    }
-    let selection = match mode {
-        "setup" if administrator_only => None,
-        "setup" if arguments.len() == 4 => None,
-        "configure" | "sender" | "limits" | "test" | "finish-initialization" => {
+    };
+    let mode = mode.to_str().ok_or(USAGE)?;
+    match (area.to_str(), mode, rest) {
+        (Some("admin"), "init", [directory]) => summary::run(log, "admin", mode, || {
+            initialize(Path::new(directory), None)
+        }),
+        (Some("mail"), "init", [directory, roots]) => summary::run(log, "mail", mode, || {
+            initialize(Path::new(directory), Some(&read_roots(Path::new(roots))?))
+        }),
+        (
+            Some("mail"),
+            "configure" | "sender" | "limits" | "test" | "finish-initialization",
+            [_, _, _, _, _, _],
+        ) => summary::run(log, "mail", mode, || {
             let selected = Selection::parse(&arguments[1..])?;
             if mode != "configure" && selected.expected.is_none() {
                 return Err("mail_configuration_hash_invalid");
             }
-            Some(selected)
-        }
-        _ => return Err(USAGE),
-    };
-    let roots = if mode == "setup" && !administrator_only {
-        Some(read_roots(Path::new(&arguments[3]))?)
-    } else {
-        None
-    };
-    if mode == "setup" && !Path::new(&arguments[2]).is_absolute() {
+            with_terminal(|terminal| {
+                let mut session = login(terminal, &selected)?;
+                let outcome = match mode {
+                    "configure" => configure(terminal, &selected, &mut session).map(|_| ()),
+                    "sender" => sender(terminal, &selected, &mut session),
+                    "limits" => limits(terminal, &selected, &mut session),
+                    "finish-initialization" => {
+                        finish_initialization(terminal, &selected, &mut session)
+                    }
+                    _ => test(terminal, &selected, &mut session),
+                };
+                session.logout();
+                outcome
+            })
+        }),
+        _ => Err(USAGE),
+    }
+}
+
+fn initialize(directory: &Path, roots: Option<&[u8]>) -> Result<(), &'static str> {
+    if !directory.is_absolute() {
         return Err("account_setup_absolute_directory_required");
     }
-    let mut terminal = Console::open(Duration::from_secs(900))?;
+    with_terminal(|terminal| setup(terminal, directory, roots))
+}
+
+fn with_terminal(
+    run: impl FnOnce(&Console) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut terminal = Console::open(TIMEOUT)?;
     let result = (|| {
         terminal.confirm(
             "Use your own private terminal, with recording/sharing disabled. Secret deliveries stay in terminal scrollback.\nType PRIVATE to continue (all input has no echo): ", "PRIVATE",
         )?;
-        if let Some(selected) = selection {
-            let mut session = login(&terminal, &selected)?;
-            let outcome = if mode == "configure" {
-                configure(&terminal, &selected, &mut session).map(|_| ())
-            } else if mode == "sender" {
-                sender(&terminal, &selected, &mut session)
-            } else if mode == "limits" {
-                limits(&terminal, &selected, &mut session)
-            } else if mode == "finish-initialization" {
-                finish_initialization(&terminal, &selected, &mut session)
-            } else {
-                test(&terminal, &selected, &mut session)
-            };
-            session.logout();
-            outcome
-        } else {
-            setup(&terminal, Path::new(&arguments[2]), roots.as_deref())
-        }
+        run(&terminal)
     })();
     // A restoration failure must be visible even after a successful operation.
     // Never undo/retry records or mail because result delivery/cleanup failed.
@@ -129,7 +129,7 @@ fn deliver(terminal: &Console, label: &str, bytes: &[u8]) -> Result<(), &'static
 }
 fn setup(terminal: &Console, directory: &Path, roots: Option<&[u8]>) -> Result<(), &'static str> {
     terminal.confirm(
-        "Create a new private deployment at the explicit argv directory? Type CREATE: ",
+        "Create a new private deployment at the selected directory? Type CREATE: ",
         "CREATE",
     )?;
     // No recursive creation, reuse, scan, overwrite or cleanup on failure. All

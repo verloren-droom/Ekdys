@@ -31,7 +31,7 @@ def main():
     expected_object = digest.hexdigest()
 
     def terminal(action):
-        tty = Terminal(binary, ["--users-terminal", action, admin, selected["deployment"],
+        tty = Terminal(binary, ["setup", "users", action, admin, selected["deployment"],
                                selected["adminHash"], users, current])
         try:
             tty.answer("Type PRIVATE:", "PRIVATE")

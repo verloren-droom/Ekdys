@@ -12,7 +12,7 @@ def main():
     binary, admin, users = map(Path, sys.argv[1:])
     selected = json.loads(sys.stdin.buffer.read(4097))
     originals = {p: p.read_bytes() for p in (admin, users, users.with_name(users.name + ".attempts.enc"))}
-    args = ["--users-terminal", "inspect", admin, selected["deployment"],
+    args = ["setup", "users", "inspect", admin, selected["deployment"],
             selected["adminHash"], users, selected["userHash"]]
     for scenario in ("decline", "cancel", "legal", "recovery"):
         tty = Terminal(binary, args)

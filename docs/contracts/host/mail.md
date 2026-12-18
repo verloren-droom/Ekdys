@@ -77,17 +77,19 @@ CLI先经原匿名通道交付`mail_configuration_prepared HASH REVISION INITIAL
 
 ## 本机管理员终端流程
 
+交互向导和显式命令共用 `ekdys-server setup`。向导只选择操作和公开材料，交接前恢复终端。管理员、邮件和用户目录由同进程的原私密终端处理，沿用独立收据、确认和恢复规则。只创建管理员可用 `setup admin init NEW_DIRECTORY`。可在 `setup` 后加 `--log NEW_FILE`，摘要格式及失败语义见[终端摘要](server-connections.md#宿主私密终端前端)。
+
 ```text
-ekdys-server --mail-terminal setup NEW_DIRECTORY TRUST_ROOTS_PEM
-ekdys-server --mail-terminal configure ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE new|MAIL_HASH TRUST_ROOTS_PEM
-ekdys-server --mail-terminal limits ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM
-ekdys-server --mail-terminal finish-initialization ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE INITIALIZATION_HASH TRUST_ROOTS_PEM
-ekdys-server --mail-terminal test ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM
+ekdys-server setup mail init NEW_DIRECTORY TRUST_ROOTS_PEM
+ekdys-server setup mail configure ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE new|MAIL_HASH TRUST_ROOTS_PEM
+ekdys-server setup mail limits ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM
+ekdys-server setup mail finish-initialization ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE INITIALIZATION_HASH TRUST_ROOTS_PEM
+ekdys-server setup mail test ADMIN_FILE DEPLOYMENT ADMIN_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM
 ```
 
 Unix入口只读写当前前台控制终端`/dev/tty`，拒绝管道作为秘密输入，stdout不交付秘密。2026-11-17将原终端适配迁至ekdys-private，与[客户端服务器配置](server-connections.md#宿主私密终端前端)共用单一owner和terminal_*错误码；账号／邮件授权仍归原owner。进入时先禁用并回读回显／终端行缓存，再确认这是本人未录制的私密终端；输入按字段有界，Ctrl-C、Ctrl-D、Ctrl-Z、EOF、超限和原固定900秒交互期限均拒绝，正常／错误返回显式恢复终端，Drop仅兜底。每次提示前丢弃预先排队输入，不接受空白／默认确认。外部强制杀进程不能保证恢复终端模式；终端录屏、滚动历史及操作系统管理员的观察不在此保证内。秘密只在清零内存和操作者自己的终端中短暂交付，不创建明文配置、恢复文件或密钥缓存，不经工具采集真实秘密。
 
-`setup`仅在显式新建的0700目录下创建分离的`administrator/record.enc`与`mail/record.enc`，已有目录拒绝，不扫描／覆盖既有部署。随机部署标识、独立账号根／邮件根、恢复签名seed先交给操作者独立保管并明确确认，恢复seed仅由受信初始化前端短持，用于原enrollment签名后销毁。账号owner仍沿原create-only事务产生固定admin和随机密码；密码仅向终端消费式交付，独立保存后重新输入根与密码，执行真实管理员登录。失败保留已发布密文，不自动删除、重建或再次初始化。
+`setup mail init`仅在显式新建的0700目录下创建分离的`administrator/record.enc`与`mail/record.enc`，已有目录拒绝，不扫描／覆盖既有部署。随机部署标识、独立账号根／邮件根、恢复签名seed先交给操作者独立保管并明确确认，恢复seed仅由受信初始化前端短持，用于原enrollment签名后销毁。账号owner仍沿原create-only事务产生固定admin和随机密码；密码仅向终端消费式交付，独立保存后重新输入根与密码，执行真实管理员登录。失败保留已发布密文，不自动删除、重建或再次初始化。
 
 `configure`与`test`使用独立提供的部署／当前期待摘要，重新输入管理员根与密码，复用原活跃会话，不引入角色字符串或免认证发送器。配置从终端取得 SMTP 模式、证书名称、显式公网 IPv4、端口、发件邮箱及对应的授权材料；信任根仍从独立可信PEM文件读取，至多64KiB，不从对端取得根。准备后先显示候选摘要，操作者独立保管并准确回输才提交。匿名通道入口原15秒期限保持；终端交互采用从入口建立的900秒绝对期限，SMTP仍取原期限与固定15秒上限，不延长会话或验证码有效期。
 
@@ -137,13 +139,13 @@ DATA正文开始写出前标记可能提交，随后断线、损坏响应、取�
 
 ### 私密单封测试的可判断结果
 
-2026-11-19明确：操作者已经选择TEST／显式`mail test`后，只在收到原邮件并正确输入原验证码、管理员最终复核和结果显示成功后返回0。验证码处直接Enter明确返回`account_mail_test_unverified`；仍保留已提交或unknown的原发送状态，不重发、不回滚已完成配置。统一脚本继续只记录四字段，显式mail.test的succeeded据此表示该次验证码已验证；setup未选择TEST仍是正常配置成功，不能据setup摘要宣称收件已验。实际操作者／设备及服务商身份仍由独立选择负责。
+2026-11-19明确：操作者已经选择TEST／显式`mail test`后，只在收到原邮件并正确输入原验证码、管理员最终复核和结果显示成功后返回0。验证码处直接Enter明确返回`account_mail_test_unverified`；仍保留已提交或unknown的原发送状态，不重发、不回滚已完成配置。可选终端摘要只记录四字段，显式mail.test的succeeded据此表示该次验证码已验证；mail init 未选择TEST仍是正常配置成功，不能据setup摘要宣称收件已验。实际操作者／设备及服务商身份仍由独立选择负责。
 
 
 ## 管理员可配置邮件参数
 
 2026-11-19，同批调整：配置payload新增可省略的`limits`对象；省略整个对象使用当前默认值，显式对象必须完整且拒绝未知字段。字段为`sends_per_window`（1–8，默认8）、`send_window_seconds`（60–300，默认60）、`mailbox_cooldown_seconds`（60–300，默认300）、`verifications_per_window`（1–64，默认64）、`verification_window_seconds`（60–300，默认60）、`verifications_per_mailbox`（1–5，默认5，窗口固定300秒）、`challenge_lifetime_seconds`（60–300，默认300）、`challenge_attempts`（1–5，默认5）。范围是本次已评审的工作／存储硬界，不提供无限制开关。数字参数有明确单位、越界具名拒绝，不截断、钳位或回退默认。
 
-参数只随原邮件配置认证加密保存，SMTP通路仍强制验证TLS。`--mail-terminal limits`通过原管理员认证和邮件根查看，SHOW只查看，CHANGE逐项输入后复用原候选摘要确认及配置发布；保留SMTP私密字段、逻辑配置ID和原加密账本。更新不发邮件、不中断账本、不退款；旧选定适配器失效，旧挑战不能换新适配器继续。首次setup／完整configure也明确选择DEFAULT或CUSTOM。原发送／验证事件统一保留300秒，修改窗口或额度不会删除原历史；发送标记允许在所选冷却后再次预留，受编译期最短60秒冷却及容量共同约束。挑战在签发时取得所选有效期及尝试次数，取消／失败不续命。
+参数只随原邮件配置认证加密保存，SMTP通路仍强制验证TLS。`setup mail limits`通过原管理员认证和邮件根查看，SHOW只查看，CHANGE逐项输入后复用原候选摘要确认及配置发布；保留SMTP私密字段、逻辑配置ID和原加密账本。更新不发邮件、不中断账本、不退款；旧选定适配器失效，旧挑战不能换新适配器继续。首次 mail init／完整configure也明确选择DEFAULT或CUSTOM。原发送／验证事件统一保留300秒，修改窗口或额度不会删除原历史；发送标记允许在所选冷却后再次预留，受编译期最短60秒冷却及容量共同约束。挑战在签发时取得所选有效期及尝试次数，取消／失败不续命。
 
 密码／验证码长度、密码算法、TLS与AEAD选择、随机根、内部标识、密文布局、最大容量和I/O硬限制不属于运维配置。配置正文只在原秘密通道和私密终端内处理，不写argv、环境变量、普通stdout或摘要日志。

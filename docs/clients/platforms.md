@@ -18,7 +18,7 @@
 
 server本地CLI已有管理员记录／会话／恢复权威轮换、普通目录初始化与邮箱证明登记、查询／停用、指定代次／全部设备撤销、管理员在场邮箱恢复和本人私密换邮箱。最新macOS设备撤销及原生私密终端证据见[账号设备管理记录](../development/history/server.md#账号设备管理与linux媒体预览)，此前Linux账号库／匿名CLI及受限远端实际证据见对应进度批次；新macOS人工终端不自动获得Linux资格。真实服务商收件、Linuxserver邮件私密终端完整旅程及Linux人工邮箱恢复／换邮箱仍分别待验；现有macOS恢复／换邮箱人工终端的选择与拒绝发信不代替真实投递成功。
 
-共享私密终端适配及客户端配置／P2P在macOS和所选Linux512MiB参考VM的实际CLI／PTY结果按[进度](../development/progress.md)各批身份判断；Linux此前发现的termios尾部未初始化已由现有nix补丁修复，不从交叉编译外推运行资格。统一输入工具的[固定顺序中文引导](../development/private-setup.md#第一次使用只执行这一条)本批以macOS控制TTY合成旅程验收；声明的目标平台不等于该平台已验。可选媒体的Linux有界预览／实际隔离与macOS后端构建也分别取证，见[媒体范围](../contracts/host/media.md#linux有界预览实现范围)，不声称全部安装平台支持。
+共享私密终端适配及客户端配置／P2P在macOS和所选Linux512MiB参考VM的实际CLI／PTY结果按[进度](../development/progress.md)各批身份判断；Linux此前发现的termios尾部未初始化已由现有nix补丁修复，不从交叉编译外推运行资格。[服务端配置向导](../development/private-setup.md#第一次使用只执行这一条)以 macOS 前台终端和独立解压目录验证管理员创建、重新认证和邮件终端交接。可选媒体的Linux有界预览／实际隔离与macOS后端构建也分别取证，见[媒体范围](../contracts/host/media.md#linux有界预览实现范围)，不声称全部安装平台支持。
 
 ## 客户端目标矩阵
 

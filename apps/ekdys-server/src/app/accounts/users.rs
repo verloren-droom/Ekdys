@@ -24,12 +24,9 @@ pub(in crate::app) mod plugin_application;
 pub(in crate::app) mod plugin_media;
 mod remote;
 mod remote_email;
-mod terminal;
+pub(super) mod terminal;
 pub(super) fn manage(args: &[OsString]) -> Result<(), &'static str> {
     management::command(args)
-}
-pub(super) fn terminal_command(args: &[OsString]) -> Result<(), &'static str> {
-    terminal::command(args)
 }
 pub(super) fn serve_device(args: &[OsString]) -> Result<(), &'static str> {
     remote::serve(args)

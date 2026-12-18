@@ -176,9 +176,9 @@ Windows 客户端可在「设置 → 连接」中导入部署方提供的公开 
 启用动态审批时，部署方编排本机账号申请、管理员查看待审记录和审批，再使用 `--serve-user-session … --approved-client` 按批准证书启动。管理员可用下列命令处理精确申请，或用现有设备撤销入口清理已批准证书。
 
 ```text
-ekdys-server --users-terminal inspect ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
-ekdys-server --users-terminal decide-client-certificate ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID GENERATION FINGERPRINT approve|reject
-ekdys-server --users-terminal revoke-devices ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID
+ekdys-server setup users inspect ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
+ekdys-server setup users decide-client-certificate ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID GENERATION FINGERPRINT approve|reject
+ekdys-server setup users revoke-devices ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID
 ```
 
 账号设备相关的待审批记录和证书指纹归服务端账号目录。账号停用、密码轮换和邮箱找回会清除客户端证书申请与批准记录。单台设备卸载时应从管理流程明确撤销对应代次。账号及插件数据各按所属服务端生命周期保存。完整参数和边界见[账号契约](../contracts/host/accounts.md#可选客户端证书要求)。

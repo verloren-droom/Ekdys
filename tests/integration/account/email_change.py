@@ -15,8 +15,7 @@ def main():
     for scenario in ("wrong-password", "same-mailbox", "decline-send", "cancel", "new-legal-selection"):
         prior_attempts = attempts.read_bytes()
         log = users.parent / ("change-" + scenario + ".json")
-        tty = Terminal(sys.executable, ["-m", "scripts.setup.private",
-            "--server", binary, "--log", log, "users", "change-email", users,
+        tty = Terminal(binary, ["setup", "--log", log, "users", "change-email", users,
             selected["deployment"], selected["userHash"], mail, selected["mailHash"], roots])
         try:
             tty.answer("Type PRIVATE:", "PRIVATE")

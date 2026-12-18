@@ -8,7 +8,6 @@
 | `build/` | CI 依赖准备、客户端与原生运行时构建、插件归档、SQLCipher 和媒体组件构建 |
 | `release/` | 原生发行候选、签名附件和客户端预览产物的核对与发布 |
 | `benchmarks/` | Worker、控件和服务端混合负载测量 |
-| `setup/` | 本机部署与私密终端向导 |
 | `ekdys_tools/` | 命令共用的工具链、进程回收、采样、校验和合成服务支持 |
 | `tests/` | Python 工具回归与专用测试夹具 |
 
@@ -19,6 +18,7 @@
 | 工作区完整检查 | `python3 -m scripts.checks.workspace` |
 | 必需文档、本地链接、标题锚点及 README 徽章和图片 | `python3 -m scripts.checks.docs` |
 | 查看当前用户的服务端和 CLI 进程角色（macOS、Linux） | `python3 -m scripts.checks.process_roles` |
+| 声明测试环境 | `python3 -m scripts.checks.availability --help` · [开发验收材料](../docs/development/external-inputs.md) |
 | Python 工具回归 | `python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -t .` |
 | 客户端构建与验证 | `python3 -m scripts.checks.client --help` · [客户端指南](../apps/ekdys-client/README.md#构建与检查) |
 | 原生存储 | `python3 -m scripts.checks.product_storage --help` · [原生依赖与验收](../docs/development/verification.md) |
@@ -41,6 +41,5 @@
 | 打包插件并输出安装摘要 | `node sdk/ts/dist/ekdys-plugin.mjs pack SOURCE OUTPUT` · [构建插件包归档](../docs/plugins/system.md#构建插件包归档) |
 | 导出客户端、CLI 和服务端图标 | `python3 -m scripts.build.logos` · [图标源文件及工具](../assets/logos/README.md) |
 | 构建或核对媒体组件 | `python3 -m scripts.build.media --help` · [媒体构建指南](../docs/development/media.md) |
-| 本机私密配置向导 | `python3 -m scripts.setup.private` · [向导说明](../docs/development/private-setup.md) |
 
-客户端检查日志、包体清单和原生截图写入 `.cache/client-checks/`。媒体发行归档包含独立的 `build/media.py` 和所需模块，解包后可在仓库外使用。私密向导只保存操作状态，凭据由原生程序直接从本机私密终端读取。
+客户端检查日志、包体清单和原生截图写入 `.cache/client-checks/`。媒体发行归档包含独立的 `build/media.py` 和所需模块，解包后可在仓库外使用。服务端部署使用[内置向导](../docs/development/private-setup.md)。

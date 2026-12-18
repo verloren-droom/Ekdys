@@ -52,7 +52,7 @@ use persistent_authorization::{PermissionCommand, PersistentAuthorization, State
 
 const USAGE: &str = concat!(
     "usage: ekdys-server MODE\n",
-    "update|current --help\n",
+    "setup|update|current --help\n",
     "P=CONFIG CHECKPOINT ROOT\n",
     "--serve [STORAGE_OPTIONS] CERT KEY P HASH WORKER APP [EXT]\n",
     "--serve-config FILE EXPECTED_SHA256\n",

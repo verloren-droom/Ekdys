@@ -34,27 +34,26 @@ class MailTerminalTests(unittest.TestCase):
         self.roots.write_bytes(generated[generated.index(b"-----BEGIN CERTIFICATE-----"):])
 
     def terminal(self, *args):
-        if getattr(self, "launcher", False):
-            log = self.base / ("launcher-" + str(len(list(self.base.glob("launcher-*.json")))) + ".json")
-            tty = Terminal(sys.executable, ["-m", "scripts.setup.private", "--server", SERVER,
-                                           "--log", log, "mail", *args])
-        else:
-            tty = Terminal(SERVER, ["--mail-terminal", *args])
+        options = []
+        if getattr(self, "logged", False):
+            log = self.base / ("summary-" + str(len(list(self.base.glob("summary-*.json")))) + ".json")
+            options = ["--log", log]
+        tty = Terminal(SERVER, ["setup", *options, "mail", *args])
         self.addCleanup(tty.close)
         return tty
 
-    def test_unified_launcher_keeps_secrets_with_original_terminal_and_encrypted_owners(self):
-        self.launcher = True
+    def test_logged_setup_keeps_secrets_with_original_terminal_and_encrypted_owners(self):
+        self.logged = True
         self.test_setup_authenticated_configuration_and_declined_send_then_wrong_login()
-        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("launcher-*.json"))]
+        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("summary-*.json"))]
         self.assertEqual([r["status"] for r in reports], ["succeeded", "failed", "failed"])
         for report in reports:
             self.assertEqual(set(report), {"version", "operation", "status", "exitCode"})
-        self.assertEqual(reports[0]["operation"], "mail.setup")
+        self.assertEqual(reports[0]["operation"], "mail.init")
 
     def setup(self, oauth2=False):
         deployment = self.base / "deployment"
-        tty = self.terminal("setup", deployment, self.roots)
+        tty = self.terminal("init", deployment, self.roots)
         tty.answer("Type PRIVATE", "PRIVATE")
         tty.answer("Type CREATE:", "CREATE")
         data = tty.until("both roots and recovery seed. Type SAVED:")
@@ -116,7 +115,7 @@ class MailTerminalTests(unittest.TestCase):
         self.assertIn(b"account_unauthorized", tty.finish(False))
 
     def test_oauth_access_token_is_saved_in_the_existing_envelope(self):
-        self.launcher = True
+        self.logged = True
         deployment, roots, admin, mail_hash = self.setup(oauth2=True)
         record = deployment / "mail/record.enc"
         self.assertEqual(record.stat().st_size, 8288)
@@ -166,8 +165,8 @@ class MailTerminalTests(unittest.TestCase):
         tty.answer("New SMTP sender/login mailbox", "")
         tty.finish()
 
-    def test_active_mail_budget_cannot_be_reinitialized_through_private_launcher(self):
-        self.launcher = True
+    def test_active_mail_budget_cannot_be_reinitialized_through_logged_setup(self):
+        self.logged = True
         deployment, roots, admin, mail_hash = self.setup()
         budget = deployment / "mail/record.enc.sends.enc"
         saved = budget.read_bytes()
@@ -181,7 +180,7 @@ class MailTerminalTests(unittest.TestCase):
         tty.answer("Type FINISH:", "FINISH")
         self.assertIn(b"mail_configuration_invalid", tty.finish(False))
         self.assertEqual(budget.read_bytes(), saved)
-        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("launcher-*.json"))]
+        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("summary-*.json"))]
         self.assertEqual(reports[-1], dict(version=1, operation="mail.finish-initialization", status="failed", exitCode=1))
 
     def test_cancel_overflow_backspace_queued_input_and_restore(self):
@@ -190,7 +189,7 @@ class MailTerminalTests(unittest.TestCase):
                                 (b"PRIVATE\nCREATE\n", b"terminal_cancelled")]:
             with self.subTest(value=value[:8]):
                 path = self.base / ("not-created-" + str(len(value)))
-                tty = self.terminal("setup", path, self.roots)
+                tty = self.terminal("init", path, self.roots)
                 tty.until("Type PRIVATE")
                 os.write(tty.master, value)
                 if value.startswith(b"PRIVATE"):
@@ -198,12 +197,12 @@ class MailTerminalTests(unittest.TestCase):
                     os.write(tty.master, b"\x03")
                 self.assertIn(expected, tty.finish(False))
                 self.assertFalse(path.exists())
-        tty = self.terminal("setup", self.base / "backspace", self.roots)
+        tty = self.terminal("init", self.base / "backspace", self.roots)
         tty.answer("Type PRIVATE", "PRIVATX\x7fE")
         tty.until("Type CREATE:")
         os.write(tty.master, b"\x04")
         self.assertIn(b"terminal_cancelled", tty.finish(False))
-        tty = self.terminal("setup", self.base / "mode-changed", self.roots)
+        tty = self.terminal("init", self.base / "mode-changed", self.roots)
         tty.until("Type PRIVATE")
         changed = termios.tcgetattr(tty.slave)
         changed[3] |= termios.ECHO
@@ -214,7 +213,7 @@ class MailTerminalTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "macOS terminal pending input")
     def test_macos_pending_input_is_discarded_before_entering_private_mode(self):
         path = self.base / "pending-input"
-        tty = Terminal(SERVER, ["--mail-terminal", "setup", path, self.roots], pending_input=True)
+        tty = Terminal(SERVER, ["setup", "mail", "init", path, self.roots], pending_input=True)
         self.addCleanup(tty.close)
         tty.answer("Type PRIVATE", "PRIVATE")
         tty.until("Type CREATE:")
@@ -229,18 +228,18 @@ class MailTerminalTests(unittest.TestCase):
         record = users / "record.enc"
         common = [deployment / "administrator/record.enc", roots["Deployment"], admin["recordHash"], record]
         def start(action, *extra):
-            tty = Terminal(SERVER, ["--users-terminal", action, *map(str, common), *map(str, extra)])
+            tty = Terminal(SERVER, ["setup", "users", action, *map(str, common), *map(str, extra)])
             self.addCleanup(tty.close)
             tty.answer("Type PRIVATE:", "PRIVATE")
             tty.answer("Administrator root (", roots["Administrator root"])
             tty.answer("Administrator password (", admin["password"])
             tty.answer("User directory root (", "07" * 32)
             return tty
-        tty = start("initialize")
+        tty = start("init")
         tty.answer("exact candidate hash to publish:", "0" * 64)
         self.assertIn(b"user_directory_confirmation", tty.finish(False))
         self.assertFalse(record.exists())
-        tty = start("initialize")
+        tty = start("init")
         data = tty.until("exact candidate hash to publish:")
         selected = re.search(rb"User directory candidate hash: ([a-f0-9]{64})", data).group(1).decode()
         os.write(tty.master, selected.encode() + b"\n")
@@ -273,10 +272,10 @@ class MailTerminalTests(unittest.TestCase):
             self.assertNotIn(value.encode(), original)
 
     def test_no_controlling_terminal_and_invalid_public_arguments(self):
-        for args, expected in [(["setup", self.base / "unused", self.roots], b"private_terminal_required"),
+        for args, expected in [(["init", self.base / "unused", self.roots], b"private_terminal_required"),
                                (["unknown"], b"usage:"),
                                (["test", "bad"], b"usage:")]:
-            result = subprocess.run([SERVER, "--mail-terminal", *map(str, args)],
+            result = subprocess.run([SERVER, "setup", "mail", *map(str, args)],
                                     stdin=subprocess.DEVNULL, capture_output=True,
                                     start_new_session=True, timeout=5)
             self.assertEqual(result.returncode, 1)
@@ -284,7 +283,7 @@ class MailTerminalTests(unittest.TestCase):
             self.assertIn(expected, result.stderr)
 
     def test_mail_limits_show_and_confirmed_change_use_encrypted_configuration_and_keep_ledger(self):
-        self.launcher = True
+        self.logged = True
         deployment, roots, admin, mail_hash = self.setup()
         record = deployment / "mail/record.enc"
         budget = record.with_name("record.enc.sends.enc")
@@ -315,7 +314,7 @@ class MailTerminalTests(unittest.TestCase):
         tty.answer("SHOW", "SHOW")
         tty.finish()
         self.assertIn("发送 2 次 / 120 秒".encode(), tty.data)
-        for report in self.base.glob("launcher-*.json"):
+        for report in self.base.glob("summary-*.json"):
             data = json.loads(report.read_text())
             self.assertEqual(set(data), {"version", "operation", "status", "exitCode"})
             self.assertEqual(data["status"], "succeeded")

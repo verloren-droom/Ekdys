@@ -1,7 +1,8 @@
 //! Human consumer of the existing administrator, mail and directory owners.
+use super::super::setup::{TIMEOUT, USAGE};
 use super::*;
 use ekdys_core::encoding::parse_hex;
-use ekdys_private::terminal::Console;
+use ekdys_private::terminal::{Console, summary};
 use ekdys_server::accounts::{
     AccountKey, AdministratorPlan, AdministratorSession,
     mail::{
@@ -14,22 +15,34 @@ mod history;
 #[cfg(feature = "media")]
 mod media;
 
-pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
-    if args.get(1).is_some_and(|a| a == "change-email") {
-        return super::email::command(&args[1..]);
-    }
-    let [_, action, admin, deployment, admin_hash, path, extra @ ..] = args else {
-        return Err("account_input_invalid");
+pub(in crate::app::accounts) fn command(
+    args: &[OsString],
+    log: Option<&Path>,
+) -> Result<(), &'static str> {
+    let [_, action, fields @ ..] = args else {
+        return Err(USAGE);
     };
-    match (action.to_str(), extra.len()) {
-        (Some("initialize"), 0)
-        | (Some("finish-initialization"), 1)
-        | (Some("inspect" | "limits" | "media-permission" | "media-history"), 1)
-        | (Some("disable" | "revoke-devices"), 2)
-        | (Some("decide-client-certificate"), 5)
-        | (Some("register" | "recover"), 4) => {}
-        _ => return Err("account_input_invalid"),
+    let action = action.to_str().ok_or(USAGE)?;
+    match (action, fields.len()) {
+        ("change-email", 6) => {
+            summary::run(log, "users", action, || super::email::command(&args[1..]))
+        }
+        ("init", 4)
+        | (
+            "finish-initialization" | "inspect" | "limits" | "media-permission" | "media-history",
+            5,
+        )
+        | ("disable" | "revoke-devices", 6)
+        | ("decide-client-certificate", 9)
+        | ("register" | "recover", 8) => summary::run(log, "users", action, || execute(args)),
+        _ => Err(USAGE),
     }
+}
+
+fn execute(args: &[OsString]) -> Result<(), &'static str> {
+    let [_, action, admin, deployment, admin_hash, path, extra @ ..] = args else {
+        return Err(USAGE);
+    };
     #[cfg(not(feature = "media"))]
     if action == "media-permission" {
         return Err("media_component_unavailable");
@@ -60,7 +73,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     } else {
         None
     };
-    let mut terminal = Console::open(Duration::from_secs(900))?;
+    let mut terminal = Console::open(TIMEOUT)?;
     let result = (|| {
         terminal.confirm("Use your own private terminal, with recording/sharing disabled. All input has no echo. Type PRIVATE: ", "PRIVATE")?;
         let root = key(
@@ -148,7 +161,7 @@ fn manage(
     )?;
     let cancelled = AtomicBool::new(false);
     let control = MailControl::new(terminal.deadline(), &cancelled);
-    if action == "initialize" {
+    if action == "init" {
         let prepared =
             session.prepare_user_directory(path, UserDirectoryKey::new(root)?, &control)?;
         let confirmed = confirmation(

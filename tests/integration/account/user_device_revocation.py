@@ -1,4 +1,4 @@
-"""Actual private launcher/TTY journey; synthetic secrets arrive only on stdin."""
+"""Actual server setup/TTY journey; synthetic secrets arrive only on stdin."""
 import json
 import os
 from pathlib import Path
@@ -16,10 +16,10 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         for scenario in ("decline", "wrong-hash", "legal"):
             log = Path(folder) / (scenario + ".json")
-            args = ["-m", "scripts.setup.private", "--server", str(binary), "--log", str(log),
+            args = ["setup", "--log", str(log),
                     "users", "revoke-devices", str(admin), selected["deployment"],
                     selected["adminHash"], str(users), selected["userHash"], selected["userId"]]
-            tty = Terminal(sys.executable, args)
+            tty = Terminal(binary, args)
             try:
                 tty.answer("Type PRIVATE:", "PRIVATE")
                 tty.answer("Administrator root (", selected["adminRoot"])

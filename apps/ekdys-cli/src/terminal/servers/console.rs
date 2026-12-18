@@ -4,7 +4,10 @@ use super::super::write_stdout;
 use ekdys_cli::servers::{Change, Control, Prepared, Registry, RegistryKey, ServerProfile};
 use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_package::Package;
-use ekdys_private::{files, terminal::Console};
+use ekdys_private::{
+    files,
+    terminal::{Console, summary},
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::Value;
 use std::{
@@ -15,12 +18,12 @@ use std::{
 use zeroize::Zeroizing;
 mod account;
 
-const USAGE: &str = "ekdys-cli server terminal init ABSOLUTE_RECORD\n\
-ekdys-cli server terminal change ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
-ekdys-cli server terminal show ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
-ekdys-cli server terminal probe ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
-ekdys-cli server terminal login-password|login-password-only|login-device|register-device|revoke-device|rotate-password ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
-ekdys-cli server terminal manage|register|registration-status|recover|change-email ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
+const USAGE: &str = "ekdys-cli server terminal [--log NEW_FILE] init ABSOLUTE_RECORD\n\
+ekdys-cli server terminal [--log NEW_FILE] change ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
+ekdys-cli server terminal [--log NEW_FILE] show ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
+ekdys-cli server terminal [--log NEW_FILE] probe ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
+ekdys-cli server terminal [--log NEW_FILE] login-password|login-password-only|login-device|register-device|revoke-device|rotate-password ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
+ekdys-cli server terminal [--log NEW_FILE] manage|register|registration-status|recover|change-email ABSOLUTE_RECORD PROFILE CURRENT_SHA256\n\
 Use an existing private parent directory and your own foreground private terminal.\n\
 Configuration and roots are never read from argv, environment or stdin.\n\
 The health probe checks the server transport. Account commands authenticate separately.\n\
@@ -35,6 +38,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if args.len() == 1 && args[0] == "--help" {
         return write_stdout(format_args!("{USAGE}"));
     }
+    let (log, args) = summary::split(args);
     let [operation, record, rest @ ..] = args else {
         return Err("server_arguments_invalid");
     };
@@ -73,6 +77,16 @@ pub(super) fn run(args: &[OsString]) -> Result<(), &'static str> {
     if !record.is_absolute() || record.file_name().is_none() {
         return Err("server_arguments_invalid");
     }
+    summary::run(log, "client", operation, || {
+        execute(operation, record, selected)
+    })
+}
+
+fn execute(
+    operation: &str,
+    record: &Path,
+    selected: Option<(&str, &str)>,
+) -> Result<(), &'static str> {
     let mut terminal = Console::open(Duration::from_secs(900))?;
     let result = (|| {
         terminal.confirm(

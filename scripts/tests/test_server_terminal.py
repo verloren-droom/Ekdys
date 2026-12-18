@@ -7,7 +7,6 @@ import re
 import socket
 import ssl
 import subprocess
-import sys
 import tempfile
 import termios
 import threading
@@ -34,25 +33,22 @@ class ServerTerminalTests(unittest.TestCase):
         self.record = self.base / "servers.enc"
 
     def terminal(self, mode, selected=None, record=None):
-        if getattr(self, "launcher", False):
-            binary = Path(sys.executable)
-            log = self.base / ("launcher-" + str(len(list(self.base.glob("launcher-*.json")))) + ".json")
-            args = ["-m", "scripts.setup.private", "--cli", CLI, "--log", log,
-                    "client", mode, record or self.record]
-        else:
-            binary = CLI
-            args = ["server", "terminal", mode, record or self.record]
+        options = []
+        if getattr(self, "logged", False):
+            log = self.base / ("summary-" + str(len(list(self.base.glob("summary-*.json")))) + ".json")
+            options = ["--log", log]
+        args = ["server", "terminal", *options, mode, record or self.record]
         if selected:
             args += [selected["profile"], selected["sha256"]]
-        tty = Terminal(binary, args)
+        tty = Terminal(CLI, args)
         self.addCleanup(tty.close)
         tty.answer("Type PRIVATE", "PRIVATE")
         if selected:
             tty.answer("Configuration root (", selected["root"])
         return tty
 
-    def test_unified_launcher_initializes_then_reopens_original_encrypted_registry(self):
-        self.launcher = True
+    def test_logged_terminal_initializes_then_reopens_original_encrypted_registry(self):
+        self.logged = True
         selected = self.initialize()
         original = self.record.read_bytes()
         tty = self.terminal("show", selected)
@@ -60,9 +56,9 @@ class ServerTerminalTests(unittest.TestCase):
         self.assertEqual(self.values(tty.data)[-1]["sha256"], selected["sha256"])
         self.assertEqual(self.record.read_bytes(), original)
         self.assertNotIn(selected["root"].encode(), original)
-        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("launcher-*.json"))]
+        reports = [json.loads(path.read_text()) for path in sorted(self.base.glob("summary-*.json"))]
         self.assertEqual([r["status"] for r in reports], ["succeeded", "succeeded"])
-        for path in self.base.glob("launcher-*.json"):
+        for path in self.base.glob("summary-*.json"):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertNotIn(selected["root"], path.read_text())
 

@@ -59,7 +59,7 @@ preview-media复用原配置选择、密码认证和独立媒体用途，只访�
 
 ## 宿主私密终端前端
 
-服务器配置与服务端邮件使用同一个 `ekdys-private` 前台控制终端。
+服务器配置与服务端邮件使用同一个 `ekdys-private` 前台控制终端。客户端操作由 `ekdys-cli server terminal` 持有，服务端操作由 `ekdys-server setup` 持有。两者可在操作前指定 `--log NEW_FILE` 保存去隐私摘要。默认不创建日志。只接受已识别的操作，独占新建 0600 文件，执行前同步 `running` 和父目录，终端恢复后同步 `succeeded` 或 `failed`。仅记录 version、operation、status、exitCode，退出码对应本次终端操作。中断、写入或关闭失败时先核对原记录，禁止据摘要重放或推断提交。
 
 ```text
 ekdys-cli server terminal init ABSOLUTE_RECORD

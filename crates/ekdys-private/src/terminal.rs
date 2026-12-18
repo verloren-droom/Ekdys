@@ -1,5 +1,7 @@
 //! Foreground controlling-terminal I/O. Never read a secret from stdin or write
 //! one to stdout/stderr. The terminal owner must independently save deliveries.
+pub mod summary;
+
 use nix::{
     errno::Errno,
     sys::termios::{self, InputFlags, LocalFlags, SetArg, SpecialCharacterIndices, Termios},

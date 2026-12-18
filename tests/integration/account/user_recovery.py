@@ -13,8 +13,7 @@ def main():
     originals = {p: p.read_bytes() for p in (admin, users, mail, users.with_name(users.name + ".attempts.enc"))}
     for scenario in ("wrong-id", "decline-target", "cancel", "decline-send", "new-legal-selection"):
         log = users.parent / (scenario + ".json")
-        tty = Terminal(sys.executable, ["-m", "scripts.setup.private",
-            "--server", binary, "--log", log, "users", "recover", admin, selected["deployment"],
+        tty = Terminal(binary, ["setup", "--log", log, "users", "recover", admin, selected["deployment"],
             selected["adminHash"], users, selected["userHash"], mail, selected["mailHash"], roots])
         try:
             tty.answer("Type PRIVATE:", "PRIVATE")

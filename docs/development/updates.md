@@ -168,7 +168,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 使用 Node.js �
 
 | 发布位置 | 附件 |
 | --- | --- |
-| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider、`release.json` 及同源构建的 `ekdys-setup` 配置向导。向导通过部署归档摘要校验。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 在 WSL 2 中使用 Linux x64 归档和同一份校验清单。 |
+| `server-v<版本>` | `ekdys-server-<版本>-<平台>-<架构>.tar.gz` 与 `server.json`。归档包含服务端、CLI、worker、key provider 及 `release.json`。服务端内置 `setup` 配置向导，构建时在仅含归档程序的搜索路径下验证入口。macOS ARM64 使用 SQLCipher，Linux x64 使用 reference。Windows x64 在 WSL 2 中使用 Linux x64 归档和同一份校验清单。 |
 | `v<版本>` | `ekdys-cli-<版本>-<平台>-<架构>.tar.gz`。归档包含 reference CLI 和匹配的 worker，校验信息并入客户端发行的 `latest.json`。 |
 
 服务端发行可独立公开，仓库 Latest 仍由客户端产品发行设置。安装按[服务端部署指南](../../apps/ekdys-server/README.md#快速部署)执行。
@@ -191,7 +191,7 @@ Ubuntu 验证并上传独立的 `ekdys-plugin-sdk` 制品。SDK 使用 Node.js �
 
 ## 构建错误与定位
 
-新增原生准备／候选工具的已分类错误在stderr末行输出JSON，至少含`code`、`stage`、`message`，适用时附`exit_code`、`errno`、`cause_type`、`field`、`artifact(s)`、`reason`、`log`或精确字节计数；调用方以非零退出判断失败，错误码用于检索，不能只匹配说明文字。未知底层失败保留本地异常链，再输出明确的兜底错误码，不吞掉异常。构建诊断仅适用于公开源码与构建产物，不接收秘密；[私密输入脚本](private-setup.md)仍只生成原四字段去隐私日志，不能把构建traceback方案用于账号／邮件秘密。
+新增原生准备／候选工具的已分类错误在stderr末行输出JSON，至少含`code`、`stage`、`message`，适用时附`exit_code`、`errno`、`cause_type`、`field`、`artifact(s)`、`reason`、`log`或精确字节计数；调用方以非零退出判断失败，错误码用于检索，不能只匹配说明文字。未知底层失败保留本地异常链，再输出明确的兜底错误码，不吞掉异常。构建诊断仅适用于公开源码与构建产物，不接收秘密；[私密终端](private-setup.md)按需生成四字段去隐私摘要，不能把构建traceback方案用于账号／邮件秘密。
 
 | 错误码 | 含义与下一步 |
 | --- | --- |

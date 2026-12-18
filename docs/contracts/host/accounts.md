@@ -147,11 +147,11 @@ DEPLOYMENT、EXPECTED_HASH、RECOVERY_PUBLIC_KEY和NEW_RECOVERY_PUBLIC_KEY均为
 
 #### 共享媒体政策的私密终端
 
-`--users-terminal media-permission ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH`及统一脚本`users media-permission`复用原管理员认证、目录owner、900秒父期限与无回显Console。未启用server的`media`构建时，在打开终端／读取秘密前返回`media_component_unavailable`。终端依次输入稳定用户ID、已审查包目录及独立保存的精确包SHA256、存储引用路径及独立摘要、记录ID／精确修订、rgba／pcm、GRANT及1..900秒或REVOKE。包按独立提供的精确摘要校验，不从待验包学习期待摘要，不执行JS；只安装同一Package的manifest以供Store认证，不启用插件、不授予Host能力。
+`setup users media-permission ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH`复用原管理员认证、目录owner、900秒父期限与无回显Console。未启用server的`media`构建时，在打开终端／读取秘密前返回`media_component_unavailable`。终端依次输入稳定用户ID、已审查包目录及独立保存的精确包SHA256、存储引用路径及独立摘要、记录ID／精确修订、rgba／pcm、GRANT及1..900秒或REVOKE。包按独立提供的精确摘要校验，不从待验包学习期待摘要，不执行JS；只安装同一Package的manifest以供Store认证，不启用插件、不授予Host能力。
 
 引用复用`StorageReference::load/unseal`，存储根独立无回显输入；认证现有Store后派生原SharedMediaObject并显式关闭Store，关闭失败保持`storage_close_failed`，不进入政策发布。仅接受非空media:命名空间，禁止私密user:目录；不创建数据库、不读取／输出记录正文、不调用解码器。显示精确包、插件、Store标识、命名空间、记录、修订、类型、目标账号及操作／期限，仅在操作者私密终端可见；明确POLICY确认后，最多15秒子期限内沿原prepare／精确候选确认／commit执行。提交后回执输出失败为`user_media_permission_unknown`，不自动重试，按已独立保存的候选重新查询；原目录关闭与终端恢复规则保持。错误码`user_media_permission_choice_invalid`、`peer_media_selection_invalid`及原包／引用／存储错误定位输入阶段，期限和确认错误保持原码。
 
-这一步仅发布该精确对象政策；实际运行须由可信部署装配同一Package／Store／Request并独立取得原Host读／解码票据。终端不启动服务、不赋予任意客户端管理权，历史归档由上述media-history独立操作维护。秘密、选择和终端正文不进入脚本四字段摘要，既有inspect的v1输出是查询唯一来源。
+这一步仅发布该精确对象政策；实际运行须由可信部署装配同一Package／Store／Request并独立取得原Host读／解码票据。终端不启动服务、不赋予任意客户端管理权，历史归档由上述media-history独立操作维护。秘密、选择和终端正文不进入终端四字段摘要，既有inspect的v1输出是查询唯一来源。
 
 ### 管理员在场的完整本地登记
 
@@ -168,7 +168,7 @@ ekdys-server --disable-user ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
 
 匿名登记父期限从原通道入口固定300秒；初始认证／配置／发送仍共用原15秒期限，等待码不超过父期限、原挑战及管理员会话到期。收码后为验证／准备／确认／提交建立最多15秒子预算，且不超过上述父期限；失败不刷新。初始化和停用保持单次15秒。注册挑战只在本进程存在，一条已认证通道至多登记一次；不能作为公开注册的跨进程／跨重启防刷器。
 
-`--users-terminal`按职责提供管理员操作（initialize、finish-initialization、register、inspect、recover、disable、revoke-devices、limits、media-permission、media-history）和本人重新认证操作（change-email）；前者使用同部署管理员gate，后者使用本人原密码及新邮箱证明，各自复用原目录事务。各操作公共选择和参数形状见[本机运行说明](../../development/local-mail.md#普通账号目录与登记)。终端900秒原父期限、无回显、明确目标／外发确认和准确摘要确认；共享Console的输出、提示及等待均消费调用方更紧的子期限，就绪后实际I/O前再次拒绝已到期操作；SMTP及验证码后提交各最多15秒，验证码仍受原到期约束。正常及错误返回均显式退出管理员／普通会话、关闭目录并检查终端恢复。目录退役统一显式释放lease，失败为`account_cleanup_failed`；原操作unknown再遇清理失败为`account_unknown_cleanup_failed`，不被普通授权错误遮蔽。本地受控登记不等于公网注册、正式current／全局撤销或真实服务商收件已验。
+`setup users`按职责提供管理员操作（init、finish-initialization、register、inspect、recover、disable、revoke-devices、decide-client-certificate、limits、media-permission、media-history）和本人重新认证操作（change-email）；前者使用同部署管理员gate，后者使用本人原密码及新邮箱证明，各自复用原目录事务。各操作公共选择和参数形状见[本机运行说明](../../development/local-mail.md#普通账号目录与登记)。终端900秒原父期限、无回显、明确目标／外发确认和准确摘要确认；共享Console的输出、提示及等待均消费调用方更紧的子期限，就绪后实际I/O前再次拒绝已到期操作；SMTP及验证码后提交各最多15秒，验证码仍受原到期约束。正常及错误返回均显式退出管理员／普通会话、关闭目录并检查终端恢复。目录退役统一显式释放lease，失败为`account_cleanup_failed`；原操作unknown再遇清理失败为`account_unknown_cleanup_failed`，不被普通授权错误遮蔽。本地受控登记不等于公网注册、正式current／全局撤销或真实服务商收件已验。
 
 ### 认证客户端的远端邮箱流程
 
@@ -207,7 +207,7 @@ ekdys-server --disable-user ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
 
 验证成功一次消费原码；候选借用同一管理员、目录、control和不可构造的内部恢复证明。固定新随机密码与600000次PBKDF2、原AEAD布局、同步保证及不回绕修订保持。开始、KDF后、候选同步后及发布前复核原管理员current、目录源、启用账号、凭据实例、原挑战到期及期限。仅精确候选摘要确认才提交。丢弃／拒绝候选不发布，不退回已消费码。提交沿Edit::Password清除全部设备、保留设备代次，旧密码／设备会话与在途挑战按原会话检查失效；其他账号保持。提交后只在同次原期限、原管理员和新目录仍有效时消费式交付新密码，不能查询／重发；输出、提交后复核或管理员失效报告user_recovery_unknown，已发布密文保留。清理失败仍单独区分。仅可凭独立保存的原／候选摘要显式重开对账，不能推断能找回丢失的新密码。
 
-人工入口为`--users-terminal recover ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM`，接入统一私密脚本`users recover`。选择ID也只从无回显控制终端输入；显示原邮箱、明确`RECOVER`与`SEND ONCE`，接收原 16 位恢复码后显示全部旧设备将撤销，要求独立保存并准确确认候选。父期限900秒且受原管理员会话到期限制；发送与收码后提交各最多15秒，收码不超过原选定挑战到期（默认300秒）。秘密、新密码和邮箱仅在操作者未录制的私密终端交付，stdout和脚本摘要不包含这些内容；所有返回显式logout、close与终端恢复。全局唯一激活及防整体回滚的部署资格单独验收。
+人工入口为`setup users recover ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM`。选择ID也只从无回显控制终端输入；显示原邮箱、明确`RECOVER`与`SEND ONCE`，接收原 16 位恢复码后显示全部旧设备将撤销，要求独立保存并准确确认候选。父期限900秒且受原管理员会话到期限制；发送与收码后提交各最多15秒，收码不超过原选定挑战到期（默认300秒）。秘密、新密码和邮箱仅在操作者未录制的私密终端交付，stdout和终端摘要不包含这些内容；所有返回显式logout、close与终端恢复。全局唯一激活及防整体回滚的部署资格单独验收。
 
 ### 管理员查询普通账号目录
 
@@ -217,7 +217,7 @@ ekdys-server --disable-user ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
 
 ```text
 ekdys-server --inspect-users ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
-ekdys-server --users-terminal inspect ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
+ekdys-server setup users inspect ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH
 ```
 
 匿名入口沿原同UID socketpair输入管理员根32B＋密码64B＋用户目录根32B，随后必须SHUT_WR且无额外字节。只在该私密通道交付上述JSON；stdout仅静态`users_inspected`，诊断不含目录正文。输入、认证及交付共用原15秒期限。人工入口只在禁回显的前台Console收集秘密，取得全部输入后明确输入`INSPECT`确认在本人私密终端显示邮箱及设备；随后查询和交付使用最多15秒子期限并受原900秒父期限限制。拒绝／取消不输出目录，所有路径退出管理员、关闭目录并观察终端恢复。查询后可使用原`disable`的精确ID／独立当前摘要、`DISABLE`及候选确认停用，旧会话仍按原生命周期拒绝。
@@ -339,7 +339,7 @@ server沿原UserDirectory::login执行固定600,000次PBKDF2，失败／停用�
 
 已认证账号可提交申请，由管理员明确批准或拒绝，持续会话按审批结果执行准入。申请只记录客户端 TLS 叶证书 DER 的 SHA-256 及账号内的单调代次。账号密码先走原验证与尝试预算。申请由原账号目录写入加密记录，每账号同时保留一条待审批申请，申请及已批准证书与原设备记录共用八个槽。重复查询同一指纹返回当前决定，提交已存在指纹不创建副本。管理员拒绝会移除该申请，撤销沿原设备管理命令。密码轮换和邮箱找回清除设备记录。停用账号清除其客户端证书申请和批准记录，并使原有设备登录失效。客户端卸载无需联络服务端，仍在目录中的申请或证书可按代次拒绝或撤销。审批与申请都由原目录事务保存，确认失败、提交未知和释放失败沿原契约处理。
 
-批准或拒绝必须有同部署的当前管理员会话，精确核对账号、请求代次和证书指纹。只向本人已认证查询或管理员私密检查交付状态。显式启用 `--approved-client` 的账号持续连接需要当前获批的所选叶证书、TLS 私钥持有证明和本人的有效账号密码。初始认证和每次服务端权限复核都受原设备代次约束。待审批指纹、其他账号的决定和原 Ed25519 设备登记不能取得此准入。受信本机 `--login-user` 通道命令 7 接收证书指纹32B，已存在时返回状态，否则交付候选摘要、修订及代次，等待独立摘要确认后提交。命令 8 接收同一 32B 指纹仅查询本人状态。管理员用 `--inspect-users` 查阅待审批项，再用 `--decide-client-certificate` 或 `--users-terminal decide-client-certificate` 确认账号、代次、指纹和 approve／reject。证书审批使用受信本机入口，图形证书申请、发证和本机密钥保管仍待接入。图形邮箱注册沿[注册审批](#注册审批)处理。
+批准或拒绝必须有同部署的当前管理员会话，精确核对账号、请求代次和证书指纹。只向本人已认证查询或管理员私密检查交付状态。显式启用 `--approved-client` 的账号持续连接需要当前获批的所选叶证书、TLS 私钥持有证明和本人的有效账号密码。初始认证和每次服务端权限复核都受原设备代次约束。待审批指纹、其他账号的决定和原 Ed25519 设备登记不能取得此准入。受信本机 `--login-user` 通道命令 7 接收证书指纹32B，已存在时返回状态，否则交付候选摘要、修订及代次，等待独立摘要确认后提交。命令 8 接收同一 32B 指纹仅查询本人状态。管理员用 `--inspect-users` 查阅待审批项，再用 `--decide-client-certificate` 或 `setup users decide-client-certificate` 确认账号、代次、指纹和 approve／reject。证书审批使用受信本机入口，图形证书申请、发证和本机密钥保管仍待接入。图形邮箱注册沿[注册审批](#注册审批)处理。
 
 #### 本人资料与审核
 
@@ -431,20 +431,20 @@ server沿原UserDirectory::login执行固定600,000次PBKDF2，失败／停用�
 
 ## 私密终端本人换邮箱
 
-本节该入口已完成内部评审，实际验证范围见[进度](../../development/progress.md)。本地受信装配使用原目录owner与密码会话，不新增管理员权限、账号表或writer。`--users-terminal change-email USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM`在读取秘密前校验公开参数和证书根；自己的私密终端无回显输入目录根、用户ID／原密码、邮件根及新邮箱，不要求管理员密码。根和当前选择仍须由原受信部署操作者提供，不构成公开远端自助准入。
+本节该入口已完成内部评审，实际验证范围见[进度](../../development/progress.md)。本地受信装配使用原目录owner与密码会话，不新增管理员权限、账号表或writer。`setup users change-email USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM`在读取秘密前校验公开参数和证书根；自己的私密终端无回显输入目录根、用户ID／原密码、邮件根及新邮箱，不要求管理员密码。根和当前选择仍须由原受信部署操作者提供，不构成公开远端自助准入。
 
 原密码登录后，再经原持久尝试预算重新认证本人的密码；设备会话不能换邮箱。新邮箱由原Recipient规范化，只将DNS域转小写；拒绝原邮箱、选定目录内任何已有邮箱（包括停用账号）和非法地址。验证新邮箱的挑战使用独立换邮箱用途，绑定部署、原目录ID、稳定用户ID及当前凭据实例。注册／恢复证明不能代用，猜码、发送、SMTP持久发送预算继续共享；认证和挑战各自最长300秒，不刷新原会话寿命。
 
 一次换邮箱流程持有原目录与密码会话，发送前及返回后、验证、候选准备、同步和最终提交／交付复查原路径、记录、会话、绑定、取消及期限。发送unknown保留原挑战，可输入该次验证码，不重发。证明成功一次消费，随后在原`publish`事务中同时替换邮箱和随机密码验证材料、清空全部设备，保留稳定用户ID、普通角色和不回绕设备代数；其他账号不变。候选摘要／修订由私密终端展示，操作者独立保存并准确确认后才提交。
 
-提交前拒绝／取消不修改账号密文；认证／发送已预留的预算不退款。提交后只交付一次新随机密码，旧密码、全部旧会话、设备及凭据绑定的旧恢复证明失效。输出失败或提交后检查失败为`user_email_change_unknown`，保留新密文、不自动回滚／补发／重试，cleanup_failed另保留。普通stdout／stderr和统一脚本日志不输出邮箱、密码、验证码、根或候选内容；脚本日志仍只有version／operation／status／exitCode。秘密只在原Console中展示／输入。
+提交前拒绝／取消不修改账号密文；认证／发送已预留的预算不退款。提交后只交付一次新随机密码，旧密码、全部旧会话、设备及凭据绑定的旧恢复证明失效。输出失败或提交后检查失败为`user_email_change_unknown`，保留新密文、不自动回滚／补发／重试，cleanup_failed另保留。普通stdout／stderr和终端摘要不输出邮箱、密码、验证码、根或候选内容；终端摘要仍只有version／operation／status／exitCode。秘密只在原Console中展示／输入。
 
 本流程完成选定本地目录的本人换邮箱；远端注册、自助找回／换邮箱已有[认证客户端流程](#认证客户端的远端邮箱流程)，精确mTLS客户端和真实源IPv4准入、持久邮箱发送／验证预算复用原owner。其他控制文件通过current-files保护前缀接入；面向任意来源的公开准入与独立保管／全局撤销资格继续分别验收。
 
 
 ## 管理员配置的普通账号运行额度
 
-管理员可通过`--users-terminal limits`查看或修改登录尝试次数（1–8，默认8）、滚动窗口秒数（60–300，默认60）及普通密码／设备会话寿命秒数（60–900，默认900）。配置只保存在原`.attempts.enc`认证密文内，使用原目录lease及private_file唯一writer；不开放目录ID、根、密码、设备签名材料、角色、密码算法、容量或协议字段。修改要求同部署活跃管理员、原目录／账本current和明确候选摘要确认，更新不清零已用尝试。修改后原目录内存会话代次失效；提高寿命只影响后续重新登录，不续命旧会话。
+管理员可通过`setup users limits`查看或修改登录尝试次数（1–8，默认8）、滚动窗口秒数（60–300，默认60）及普通密码／设备会话寿命秒数（60–900，默认900）。配置只保存在原`.attempts.enc`认证密文内，使用原目录lease及private_file唯一writer；不开放目录ID、根、密码、设备签名材料、角色、密码算法、容量或协议字段。修改要求同部署活跃管理员、原目录／账本current和明确候选摘要确认，更新不清零已用尝试。修改后原目录内存会话代次失效；提高寿命只影响后续重新登录，不续命旧会话。
 
 尝试账本使用版本1及AEAD域`Ekdys ordinary account attempts\0\x01`，固定512B明文、560B封套、1120个hex字符；头部版本、事件数、尝试上限、零保留字节、u16窗口秒数、u16会话秒数、最高时间／非回绕序列／32B目录ID之后，最多40个u64大端尝试时间，余部为零。最多保留300秒历史，计数按当前窗口；修改窗口不会先清理历史。开始认证前仍先持久预留，默认8次／60秒不变；失败、成功、取消均不退款。格式／认证／current／时钟／发布观察失败拒绝认证，保留密文；旧格式拒绝，不自动建立空账本。配置候选取消不写文件，提交未知须独立对账、不重试。该局部配置不表示管理员密码防刷或公开来源准入已闭合。
 

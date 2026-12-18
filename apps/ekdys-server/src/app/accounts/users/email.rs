@@ -25,7 +25,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         return Err("account_input_invalid");
     }
     let roots = super::super::mail::read_roots(Path::new(roots))?;
-    let mut terminal = Console::open(Duration::from_secs(900))?;
+    let mut terminal = Console::open(super::super::setup::TIMEOUT)?;
     let cancelled = AtomicBool::new(false);
     let result = (|| {
         terminal.confirm("Use your own private terminal, with recording/sharing disabled. All input has no echo. Type PRIVATE: ", "PRIVATE")?;
