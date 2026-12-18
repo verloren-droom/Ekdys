@@ -232,6 +232,29 @@ void main() {
   });
 
   test(
+    'closing a handle cancels its queued seeks and preserves peers',
+    () async {
+      final input = fixture(2 * block + 1);
+      final owner = await capture(Stream.value(input));
+      final preview = owner.share();
+      final reads = [
+        for (final offset in [0, block, 0, 2 * block, block])
+          expectLater(preview.readAt(offset, 1), throwsFormatException),
+      ];
+      final closed = preview.close();
+      expect(preview.close(), same(closed));
+      expect(preview.share, throwsStateError);
+      await Future.wait([...reads, closed]);
+      expect(preview.size, input.length);
+      expect(preview.bytes, isNull);
+      expect(() => preview.digest, throwsStateError);
+      expect(await owner.readAt(block, 1), [input[block]]);
+      await owner.close();
+      expect(temp.listSync(), isEmpty);
+    },
+  );
+
+  test(
     'closing waits for active readers and wipes the last borrowed block',
     () async {
       final content = await capture(Stream.value(fixture(block + 1)));

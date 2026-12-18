@@ -15,6 +15,7 @@ final class _AttachmentSnapshot {
   _AttachmentSnapshot(this.bytes, this.storage, this.size, [this.digest]);
 
   final Uint8List? bytes;
+  late final view = bytes?.asUnmodifiableView();
   final _EncryptedBlocks? storage;
   final int size;
   String? digest;
@@ -33,10 +34,13 @@ final class AttachmentContent {
   AttachmentContent.memory(Uint8List bytes)
     : this._(_AttachmentSnapshot(bytes, null, bytes.length));
 
-  AttachmentContent._(this._snapshot);
+  AttachmentContent._(_AttachmentSnapshot snapshot)
+    : _owned = snapshot,
+      size = snapshot.size;
 
-  final _AttachmentSnapshot _snapshot;
-  int get size => _snapshot.size;
+  _AttachmentSnapshot? _owned;
+  _AttachmentSnapshot get _snapshot => _owned!;
+  final int size;
   RandomAccessFile? _reader;
   Future<void>? _closing;
   bool get _closed => _closing != null;
@@ -46,8 +50,7 @@ final class AttachmentContent {
   Uint8List? _lastBlock;
   int _lastOffset = -1;
 
-  late final _view = _snapshot.bytes?.asUnmodifiableView();
-  Uint8List? get bytes => _closed ? null : _view;
+  Uint8List? get bytes => _closed ? null : _snapshot.view;
   String get digest {
     if (_closed) throw StateError('attachment_closed');
     return _snapshot.digest ??= (Sha256Accumulator()..add(_snapshot.bytes!))
@@ -142,7 +145,7 @@ final class AttachmentContent {
     if (_closed) throw StateError('attachment_closed');
     _readers++;
     try {
-      if (_view case final memory?) {
+      if (_snapshot.view case final memory?) {
         yield memory;
         return;
       }
@@ -225,7 +228,7 @@ final class AttachmentContent {
     _readers++;
     Uint8List? scratch;
     try {
-      if (_view case final memory?) {
+      if (_snapshot.view case final memory?) {
         return await use(memory);
       }
       scratch = Uint8List(size);
@@ -246,12 +249,19 @@ final class AttachmentContent {
 
   Future<void> _dispose() async {
     if (_readers != 0) await (_idle = Completer<void>()).future;
+    _idle = null;
     _lastBlock?.fillRange(0, _lastBlock!.length, 0);
     _lastBlock = null;
+    // A closed handle can remain in a widget or a completed transfer. It must
+    // no longer retain the shared snapshot, its byte view or the file cursor.
+    final snapshot = _snapshot;
+    _owned = null;
+    final reader = _reader;
+    _reader = null;
     try {
-      if (_reader case final reader?) await reader.close();
+      await reader?.close();
     } finally {
-      await _snapshot.release();
+      await snapshot.release();
     }
   }
 }

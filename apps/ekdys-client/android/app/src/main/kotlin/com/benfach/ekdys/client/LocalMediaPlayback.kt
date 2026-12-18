@@ -27,11 +27,11 @@ internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
     PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val params = args as? Map<*, *>
-        val name = params?.get("source") as? String
+        val id = (params?.get("id") as? Number)?.toLong() ?: 0L
         val size = (params?.get("size") as? Number)?.toLong() ?: 0L
         val format = params?.get("format")
         val channel = MethodChannel(messenger, "app.ekdys/media/$viewId")
-        if (name == null || !name.startsWith("app.ekdys/media/source/") || size <= 0 || (format != "video" && format != "audio")) {
+        if (id <= 0 || size <= 0 || (format != "video" && format != "audio")) {
             return object : PlatformView {
                 private val empty = View(context)
                 init { channel.setMethodCallHandler { _, result -> result.success(mapOf("status" to "failed")) } }
@@ -39,11 +39,16 @@ internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
                 override fun dispose() { channel.setMethodCallHandler(null) }
             }
         }
-        return PlaybackView(context, MediaBytes(MethodChannel(messenger, name), size), format == "video", channel)
+        val source = MethodChannel(messenger, "app.ekdys/media/source")
+        return PlaybackView(context, MediaBytes(source, id, size), format == "video", channel)
     }
 }
 
-private class MediaBytes(private val channel: MethodChannel, private val length: Long) : MediaDataSource() {
+private class MediaBytes(
+    private val channel: MethodChannel,
+    private val id: Long,
+    private val length: Long,
+) : MediaDataSource() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
     @Volatile private var pending: CompletableFuture<ByteArray?>? = null
@@ -64,7 +69,7 @@ private class MediaBytes(private val channel: MethodChannel, private val length:
             if (closed) return -1
             val posted = main.post {
                 if (read.isDone) return@post
-                channel.invokeMethod("read", listOf(position, size), object : MethodChannel.Result {
+                channel.invokeMethod("read", listOf(id, position, size), object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         val bytes = result as? ByteArray
                         if (!read.complete(bytes)) bytes?.fill(0)

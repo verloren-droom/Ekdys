@@ -62,6 +62,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
 
   void _resetPlayer() {
     _poll?.cancel();
+    _poll = null;
     _player = null;
     _preparing = null;
     _playback = null;
@@ -104,7 +105,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
       final status = await player
           .invokeMapMethod<String, Object?>(command, position)
           .timeout(const Duration(seconds: 2));
-      if (!mounted || player != _player) return;
+      if (!mounted || !identical(player, _player)) return;
       switch (status) {
         case {
               'status': 'ready',
@@ -126,7 +127,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     } on TimeoutException {
       failed = true;
     }
-    if (!mounted || player != _player) return;
+    if (!mounted || !identical(player, _player)) return;
     _pending = false;
     setState(() {
       _playback = next;

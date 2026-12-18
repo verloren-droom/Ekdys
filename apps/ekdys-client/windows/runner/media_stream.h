@@ -20,6 +20,7 @@ class MediaSourceBytes : public std::enable_shared_from_this<MediaSourceBytes> {
 
  private:
   struct Pending;
+  const int64_t id_;
   winrt::apartment_context platform_;
   flutter::MethodChannel<flutter::EncodableValue> channel_;
   std::set<std::shared_ptr<Pending>> pending_;

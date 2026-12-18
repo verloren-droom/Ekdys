@@ -110,7 +110,8 @@ struct MediaSourceBytes::Pending {
 MediaSourceBytes::MediaSourceBytes(flutter::BinaryMessenger* messenger,
                                    int64_t id, int64_t length)
     : size(static_cast<uint64_t>(length)),
-      channel_(messenger, "app.ekdys/media/source/" + std::to_string(id),
+      id_(id),
+      channel_(messenger, "app.ekdys/media/source",
                &flutter::StandardMethodCodec::GetInstance()) {}
 
 IRandomAccessStream MediaSourceBytes::Open() {
@@ -145,7 +146,7 @@ IAsyncOperation<uint32_t> MediaSourceBytes::Read(IBuffer buffer, uint64_t offset
     SetEvent(read->ready.get());
   };
   auto args = std::make_unique<Value>(flutter::EncodableList{
-      Value(static_cast<int64_t>(offset)), Value(static_cast<int64_t>(count))});
+      Value(id_), Value(static_cast<int64_t>(offset)), Value(static_cast<int64_t>(count))});
   auto result = std::make_unique<flutter::MethodResultFunctions<Value>>(
       finish, [finish](const auto&, const auto&, const Value*) { finish(nullptr); },
       [finish]() { finish(nullptr); });

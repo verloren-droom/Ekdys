@@ -6383,6 +6383,7 @@ void main() {
     );
     final calls = <String>[];
     final playbackCommands = <String>[];
+    late int sourceId;
     MethodChannel? controls;
     var playing = false;
     var position = 0;
@@ -6400,7 +6401,8 @@ void main() {
         ) as Map;
         expect(media['format'], 'video');
         expect(media['size'], clip.length);
-        expect(media['source'], startsWith('app.ekdys/media/source/'));
+        expect(media['id'], isPositive);
+        sourceId = media['id'] as int;
         expect(media.containsKey('bytes'), isFalse);
         controls = MethodChannel('app.ekdys/media/${call.arguments['id']}');
         messenger.setMockMethodCallHandler(controls!, (request) async {
@@ -6446,6 +6448,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(bridge.reads, 1);
     expect(calls, ['create']);
+    Future<Object?> read(int id) async {
+      const codec = StandardMethodCodec();
+      final response = await messenger.handlePlatformMessage(
+        'app.ekdys/media/source',
+        codec.encodeMethodCall(MethodCall('read', [id, 0, 16])),
+        null,
+      );
+      return codec.decodeEnvelope(response!);
+    }
+
+    final first = sourceId;
+    expect(await read(first), clip.sublist(0, 16));
     expect(find.byType(Dialog), findsNothing);
     final player = find.byType(AppKitView);
     final message = find.byKey(const ValueKey('plugin-item-clip'));
@@ -6497,8 +6511,15 @@ void main() {
       calls.where((call) => call == 'dispose').length,
       calls.where((call) => call == 'create').length,
     );
+    expect(await read(first), isNull);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(sourceId, isNot(first));
+    expect(await read(first), isNull);
+    expect(await read(sourceId), clip.sublist(0, 16));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+    expect(await read(sourceId), isNull);
   });
 
   testWidgets('attachment panel pages after four columns and two rows', (

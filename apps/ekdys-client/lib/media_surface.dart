@@ -4,9 +4,45 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'attachment_content.dart';
 import 'local_media.dart';
 
-/// Owns the source channel for exactly one preview.
+/// Flutter retains a queue for every incoming channel name, even after its
+/// listener is removed. Keep a single listener and revoke individual reads.
+class _MediaSources {
+  _MediaSources() {
+    const MethodChannel('app.ekdys/media/source').setMethodCallHandler(_handle);
+  }
+
+  final _active = <int, AttachmentContent>{};
+  int _sequence = 0;
+
+  int attach(AttachmentContent content) {
+    final id = ++_sequence;
+    _active[id] = content;
+    return id;
+  }
+
+  void detach(int id) => _active.remove(id);
+
+  Future<Uint8List?> _handle(MethodCall call) async {
+    if (call.method != 'read') throw MissingPluginException();
+    if (call.arguments case [
+      final int id,
+      final int offset,
+      final int length,
+    ]) {
+      final source = _active[id];
+      if (source == null) return null;
+      final bytes = await source.readAt(offset, length);
+      if (identical(_active[id], source)) return bytes;
+      bytes.fillRange(0, bytes.length, 0);
+    }
+    return null;
+  }
+}
+
+/// Borrows the attachment for exactly one preview.
 class MediaSurface extends StatefulWidget {
   const MediaSurface({
     super.key,
@@ -24,24 +60,15 @@ class MediaSurface extends StatefulWidget {
 class _MediaSurfaceState extends State<MediaSurface> {
   static const _type = 'app.ekdys/media';
 
-  static int _sequence = 0;
-  late final _id = ++_sequence;
-  late final _source = MethodChannel('$_type/source/$_id');
+  static final _sources = _MediaSources();
+  late final int _id;
   MethodChannel? _desktopPlayer;
   int? _texture;
 
   @override
   void initState() {
     super.initState();
-    _source.setMethodCallHandler((call) async {
-      if (call.method != 'read') throw MissingPluginException();
-      if (call.arguments case [final int offset, final int length]) {
-        final bytes = await widget.media.content.readAt(offset, length);
-        if (mounted) return bytes;
-        bytes.fillRange(0, bytes.length, 0);
-      }
-      return null;
-    });
+    _id = _sources.attach(widget.media.content);
     if (Platform.isLinux || Platform.isWindows) {
       unawaited(_openDesktopPlayer());
     }
@@ -65,11 +92,12 @@ class _MediaSurfaceState extends State<MediaSurface> {
       // The host could not start this decoder.
     }
     if (texture == null) {
+      _sources.detach(_id);
       if (mounted) widget.onConnected(null);
       return;
     }
     if (!mounted) {
-      await player.invokeMethod<void>('dispose');
+      await _closeDesktopPlayer(player);
       return;
     }
     _desktopPlayer = player;
@@ -77,11 +105,19 @@ class _MediaSurfaceState extends State<MediaSurface> {
     widget.onConnected(player);
   }
 
+  static Future<void> _closeDesktopPlayer(MethodChannel player) async {
+    try {
+      await player.invokeMethod<void>('dispose');
+    } on MissingPluginException {
+      // Engine teardown can retire the native player before the view.
+    }
+  }
+
   @override
   void dispose() {
-    _source.setMethodCallHandler(null);
+    _sources.detach(_id);
     if (_desktopPlayer case final player?) {
-      unawaited(player.invokeMethod<void>('dispose'));
+      unawaited(_closeDesktopPlayer(player));
     }
     super.dispose();
   }
@@ -100,7 +136,7 @@ class _MediaSurfaceState extends State<MediaSurface> {
     }
     const codec = StandardMessageCodec();
     final params = {
-      'source': _source.name,
+      'id': _id,
       'size': widget.media.content.size,
       'format': widget.media.aspectRatio == null ? 'audio' : 'video',
     };

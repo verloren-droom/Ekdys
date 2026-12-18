@@ -20,7 +20,7 @@ FlMethodChannel* Channel(FlEngine* engine, const std::string& name) {
 }
 
 // FlMethodChannel registers itself even when used only to send messages.
-// Release both per-preview messenger entries instead of retaining them until exit.
+// Remove the messenger entry as well as releasing the local reference.
 class PlayerChannel {
  public:
   PlayerChannel(FlEngine* engine, const std::string& suffix)
@@ -46,8 +46,8 @@ class PlayerChannel {
 // Flutter. A flushing seek invalidates any outstanding asynchronous reply.
 class MediaInput : public std::enable_shared_from_this<MediaInput> {
  public:
-  MediaInput(FlEngine* engine, int64_t id, int64_t size, GstElement* pipeline)
-      : channel_(engine, "source/" + std::to_string(id)),
+  MediaInput(FlMethodChannel* channel, int64_t id, int64_t size, GstElement* pipeline)
+      : channel_(channel), id_(id),
         source_(GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "input"))),
         size_(size) {
     gst_app_src_set_size(source_, size);
@@ -114,9 +114,10 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
     }
     if (!read) return G_SOURCE_REMOVE;
     g_autoptr(FlValue) args = fl_value_new_list();
+    fl_value_append_take(args, fl_value_new_int(input.id_));
     fl_value_append_take(args, fl_value_new_int(read->offset));
     fl_value_append_take(args, fl_value_new_int(read->length));
-    fl_method_channel_invoke_method(input.channel_.get(), "read", args, nullptr,
+    fl_method_channel_invoke_method(input.channel_, "read", args, nullptr,
                                     Received, read.release());
     return G_SOURCE_REMOVE;
   }
@@ -146,7 +147,8 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
     if (flow != GST_FLOW_OK && flow != GST_FLOW_FLUSHING) input->failed_ = true;
   }
 
-  PlayerChannel channel_;
+  FlMethodChannel* const channel_;  // Borrowed from Playback until all players close.
+  const int64_t id_;
   GstAppSrc* source_;
   const int64_t size_;
   std::mutex mutex_;
@@ -181,7 +183,7 @@ class Player {
     g_object_unref(registrar_);
   }
 
-  bool Open(FlEngine* engine, int64_t size, bool audio, bool video) {
+  bool Open(FlMethodChannel* source, int64_t size, bool audio, bool video) {
     // Only fixed in-memory sources and the validated track types are accepted.
     std::string graph = "appsrc name=input stream-type=seekable format=bytes "
                         "blocksize=65536 ! qtdemux name=tracks ";
@@ -201,7 +203,7 @@ class Player {
       texture_ = register_media_texture(registrar_, GST_APP_SINK(output));
       if (!texture_) return false;
     }
-    input_ = std::make_shared<MediaInput>(engine, id_, size, pipeline_);
+    input_ = std::make_shared<MediaInput>(source, id_, size, pipeline_);
     g_autoptr(GstBus) bus = gst_element_get_bus(pipeline_);
     watch_ = gst_bus_add_watch(bus, Message, this);
     fl_method_channel_set_method_call_handler(controls_.get(), Handle, this, nullptr);
@@ -311,7 +313,9 @@ class Player {
 };
 
 struct Playback {
+  explicit Playback(FlEngine* owner) : engine(owner), source(owner, "source") {}
   FlEngine* engine;
+  PlayerChannel source;
   Players players;
 
   bool Create(FlValue* args, int64_t* texture) {
@@ -330,7 +334,7 @@ struct Playback {
     const auto key = fl_value_get_int(id);
     if (players.count(key)) return false;
     auto player = std::make_unique<Player>(players, key, engine);
-    if (!player->Open(engine, fl_value_get_int(size), fl_value_get_bool(audio),
+    if (!player->Open(source.get(), fl_value_get_int(size), fl_value_get_bool(audio),
                       fl_value_get_bool(video))) return false;
     *texture = player->texture_id();
     players.emplace(key, std::move(player));
@@ -354,5 +358,6 @@ void register_local_media(FlView* view) {
           fl_method_call_respond_error(call, "media_unavailable", nullptr, nullptr, nullptr);
         }
       },
-      new Playback{engine, {}}, [](gpointer data) { delete static_cast<Playback*>(data); });
+      new Playback(engine),
+      [](gpointer data) { delete static_cast<Playback*>(data); });
 }
