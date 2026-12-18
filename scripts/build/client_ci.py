@@ -139,9 +139,10 @@ def main():
     write_client_metadata(APP, client_target=targets.get(args.platform))
     run([flutter, '--suppress-analytics', 'pub', 'get', '--enforce-lockfile'], APP)
     if args.platform != 'macos':
-        # Flutter's analyze command kills its language server without waiting
-        # for exit. The Dart CLI joins the analyzer before completing.
-        run([dart, '--suppress-analytics', 'analyze', '--fatal-infos'], APP)
+        analyze = [dart, '--suppress-analytics', 'analyze', '--fatal-infos']
+        if sys.platform == 'linux':
+            analyze = [sys.executable, Path(__file__).with_name('linux_analyzer.py'), *analyze]
+        run(analyze, APP)
         run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
              'test/bundled_cli_process_test.dart'], APP)
     if args.platform in ('linux', 'windows'):

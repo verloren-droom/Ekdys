@@ -1,6 +1,8 @@
 import json
 import plistlib
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +19,24 @@ from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, write_client_m
 from scripts.release.stage_client_preview import stage
 from scripts.release.version import product_version
 from tests.support.windows_client import windows_archive
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
+class AnalyzerProcessTests(unittest.TestCase):
+    def test_analyzer_and_late_server_exit_status(self):
+        # Exit without waiting for the server, as dart analyze can do.
+        command = """
+import os, sys
+if os.fork():
+    os._exit(int(sys.argv[1]))
+os._exit(int(sys.argv[2]))
+"""
+        supervisor = Path(client_ci.__file__).with_name('linux_analyzer.py')
+        for cli, server, expected in [(0, 0, 0), (0, 7, 7), (3, 0, 3)]:
+            with self.subTest(cli=cli, server=server):
+                result = subprocess.run([sys.executable, supervisor, sys.executable, '-c',
+                                         command, str(cli), str(server)], timeout=5)
+                self.assertEqual(result.returncode, expected)
 
 
 class ClientPreviewTests(unittest.TestCase):
