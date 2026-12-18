@@ -18,7 +18,7 @@ PREVIEW_ASSETS = {
     'android': 'Ekdys-android-arm64.apk',
     'linux': 'Ekdys-linux-x64.tar.gz',
     'windows': 'Ekdys-windows-x64-preview-setup.exe',
-    'ios': 'Ekdys-ios-arm64-unsigned.zip',
+    'ios': 'Ekdys-ios-arm64-unsigned.ipa',
 }
 WINDOWS_TARGET = 'x86_64-pc-windows-msvc'
 WINDOWS_BUILD_INFO = 'data/flutter_assets/assets/build-info.json'

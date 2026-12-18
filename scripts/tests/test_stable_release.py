@@ -236,6 +236,7 @@ class StableReleaseTests(unittest.TestCase):
                     self.assertEqual(receipt['artifact'], name)
                     self.assertEqual(receipt['sha256'], file_sha256(files[name]))
                 self.assertIn(f'ekdys-{tag[1:]}-macos-arm64.dmg', files)
+                self.assertIn(f'ekdys-{tag[1:]}-ios-arm64-unsigned.ipa', files)
 
             with (patch.object(client_archives, 'source_run', return_value=(tag, commit)),
                   patch.object(client_archives, 'draft', return_value={'draft': True}),

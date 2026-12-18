@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import platform
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from scripts import ROOT
 from scripts.ekdys_tools.client_artifacts import (
@@ -16,7 +18,7 @@ from scripts.ekdys_tools.client_artifacts import (
     CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, MACOS_BUILD_INFO, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
     artifact_receipt, verify_windows_archive,
 )
-from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, runtime_digests, write_client_metadata
+from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, read_client_version, runtime_digests, write_client_metadata
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.macos_image import build_macos_disk_image
 from scripts.ekdys_tools.processes import run_process_group
@@ -39,6 +41,34 @@ def run(command, cwd=ROOT, timeout=900):
                                          cwd=cwd, env=os.environ.copy())
     if code or outlived:
         raise RuntimeError(f'{Path(command[0]).name} exited with code {code}; descendants outlived owner: {outlived}')
+
+
+def build_unsigned_ipa(bundle, artifact):
+    """Package a device build with its executable modes and no signing material."""
+    info = plistlib.loads((bundle / 'Info.plist').read_bytes())
+    executable = bundle / info['CFBundleExecutable']
+    if (info.get('CFBundleSupportedPlatforms') != ['iPhoneOS']
+            or (info['CFBundleShortVersionString'], info['CFBundleVersion']) != read_client_version(APP)
+            or executable.name != bundle.stem or executable.parent != bundle
+            or not executable.is_file() or not os.access(executable, os.X_OK)):
+        raise ValueError('Expected an executable iOS device build matching the client version.')
+    run(['xcrun', 'lipo', executable, '-verify_arch', 'arm64'])
+    run(['xcrun', 'strip', '-x', executable])
+    # Flutter copies pre-signed frameworks even with --no-codesign.
+    for framework in (bundle / 'Frameworks').glob('*.framework'):
+        if (framework / '_CodeSignature').is_dir():
+            run(['codesign', '--remove-signature', framework])
+    with tempfile.TemporaryDirectory(dir=artifact.parent) as temporary:
+        candidate = Path(temporary) / artifact.name
+        with ZipFile(candidate, 'x', compression=ZIP_DEFLATED) as archive:
+            for path in sorted(bundle.rglob('*')):
+                if path.is_symlink():
+                    raise ValueError('Unexpected link in the iOS device bundle.')
+                if path.is_file():
+                    if '_CodeSignature' in path.parts or path.name == 'embedded.mobileprovision':
+                        raise ValueError('Unexpected signing material in the unsigned iOS bundle.')
+                    archive.write(path, Path('Payload') / path.relative_to(bundle.parent))
+        candidate.replace(artifact)
 
 
 def prepare_flutter(sdk, host):
@@ -180,16 +210,8 @@ def main():
             artifact = output / PREVIEW_ASSETS['windows']
             build_windows_installer(bundle, artifact, metadata)
         else:
-            if not (bundle / 'Ekdys').is_file():
-                raise RuntimeError('iOS bundle is missing its executable')
-            run(['xcrun', 'strip', '-x', bundle / 'Ekdys'])
-            # The unsigned app embeds frameworks with their own resource seals.
-            for framework in (bundle / 'Frameworks').glob('*.framework'):
-                if (framework / '_CodeSignature').is_dir():
-                    run(['codesign', '--force', '--sign', '-', framework])
-                    run(['codesign', '--verify', '--strict', framework])
             artifact = output / PREVIEW_ASSETS['ios']
-            run(['ditto', '-c', '-k', '--norsrc', '--keepParent', str(bundle), str(artifact)])
+            build_unsigned_ipa(bundle, artifact)
     shutil.copy2(metadata, output / 'build-info.json')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     record = artifact_receipt(artifact, args.platform, revision)

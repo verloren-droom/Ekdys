@@ -18,7 +18,7 @@
 | Android arm64 | 含 CLI／worker 的开发签名 APK | Actions 与开发预览 Release |
 | Ubuntu 24.04 Linux x64 | 含 CLI／worker 的 GTK tar.gz。启用系统凭据适配的构建需要 libsecret 运行库（Ubuntu 为 `libsecret-1-0`）。启用本地媒体的构建需要 GStreamer 核心与基础运行库。Ubuntu 可安装 `gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav` 提供 MP4、AAC 和 H.264 支持 | Actions 与开发预览 Release |
 | Windows x64 | 未签名界面预览安装 EXE | Actions、开发预览及当前正式 Release |
-| iOS arm64 | 未签名 `Ekdys.app` ZIP | Actions、开发预览及当前正式 Release |
+| iOS arm64 | 未签名 IPA，内含 `Payload/Ekdys.app` | Actions、开发预览及当前正式 Release |
 
 仓库启用 Actions 后，推送 `v0.1.1-preview.1` 等 `v<版本>-preview.N` 标签会触发整套构建；版本必须与 Cargo 工作区和 Flutter pubspec 一致。`N` 为正整数。全矩阵通过后，`publish-preview` 在 GitHub `client-preview` 环境读取本次构建收据，核对源码、Flutter 提交及附件大小，再复核暂存附件的 SHA-256。成功后创建含五个平台构建、已验证 TypeScript SDK、SHA256SUMS 和构建来源记录的预发行 Release。PR、普通分支和手动运行只生成 Actions 产物。正式版本标签的客户端构建也保留候选供签发。发布任务持有专用写权限，稳定更新只读取正式客户端标签。
 
@@ -34,7 +34,7 @@ Release 构建在签名和记录摘要前精简产物。Flutter 编译入口并�
 | --- | --- | --- |
 | macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对最终 DMG 内的 App。 [macOS 签名归档](../../apps/ekdys-client/README.md#macos-签名归档) |
 | Android | 直接分发使用发行密钥库和预期证书 SHA-256。Google Play 使用 Play App Signing 和上传密钥 | `python3 -m scripts.build.android_signed` 构建 ARM64 Release APK、对齐、签名并校验最终产物。 [Android 签名](../../apps/ekdys-client/README.md#android-签名) |
-| iOS | Apple Distribution 身份、与 Bundle ID 和 entitlement 对应的描述文件，以及目标渠道的发布权限 | 当前任务只生成无签名 `.app`。正式签名机执行 Xcode Archive／Export，按 TestFlight、App Store 或约定设备渠道分别验收 |
+| iOS | Apple Distribution 身份、与 Bundle ID 和 entitlement 对应的描述文件，以及目标渠道的发布权限 | 构建任务生成未签名 IPA，移除内嵌框架的临时签名并核对应用版本、设备平台和可执行权限。正式签名机执行 Xcode Archive／Export，按 TestFlight、App Store 或约定设备渠道分别验收 |
 | Windows | 支持 Authenticode 的签名服务或证书，以及 RFC 3161 时间戳服务 | 在最终 EXE／安装程序上签名并用 `signtool verify /pa` 检查发布者、签名及时间戳。Windows 运行时适配另验 |
 | Linux | 由发布方独立固定的发行公钥与对应私钥，或目标发行渠道的包签名身份 | 在最终归档计算 `SHA256SUMS`，对清单做分离签名，发行方独立交付可核对的公钥指纹 |
 | CLI／Server | 离线 Ed25519 私钥和独立可信的原始公钥 | 已有 `candidate` → 离线签名 → `promote`。签名方只接收公开 `signing-message`，返回公开签名。验证与发布见[原生工作流](#工作流) |
@@ -43,7 +43,7 @@ Release 构建在签名和记录摘要前精简产物。Flutter 编译入口并�
 
 ### macOS 与 iOS 当前发行
 
-macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应用及 CLI 和 worker。打开 DMG 后把 Ekdys 拖到「应用程序」。iOS 发布 `ekdys-<版本>-ios-arm64-unsigned.zip`，安装到真机前需 Apple 签名和设备配置。`latest.json` 记录各平台下载项、源码提交、大小、SHA-256 和适用的签名信息。预览附件包含 `preview.N`。
+macOS 发布 `ekdys-<版本>-macos-arm64.dmg`，内含采用 ad-hoc 签名的应用及 CLI 和 worker。打开 DMG 后把 Ekdys 拖到「应用程序」。iOS 发布 `ekdys-<版本>-ios-arm64-unsigned.ipa`，安装到真机前需 Apple 签名和设备配置。`latest.json` 记录各平台下载项、源码提交、大小、SHA-256 和适用的签名信息。预览附件包含 `preview.N`。
 
 [客户端归档发布工作流](../../.github/workflows/client-archives.yml) 复核标签构建的源码、Flutter 修订、大小和摘要，将 Apple 安装文件暂存到产品 Release。可在 `main` 填写客户端 `source_run` 手动暂存。
 

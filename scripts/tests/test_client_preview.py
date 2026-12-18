@@ -1,8 +1,10 @@
 import json
+import plistlib
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from scripts.build import client_ci
 from scripts.ekdys_tools.checksums import file_sha256
@@ -44,6 +46,34 @@ class ClientPreviewTests(unittest.TestCase):
         for name in ('plugin.js', 'plugin.lua', 'plugin.json', 'resources.bin', 'ekdys-plugin.tar.gz'):
             with self.assertRaises(RuntimeError):
                 check_host_assets([f'Resources/example/{name}'])
+
+    def test_unsigned_ipa_has_one_device_payload_and_preserves_execute_permissions(self):
+        artifact = self.artifacts['ios']
+        self.assertEqual(artifact.suffix, '.ipa')
+        bundle = self.output / 'Ekdys.app'
+        bundle.mkdir(parents=True)
+        binary = bundle / 'Ekdys'
+        binary.write_bytes(b'arm64')
+        binary.chmod(0o755)
+        version, build = client_ci.read_client_version(client_ci.APP)
+        info = dict(CFBundleExecutable='Ekdys', CFBundleSupportedPlatforms=['iPhoneOS'],
+                    CFBundleShortVersionString=version, CFBundleVersion=build)
+        (bundle / 'Info.plist').write_bytes(plistlib.dumps(info))
+        with patch.object(client_ci, 'run'):
+            client_ci.build_unsigned_ipa(bundle, artifact)
+            with ZipFile(artifact) as archive:
+                self.assertEqual(set(archive.namelist()),
+                                 {'Payload/Ekdys.app/Ekdys', 'Payload/Ekdys.app/Info.plist'})
+                self.assertTrue(archive.getinfo('Payload/Ekdys.app/Ekdys').external_attr >> 16 & 0o111)
+            digest = file_sha256(artifact)
+            (bundle / 'embedded.mobileprovision').touch()
+            with self.assertRaisesRegex(ValueError, 'signing material'):
+                client_ci.build_unsigned_ipa(bundle, artifact)
+            self.assertEqual(file_sha256(artifact), digest)
+            info['CFBundleSupportedPlatforms'] = ['iPhoneSimulator']
+            (bundle / 'Info.plist').write_bytes(plistlib.dumps(info))
+            with self.assertRaisesRegex(ValueError, 'device build'):
+                client_ci.build_unsigned_ipa(bundle, artifact)
 
     def test_release_trims_build_outputs_and_keeps_runtime_resources(self):
         bundle = self.output
