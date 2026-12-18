@@ -1,3 +1,5 @@
+#include <windows.h>
+
 #include "media_stream.h"
 
 #include <flutter/method_result_functions.h>
