@@ -91,8 +91,10 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'reviewedDocumentMode':
-            return 'copy';
-          case 'chooseReviewedDocument':
+            return 'local';
+          case 'openReviewedDocument':
+            expect(call.arguments, [original.path]);
+            return ['', original.readAsBytesSync()];
           case 'chooseAttachmentDestination':
             throw MissingPluginException();
           case 'writeDocumentCopy':
@@ -121,6 +123,52 @@ void main() {
       expect(writes, 2);
       expect(review.copySaved, isTrue);
       expect(review.error, isNull);
+    },
+  );
+
+  test(
+    'desktop revisions stay bound to the chosen file through apply and undo',
+    () async {
+      const picker = MethodChannel('plugins.flutter.io/file_selector');
+      const path = '/selected/layout.txt';
+      messenger.setMockMethodCallHandler(picker, (call) async => [path]);
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      var writes = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'reviewedDocumentMode':
+            return 'local';
+          case 'openReviewedDocument':
+            expect(call.arguments, [path]);
+            return ['first', utf8.encode('\uFEFFa\r\nb\r\n')];
+          case 'saveReviewedDocument':
+            writes++;
+            expect(call.arguments, [
+              path,
+              writes == 1 ? 'first' : 'second',
+              utf8.encode(
+                writes == 1 ? '\uFEFFA\r\nb\r\n' : '\uFEFFa\r\nb\r\n',
+              ),
+            ]);
+            if (writes == 1) return 'second';
+            throw PlatformException(code: 'document_changed');
+          default:
+            fail('Unexpected method');
+        }
+      });
+      final review = DocumentReview(diff, patch);
+      addTearDown(review.dispose);
+      await Future<void>.delayed(Duration.zero);
+      await review.choose();
+      expect(review.savesCopy, isFalse);
+      await review.toggle(0);
+      await review.toggle(0);
+      await review.toggle(1);
+      expect(writes, 2);
+      expect(review.blocked, isTrue);
+      expect(review.applied, {0});
+      await review.resetAfterConflict();
+      expect(review.document, isNull);
     },
   );
 

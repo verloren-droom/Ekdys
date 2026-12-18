@@ -60,11 +60,13 @@ void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) 
     if (HandleAttachmentClipboard(workspaces_->Active(), call, *result)) return;
     if (tray_->HandleNotification(call, *result)) return;
     if (call.method_name() == "reviewedDocumentMode") {
-      result->Success(flutter::EncodableValue("copy"));
+      result->Success(flutter::EncodableValue("local"));
       return;
     }
-    if (call.method_name() == "writeDocumentCopy") {
-      document_copy_.Start(GetHandle(), call.arguments(), std::move(result));
+    if (call.method_name() == "openReviewedDocument" ||
+        call.method_name() == "saveReviewedDocument" ||
+        call.method_name() == "writeDocumentCopy") {
+      review_document_.Start(GetHandle(), call.method_name(), call.arguments(), std::move(result));
       return;
     }
     if (call.method_name() == "pluginDirectorySelection") {
@@ -122,7 +124,7 @@ void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) 
 }
 
 void FlutterWindow::OnDestroy() {
-  document_copy_.Close();
+  review_document_.Close();
   media_.reset();
   sidebar_.reset();
   account_.reset();
@@ -161,7 +163,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     keyboard_->Refresh();
   }
   if (account_ && account_->HandleMessage(message)) return 0;
-  if (document_copy_.HandleMessage(message)) return 0;
+  if (review_document_.HandleMessage(message)) return 0;
   if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   if (workspaces_) {

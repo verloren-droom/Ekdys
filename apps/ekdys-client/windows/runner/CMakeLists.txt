@@ -13,7 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "account_transport.cpp"
   "clipboard.cpp"
   "device_access.cpp"
-  "document_copy.cpp"
+  "review_document.cpp"
   "cli_process.cpp"
   "flutter_window.cpp"
   "launch_at_login.cpp"

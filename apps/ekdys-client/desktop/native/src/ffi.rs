@@ -74,6 +74,47 @@ pub extern "C" fn ekdys_document_copy(path: Bytes, data: Bytes) -> i32 {
     .unwrap_or(-1)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn ekdys_document_review(
+    path: Bytes,
+    revision: Bytes,
+    data: Bytes,
+    context: *mut c_void,
+    deliver: extern "C" fn(*mut c_void, Bytes, Bytes),
+) -> i32 {
+    use super::document;
+    std::panic::catch_unwind(|| {
+        let (Ok(path), Ok(bytes), Ok(revision)) = (
+            path.text(32768),
+            data.read(document::LIMIT),
+            revision.text(128),
+        ) else {
+            return -1;
+        };
+        if bytes.is_empty() && revision.is_empty() {
+            let Ok(snapshot) = document::snapshot(path.as_ref()) else {
+                return -1;
+            };
+            deliver(
+                context,
+                Bytes::from(snapshot.revision.as_bytes()),
+                Bytes::from(&snapshot.bytes),
+            );
+            return 0;
+        }
+        match document::save(path.as_ref(), revision, bytes) {
+            Ok(next) => {
+                deliver(context, Bytes::from(next.as_bytes()), Bytes::from(&[]));
+                0
+            }
+            Err(document::CHANGED) => 1,
+            Err(document::UNKNOWN) => 2,
+            Err(_) => -1,
+        }
+    })
+    .unwrap_or(2)
+}
+
 impl Channel {
     fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Option<T> {
         match std::panic::catch_unwind(AssertUnwindSafe(operation)).unwrap_or(Err(FAILED)) {

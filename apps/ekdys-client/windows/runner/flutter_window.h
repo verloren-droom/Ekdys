@@ -12,7 +12,7 @@
 #include "win32_window.h"
 #include "account_window.h"
 #include "desktop_tray.h"
-#include "document_copy.h"
+#include "review_document.h"
 #include "workspace_windows.h"
 #include "keyboard_presence.h"
 #include "local_media.h"
@@ -43,7 +43,7 @@ class FlutterWindow final : public Win32Window, private flutter::PluginRegistry 
   std::unique_ptr<SidebarButton> sidebar_;
   std::unique_ptr<AccountWindow> account_;
   std::unique_ptr<DesktopTray> tray_;
-  DocumentCopy document_copy_;
+  ReviewDocument review_document_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
   std::unique_ptr<KeyboardPresence> keyboard_;
   std::unique_ptr<LocalMedia> media_;

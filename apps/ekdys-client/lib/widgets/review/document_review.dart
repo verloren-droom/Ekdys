@@ -1,16 +1,13 @@
 import 'dart:convert';
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import '../../display_text.dart';
 import '../../file_export.dart';
-import '../../selected_file.dart';
+import '../../reviewed_file.dart';
 import 'text_patch.dart';
-
-enum _SaveMode { inPlace, copy }
 
 /// Owned by the host workspace. The plugin cannot invoke these methods or see the file.
 class DocumentReview extends ChangeNotifier {
@@ -19,24 +16,21 @@ class DocumentReview extends ChangeNotifier {
   }
   final String source;
   final TextPatch patch;
-  static const _platform = MethodChannel('app.ekdys/client');
-  String? _token, _revision;
+  ReviewedFile? _file;
   PatchDocument? document;
   String? name, error;
   bool busy = false, _closed = false;
   bool get closed => _closed;
-  _SaveMode? _mode;
+  ReviewAccess? _mode;
   bool get supportsEditing => _mode != null;
-  bool get savesCopy => _mode == _SaveMode.copy;
+  bool get savesCopy => _file?.savesCopy ?? _mode == ReviewAccess.copy;
   bool copySaved = false;
 
   Future<void> _checkEditing() async {
     try {
-      final mode = await _platform.invokeMethod<String>('reviewedDocumentMode');
+      final mode = await ReviewAccess.detect();
       if (!_closed) {
-        _mode = _SaveMode.values
-            .where((value) => value.name == mode)
-            .firstOrNull;
+        _mode = mode;
         notifyListeners();
       }
     } on MissingPluginException {
@@ -48,14 +42,22 @@ class DocumentReview extends ChangeNotifier {
 
   final applied = <int>{}, skipped = <int>{};
 
-  void retire() {
-    if (_closed) return;
+  void _close() {
     _closed = true;
     document = null;
-    final token = _token;
-    if (token != null) unawaited(_release(token));
-    _token = null;
-    _revision = null;
+    unawaited(_file?.close());
+    _file = null;
+  }
+
+  @override
+  void dispose() {
+    _close();
+    super.dispose();
+  }
+
+  void retire() {
+    if (_closed) return;
+    _close();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       notifyListeners();
       dispose();
@@ -87,88 +89,49 @@ class DocumentReview extends ChangeNotifier {
     }
   }
 
-  static Future<void> _release(String token) =>
-      _platform.invokeMethod<void>('releaseReviewedDocument', token);
   Future<void> resetAfterConflict() => _run(() async {
     if (!blocked) return;
-    if (_token case final token?) await _release(token);
-    _token = null;
+    final file = _file;
+    _file = null;
+    await file?.close();
     document = null;
-    _revision = null;
     name = null;
     applied.clear();
     skipped.clear();
     blocked = false;
   });
 
-  Future<Map<String, Object?>?> _chooseSnapshot() async {
-    try {
-      return await _platform.invokeMapMethod<String, Object?>(
-        'chooseReviewedDocument',
-      );
-    } on MissingPluginException {
-      if (!savesCopy) rethrow;
-      final file = await openFile();
-      if (file == null || _closed) return null;
-      final data = await readSelectedFile(
-        file,
-        limit: TextPatch.maxBytes,
-        error: 'document_format',
-      );
-      return {'name': file.name, 'data': data};
-    }
-  }
-
   Future<void> choose() => _run(() async {
-    if (!supportsEditing || document != null) return;
-    final snapshot = await _chooseSnapshot();
-    if (snapshot == null) return;
-    final token = snapshot['token'];
-    final bytes = snapshot['data'];
+    if (document != null) return;
+    final file = await _mode?.choose(() => !_closed);
+    if (file == null) return;
     try {
       if (_closed) return;
-      final revision = snapshot['revision'];
-      final fileName = snapshot['name'] ?? 'document.txt';
-      final validHandle = switch (_mode) {
-        _SaveMode.copy => token == null && revision == null,
-        _SaveMode.inPlace =>
-          token is String &&
-              token.isNotEmpty &&
-              revision is String &&
-              revision.isNotEmpty,
-        null => false,
-      };
-      if (!validHandle || fileName is! String || fileName.isEmpty) {
-        throw PlatformException(code: 'document_unavailable');
-      }
-      if (bytes is! Uint8List ||
-          bytes.isEmpty ||
-          bytes.length > TextPatch.maxBytes) {
-        throw const FormatException('document_format');
-      }
-      // Keep a BOM byte-exact. The text decoder otherwise strips it.
-      final original = utf8.decode(bytes);
-      if (bytes.length >= 3 &&
-          bytes[0] == 0xef &&
-          bytes[1] == 0xbb &&
-          bytes[2] == 0xbf) {
-        _bom = true;
-      } else {
-        _bom = false;
-      }
-      final bound = patch.bind(original);
+      final bound = file.consume(_bind);
       if (bound.matching.isEmpty) {
         throw const FormatException('document_mismatch');
       }
+      name = visibleManifestText(file.name);
       document = bound;
-      _revision = revision as String?;
-      name = visibleManifestText(fileName);
-      _token = token as String?;
+      _file = file;
     } finally {
-      if (bytes is Uint8List) bytes.fillRange(0, bytes.length, 0);
-      if (token is String && _token != token) await _release(token);
+      if (_file != file) await file.close();
     }
   });
+
+  PatchDocument _bind(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > TextPatch.maxBytes) {
+      throw const FormatException('document_format');
+    }
+    // Keep a BOM byte-exact. The text decoder otherwise strips it.
+    _bom =
+        bytes.length >= 3 &&
+        bytes[0] == 0xef &&
+        bytes[1] == 0xbb &&
+        bytes[2] == 0xbf;
+    return patch.bind(utf8.decode(bytes));
+  }
+
   bool _bom = false;
   bool blocked = false;
 
@@ -201,14 +164,7 @@ class DocumentReview extends ChangeNotifier {
   Future<void> _saveOriginal(Set<int> selection) async {
     final bytes = _encode(selection);
     try {
-      final updated = await _platform.invokeMethod<String>(
-        'saveReviewedDocument',
-        {'token': _token, 'revision': _revision, 'data': bytes},
-      );
-      if (updated == null || updated.isEmpty) {
-        throw PlatformException(code: 'document_unknown');
-      }
-      if (!_closed) _revision = updated;
+      await _file!.save(bytes);
     } finally {
       bytes.fillRange(0, bytes.length, 0);
     }

@@ -17,7 +17,7 @@ add_executable(${BINARY_NAME}
   "client_notifications.cc"
   "desktop_tray.cc"
   "device_access.cc"
-  "document_copy.cc"
+  "review_document.cc"
   "file_drop.cc"
   "keyboard_presence.cc"
   "launch_at_login.cc"

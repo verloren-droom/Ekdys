@@ -1,10 +1,60 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FlutterView;
 
 import 'package:ekdys_client/workspace_window.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
+Future<void> _verifyDocumentReview() async {
+  const channel = MethodChannel('app.ekdys/client');
+  if (await channel.invokeMethod<String>('reviewedDocumentMode') != 'local') {
+    throw StateError('Missing desktop document review');
+  }
+  final folder = await Directory.systemTemp.createTemp('ekdys-review-');
+  try {
+    final file = File('${folder.path}/文档.txt');
+    const original = 'first\r\n';
+    await file.writeAsString(original);
+    final snapshot = await channel.invokeListMethod<Object?>(
+      'openReviewedDocument',
+      [file.path],
+    );
+    if (snapshot case [final String revision, final Uint8List bytes]
+        when revision.isNotEmpty && utf8.decode(bytes) == original) {
+      final next = await channel.invokeMethod<String>('saveReviewedDocument', [
+        file.path,
+        revision,
+        utf8.encode('second'),
+      ]);
+      if (next == null ||
+          next == revision ||
+          await file.readAsString() != 'second') {
+        throw StateError('Missing saved revision');
+      }
+      await file.writeAsString('external');
+      try {
+        await channel.invokeMethod<String>('saveReviewedDocument', [
+          file.path,
+          next,
+          utf8.encode('unexpected'),
+        ]);
+        throw StateError('Replaced an external edit');
+      } on PlatformException catch (error) {
+        if (error.code != 'document_changed') rethrow;
+      }
+      if (await file.readAsString() != 'external' ||
+          await folder.list().length != 1) {
+        throw StateError('Conflict left incorrect contents or pending data');
+      }
+    } else {
+      throw StateError('Missing original revision');
+    }
+  } finally {
+    await folder.delete(recursive: true);
+  }
+}
 
 // Exercise the installed runner and a real engine without opening a user session.
 Future<void> main() async {
@@ -58,6 +108,7 @@ Future<void> main() async {
 
   Future<void> verify() async {
     await binding.waitUntilFirstFrameRasterized;
+    await _verifyDocumentReview();
     if (!await windows.available()) throw StateError('Missing window support');
     final first = await open('First workspace');
     final second = await open('Second workspace');

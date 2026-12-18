@@ -10,7 +10,7 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_tray.h"
 #include "device_access.h"
-#include "document_copy.h"
+#include "review_document.h"
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "launch_at_login.h"
@@ -128,10 +128,12 @@ static void ekdys_application_activate(GApplication* application) {
     auto* app = window ? gtk_window_get_application(window) : nullptr;
     if (handle_client_notification(app ? G_APPLICATION(app) : nullptr, call)) return;
     if (g_str_equal(fl_method_call_get_name(call), "reviewedDocumentMode")) {
-      g_autoptr(FlValue) mode = fl_value_new_string("copy");
+      g_autoptr(FlValue) mode = fl_value_new_string("local");
       fl_method_call_respond_success(call, mode, nullptr);
-    } else if (g_str_equal(fl_method_call_get_name(call), "writeDocumentCopy")) {
-      write_document_copy(call);
+    } else if (g_str_equal(fl_method_call_get_name(call), "openReviewedDocument") ||
+               g_str_equal(fl_method_call_get_name(call), "saveReviewedDocument") ||
+               g_str_equal(fl_method_call_get_name(call), "writeDocumentCopy")) {
+      review_document(call);
     } else if (g_str_equal(fl_method_call_get_name(call), "pluginDirectorySelection")) {
       g_autoptr(FlValue) mode = fl_value_new_string("path");
       fl_method_call_respond_success(call, mode, nullptr);

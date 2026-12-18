@@ -14,16 +14,17 @@ ekdys-cli = { path = "../../../ekdys-cli" }
 ekdys-core.workspace = true
 ekdys-executor.workspace = true
 ekdys-peer.workspace = true
+ekdys-private.workspace = true
 ekdys-update.workspace = true
 ring = "=0.17.14"
 serde_json.workspace = true
 zeroize = "=1.9.1"
 
 [target.'cfg(windows)'.dependencies]
-ekdys-private.workspace = true
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.6", features = ["fs"] }
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
 
 [lints.rust]
 unsafe_code = "deny"
