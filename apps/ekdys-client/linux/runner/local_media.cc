@@ -58,6 +58,11 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
   }
 
   ~MediaInput() {
+    // Player has joined the streaming threads by setting the pipeline to NULL.
+    // This owner and Request both run on the main context.
+    if (dispatch_) g_source_remove(dispatch_);
+    GstAppSrcCallbacks callbacks{};
+    gst_app_src_set_callbacks(source_, &callbacks, nullptr, nullptr);
     gst_object_unref(source_);
   }
 
@@ -78,6 +83,7 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
     input.offset_ = static_cast<int64_t>(offset);
     ++input.generation_;
     input.pending_ = false;
+    input.queued_.reset();
     return TRUE;
   }
 
@@ -91,23 +97,26 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
       gst_app_src_end_of_stream(input.source_);
       return;
     }
-    auto* read = new Read{input.weak_from_this(), input.generation_, input.offset_,
-                          std::min<int64_t>(length, remaining)};
-    g_idle_add_full(G_PRIORITY_DEFAULT, Request, read, nullptr);
+    input.queued_ = std::make_unique<Read>(Read{input.weak_from_this(), input.generation_,
+                                               input.offset_, std::min<int64_t>(length, remaining)});
+    if (!input.dispatch_) {
+      input.dispatch_ = g_idle_add_full(G_PRIORITY_DEFAULT, Request, data, nullptr);
+    }
   }
 
   static gboolean Request(gpointer data) {
-    std::unique_ptr<Read> read(static_cast<Read*>(data));
-    auto input = read->input.lock();
-    if (!input) return G_SOURCE_REMOVE;
+    auto& input = *static_cast<MediaInput*>(data);
+    std::unique_ptr<Read> read;
     {
-      std::lock_guard lock(input->mutex_);
-      if (read->generation != input->generation_) return G_SOURCE_REMOVE;
+      std::lock_guard lock(input.mutex_);
+      input.dispatch_ = 0;
+      read = std::move(input.queued_);
     }
+    if (!read) return G_SOURCE_REMOVE;
     g_autoptr(FlValue) args = fl_value_new_list();
     fl_value_append_take(args, fl_value_new_int(read->offset));
     fl_value_append_take(args, fl_value_new_int(read->length));
-    fl_method_channel_invoke_method(input->channel_.get(), "read", args, nullptr,
+    fl_method_channel_invoke_method(input.channel_.get(), "read", args, nullptr,
                                     Received, read.release());
     return G_SOURCE_REMOVE;
   }
@@ -141,6 +150,8 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
   GstAppSrc* source_;
   const int64_t size_;
   std::mutex mutex_;
+  std::unique_ptr<Read> queued_;
+  guint dispatch_ = 0;
   int64_t offset_ = 0;
   uint64_t generation_ = 0;
   bool pending_ = false;

@@ -66,21 +66,25 @@ class Cursor : public winrt::implements<Cursor, IRandomAccessStream,
     buffer.Length(0);
     if (start >= Size()) co_return buffer;
     count = static_cast<uint32_t>(std::min<uint64_t>(count, Size() - start));
-    while (buffer.Length() < count) {
-      const uint32_t used = buffer.Length();
-      const auto received = co_await source_->Read(buffer, start + used, count - used);
-      {
-        std::lock_guard lock(mutex_);
-        if (generation != generation_ || cancelled()) {
-          SecureZeroMemory(buffer.data(), used + received);
-          buffer.Length(0);
-          throw winrt::hresult_canceled();
+    uint32_t used = 0;
+    try {
+      while (used < count) {
+        const auto received = co_await source_->Read(buffer, start + used, count - used);
+        used += received;
+        {
+          std::lock_guard lock(mutex_);
+          if (generation != generation_ || cancelled()) throw winrt::hresult_canceled();
+          buffer.Length(used);
+          position_ = start + used;
         }
-        buffer.Length(used + received);
-        position_ = start + buffer.Length();
+        progress(used);
+        if (options == InputStreamOptions::Partial) break;
       }
-      progress(buffer.Length());
-      if (options == InputStreamOptions::Partial) break;
+    } catch (...) {
+      // A later block may fail after earlier plaintext has already been copied.
+      if (used) SecureZeroMemory(buffer.data(), used);
+      buffer.Length(0);
+      throw;
     }
     co_return buffer;
   }
@@ -95,6 +99,10 @@ class Cursor : public winrt::implements<Cursor, IRandomAccessStream,
 }  // namespace
 
 struct MediaSourceBytes::Pending {
+  explicit Pending(const IBuffer& target)
+      : buffer(target), destination(buffer.data() + buffer.Length()) {}
+  IBuffer buffer;
+  uint8_t* destination;
   winrt::handle ready{winrt::check_pointer(CreateEventW(nullptr, TRUE, FALSE, nullptr))};
   uint32_t received = 0;
 };
@@ -116,28 +124,38 @@ void MediaSourceBytes::Close() {
 }
 
 IAsyncOperation<uint32_t> MediaSourceBytes::Read(IBuffer buffer, uint64_t offset, uint32_t count) {
-  auto owner = shared_from_this();
+  [[maybe_unused]] auto lifetime = shared_from_this();
   // Only Dart calls and the pending set run on the window apartment. The
   // decoder resumes on the thread pool after the asynchronous reply.
   co_await platform_;
   if (closed_) throw winrt::hresult_canceled();
-  auto request = std::make_shared<Pending>();
-  pending_.insert(request);
-  const auto finish = [owner, request, buffer, count](const Value* response) {
-    if (!owner->pending_.erase(request)) return;
+  auto request = std::make_shared<Pending>(buffer);
+  // A messenger reply can outlive both the decoder and the window. It must
+  // never keep the stream, the decoder's buffer or the wait handle alive.
+  const auto finish = [weak = weak_from_this(), pending = std::weak_ptr(request),
+                       count](const Value* response) {
+    const auto owner = weak.lock();
+    const auto read = pending.lock();
+    if (!owner || !read || !owner->pending_.erase(read)) return;
     const auto* bytes = response ? std::get_if<std::vector<uint8_t>>(response) : nullptr;
     if (bytes && bytes->size() <= count) {
-      request->received = static_cast<uint32_t>(bytes->size());
-      std::copy(bytes->begin(), bytes->end(), buffer.data() + buffer.Length());
+      read->received = static_cast<uint32_t>(bytes->size());
+      std::copy(bytes->begin(), bytes->end(), read->destination);
     }
-    SetEvent(request->ready.get());
+    SetEvent(read->ready.get());
   };
   auto args = std::make_unique<Value>(flutter::EncodableList{
       Value(static_cast<int64_t>(offset)), Value(static_cast<int64_t>(count))});
-  channel_.InvokeMethod("read", std::move(args),
-      std::make_unique<flutter::MethodResultFunctions<Value>>(
-          finish, [finish](const auto&, const auto&, const Value*) { finish(nullptr); },
-          [finish]() { finish(nullptr); }));
+  auto result = std::make_unique<flutter::MethodResultFunctions<Value>>(
+      finish, [finish](const auto&, const auto&, const Value*) { finish(nullptr); },
+      [finish]() { finish(nullptr); });
+  pending_.insert(request);
+  try {
+    channel_.InvokeMethod("read", std::move(args), std::move(result));
+  } catch (...) {
+    pending_.erase(request);
+    throw;
+  }
   co_await winrt::resume_on_signal(request->ready.get());
   if (!request->received) throw winrt::hresult_error(E_FAIL);
   co_return request->received;

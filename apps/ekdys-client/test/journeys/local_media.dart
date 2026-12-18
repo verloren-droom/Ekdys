@@ -21,9 +21,14 @@ Future<void> main() async {
     ),
   );
 
-  Future<void> verify(String suffix, LocalMediaFormat format) async {
+  Future<void> verify(
+    String suffix,
+    LocalMediaFormat format, {
+    bool closeEarly = false,
+  }) async {
     final file = File('../../tests/fixtures/media/playback.$suffix');
-    final content = AttachmentContent.memory(await file.readAsBytes());
+    final bytes = await file.readAsBytes();
+    final content = AttachmentContent.memory(bytes);
     try {
       final media = await openLocalMedia(content, format);
       final connected = Completer<MethodChannel?>();
@@ -34,13 +39,35 @@ Future<void> main() async {
       final player = await connected.future;
       if (player == null) throw StateError('Missing $suffix player');
 
+      Future<void> disconnect() async {
+        surface.value = const SizedBox.expand();
+        await binding.endOfFrame;
+        try {
+          await player.invokeMethod<void>('state');
+          throw StateError('The $suffix player survived disposal');
+        } on MissingPluginException {
+          if (bytes.every((value) => value == 0)) {
+            throw StateError('The player released the borrowed attachment');
+          }
+        }
+      }
+
+      if (closeEarly) {
+        await disconnect();
+        return;
+      }
+
       Future<Map<String, Object?>> command(String name, [int? target]) async {
         final state = await player.invokeMapMethod<String, Object?>(
           name,
           target,
         );
         if (state == null || state['status'] == 'failed') {
-          throw StateError('$suffix player failed on $name');
+          final code = state?['code'] as int?;
+          final reason = code == null
+              ? ''
+              : ' 0x${code.toUnsigned(32).toRadixString(16)}';
+          throw StateError('$suffix player failed on $name$reason');
         }
         return state;
       }
@@ -66,23 +93,26 @@ Future<void> main() async {
       if ((await command('pause'))['playing'] != false) {
         throw StateError('$suffix pause failed');
       }
-      surface.value = const SizedBox.expand();
-      await binding.endOfFrame;
-      try {
-        await command('state');
-        throw StateError('The $suffix player survived disposal');
-      } on MissingPluginException {
-        stdout.writeln('Verified $suffix playback and disposal');
-      }
+      await disconnect();
+      stdout.writeln('Verified $suffix playback and disposal');
     } finally {
+      if (surface.value is MediaSurface) {
+        surface.value = const SizedBox.expand();
+        await binding.endOfFrame;
+      }
       await content.close();
+      if (bytes.any((value) => value != 0)) {
+        throw StateError('The $suffix attachment survived its final owner');
+      }
     }
   }
 
   try {
     await binding.waitUntilFirstFrameRasterized;
-    await verify('m4a', LocalMediaFormat.audio);
-    await verify('mp4', LocalMediaFormat.video);
+    for (final early in [true, false]) {
+      await verify('m4a', LocalMediaFormat.audio, closeEarly: early);
+      await verify('mp4', LocalMediaFormat.video, closeEarly: early);
+    }
     await stdout.flush();
     await const MethodChannel('app.ekdys/desktop').invokeMethod<void>('quit');
   } catch (error, stack) {

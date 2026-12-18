@@ -31,6 +31,14 @@ const Value& Field(const Fields& args, const char* name) {
 Value Status(const char* state) {
   return Value(Fields{{Value("status"), Value(state)}});
 }
+
+void ClosePlaybackObject(const auto& object) noexcept {
+  try {
+    if (object) object.Close();
+  } catch (const winrt::hresult_error&) {
+    // A failed component must not prevent its peers from being closed.
+  }
+}
 }  // namespace
 
 class LocalMedia::Player {
@@ -45,19 +53,18 @@ class LocalMedia::Player {
     bytes_->Close();
     texture_.reset();
     failed_token_.revoke();
-    try {
-      player_.Close();
-      if (source_) source_.Close();
-    } catch (const winrt::hresult_error&) {
-      // Releasing the COM references also retires a failed playback session.
-    }
+    ClosePlaybackObject(player_);
+    ClosePlaybackObject(source_);
   }
 
   int64_t Open(FlutterDesktopEngineRef engine, bool video) {
     player_.AutoPlay(false);
     player_.CommandManager().IsEnabled(false);
     failed_token_ = player_.MediaFailed(winrt::auto_revoke,
-        [failed = failed_](auto&&, auto&&) { *failed = true; });
+        [failed = failed_](const auto&, const auto& event) {
+          const int32_t code = event.ExtendedErrorCode();
+          *failed = code ? code : E_FAIL;
+        });
     if (video) texture_ = std::make_unique<MediaTexture>(engine, player_);
     source_ = MediaSource::CreateFromStream(bytes_->Open(), video ? L"video/mp4" : L"audio/mp4");
     player_.Source(source_);
@@ -65,7 +72,9 @@ class LocalMedia::Player {
   }
 
   Value Command(const std::string& method, const Value* arguments) {
-    if (*failed_) return Status("failed");
+    if (const auto code = failed_->load()) {
+      return Value(Fields{{Value("status"), Value("failed")}, {Value("code"), Value(code)}});
+    }
     const auto session = player_.PlaybackSession();
     const int64_t duration = duration_cast<milliseconds>(session.NaturalDuration()).count();
     if (duration <= 0 || (texture_ && !texture_->ready())) return Status("loading");
@@ -104,7 +113,7 @@ class LocalMedia::Player {
   MediaPlayer player_;
   MediaSource source_{nullptr};
   std::unique_ptr<MediaTexture> texture_;
-  std::shared_ptr<std::atomic_bool> failed_ = std::make_shared<std::atomic_bool>(false);
+  std::shared_ptr<std::atomic<int32_t>> failed_ = std::make_shared<std::atomic<int32_t>>(0);
   MediaPlayer::MediaFailed_revoker failed_token_;
   bool playing_ = false;
 };
@@ -130,7 +139,9 @@ LocalMedia::LocalMedia(FlutterDesktopEngineRef engine, flutter::BinaryMessenger*
       const auto texture = player->Open(engine, *video);
       player->controls().SetMethodCallHandler([this, id](const auto& request, auto reply) {
         if (request.method_name() == "dispose") {
-          players_.erase(id);
+          // Destruction unregisters this handler, including its captures.
+          const auto key = id;
+          players_.erase(key);
           reply->Success();
           return;
         }
