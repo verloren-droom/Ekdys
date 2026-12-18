@@ -60,3 +60,13 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Explicit CI target only. Never install test code or fixtures in the bundle.
+add_executable(media_stream_test EXCLUDE_FROM_ALL
+  "../../test/windows/media_stream_test.cpp" "media_stream.cpp")
+apply_standard_settings(media_stream_test)
+target_compile_features(media_stream_test PRIVATE cxx_std_20)
+target_compile_definitions(media_stream_test PRIVATE NOMINMAX)
+target_include_directories(media_stream_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(media_stream_test PRIVATE flutter flutter_wrapper_plugin
+  windowsapp mfplat mfreadwrite mfuuid)

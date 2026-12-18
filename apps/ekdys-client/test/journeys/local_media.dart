@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
@@ -6,6 +7,19 @@ import 'package:ekdys_client/local_media.dart';
 import 'package:ekdys_client/media_surface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
+bool _noWindowsAudioOutput() {
+  if (!Platform.isWindows) return false;
+  final library = DynamicLibrary.open('winmm.dll');
+  try {
+    final devices = library.lookupFunction<Uint32 Function(), int Function()>(
+      'waveOutGetNumDevs',
+    );
+    return devices() == 0;
+  } finally {
+    library.close();
+  }
+}
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +43,8 @@ Future<void> main() async {
     final file = File('../../tests/fixtures/media/playback.$suffix');
     final bytes = await file.readAsBytes();
     final content = AttachmentContent.memory(bytes);
+    final noOutput =
+        format == LocalMediaFormat.audio && _noWindowsAudioOutput();
     try {
       final media = await openLocalMedia(content, format);
       final connected = Completer<MethodChannel?>();
@@ -64,6 +80,13 @@ Future<void> main() async {
         );
         if (state == null || state['status'] == 'failed') {
           final code = state?['code'] as int?;
+          // MF_E_CANNOT_CREATE_SINK is expected only before playback on an
+          // endpoint-free Windows host. CI also decodes AAC to PCM separately.
+          if (noOutput &&
+              name == 'state' &&
+              code?.toUnsigned(32) == 0xc00d36fa) {
+            return {'status': 'noAudioOutput'};
+          }
           final reason = code == null
               ? ''
               : ' 0x${code.toUnsigned(32).toRadixString(16)}';
@@ -76,6 +99,13 @@ Future<void> main() async {
       while (state['status'] == 'loading') {
         await binding.endOfFrame;
         state = await command('state');
+      }
+      if (state['status'] == 'noAudioOutput') {
+        await disconnect();
+        stdout.writeln(
+          'Verified missing Windows audio endpoint and disposal. Audio output untested.',
+        );
+        return;
       }
       final duration = state['duration'] as int;
       if (duration <= 0 || state['playing'] != false) {
