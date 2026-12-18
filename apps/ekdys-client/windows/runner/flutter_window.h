@@ -15,6 +15,7 @@
 #include "document_copy.h"
 #include "workspace_windows.h"
 #include "keyboard_presence.h"
+#include "local_media.h"
 #include "plugin_runtime.h"
 #include "sidebar_button.h"
 
@@ -45,6 +46,7 @@ class FlutterWindow final : public Win32Window, private flutter::PluginRegistry 
   DocumentCopy document_copy_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
   std::unique_ptr<KeyboardPresence> keyboard_;
+  std::unique_ptr<LocalMedia> media_;
   std::unique_ptr<PluginRuntime> plugin_runtime_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> client_channel_;
 };

@@ -303,27 +303,32 @@ jobs:
           RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
         shell: pwsh
         run: ./tests/platform/windows/installer.ps1
-      - name: Exercise independent Windows workspaces on the same engine
+      - name: Exercise independent Windows workspaces and local playback
         if: matrix.platform == 'windows'
         working-directory: apps/ekdys-client
         shell: pwsh
         run: |
-          & "$env:GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter.bat" --suppress-analytics build windows --release --no-pub --target test/journeys/workspace_windows.dart
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $log = Join-Path $env:RUNNER_TEMP 'workspace-windows.log'
-          $process = Start-Process -FilePath 'build/windows/x64/runner/Release/Ekdys.exe' -RedirectStandardOutput $log -PassThru
-          try {
-            if (!$process.WaitForExit(30000)) {
-              $process.Kill($true)
-              throw 'The workspace journey did not exit within 30 seconds.'
+          function Test-EkdysJourney($journey, $expected) {
+            & "$env:GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter.bat" --suppress-analytics build windows --release --no-pub --target "test/journeys/$journey.dart"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $log = Join-Path $env:RUNNER_TEMP "$journey.log"
+            $errors = Join-Path $env:RUNNER_TEMP "$journey-errors.log"
+            $process = Start-Process -FilePath 'build/windows/x64/runner/Release/Ekdys.exe' -WorkingDirectory (Get-Location).Path -RedirectStandardOutput $log -RedirectStandardError $errors -PassThru
+            try {
+              if (!$process.WaitForExit(30000)) {
+                $process.Kill($true)
+                throw "$journey did not exit within 30 seconds."
+              }
+              if ($process.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch -Quiet $expected)) {
+                throw "$journey failed with exit code $($process.ExitCode)."
+              }
+            } finally {
+              $process.Dispose()
+              Get-Content -LiteralPath $log, $errors
             }
-            if ($process.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch -Quiet 'Quitting with a live workspace')) {
-              throw "The workspace journey failed with exit code $($process.ExitCode)."
-            }
-          } finally {
-            $process.Dispose()
-            Get-Content -LiteralPath $log
           }
+          Test-EkdysJourney 'workspace_windows' 'Quitting with a live workspace'
+          Test-EkdysJourney 'local_media' 'Verified mp4 playback and disposal'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.platform != 'ios'
         with:

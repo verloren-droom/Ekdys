@@ -49,6 +49,7 @@ void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) 
   sidebar_ = std::make_unique<SidebarButton>(GetHandle(), messenger);
   account_ = std::make_unique<AccountWindow>(GetHandle(), messenger);
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), messenger);
+  media_ = std::make_unique<LocalMedia>(Engine(), messenger);
   tray_ = std::make_unique<DesktopTray>(GetHandle(), messenger);
   devices_ = RegisterDeviceAccess(*workspaces_, *tray_, messenger);
   client_channel_ =
@@ -122,6 +123,7 @@ void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) 
 
 void FlutterWindow::OnDestroy() {
   document_copy_.Close();
+  media_.reset();
   sidebar_.reset();
   account_.reset();
   plugin_runtime_.reset();

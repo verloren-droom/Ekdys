@@ -83,6 +83,7 @@ Future<void> main() async {
     await binding.waitUntilFirstFrameRasterized;
     await verify('m4a', LocalMediaFormat.audio);
     await verify('mp4', LocalMediaFormat.video);
+    await stdout.flush();
     await const MethodChannel('app.ekdys/desktop').invokeMethod<void>('quit');
   } catch (error, stack) {
     stderr.writeln('$error\n$stack');
