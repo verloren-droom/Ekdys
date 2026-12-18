@@ -64,7 +64,9 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.CLIENT_RUN }}
-          name: Ekdys-ios-arm64-unsigned
+          pattern: '{Ekdys-ios-*.ipa,artifact.json}'
+          merge-multiple: true
+          skip-decompress: true
           path: apple-builds/ios
       - name: Verify and stage the Apple release packages
         env:

@@ -325,9 +325,26 @@ jobs:
             Get-Content -LiteralPath $log
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform != 'ios'
         with:
           name: ${{ steps.bundle.outputs.artifact }}
           path: client-artifact/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the unsigned IPA directly
+        if: matrix.platform == 'ios'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: client-artifact/${{ steps.bundle.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the iOS build receipt
+        if: matrix.platform == 'ios'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: client-artifact/artifact.json
+          archive: false
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -385,8 +402,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: Ekdys-*
+          pattern: Ekdys-!(ios-*)
           path: client-downloads
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{Ekdys-ios-*.ipa,artifact.json}'
+          merge-multiple: true
+          skip-decompress: true
+          path: client-downloads/Ekdys-ios-arm64-unsigned
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: preview-sdk
