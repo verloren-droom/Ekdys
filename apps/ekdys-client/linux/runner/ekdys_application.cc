@@ -14,6 +14,9 @@
 #include "file_drop.h"
 #include "keyboard_presence.h"
 #include "launch_at_login.h"
+#ifdef EKDYS_GSTREAMER
+#include "local_media.h"
+#endif
 #include "sidebar_button.h"
 #include "workspace_windows.h"
 
@@ -152,6 +155,9 @@ static void ekdys_application_activate(GApplication* application) {
   });
   register_account_window(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   register_keyboard_presence(view);
+#ifdef EKDYS_GSTREAMER
+  register_local_media(view);
+#endif
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   delete self->tray;
   self->tray = new DesktopTray(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);

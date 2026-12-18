@@ -42,6 +42,13 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::EPOXY)
 
+pkg_check_modules(GSTREAMER QUIET IMPORTED_TARGET gstreamer-app-1.0 gstreamer-video-1.0)
+if(GSTREAMER_FOUND)
+  target_sources(${BINARY_NAME} PRIVATE "local_media.cc" "media_texture.cc")
+  target_compile_definitions(${BINARY_NAME} PRIVATE EKDYS_GSTREAMER)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GSTREAMER)
+endif()
+
 pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
 if(LIBSECRET_FOUND)
   target_compile_definitions(${BINARY_NAME} PRIVATE EKDYS_LIBSECRET)
