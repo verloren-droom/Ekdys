@@ -1,10 +1,12 @@
 # 实施进度与证据台账
 
-更新于 2026-12-16。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
+更新于 2026-12-18。当前推进 M3／M4、Flutter 共享客户端和第一方插件参考流程。正式非 GUI 产品、完整客户端、跨设备 P2P 及所选 Linux 基线的严格性能资格以[剩余交付出口](#剩余交付出口)为准。原性能诊断和安全检查分别保留在[性能记录](history/server.md#worker入口前长尾与重定位格式对照)和[安全记录](security-review-20261119.md)。
 
 此前逐批日期、计数、失败及当时待办完整保留在[历史实施与验证记录](history/README.md)。后续通过不改写旧证据，也不代表原故障根因已修复。
 
 ## 当前结论与下一步
+
+提交 `52678e8` 的五端客户端和三项产品检查通过。Linux 作业曾在 Dart 分析成功后发现分析服务晚于父进程退出。现由专用进程等待并回收该命令的后代，保留原进程组和超时检查。Windows 与 Linux 作业验证独立工作区、提前关闭播放器、重新打开和视频定位、播放、暂停与释放。Windows 另验 AAC 转 PCM，缺少音频输出设备时仍需实机复验声音。 [原失败](https://github.com/verloren-droom/Ekdys/actions/runs/50231348689/job/154921881942) · [客户端复验](https://github.com/verloren-droom/Ekdys/actions/runs/50239416513) · [产品检查](https://github.com/verloren-droom/Ekdys/actions/runs/50239416537)
 
 SDK 自身打包、插件编译、资源合并和归档统一由 Node.js 执行。项目 `package.json` 维护双端共享信息，目标清单维护清单格式、宿主接口版本、权限、贡献和插件依赖。macOS ARM64 在仅提供 Node.js 工具的离线环境从源码打包 SDK，安装后完成双端 TS／JS 插件构建及二次归档，逐字节核对结果和 SHA-256。第一方 AI Agent、聊天双端的三个归档均通过 CLI 安装与复核。[SDK 构建](../../sdk/ts/GUIDE.md#在仓库中构建与测试) · [插件构建与归档](../../sdk/ts/README.md#构建并导出插件)
 

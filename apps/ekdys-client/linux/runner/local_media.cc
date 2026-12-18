@@ -46,11 +46,13 @@ class PlayerChannel {
 // Flutter. A flushing seek invalidates any outstanding asynchronous reply.
 class MediaInput : public std::enable_shared_from_this<MediaInput> {
  public:
-  MediaInput(FlMethodChannel* channel, int64_t id, int64_t size, GstElement* pipeline)
+  MediaInput(FlMethodChannel* channel, int64_t id, int64_t size, guint block_bytes,
+             GstElement* pipeline)
       : channel_(channel), id_(id),
         source_(GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "input"))),
         size_(size) {
     gst_app_src_set_size(source_, size);
+    gst_base_src_set_blocksize(GST_BASE_SRC(source_), block_bytes);
     GstAppSrcCallbacks callbacks{};
     callbacks.need_data = NeedData;
     callbacks.seek_data = Seek;
@@ -183,10 +185,9 @@ class Player {
     g_object_unref(registrar_);
   }
 
-  bool Open(FlMethodChannel* source, int64_t size, bool audio, bool video) {
+  bool Open(FlMethodChannel* source, int64_t size, guint block_bytes, bool audio, bool video) {
     // Only fixed in-memory sources and the validated track types are accepted.
-    std::string graph = "appsrc name=input stream-type=seekable format=bytes "
-                        "blocksize=65536 ! qtdemux name=tracks ";
+    std::string graph = "appsrc name=input stream-type=seekable format=bytes ! qtdemux name=tracks ";
     if (audio) {
       graph += "tracks.audio_0 ! queue ! audio/mpeg,mpegversion=4 ! decodebin "
                "! audioconvert ! audioresample ! autoaudiosink ";
@@ -203,7 +204,7 @@ class Player {
       texture_ = register_media_texture(registrar_, GST_APP_SINK(output));
       if (!texture_) return false;
     }
-    input_ = std::make_shared<MediaInput>(source, id_, size, pipeline_);
+    input_ = std::make_shared<MediaInput>(source, id_, size, block_bytes, pipeline_);
     g_autoptr(GstBus) bus = gst_element_get_bus(pipeline_);
     watch_ = gst_bus_add_watch(bus, Message, this);
     fl_method_channel_set_method_call_handler(controls_.get(), Handle, this, nullptr);
@@ -326,15 +327,18 @@ struct Playback {
     };
     auto* id = field("id", FL_VALUE_TYPE_INT);
     auto* size = field("size", FL_VALUE_TYPE_INT);
+    auto* block = field("blockBytes", FL_VALUE_TYPE_INT);
     auto* audio = field("audio", FL_VALUE_TYPE_BOOL);
     auto* video = field("video", FL_VALUE_TYPE_BOOL);
-    if (!id || !size || !audio || !video || fl_value_get_int(id) <= 0 ||
+    if (!block || fl_value_get_int(block) <= 0 || fl_value_get_int(block) > G_MAXUINT ||
+        !id || !size || !audio || !video || fl_value_get_int(id) <= 0 ||
         fl_value_get_int(size) <= 0 || (!fl_value_get_bool(audio) && !fl_value_get_bool(video)) ||
         !gst_init_check(nullptr, nullptr, nullptr)) return false;
     const auto key = fl_value_get_int(id);
     if (players.count(key)) return false;
     auto player = std::make_unique<Player>(players, key, engine);
-    if (!player->Open(source.get(), fl_value_get_int(size), fl_value_get_bool(audio),
+    if (!player->Open(source.get(), fl_value_get_int(size), static_cast<guint>(fl_value_get_int(block)),
+                      fl_value_get_bool(audio),
                       fl_value_get_bool(video))) return false;
     *texture = player->texture_id();
     players.emplace(key, std::move(player));

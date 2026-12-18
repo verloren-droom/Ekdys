@@ -83,6 +83,7 @@ class _MediaSurfaceState extends State<MediaSurface> {
       texture = await const MethodChannel(_type).invokeMethod<int>('create', {
         'id': _id,
         'size': media.content.size,
+        'blockBytes': AttachmentContent.blockBytes,
         'audio': media.hasAudio,
         'video': video,
       });

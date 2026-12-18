@@ -5368,8 +5368,88 @@ void main() {
       await tester.pumpAndSettle();
       expect(preview, findsOneWidget);
       expect(bridge.reads, 2);
+      tester.binding.handleMemoryPressure();
+      await tester.pumpAndSettle();
+      expect(preview, findsNothing);
+      expect(bridge.reads, 2);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(preview, findsOneWidget);
+      expect(bridge.reads, 3);
     },
   );
+
+  testWidgets('cached attachment previews follow the visible messages', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1150, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bytes = Uint8List.fromList('notes'.codeUnits);
+    final bridge = _ImageWorkspaceBridge(bytes);
+    addTearDown(bridge.dispose);
+    final items = List.generate(
+      40,
+      (index) => PluginListItem(
+        'notes-$index',
+        'notes.txt',
+        side: PluginMessageSide.incoming,
+        attachmentName: 'notes.txt',
+        attachmentBytes: bytes.length,
+        attachmentSha256: pluginAttachmentSha256(bytes),
+      ),
+    );
+    bridge.cached.addAll(items.map((item) => item.id));
+    bridge.show(
+      'alice',
+      items: items,
+      attachments: (
+        read: 'read-attachment',
+        send: 'send-attachment',
+        label: 'Add attachment',
+        maxBytes: 4096,
+        maxCount: 4,
+        formats: ['txt'],
+        pageTransfer: false,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PluginWorkspace(
+            bridge: bridge,
+            strings: ClientStrings.resolve(const Locale('en')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final original = bridge.reads;
+    expect(original, greaterThan(4));
+    expect(original, lessThan(items.length));
+    final newest = find.byKey(
+      const ValueKey('plugin-attachment-text-notes-39'),
+    );
+    expect(newest, findsOneWidget);
+    final scroll = Scrollable.of(
+      tester.element(newest),
+      axis: Axis.vertical,
+    ).position;
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(bridge.reads, greaterThan(original));
+    expect(newest, findsNothing);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(newest, findsOneWidget);
+    final afterReturn = bridge.reads;
+    await tester.pump(const Duration(seconds: 1));
+    expect(bridge.reads, afterReturn);
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.handleMemoryPressure();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('attachment menu exports the exact bytes to the selected file', (
     tester,
@@ -6481,12 +6561,20 @@ void main() {
     expect(widePlayer.width / widePlayer.height, closeTo(16 / 9, 0.01));
     expect(widePlayer.width, tester.getSize(message).width);
     await tester.tap(toggle);
+    await tester.pump();
+    final beforeClockChange = playbackCommands.length;
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(playbackCommands, hasLength(beforeClockChange));
     await tester.pumpAndSettle();
     expect(tester.widget<IconButton>(toggle).tooltip, 'Pause');
     expect(playbackCommands, contains('play'));
+    tester.binding.handleMemoryPressure();
+    await tester.pump();
+    expect(tester.widget<IconButton>(toggle).tooltip, 'Pause');
+    expect(await read(first), clip.sublist(0, 16));
     await captureWidgetScreenshot(tester, root, 'chat-video-preview-wide');
     delayedPoll = Completer<void>();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(seconds: 1));
     expect(playbackCommands.last, 'state');
     await tester.tap(toggle);
     expect(playbackCommands.last, 'state');

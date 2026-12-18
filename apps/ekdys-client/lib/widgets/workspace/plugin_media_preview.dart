@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,7 +34,8 @@ class PluginMediaPreview extends StatefulWidget {
 class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   MethodChannel? _player;
   Timer? _poll;
-  Stopwatch? _preparing;
+  double _trackWidth = 0;
+  Duration _retry = Duration.zero;
   _Playback? _playback;
   double? _scrub;
   bool _pending = false;
@@ -64,7 +66,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     _poll?.cancel();
     _poll = null;
     _player = null;
-    _preparing = null;
+    _retry = Duration.zero;
     _playback = null;
     _scrub = null;
     _pending = false;
@@ -86,8 +88,37 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
       return;
     }
     _player = channel;
-    _preparing = Stopwatch()..start();
     unawaited(_request('state'));
+  }
+
+  Duration _nextUpdate(_Playback? state) {
+    const second = Duration.millisecondsPerSecond;
+    final rate = View.of(context).display.refreshRate;
+    final frame = rate > 0 ? (second / rate).ceil() : second;
+    if (state == null || state == _playback) {
+      // Back off during preparation or a stalled clock. A decoder error is
+      // reported by the host and a user command always interrupts the wait.
+      _retry = Duration(
+        milliseconds: math.min(
+          second,
+          math.max(frame, _retry.inMilliseconds * 2),
+        ),
+      );
+      if (state == null) return _retry;
+    } else {
+      _retry = Duration.zero;
+    }
+    // As in Media3, poll when the thumb can move a logical pixel, the clock
+    // changes or playback ends. Never request updates faster than the display.
+    final pixel = _trackWidth > 0
+        ? (state.duration / _trackWidth).ceil()
+        : second;
+    final clock = second - state.position % second;
+    final remaining = state.duration - state.position;
+    final change = math.min(pixel, math.min(clock, remaining));
+    return Duration(
+      milliseconds: math.max(_retry.inMilliseconds, math.max(frame, change)),
+    );
   }
 
   Future<void> _request(String command, [int? position]) async {
@@ -116,7 +147,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
             when duration > 0 && position >= 0 && position <= duration:
           next = (duration: duration, position: position, playing: playing);
         case {'status': 'loading'}:
-          failed = _preparing!.elapsed >= const Duration(seconds: 8);
+          break;
         default:
           failed = true;
       }
@@ -129,18 +160,21 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     }
     if (!mounted || !identical(player, _player)) return;
     _pending = false;
-    setState(() {
-      _playback = next;
-      if (next == null) _scrub = null;
-      _failed = failed;
-    });
+    final delay = _nextUpdate(next);
+    if (failed || next != _playback) {
+      setState(() {
+        _playback = next;
+        if (next == null) _scrub = null;
+        _failed = failed;
+      });
+    }
     final queued = _queued;
     _queued = null;
     if (failed) return;
     if (queued != null && next != null) {
       unawaited(_request(queued.command, queued.position));
     } else if (next == null || next.playing) {
-      _poll = Timer(const Duration(milliseconds: 250), () {
+      _poll = Timer(delay, () {
         unawaited(_request('state'));
       });
     }
@@ -262,18 +296,23 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                       ),
                     ),
                     Expanded(
-                      child: Slider(
-                        padding: const EdgeInsets.all(8),
-                        value: position.toDouble(),
-                        max: playback?.duration.toDouble() ?? 1,
-                        activeColor: video ? Colors.white : colors.primary,
-                        inactiveColor: foreground.withValues(alpha: 0.24),
-                        onChanged: playback == null
-                            ? null
-                            : (value) => setState(() => _scrub = value),
-                        onChangeEnd: (value) {
-                          setState(() => _scrub = null);
-                          unawaited(_request('seek', value.round()));
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          _trackWidth = constraints.maxWidth;
+                          return Slider(
+                            padding: const EdgeInsets.all(8),
+                            value: position.toDouble(),
+                            max: playback?.duration.toDouble() ?? 1,
+                            activeColor: video ? Colors.white : colors.primary,
+                            inactiveColor: foreground.withValues(alpha: 0.24),
+                            onChanged: playback == null
+                                ? null
+                                : (value) => setState(() => _scrub = value),
+                            onChangeEnd: (value) {
+                              setState(() => _scrub = null);
+                              unawaited(_request('seek', value.round()));
+                            },
+                          );
                         },
                       ),
                     ),

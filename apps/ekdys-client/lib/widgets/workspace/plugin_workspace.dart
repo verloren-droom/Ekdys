@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../../attachment_export.dart';
@@ -88,13 +89,15 @@ class PluginWorkspace extends StatefulWidget {
   State<PluginWorkspace> createState() => _PluginWorkspaceState();
 }
 
-class _PluginWorkspaceState extends State<PluginWorkspace> {
+class _PluginWorkspaceState extends State<PluginWorkspace>
+    with WidgetsBindingObserver {
   ClientBridge get bridge => widget.bridge;
   AttachmentClipboard? _clipboard;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     AttachmentClipboard.detect().then((clipboard) {
       if (mounted && clipboard != null) setState(() => _clipboard = clipboard);
     });
@@ -133,7 +136,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
   _Conversation? _attachmentOwner;
   bool _savingAttachment = false;
   bool _copyingAttachment = false;
-  static const _maxExpandedAttachments = 4;
+  bool _cachePaused = false;
   final _expandedAttachments = <String, _ExpandedAttachment>{};
   String? _activeAttachmentPlayer;
   ({_AttachmentSelection selection, Object token})? _openingAttachment;
@@ -391,11 +394,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
   ) {
     final id = selection.item.id;
     setState(() {
-      if (_expandedAttachments.containsKey(id)) {
-        _collapseAttachment(id);
-      } else if (_expandedAttachments.length == _maxExpandedAttachments) {
-        _collapseAttachment(_expandedAttachments.keys.first);
-      }
+      if (_expandedAttachments.containsKey(id)) _collapseAttachment(id);
       if (content.media != null) _activeAttachmentPlayer ??= id;
       _expandedAttachments[id] = (
         selection: selection,
@@ -422,6 +421,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     final request = (selection: selection, token: Object());
     bool current() =>
         mounted &&
+        (!cacheOnly || !_cachePaused) &&
         _openingAttachment == request &&
         _currentAttachment(owner, item) != null;
     setState(() => _openingAttachment = request);
@@ -465,9 +465,14 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     const unavailable = (image: null, text: null, media: null);
     if (attachmentImageFormat(name) case final format?) {
       if (source.size > maxLocalImageBytes) return unavailable;
+      final side = _thumbnailSide;
       return source.withBytes((bytes) async {
         if (prepareViewer != null) await prepareViewer(bytes);
-        final image = await tryAttachmentImagePreview(bytes, format, side: 768);
+        final image = await tryAttachmentImagePreview(
+          bytes,
+          format,
+          side: side,
+        );
         return (image: image, text: null, media: null);
       });
     }
@@ -486,11 +491,68 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     }
   }
 
-  void _restoreCachedPreview(PluginView view) {
-    if (bridge.busy ||
+  int get _thumbnailSide =>
+      (inlineImageBounds.longestSide * View.of(context).devicePixelRatio)
+          .ceil();
+
+  bool _visibleAttachment(String id) {
+    final box = _messageAnchors[id]?.currentContext?.findRenderObject();
+    if (box == null || !box.attached) return false;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return false;
+    final bounds = MatrixUtils.transformRect(
+      box.getTransformTo(viewport),
+      box.paintBounds,
+    );
+    return viewport.paintBounds.overlaps(bounds);
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _cachePaused = true;
+    _trimPreviews(pressure: true);
+  }
+
+  void _trimPreviews({bool pressure = false}) {
+    if (_savingAttachment || _copyingAttachment) return;
+    final expired = _expandedAttachments.keys
+        .where(
+          (id) =>
+              id != _activeAttachmentPlayer &&
+              (pressure || !_visibleAttachment(id)),
+        )
+        .toList();
+    if (expired.isEmpty) return;
+    setState(() {
+      for (final id in expired) {
+        _collapseAttachment(id);
+        _checkedCachedAttachments.remove(id);
+      }
+    });
+  }
+
+  bool _onScrollEnd(ScrollEndNotification event) {
+    if (event.depth == 0) {
+      final view = bridge.view;
+      if (view != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !identical(bridge.view, view)) return;
+          _cachePaused = false;
+          _refreshPreviews(view);
+        });
+      }
+    }
+    return false;
+  }
+
+  void _refreshPreviews(PluginView view) {
+    if (!mounted || !identical(bridge.view, view)) return;
+    _trimPreviews();
+    if (_cachePaused ||
+        bridge.busy ||
+        bridge.attachmentInProgress ||
         _download != null ||
         _openingAttachment != null ||
-        _expandedAttachments.length >= _maxExpandedAttachments ||
         !view.conversation) {
       return;
     }
@@ -503,22 +565,13 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
               !_checkedCachedAttachments.contains(item.id) &&
               (attachmentImageFormat(item.attachmentName) != null ||
                   supportsFileAttachmentPreview(item.attachmentName ?? '')) &&
+              _visibleAttachment(item.id) &&
               bridge.hasCachedAttachment(view, item),
         )
         .firstOrNull;
     if (item == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !identical(bridge.view, view) ||
-          bridge.busy ||
-          _openingAttachment != null ||
-          _collapsedAttachments.contains(item.id) ||
-          _expandedAttachments.containsKey(item.id)) {
-        return;
-      }
-      _checkedCachedAttachments.add(item.id);
-      unawaited(_expandAttachment(view, item, cacheOnly: true));
-    });
+    _checkedCachedAttachments.add(item.id);
+    unawaited(_expandAttachment(view, item, cacheOnly: true));
   }
 
   Future<void> _copyAttachment(PluginView observed, PluginListItem item) async {
@@ -681,7 +734,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
               final inline = await decodeAttachmentImage(
                 bytes,
                 format,
-                side: 768,
+                side: _thumbnailSide,
               );
               if (!current()) {
                 inline.dispose();
@@ -968,6 +1021,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _workspaceClosed.value = true;
     _workspaceClosed.dispose();
     _upload?.control.cancel();
@@ -1062,6 +1116,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
     }
     if (view == null || _conversation(view) != _attachmentOwner) {
       _attachmentOwner = view == null ? null : _conversation(view);
+      _cachePaused = false;
       _collapsedAttachments.clear();
       _checkedCachedAttachments.clear();
       _upload?.control.cancel();
@@ -1809,7 +1864,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             final preview = _expandedAttachments[item.id]?.content;
             final attachment = item.attachmentBytes != null;
             return ConversationMessage(
-              key: canLocate
+              key: canLocate || attachment
                   ? _messageAnchors.putIfAbsent(item.id, GlobalKey.new)
                   : ValueKey(item.id),
               items: view.items,
@@ -1881,7 +1936,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             _checkedCachedAttachments.removeWhere(
               (id) => !itemIds.contains(id),
             );
-            _restoreCachedPreview(view);
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _refreshPreviews(view),
+            );
           }
           final slivers = <Widget>[
             if (text.isNotEmpty)
@@ -1967,7 +2024,12 @@ class _PluginWorkspaceState extends State<PluginWorkspace> {
             children: [
               Expanded(
                 child: emptyConversation == null
-                    ? (conversation ? scroll : SelectionArea(child: scroll))
+                    ? (conversation
+                          ? NotificationListener<ScrollEndNotification>(
+                              onNotification: _onScrollEnd,
+                              child: scroll,
+                            )
+                          : SelectionArea(child: scroll))
                     : Center(
                         child: SingleChildScrollView(
                           padding: EdgeInsets.all(padding),

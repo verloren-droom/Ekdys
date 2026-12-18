@@ -18,6 +18,8 @@ import 'attachment_transfer_progress.dart';
 import 'plugin_avatar.dart';
 import 'plugin_media_preview.dart';
 
+const inlineImageBounds = Size(320, 184);
+
 typedef ConversationAttachmentPreview = ({
   ui.Image? image,
   AttachmentText? text,
@@ -170,14 +172,13 @@ class ConversationMessage extends StatelessWidget {
     final Widget content;
     final double maxWidth;
     if (image != null) {
-      const maxImageHeight = 184.0;
-      maxWidth = 320;
+      maxWidth = inlineImageBounds.width;
       content = LayoutBuilder(
         builder: (context, bounds) {
           final size = applyBoxFit(
             BoxFit.scaleDown,
             Size(image.width.toDouble(), image.height.toDouble()),
-            Size(bounds.maxWidth, maxImageHeight),
+            Size(bounds.maxWidth, inlineImageBounds.height),
           ).destination;
           return ClipRRect(
             borderRadius: radius,
