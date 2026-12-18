@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "resource.h"
+#include "utf8.h"
 #include "win32_window.h"
 
 namespace {
@@ -38,13 +39,7 @@ bool CopyPrompt(const std::string& value, wchar_t (&target)[N]) {
 
 std::wstring WideLabel(const std::string& text) {
   if (text.empty() || text.size() > 512) return {};
-  const int size =
-      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                          static_cast<int>(text.size()), nullptr, 0);
-  if (size == 0) return {};
-  std::wstring value(size, L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                      static_cast<int>(text.size()), value.data(), size);
+  auto value = Utf16FromUtf8(text);
   // Win32 interprets ampersands as menu mnemonics; plugin titles are plain
   // text.
   for (size_t index = 0;

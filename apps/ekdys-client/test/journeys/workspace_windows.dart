@@ -80,12 +80,18 @@ Future<void> main() async {
     if (closed.length != 2 || closed.last != second || views.value.isNotEmpty) {
       throw StateError('Unexpected close events $closed');
     }
+    stdout.writeln('Both workspace views closed and the main view survived');
+    await open('Workspace open at application exit');
+    if (binding.platformDispatcher.views.length != 2) {
+      throw StateError('Expected one workspace alongside the main view');
+    }
   }
 
   try {
     await verify().timeout(const Duration(seconds: 15));
     windows.dispose();
-    stdout.writeln('Both workspace views closed and the main view survived');
+    stdout.writeln('Quitting with a live workspace');
+    await stdout.flush();
     await const MethodChannel('app.ekdys/desktop').invokeMethod<void>('quit');
   } catch (error, stack) {
     stderr.writeln('$error\n$stack');

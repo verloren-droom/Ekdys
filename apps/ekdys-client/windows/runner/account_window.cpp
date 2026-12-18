@@ -20,15 +20,6 @@ using ekdys::AccountReply;
 using ekdys::AccountRequest;
 constexpr UINT kAccountReady = WM_APP + 47;
 
-std::wstring Wide(const std::string& value) {
-  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1, nullptr, 0);
-  if (length <= 0) return {};
-  std::wstring result(length, L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1, result.data(), length);
-  result.pop_back();
-  return result;
-}
-
 void ReadFields(const Value* arguments, AccountRequest& request) {
   const auto* fields = arguments ? std::get_if<flutter::EncodableMap>(arguments) : nullptr;
   if (!fields) return;
@@ -216,7 +207,7 @@ class AccountWindow::State {
 
   void Label(int field, const std::string& name) {
     const auto& text = controller_->form().Text(name);
-    SetDlgItemTextW(dialog_, field, Wide(text).c_str());
+    SetDlgItemTextW(dialog_, field, Utf16FromUtf8(text).c_str());
   }
 
   std::string ReadAccount() const {
@@ -232,7 +223,7 @@ class AccountWindow::State {
     Label(IDOK, email.Primary());
     EnableWindow(GetDlgItem(dialog_, IDOK), email.can_submit());
     SetDlgItemTextW(dialog_, IDC_ACCOUNT_COUNTDOWN, email.verifying() ?
-        Wide(email.Countdown(controller_->form().Text("codeExpires"))).c_str() : L"");
+        Utf16FromUtf8(email.Countdown(controller_->form().Text("codeExpires"))).c_str() : L"");
     if (email.verifying() || email.waiting()) {
       SetTimer(dialog_, 1, 1000, nullptr);
     } else {
@@ -246,7 +237,7 @@ class AccountWindow::State {
       SubmitEmail();
     } else if (form.email.verifying()) {
       const auto text = form.email.Countdown(form.Text("codeExpires"));
-      SetDlgItemTextW(dialog_, IDC_ACCOUNT_COUNTDOWN, Wide(text).c_str());
+      SetDlgItemTextW(dialog_, IDC_ACCOUNT_COUNTDOWN, Utf16FromUtf8(text).c_str());
     }
   }
 
@@ -254,7 +245,7 @@ class AccountWindow::State {
     updating_ = true;
     ClearFields();
     const auto& form = controller_->form();
-    SetWindowTextW(dialog_, Wide(form.labels.at("title")).c_str());
+    SetWindowTextW(dialog_, Utf16FromUtf8(form.labels.at("title")).c_str());
     DWORD affinity = 0;
     if (GetWindowDisplayAffinity(window_, &affinity) && affinity != WDA_NONE) {
       SetWindowDisplayAffinity(dialog_, affinity);
@@ -262,7 +253,7 @@ class AccountWindow::State {
     Label(IDOK, "submit");
     Label(IDCANCEL, "cancel");
     const auto fields = form.Form();
-    SetDlgItemTextW(dialog_, IDC_ACCOUNT_ORIGIN, Wide(form.origin).c_str());
+    SetDlgItemTextW(dialog_, IDC_ACCOUNT_ORIGIN, Utf16FromUtf8(form.origin).c_str());
     ShowWindow(GetDlgItem(dialog_, IDC_ACCOUNT_ORIGIN), form.origin.empty() ? SW_HIDE : SW_SHOW);
     for (int i = 0; i < 3; ++i) {
       auto* tab = GetDlgItem(dialog_, IDC_ACCOUNT_LOGIN + i);
@@ -289,7 +280,7 @@ class AccountWindow::State {
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (fields.public_first) {
       SendMessageW(account, EM_SETPASSWORDCHAR, 0, 0);
-      SetWindowTextW(account, Wide(form.email.active() ? form.email.mailbox : form.account).c_str());
+      SetWindowTextW(account, Utf16FromUtf8(form.email.active() ? form.email.mailbox : form.account).c_str());
     }
     if (form.method == "changePassword") Label(IDC_ACCOUNT_MESSAGE, "invalidPassword");
     if (form.email.enabled) UpdateEmail();

@@ -53,8 +53,8 @@ final class WorkspaceWindow {
     if (call.method == 'detach') await _waitForRemoval();
   }
 
-  // endOfFrame only confirms submission. GTK must also wait for the raster
-  // thread to finish the last frame that contained the departing view.
+  // endOfFrame only confirms submission. Wait for the raster thread before
+  // allowing the native host to destroy the departing view.
   Future<void> _waitForRemoval() async {
     final binding = WidgetsBinding.instance;
     final rendered = Completer<void>();

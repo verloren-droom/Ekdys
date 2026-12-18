@@ -7,8 +7,9 @@
 #include <memory>
 
 class DesktopTray;
+class WorkspaceWindows;
 
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
-RegisterDeviceAccess(HWND window, DesktopTray& tray, flutter::BinaryMessenger* messenger);
+RegisterDeviceAccess(const WorkspaceWindows& windows, DesktopTray& tray, flutter::BinaryMessenger* messenger);
 
 #endif  // RUNNER_DEVICE_ACCESS_H_

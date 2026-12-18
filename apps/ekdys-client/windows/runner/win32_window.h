@@ -3,7 +3,7 @@
 
 #include <windows.h>
 
-#include <functional>
+#include <flutter_windows.h>
 #include <memory>
 #include <string>
 
@@ -17,7 +17,8 @@ class Win32Window {
     int height;
   };
 
-  explicit Win32Window(bool preview = false);
+  enum class Role { main, preview, workspace };
+  explicit Win32Window(Role role) : role_(role) {}
   virtual ~Win32Window();
 
   // Centers a hidden window on the current monitor using the requested logical
@@ -36,8 +37,10 @@ class Win32Window {
   // Release OS resources associated with window.
   void Destroy();
 
-  // Inserts |content| into the window tree.
-  void SetChildContent(HWND content);
+  // The controller owns its view. Only the first controller owns the engine.
+  bool AttachView(FlutterDesktopViewControllerRef controller);
+  int64_t ViewId() const { return FlutterDesktopViewControllerGetViewId(controller_.get()); }
+  HWND Content() const { return child_content_; }
 
   // Returns the backing Window handle to enable clients to set icon and other
   // window properties. Returns nullptr if the window has been destroyed.
@@ -50,7 +53,10 @@ class Win32Window {
   RECT GetClientArea();
 
  protected:
-  const bool preview_;
+  const Role role_;
+  FlutterDesktopEngineRef Engine() const {
+    return FlutterDesktopViewControllerGetEngine(controller_.get());
+  }
 
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -60,7 +66,7 @@ class Win32Window {
                                  WPARAM const wparam,
                                  LPARAM const lparam) noexcept;
 
-  // Called when CreateAndShow is called, allowing subclass window-related
+  // Called after the top-level window is created, allowing subclass
   // setup. Subclasses should return false if setup fails.
   virtual bool OnCreate();
   virtual int CaptionHeight() const { return 0; }
@@ -69,7 +75,9 @@ class Win32Window {
   virtual void OnDestroy();
 
  private:
-  friend class WindowClassRegistrar;
+  const wchar_t* WindowClass() const;
+  std::unique_ptr<FlutterDesktopViewController, decltype(&FlutterDesktopViewControllerDestroy)>
+      controller_{nullptr, FlutterDesktopViewControllerDestroy};
 
   // OS callback called by message pump. Handles the WM_NCCREATE message which
   // is passed when the non-client area is being created and enables automatic

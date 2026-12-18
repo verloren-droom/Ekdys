@@ -1,6 +1,4 @@
 #include "../../desktop/account_ffi.h"
-#include <flutter/dart_project.h>
-#include <flutter/flutter_view_controller.h>
 #include <flutter_windows.h>
 #include <windows.h>
 #include <ole2.h>
@@ -79,11 +77,7 @@ int RunClient(const std::vector<std::string>& arguments, bool preview) {
 
   SetCurrentProcessExplicitAppUserModelID(L"com.benfach.ekdys.client");
 
-  flutter::DartProject project(L"data");
-
-  project.set_dart_entrypoint_arguments(arguments);
-
-  FlutterWindow window(project, preview);
+  FlutterWindow window(arguments, preview);
   const Win32Window::Size size = preview ? Win32Window::Size{680, 580}
                                          : Win32Window::Size{1280, 720};
   if (!window.Create(L"Ekdys", size)) {

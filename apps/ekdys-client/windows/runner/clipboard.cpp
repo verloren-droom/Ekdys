@@ -27,7 +27,7 @@ struct Formats {
 class ClipboardAccess {
  public:
   explicit ClipboardAccess(HWND owner)
-      : opened_(GetForegroundWindow() == owner && IsWindowEnabled(owner) &&
+      : opened_(owner && GetForegroundWindow() == owner && IsWindowEnabled(owner) &&
                 OpenClipboard(owner)) {}
   ClipboardAccess(const ClipboardAccess&) = delete;
   ClipboardAccess& operator=(const ClipboardAccess&) = delete;
@@ -213,7 +213,7 @@ bool HandleAttachmentClipboard(
     return false;
   const auto* arguments = call.arguments();
   if (method == "copyLocalAttachment") {
-    result.Success(flutter::EncodableValue(Copy(window, formats, arguments)));
+    result.Success(flutter::EncodableValue(window && Copy(window, formats, arguments)));
   } else if (arguments && !arguments->IsNull()) {
     result.Error("local_attachment_invalid");
   } else if (method == "attachmentClipboardLimit") {

@@ -21,6 +21,7 @@ namespace {
 
 constexpr const wchar_t kWindowClassName[] = L"EKDYS_MAIN_WINDOW";
 constexpr const wchar_t kPreviewClassName[] = L"EKDYS_PREVIEW_WINDOW";
+constexpr const wchar_t kWorkspaceClassName[] = L"EKDYS_WORKSPACE_WINDOW";
 constexpr UINT kActivateMessage = WM_APP + 45;
 constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW;
 constexpr Win32Window::Size kMinimumContentSize{800, 520};
@@ -32,9 +33,6 @@ constexpr Win32Window::Size kMinimumContentSize{800, 520};
 constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
-
-// The number of Win32Window objects that currently exist.
-static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 
@@ -83,76 +81,31 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
 
 }  // namespace
 
-// Manages the Win32Window's window class registration.
-class WindowClassRegistrar {
- public:
-  ~WindowClassRegistrar() = default;
-
-  // Returns the singleton registrar instance.
-  static WindowClassRegistrar* GetInstance() {
-    if (!instance_) {
-      instance_ = new WindowClassRegistrar();
-    }
-    return instance_;
-  }
-
-  // Returns the name of the window class, registering the class if it hasn't
-  // previously been registered.
-  const wchar_t* GetWindowClass(bool preview);
-
-  // Unregisters the window class. Should only be called if there are no
-  // instances of the window.
-  void UnregisterWindowClass();
-
- private:
-  WindowClassRegistrar() = default;
-
-  static WindowClassRegistrar* instance_;
-
-  const wchar_t* registered_class_ = nullptr;
-};
-
-WindowClassRegistrar* WindowClassRegistrar::instance_ = nullptr;
-
-const wchar_t* WindowClassRegistrar::GetWindowClass(bool preview) {
-  if (!registered_class_) {
-    WNDCLASS window_class{};
-    window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    window_class.lpszClassName = preview ? kPreviewClassName : kWindowClassName;
-    window_class.style = CS_HREDRAW | CS_VREDRAW;
-    window_class.cbClsExtra = 0;
-    window_class.cbWndExtra = 0;
-    window_class.hInstance = GetModuleHandle(nullptr);
-    window_class.hIcon =
-        LoadIcon(window_class.hInstance, MAKEINTRESOURCE(IDI_APP_ICON));
-    window_class.hbrBackground = 0;
-    window_class.lpszMenuName = nullptr;
-    window_class.lpfnWndProc = Win32Window::WndProc;
-    RegisterClass(&window_class);
-    registered_class_ = window_class.lpszClassName;
-  }
-  return registered_class_;
-}
-
-void WindowClassRegistrar::UnregisterWindowClass() {
-  if (registered_class_) UnregisterClass(registered_class_, nullptr);
-  registered_class_ = nullptr;
-}
-
-Win32Window::Win32Window(bool preview) : preview_(preview) {
-  ++g_active_window_count;
+const wchar_t* Win32Window::WindowClass() const {
+  const auto* name = role_ == Role::main ? kWindowClassName
+                     : role_ == Role::preview ? kPreviewClassName
+                                              : kWorkspaceClassName;
+  WNDCLASSW info{};
+  const auto instance = GetModuleHandleW(nullptr);
+  if (GetClassInfoW(instance, name, &info)) return name;
+  info.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  info.lpszClassName = name;
+  info.style = CS_HREDRAW | CS_VREDRAW;
+  info.hInstance = instance;
+  info.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
+  info.lpfnWndProc = WndProc;
+  return RegisterClassW(&info) ? name : nullptr;
 }
 
 Win32Window::~Win32Window() {
-  --g_active_window_count;
   Destroy();
 }
 
 bool Win32Window::Create(const std::wstring& title, Size size) {
   Destroy();
 
-  const wchar_t* window_class =
-      WindowClassRegistrar::GetInstance()->GetWindowClass(preview_);
+  const auto* window_class = WindowClass();
+  if (!window_class) return false;
 
   const HWND foreground = GetForegroundWindow();
   const HMONITOR monitor = foreground
@@ -229,14 +182,25 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  LRESULT handled = 0;
+  if (controller_ && message != WM_GETMINMAXINFO &&
+      FlutterDesktopViewControllerHandleTopLevelWindowProc(
+          controller_.get(), hwnd, message, wparam, lparam, &handled) &&
+      message != WM_DESTROY) {
+    return handled;
+  }
   switch (message) {
     case kActivateMessage:
       // The first Flutter frame already shows the window on a cold start.
       if (shown_) Activate(hwnd);
       return 0;
     case WM_DESTROY:
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+      shown_ = false;
+      OnDestroy();
+      child_content_ = nullptr;
+      controller_.reset();
       window_handle_ = nullptr;
-      Destroy();
       if (quit_on_close_) {
         PostQuitMessage(0);
       }
@@ -247,7 +211,7 @@ Win32Window::MessageHandler(HWND hwnd,
       const UINT dpi = GetDpiForWindow(hwnd);
       if (!dpi) return result;
       const SIZE minimum = FrameSize(
-          preview_ ? Size{320, 230} : kMinimumContentSize,
+          role_ == Role::main ? kMinimumContentSize : Size{320, 230},
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)),
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
       auto& track = reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize;
@@ -285,7 +249,7 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
@@ -299,16 +263,7 @@ Win32Window::MessageHandler(HWND hwnd,
 }
 
 void Win32Window::Destroy() {
-  shown_ = false;
-  OnDestroy();
-
-  if (window_handle_) {
-    DestroyWindow(window_handle_);
-    window_handle_ = nullptr;
-  }
-  if (g_active_window_count == 0) {
-    WindowClassRegistrar::GetInstance()->UnregisterWindowClass();
-  }
+  if (window_handle_) DestroyWindow(window_handle_);
 }
 
 Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
@@ -316,15 +271,26 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
       GetWindowLongPtr(window, GWLP_USERDATA));
 }
 
-void Win32Window::SetChildContent(HWND content) {
-  child_content_ = content;
+bool Win32Window::AttachView(FlutterDesktopViewControllerRef controller) {
+  if (!controller) return false;
+  controller_.reset(controller);
+  const HWND content = FlutterDesktopViewGetHWND(FlutterDesktopViewControllerGetView(controller));
+  if (!content) return false;
   SetParent(content, window_handle_);
+  if (GetParent(content) != window_handle_) return false;
+  child_content_ = content;
   RECT frame = GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
   SetFocus(child_content_);
+  if (role_ != Role::workspace) {
+    FlutterDesktopEngineSetNextFrameCallback(
+        Engine(), [](void* data) { static_cast<Win32Window*>(data)->Show(); }, this);
+  }
+  FlutterDesktopViewControllerForceRedraw(controller);
+  return true;
 }
 
 RECT Win32Window::GetClientArea() {

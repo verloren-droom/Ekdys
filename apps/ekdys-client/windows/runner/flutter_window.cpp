@@ -2,55 +2,61 @@
 
 #include <dwmapi.h>
 
-#include <optional>
-
 #include "flutter/generated_plugin_registrant.h"
 #include "clipboard.h"
 #include "device_access.h"
 #include "launch_at_login.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool preview)
-    : Win32Window(preview), project_(project) {}
+FlutterWindow::FlutterWindow(const std::vector<std::string>& arguments, bool preview)
+    : Win32Window(preview ? Role::preview : Role::main), arguments_(arguments) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  Destroy();
+}
 
 bool FlutterWindow::OnCreate() {
-  if (!Win32Window::OnCreate()) {
+  std::vector<const char*> argv;
+  argv.reserve(arguments_.size());
+  for (const auto& argument : arguments_) argv.push_back(argument.c_str());
+  FlutterDesktopEngineProperties project{};
+  project.assets_path = L"data\\flutter_assets";
+  project.icu_data_path = L"data\\icudtl.dat";
+  project.aot_library_path = L"data\\app.so";
+  project.dart_entrypoint_argc = static_cast<int>(argv.size());
+  project.dart_entrypoint_argv = argv.data();
+  const auto engine = FlutterDesktopEngineCreate(&project);
+  if (!engine) return false;
+
+  // The main controller consumes the engine even when creation fails.
+  const auto frame = GetClientArea();
+  if (!AttachView(FlutterDesktopViewControllerCreate(frame.right, frame.bottom, engine))) {
     return false;
   }
-
-  RECT frame = GetClientArea();
-
-  // The size here must match the window dimensions to avoid unnecessary surface
-  // creation / destruction in the startup path.
-  flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
-      frame.right - frame.left, frame.bottom - frame.top, project_);
-  // Ensure that basic setup of the controller was successful.
-  if (!flutter_controller_->engine() || !flutter_controller_->view()) {
-    return false;
-  }
-  plugin_runtime_ = std::make_unique<PluginRuntime>(
-      GetHandle(), flutter_controller_->engine()->messenger());
-  if (!preview_) RegisterClientServices();
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
-  flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
-  flutter_controller_->ForceRedraw();
+  registrar_ = std::make_unique<flutter::PluginRegistrar>(GetRegistrarForPlugin("Ekdys"));
+  auto* messenger = registrar_->messenger();
+  plugin_runtime_ = std::make_unique<PluginRuntime>(GetHandle(), messenger);
+  if (role_ == Role::main) RegisterClientServices(messenger);
   return true;
 }
 
-void FlutterWindow::RegisterClientServices() {
-  RegisterPlugins(flutter_controller_->engine());
-  sidebar_ = std::make_unique<SidebarButton>(GetHandle(), flutter_controller_->engine()->messenger());
-  account_ = std::make_unique<AccountWindow>(GetHandle(), flutter_controller_->engine()->messenger());
-  keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), flutter_controller_->engine()->messenger());
-  tray_ = std::make_unique<DesktopTray>(GetHandle(), flutter_controller_->engine()->messenger());
-  devices_ = RegisterDeviceAccess(GetHandle(), *tray_, flutter_controller_->engine()->messenger());
+FlutterDesktopPluginRegistrarRef FlutterWindow::GetRegistrarForPlugin(const std::string& name) {
+  return FlutterDesktopEngineGetPluginRegistrar(Engine(), name.c_str());
+}
+
+void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) {
+  RegisterPlugins(this);
+  workspaces_ = std::make_shared<WorkspaceWindows>(*this, Engine(), messenger);
+  sidebar_ = std::make_unique<SidebarButton>(GetHandle(), messenger);
+  account_ = std::make_unique<AccountWindow>(GetHandle(), messenger);
+  keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), messenger);
+  tray_ = std::make_unique<DesktopTray>(GetHandle(), messenger);
+  devices_ = RegisterDeviceAccess(*workspaces_, *tray_, messenger);
   client_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.ekdys/client",
+          messenger, "app.ekdys/client",
           &flutter::StandardMethodCodec::GetInstance());
   client_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (HandleAttachmentClipboard(GetHandle(), call, *result)) return;
+    if (HandleAttachmentClipboard(workspaces_->Active(), call, *result)) return;
     if (tray_->HandleNotification(call, *result)) return;
     if (call.method_name() == "reviewedDocumentMode") {
       result->Success(flutter::EncodableValue("copy"));
@@ -106,15 +112,12 @@ void FlutterWindow::RegisterClientServices() {
       result->Error("screen_privacy_invalid");
       return;
     }
-    const DWORD affinity = *enabled ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
-    if (!SetWindowDisplayAffinity(GetHandle(), affinity)) {
+    if (!workspaces_->SetPrivacy(*enabled)) {
       result->Error("screen_privacy_unavailable");
       return;
     }
     result->Success();
   });
-  file_drop_ = FileDrop::Register(flutter_controller_->view()->GetNativeWindow(),
-                                  flutter_controller_->engine()->messenger());
 }
 
 void FlutterWindow::OnDestroy() {
@@ -123,20 +126,13 @@ void FlutterWindow::OnDestroy() {
   account_.reset();
   plugin_runtime_.reset();
   keyboard_.reset();
-  if (file_drop_) {
-    file_drop_->Unregister();
-    file_drop_ = nullptr;
-  }
   if (client_channel_) client_channel_->SetMethodCallHandler(nullptr);
   client_channel_.reset();
   if (devices_) devices_->SetMethodCallHandler(nullptr);
   devices_.reset();
   tray_.reset();
-  if (flutter_controller_) {
-    flutter_controller_ = nullptr;
-  }
-
-  Win32Window::OnDestroy();
+  workspaces_.reset();
+  registrar_.reset();
 }
 
 LRESULT
@@ -166,19 +162,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (document_copy_.HandleMessage(message)) return 0;
   if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
-  // Give Flutter, including plugins, an opportunity to handle window messages.
-  if (flutter_controller_) {
-    std::optional<LRESULT> result =
-        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
-                                                      lparam);
-    if (result) {
-      return *result;
-    }
+  if (workspaces_) {
+    if (message == WM_SHOWWINDOW) workspaces_->SetVisible(wparam != 0);
+    if (message == WM_ENABLE) workspaces_->SetEnabled(wparam != 0);
   }
-
-  if (message == WM_FONTCHANGE && flutter_controller_ &&
-      flutter_controller_->engine()) {
-    flutter_controller_->engine()->ReloadSystemFonts();
+  if (message == WM_FONTCHANGE && registrar_) {
+    FlutterDesktopEngineReloadSystemFonts(Engine());
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

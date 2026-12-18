@@ -7,6 +7,7 @@
 
 #include "clipboard.h"
 #include "desktop_tray.h"
+#include "workspace_windows.h"
 
 namespace {
 using Value = flutter::EncodableValue;
@@ -27,16 +28,11 @@ bool Available(const DesktopTray& tray, const std::string& operation) {
          (operation == kNotify && tray.CanNotify());
 }
 
-bool Foreground(HWND window) {
-  return GetForegroundWindow() == window && IsWindowEnabled(window) &&
-         IsWindowVisible(window) && !IsIconic(window);
-}
-
 Value Respond(const char* status) {
   return Value(Fields{{Value("status"), Value(status)}});
 }
 
-Value Execute(HWND window, DesktopTray& tray, const Fields& fields, bool authorize) {
+Value Execute(const WorkspaceWindows& windows, DesktopTray& tray, const Fields& fields, bool authorize) {
   const auto* operation = Field<std::string>(fields, "capability");
   const auto* request = Field<std::string>(fields, "request");
   const auto* timeout = Field<int32_t>(fields, "timeoutMs");
@@ -45,7 +41,8 @@ Value Execute(HWND window, DesktopTray& tray, const Fields& fields, bool authori
       request->find_first_not_of("0123456789abcdef") != std::string::npos ||
       !timeout || *timeout < 1 || *timeout > 45000 ||
       (passive && (!*passive || *operation != kNotify))) return Respond("failed");
-  if (!Foreground(window) || !Available(tray, *operation)) return Respond("unavailable");
+  const HWND window = windows.Active();
+  if (!window || !Available(tray, *operation)) return Respond("unavailable");
   const size_t expected = 3u + (passive ? 1u : 0u) +
                           (!authorize && *operation != kRead ? 1u : 0u);
   if (fields.size() != expected) return Respond("failed");
@@ -70,7 +67,7 @@ Value Execute(HWND window, DesktopTray& tray, const Fields& fields, bool authori
   }
   if (status != "ok") return Respond(status.c_str());
   const bool expired = Clock::now() >= deadline;
-  if (expired || !Foreground(window)) {
+  if (expired || windows.Active() != window) {
     if (*operation != kRead) return Respond("unknown");
     return Respond(expired ? "timeout" : "cancelled");
   }
@@ -82,10 +79,10 @@ Value Execute(HWND window, DesktopTray& tray, const Fields& fields, bool authori
 }  // namespace
 
 std::unique_ptr<flutter::MethodChannel<Value>>
-RegisterDeviceAccess(HWND window, DesktopTray& tray, flutter::BinaryMessenger* messenger) {
+RegisterDeviceAccess(const WorkspaceWindows& windows, DesktopTray& tray, flutter::BinaryMessenger* messenger) {
   auto channel = std::make_unique<flutter::MethodChannel<Value>>(
       messenger, "app.ekdys/device", &flutter::StandardMethodCodec::GetInstance());
-  channel->SetMethodCallHandler([window, &tray](const auto& call, auto result) {
+  channel->SetMethodCallHandler([&windows, &tray](const auto& call, auto result) {
     const auto& method = call.method_name();
     const auto* args = call.arguments();
     if (method == "available") {
@@ -96,7 +93,7 @@ RegisterDeviceAccess(HWND window, DesktopTray& tray, flutter::BinaryMessenger* m
       result->Success();
     } else if (method == "authorize" || method == "perform") {
       const auto* fields = args ? std::get_if<Fields>(args) : nullptr;
-      result->Success(fields ? Execute(window, tray, *fields, method == "authorize")
+      result->Success(fields ? Execute(windows, tray, *fields, method == "authorize")
                              : Respond("failed"));
     } else {
       result->NotImplemented();
