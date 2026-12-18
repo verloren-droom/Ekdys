@@ -68,12 +68,10 @@ final class ReviewedFile {
   ReviewedFile._(
     this.name,
     this._bytes, {
-    String? path,
-    String? token,
-    String? revision,
-  }) : _path = path,
-       _token = token,
-       _revision = revision;
+    this._path,
+    this._token,
+    this._revision,
+  });
 
   final String name;
   Uint8List? _bytes;
