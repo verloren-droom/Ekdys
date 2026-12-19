@@ -150,7 +150,7 @@ impl RegistrationEndpoint {
             }
             Ok(())
         })();
-        close_listener(&mut service, result)
+        finish_cleanup(result, service.close())
     }
 }
 
@@ -207,14 +207,11 @@ fn listener_stopped(code: &str, deadline: Instant, stopped: &dyn Fn() -> bool) -
     }
 }
 
-fn close_listener(
-    service: &mut Service<'_>,
-    result: Result<(), &'static str>,
-) -> Result<(), &'static str> {
-    match (result, service.close()) {
-        (result, Ok(())) => result,
-        (Err(error), Err(_)) if error.contains("unknown") => Err("account_unknown_cleanup_failed"),
-        (_, Err(_)) => Err("account_cleanup_failed"),
+// Login can be asleep in poll on the network and the supervisor socket.
+fn wake_login(supervisor: std::os::fd::BorrowedFd<'_>) -> Result<(), &'static str> {
+    match shutdown(supervisor.as_raw_fd(), Shutdown::Read) {
+        Ok(()) | Err(nix::errno::Errno::ENOTCONN) => Ok(()),
+        Err(_) => Err("account_cleanup_failed"),
     }
 }
 
@@ -339,8 +336,13 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             None
         };
         let idle = channel.idle_observer();
-        let failed = AtomicBool::new(false);
-        let stopped = || failed.load(Ordering::Acquire) || !idle();
+        let wake = || wake_login(input.as_fd());
+        let listeners = if with_login {
+            listeners::Listeners::with_wakeup(&wake)
+        } else {
+            listeners::Listeners::default()
+        };
+        let stopped = || listeners.stopped() || !idle();
         let network = Control::new(channel.started, &stopped).with_deadline(channel.deadline);
         let admission = owner.connection_admission()?;
         let listener =
@@ -423,42 +425,23 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         let control = MailControl::new(deadline, &cancelled).with_cancelled(&stopped);
         std::thread::scope(|scope| {
             if let Err(error) = send(&mut channel, &ready) {
-                return close_listener(&mut service, Err(error));
+                return finish_cleanup(Err(error), service.close());
             }
             channel.deadline = deadline;
             let directory = &directory;
             let login_thread = login_endpoint
                 .map(|(listener, transport)| {
                     let supervisor = input.as_fd();
-                    let (control, stopped, failed) = (&control, &stopped, &failed);
+                    let (control, stopped, listeners) = (&control, &stopped, &listeners);
                     std::thread::Builder::new()
                         .name("account-login".into())
                         .spawn_scoped(scope, move || {
                             let reserved = AtomicUsize::new(0);
-                            let run = || {
-                                let result = login(
+                            listeners.serve_pair(|| {
+                                login(
                                     directory, &listener, &transport, control, stopped, supervisor,
                                     &reserved,
-                                );
-                                if result.is_err() {
-                                    failed.store(true, Ordering::Release);
-                                    if let Err(error) =
-                                        shutdown(supervisor.as_raw_fd(), Shutdown::Read)
-                                        && error != nix::errno::Errno::ENOTCONN
-                                    {
-                                        return Err("account_cleanup_failed");
-                                    }
-                                }
-                                result
-                            };
-                            std::thread::scope(|lanes| {
-                                let peer = std::thread::Builder::new()
-                                    .name("account-peer".into())
-                                    .spawn_scoped(lanes, run)
-                                    .map_err(|_| "account_listener_spawn_failed")?;
-                                let local = run();
-                                let remote = peer.join().map_err(|_| "account_listener_failed")?;
-                                local.and(remote)
+                                )
                             })
                         })
                         .map_err(|_| "account_listener_spawn_failed")
@@ -466,9 +449,9 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 .transpose();
             let login_thread = match login_thread {
                 Ok(thread) => thread,
-                Err(error) => return close_listener(&mut service, Err(error)),
+                Err(error) => return finish_cleanup(Err(error), service.close()),
             };
-            let result = (|| {
+            let mut register = |service: &mut Service<'_>| {
                 for workflow in 0..workflows {
                     if stopped() || Instant::now() >= deadline {
                         break;
@@ -485,7 +468,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                     let result = if with_login {
                         UserDirectory::serve_shared_registration(
                             directory,
-                            &mut service,
+                            service,
                             &mut challenges,
                             &mailer,
                             &approvals,
@@ -497,7 +480,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                             .lock()
                             .map_err(|_| "user_directory_retired")?
                             .serve_email(
-                                &mut service,
+                                service,
                                 &mut challenges,
                                 &mailer,
                                 &approvals,
@@ -529,36 +512,13 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                     }
                 }
                 Ok(())
-            })();
-            let registration = close_listener(&mut service, result);
-            if registration.is_err() {
-                failed.store(true, Ordering::Release);
-            }
-            // Login may be asleep in poll on the network and supervisor FDs.
-            // Shut down local input on fatal failure to wake it without an idle timer.
-            let wake = if registration.is_err() && login_thread.is_some() {
-                match shutdown(input.as_fd().as_raw_fd(), Shutdown::Read) {
-                    Ok(()) | Err(nix::errno::Errno::ENOTCONN) => Ok(()),
-                    Err(_) => Err("account_cleanup_failed"),
-                }
-            } else {
-                Ok(())
             };
+            let registration =
+                listeners.run(|| finish_cleanup(register(&mut service), service.close()));
             let login = login_thread.map_or(Ok(()), |thread| {
-                thread.join().map_err(|_| "account_listener_failed")?
+                thread.join().unwrap_or(Err("account_listener_failed"))
             });
-            if wake.is_err() || login.is_err_and(|error| error.contains("cleanup_failed")) {
-                return Err(
-                    if registration.is_err_and(|error| error.contains("unknown"))
-                        || login.is_err_and(|error| error.contains("unknown"))
-                    {
-                        "account_unknown_cleanup_failed"
-                    } else {
-                        "account_cleanup_failed"
-                    },
-                );
-            }
-            registration.and(login)
+            listeners::combine(registration, login)
         })
     })();
     close(
@@ -567,4 +527,43 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         result,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::net::UnixStream, sync::Barrier, thread};
+
+    #[test]
+    fn either_login_lane_panicking_wakes_the_other_before_join() {
+        for panic_on_owner in [false, true] {
+            let (input, _supervisor) = UnixStream::pair().unwrap();
+            input
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let wake = || wake_login(input.as_fd());
+            let listeners = listeners::Listeners::with_wakeup(&wake);
+            let owner = thread::current().id();
+            let ready = Barrier::new(2);
+            let woke = AtomicBool::new(false);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                listeners.serve_pair(|| {
+                    ready.wait();
+                    if (thread::current().id() == owner) == panic_on_owner {
+                        panic!("login failure");
+                    }
+                    if matches!((&input).read(&mut [0]), Ok(0)) && listeners.stopped() {
+                        woke.store(true, Ordering::Release);
+                    }
+                    Ok(())
+                })
+            }));
+            assert!(woke.load(Ordering::Acquire));
+            if panic_on_owner {
+                assert!(outcome.is_err());
+            } else {
+                assert_eq!(outcome.unwrap(), Err("account_listener_failed"));
+            }
+        }
+    }
 }

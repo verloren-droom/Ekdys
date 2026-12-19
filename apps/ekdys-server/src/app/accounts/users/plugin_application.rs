@@ -362,10 +362,10 @@ impl Endpoint {
         // Both lanes share the same writer, total admission budget and shutdown.
         let directory = self.directory.as_ref();
         let reserved = AtomicUsize::new(0);
-        let finished = AtomicBool::new(false);
+        let listeners = listeners::Listeners::default();
         let registration = self.registration.take();
         let registered_accounts = registration.is_some();
-        let stopped = || shutdown.load(Ordering::Acquire) || finished.load(Ordering::Acquire);
+        let stopped = || shutdown.load(Ordering::Acquire) || listeners.stopped();
         let control = MailControl::new(deadline, shutdown).with_cancelled(&stopped);
         let run = || {
             while !stopped() {
@@ -396,7 +396,6 @@ impl Endpoint {
                             .lock()
                             .is_ok_and(|owner| owner.authority_instance().is_ok())
                     {
-                        finished.store(true, Ordering::Release);
                         return Err(error);
                     }
                 }
@@ -404,52 +403,26 @@ impl Endpoint {
             Ok(())
         };
         std::thread::scope(|scope| {
-            let peer = std::thread::Builder::new()
-                .name("account-peer".into())
-                .spawn_scoped(scope, run)
-                .map_err(|_| "account_listener_spawn_failed")?;
             let registration = registration
                 .map(|endpoint| {
                     let stopped = &stopped;
                     let control = &control;
-                    let finished = &finished;
+                    let listeners = &listeners;
                     let transport = self.password_server.clone();
                     std::thread::Builder::new()
                         .name("account-registration".into())
                         .spawn_scoped(scope, move || {
-                            let result = endpoint.serve(directory, transport, control, stopped);
-                            if result.is_err() {
-                                finished.store(true, Ordering::Release);
-                            }
-                            result
+                            listeners.run(|| endpoint.serve(directory, transport, control, stopped))
                         })
                         .map_err(|_| "account_listener_spawn_failed")
                 })
-                .transpose();
-            if registration.is_err() {
-                finished.store(true, Ordering::Release);
-            }
-            let result = run();
-            let peer = peer.join().map_err(|_| "account_listener_failed");
-            finished.store(true, Ordering::Release);
-            let registration = registration.and_then(|thread| {
-                thread.map_or(Ok(()), |thread| {
-                    thread.join().map_err(|_| "account_listener_failed")?
-                })
+                .transpose()?;
+            let accounts = listeners.serve_pair(run);
+            listeners.stop()?;
+            let registration = registration.map_or(Ok(()), |thread| {
+                thread.join().unwrap_or(Err("account_listener_failed"))
             });
-            let accounts = peer.and_then(|outcome| outcome).and(result);
-            if let Err(error) = registration {
-                return Err(
-                    if error.contains("unknown")
-                        && accounts.is_err_and(|account| account.contains("cleanup_failed"))
-                    {
-                        "account_unknown_cleanup_failed"
-                    } else {
-                        error
-                    },
-                );
-            }
-            accounts?;
+            listeners::combine(registration, accounts)?;
             if !shutdown.load(Ordering::Acquire)
                 && reserved.load(Ordering::Relaxed) >= ekdys_peer::Service::MAX_ACCEPTED
             {

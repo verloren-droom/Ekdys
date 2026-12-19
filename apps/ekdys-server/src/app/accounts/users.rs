@@ -18,6 +18,7 @@ use std::{
 use zeroize::Zeroizing;
 pub(in crate::app::accounts) mod current;
 mod email;
+mod listeners;
 mod management;
 pub(in crate::app) mod plugin_application;
 #[cfg(feature = "media")]
