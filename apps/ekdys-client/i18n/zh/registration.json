@@ -35,6 +35,7 @@
   "registrationMailUnknown": "保存结果未确认。请重新读取以核对服务器上的模板。",
   "registrationNextPage": "下一页",
   "registrationNoRequests": "暂无待审批申请",
+  "registrationRequestMissing": "这条申请已不在待审批列表中，正在刷新列表。",
   "registrationNotificationPrompt": "有新的注册申请待审批。打开 Ekdys 查看。",
   "registrationReject": "拒绝申请",
   "registrationUnknownDevice": "设备平台未提供",

@@ -1,6 +1,6 @@
 // Generated from i18n sources. Do not edit.
-// Inputs: d6991a810b123bfd61ea73732336e7dad5d860afd94bc709c19b91bf5c4d0685
-// Body: 27d7c2f72a946be15c9b121ef106ae604565f1aee89f41acdef35e9f8a91b797
+// Inputs: 66015dcbdb4c31021d99cdae27cbc48df851f294ff31fffed3c42ecc2ac132e0
+// Body: d0d846c4c6c29d334a669e41159d130bb71a0cf56f7e40219ab38f26ffd5d6eb
 // dart format off
 // ignore_for_file: unnecessary_brace_in_string_interps
 import 'dart:ui' show Locale;
@@ -52,6 +52,7 @@ abstract base class ClientMessages {
   String get accountInvalidField => const ['Enter the complete value.', '请输入完整值。'][selectedLanguage.index];
   String get accountMailbox => const ['Email', '邮箱'][selectedLanguage.index];
   String get accountManagementFailed => const ['The management request did not complete. Refresh the service status.', '管理操作未完成，请重新读取当前服务状态。'][selectedLanguage.index];
+  String get accountManagementRechecking => const ['The result is uncertain. Checking the current state without resubmitting.', '操作结果未知，正在核对当前状态。不会重复提交。'][selectedLanguage.index];
   String get accountManagementTimeout => const ['The server management request timed out. Reopen this page to check its status.', '服务器管理请求超时。可以重新打开页面查询状态。'][selectedLanguage.index];
   String get accountManagementUnknown => const ['The result is unknown. Check the current state before retrying.', '操作结果未知。请查询当前状态后再决定是否重试。'][selectedLanguage.index];
   String get accountNickname => const ['Nickname', '昵称'][selectedLanguage.index];
@@ -834,6 +835,7 @@ abstract base class ClientMessages {
   String get registrationNoRequests => const ['No pending requests', '暂无待审批申请'][selectedLanguage.index];
   String get registrationNotificationPrompt => const ['New registration applications are awaiting approval. Open Ekdys to review.', '有新的注册申请待审批。打开 Ekdys 查看。'][selectedLanguage.index];
   String get registrationReject => const ['Reject request', '拒绝申请'][selectedLanguage.index];
+  String get registrationRequestMissing => const ['This request is no longer pending. Refreshing the list.', '这条申请已不在待审批列表中，正在刷新列表。'][selectedLanguage.index];
   String get registrationUnknownDevice => const ['Device platform unavailable', '设备平台未提供'][selectedLanguage.index];
   String reviewPartial({required int done, required int total}) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Confirmed ${done} of ${total} decisions. Check the pending list before continuing.',

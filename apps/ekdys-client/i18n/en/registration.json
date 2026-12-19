@@ -35,6 +35,7 @@
   "registrationMailUnknown": "The server did not confirm the save. Reload to check what was saved.",
   "registrationNextPage": "Next page",
   "registrationNoRequests": "No pending requests",
+  "registrationRequestMissing": "This request is no longer pending. Refreshing the list.",
   "registrationNotificationPrompt": "New registration applications are awaiting approval. Open Ekdys to review.",
   "registrationReject": "Reject request",
   "registrationUnknownDevice": "Device platform unavailable",

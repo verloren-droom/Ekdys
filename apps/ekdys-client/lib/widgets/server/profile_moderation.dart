@@ -1,13 +1,14 @@
-import '../../navigation/navigation_badge.dart';
-import '../navigation/navigation_badge.dart';
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../account/account_avatar.dart';
 import '../../bridge/account_connection.dart';
+import '../../navigation/navigation_badge.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../navigation/navigation_badge.dart';
 import '../settings/settings_row.dart';
 import 'server_admin_dialog.dart';
 import 'word_list_import.dart';
@@ -56,7 +57,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     try {
       await work();
     } catch (error) {
-      if (_current) await _report(error);
+      if (_current) unawaited(_report(error));
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -73,7 +74,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
       PlatformException(code: 'account_management_timeout') =>
         s.accountManagementTimeout,
       PlatformException(code: 'account_management_unknown') =>
-        s.accountManagementUnknown,
+        s.accountManagementRechecking,
       FormatException(message: 'words') => s.nicknameWordsInvalid,
       _ => s.accountManagementFailed,
     };
@@ -111,9 +112,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
         rethrow;
       }
       setState(() => _settings = null);
-      // Resolve the new revision while the notice is visible. The original
-      // write is never replayed, even if this read also fails.
-      await Future.wait([_report(error), _policy()]);
+      await reloadAdminPanel(notice: _report(error), read: _policy);
     }
   }
 
@@ -183,7 +182,10 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
       final partial = completed == 0
           ? null
           : widget.strings.reviewPartial(done: completed, total: rows.length);
-      await Future.wait([_report(error, partial: partial), _queue()]);
+      await reloadAdminPanel(
+        notice: _report(error, partial: partial),
+        read: _queue,
+      );
       return;
     }
     if (_rows!.isEmpty && _next != null) await _queue(after: _next);

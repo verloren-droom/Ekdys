@@ -1,6 +1,26 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
+
+/// The panel has already retired the stale controls. Keep it busy only for
+/// the read. If the read fails, the panel offers a read-only retry behind the
+/// original notice instead of stacking another dialog over it.
+Future<void> reloadAdminPanel({
+  required Future<void> notice,
+  required Future<void> Function() read,
+}) async {
+  unawaited(notice);
+  try {
+    await read();
+  } on PlatformException {
+    return;
+  } on FormatException {
+    return;
+  }
+}
 
 /// Keep private content and any owned images within the session that opened it.
 Future<T?> showServerAdminDialog<T>(

@@ -19,6 +19,7 @@
   "accountMailbox": "邮箱",
   "accountManagementFailed": "管理操作未完成，请重新读取当前服务状态。",
   "accountManagementTimeout": "服务器管理请求超时。可以重新打开页面查询状态。",
+  "accountManagementRechecking": "操作结果未知，正在核对当前状态。不会重复提交。",
   "accountManagementUnknown": "操作结果未知。请查询当前状态后再决定是否重试。",
   "accountNickname": "昵称",
   "accountNicknameFailed": "服务器未接受此昵称，请避开敏感词并更换昵称。",

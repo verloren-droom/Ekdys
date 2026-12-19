@@ -19,6 +19,7 @@
   "accountMailbox": "Email",
   "accountManagementFailed": "The management request did not complete. Refresh the service status.",
   "accountManagementTimeout": "The server management request timed out. Reopen this page to check its status.",
+  "accountManagementRechecking": "The result is uncertain. Checking the current state without resubmitting.",
   "accountManagementUnknown": "The result is unknown. Check the current state before retrying.",
   "accountNickname": "Nickname",
   "accountNicknameFailed": "The server declined this nickname. Choose a different name without blocked words.",

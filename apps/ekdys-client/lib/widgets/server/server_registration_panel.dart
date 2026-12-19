@@ -1,13 +1,14 @@
-import '../../navigation/navigation_badge.dart';
-import '../navigation/navigation_badge.dart';
-import '../client_notice.dart';
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
-import '../../strings.dart';
 import '../../navigation/client_page.dart';
+import '../../navigation/navigation_badge.dart';
+import '../../strings.dart';
+import '../client_notice.dart';
+import '../navigation/navigation_badge.dart';
 import '../page_layout.dart';
 import '../settings/settings_row.dart';
 import 'registration_mail_editor.dart';
@@ -76,18 +77,22 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
   }
 
   Future<void> _decide(String id, bool approved) async {
-    final confirmed = await _management!.decideRegistration(
-      id,
-      approve: approved,
-    );
-    if (!_current || !confirmed) return;
-    setState(
-      () => _applications = [
+    String? next;
+    await _run(() async {
+      final confirmed = await _management!.decideRegistration(
+        id,
+        approve: approved,
+      );
+      if (!_current || !confirmed) return;
+      final remaining = [
         for (final row in _applications!)
           if (row.id != id) row,
-      ],
-    );
-    if (_applications!.isEmpty && _next != null) await _list(after: _next);
+      ];
+      if (remaining.isEmpty) next = _next;
+      setState(() => _applications = next == null ? remaining : null);
+    }, write: true);
+    // Paging is a separate read. Leave its cursor available if it fails.
+    if (next != null) await _run(() => _list(after: next));
   }
 
   Future<void> _run(Future<void> Function() work, {bool write = false}) async {
@@ -99,11 +104,13 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
       if (!mounted || !_current) return;
       final s = widget.strings;
       final code = error is PlatformException ? error.code : null;
-      await showClientError(
+      final notice = showClientError(
         context,
         s,
         switch (code) {
-          'account_management_unknown' => s.accountManagementUnknown,
+          'account_management_unknown' when write =>
+            s.accountManagementRechecking,
+          'registration_request_missing' => s.registrationRequestMissing,
           'account_connection_failed' => s.registrationMailConnectionFailed,
           'account_management_timeout' => s.accountManagementTimeout,
           'registration_approval_busy' => s.registrationMailBusy,
@@ -113,23 +120,25 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             ? ErrorPresentation.dialog
             : ErrorPresentation.timedToast,
       );
-      if (write &&
-          _current &&
-          (code == 'account_management_unknown' ||
-              code == 'registration_request_missing')) {
-        // A second administrator may have decided already. Discard the stale
-        // controls and resolve the authoritative state with a read only.
-        final applications = widget.page == ClientPage.registrationApplications;
-        setState(() {
-          _loading = false;
-          _applications = null;
-          _required = null;
-          _next = null;
-        });
-        await _run(applications ? _list : _policy);
+      if (!write ||
+          (code != 'account_management_unknown' &&
+              code != 'registration_request_missing')) {
+        unawaited(notice);
+        return;
       }
+      setState(() {
+        _applications = null;
+        _required = null;
+        _next = null;
+      });
+      await reloadAdminPanel(
+        notice: notice,
+        read: widget.page == ClientPage.registrationApplications
+            ? _list
+            : _policy,
+      );
     } finally {
-      if (_current && _loading) setState(() => _loading = false);
+      if (_current) setState(() => _loading = false);
     }
   }
 
@@ -250,7 +259,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: OutlinedButton(
-                onPressed: busy ? null : () => _run(_list),
+                onPressed: busy ? null : () => _run(() => _list(after: _next)),
                 child: Text(s.retryManagement),
               ),
             ),
@@ -401,12 +410,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
                         ? s.registrationApprove
                         : s.registrationReject,
                     icon: Icon(approved ? Icons.check : Icons.close),
-                    onPressed: busy
-                        ? null
-                        : () => _run(
-                            () => _decide(row.id, approved),
-                            write: true,
-                          ),
+                    onPressed: busy ? null : () => _decide(row.id, approved),
                   ),
               ],
             ),
