@@ -202,13 +202,9 @@ fn serve_logins(
         let lifetime = live::Lifetime::new(Instant::now());
         lifetime.cap(expires);
         let network = Control::for_live(&lifetime, &stopping);
-        let result = UserDirectory::serve_shared_password_session(
-            directory,
-            listener,
-            transport.clone(),
-            &network,
-            control,
-        );
+        let result = transport.accept(listener, &network).and_then(|connection| {
+            UserDirectory::serve_shared_password_session(directory, connection, &network, control)
+        });
         if let Err(code) = result
             && !stopping()
             && Instant::now() < expires
