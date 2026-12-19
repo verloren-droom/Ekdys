@@ -58,6 +58,15 @@ mod platform;
 pub(super) struct Socket {
     transport: platform::Transport,
     pub(super) control: IoControl,
+    read_mode: ReadMode,
+}
+
+/// HTTP and TLS handshakes can wait inside Read. A WebSocket holds a shared
+/// mailbox reservation during parsing, so its transport yields before waiting.
+enum ReadMode {
+    Blocking,
+    Probe,
+    Waiting,
 }
 
 /// The connection owner alone can change its deadlines or bind a session.
@@ -78,6 +87,7 @@ impl Socket {
     ) -> io::Result<Self> {
         Ok(Self {
             transport: platform::Transport::new(tcp)?,
+            read_mode: ReadMode::Blocking,
             control: IoControl {
                 deadline,
                 write_deadline: deadline,
@@ -102,6 +112,26 @@ impl Socket {
         self.control.timeout(false)?;
         self.transport
             .bind_outbound(&self.control, capacity, metrics)
+    }
+
+    pub(super) fn begin_websocket_reads(&mut self) {
+        self.read_mode = ReadMode::Probe;
+    }
+
+    /// Parser budget yields and buffered data need another turn immediately.
+    /// Only an actual empty transport read should wait for a notification.
+    pub(super) fn input_ready(&mut self) -> io::Result<bool> {
+        if !matches!(self.read_mode, ReadMode::Waiting) {
+            return Ok(true);
+        }
+        match self.transport.wait_readable(&self.control) {
+            Ok(()) => {
+                self.read_mode = ReadMode::Probe;
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -138,7 +168,15 @@ impl Read for Socket {
         if out.is_empty() {
             return Ok(0);
         }
-        self.transport.read(&self.control, out)
+        if matches!(self.read_mode, ReadMode::Blocking) {
+            return self.transport.read(&self.control, out);
+        }
+        let result = self.transport.read_available(&self.control, out);
+        self.read_mode = match &result {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => ReadMode::Waiting,
+            _ => ReadMode::Probe,
+        };
+        result
     }
 }
 

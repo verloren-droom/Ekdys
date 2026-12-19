@@ -121,6 +121,12 @@ impl Transport {
         }
     }
 
+    #[cfg(not(unix))]
+    pub(super) fn wait_readable(&self, control: &IoControl) -> io::Result<()> {
+        // A native timed read has already waited on fallback targets.
+        control.timeout(false).map(|_| ())
+    }
+
     pub(super) fn read_available(
         &mut self,
         control: &IoControl,

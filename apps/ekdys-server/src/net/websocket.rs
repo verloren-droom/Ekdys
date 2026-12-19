@@ -288,6 +288,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         return Err("actor_busy");
     }
     lease.registered = true;
+    ws.get_mut().tls.sock.begin_websocket_reads();
     let mut rate_limit = RateLimit::new(shared.limits.messages_per_second);
     while !shared.shutdown.load(Ordering::Acquire) && !close.load(Ordering::Acquire) {
         let valid = shared
@@ -299,6 +300,9 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
             break;
         }
         ws.get_mut().tls.sock.control.write_deadline = Instant::now() + WRITE_TIME;
+        // After a full write turn there may still be output, even if the
+        // queue's empty-to-readable notification was already acknowledged.
+        let mut drained = false;
         for _ in 0..8 {
             match inbox.try_recv() {
                 Ok(mut text) => {
@@ -344,8 +348,26 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
                     });
                     result.map_err(|_| "websocket_write_failed")?;
                 }
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => {
+                    drained = true;
+                    break;
+                }
                 Err(TryRecvError::Disconnected) => return Ok(()),
+            }
+        }
+        if drained {
+            match ws.get_mut().tls.sock.input_ready() {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::ConnectionAborted
+                    ) =>
+                {
+                    break;
+                }
+                Err(_) => return Err("websocket_read_failed"),
             }
         }
         // Reserve capacity before consuming another business frame. The same
@@ -438,6 +460,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
                 result.map_err(|_| "actor_busy")?;
             }
             Ok(Message::Close(_)) => {
+                drop(permit);
                 // tungstenite queues the close acknowledgement while reading;
                 // flush it before releasing the authenticated connection lease.
                 ws.get_mut().tls.sock.control.write_deadline = Instant::now() + WRITE_TIME;
@@ -452,6 +475,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
             }
             Ok(Message::Binary(_)) => return Err("binary_not_supported"),
             Ok(_) => {
+                drop(permit);
                 if !rate_limit.allow(Instant::now()) {
                     shared.metrics.update(|m| {
                         m.message_rate_rejected = m.message_rate_rejected.saturating_add(1);

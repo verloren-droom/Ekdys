@@ -64,6 +64,44 @@ fn exchange(fixture: &Fixture, client: &mut Connected, value: &str) {
     respond(client, "synthetic-response");
 }
 
+#[test]
+fn idle_and_fragmented_connections_leave_the_single_actor_slot_available() {
+    let fixture = Fixture::with_limits(
+        from_tokens([&"1".repeat(64), &"2".repeat(64)]),
+        ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
+        serde_json::from_str(r#"{"actorQueue":1}"#).unwrap(),
+    );
+    let mut first = connect(&fixture, &fixture.login(), 1);
+    let second = fixture.login_subject(2);
+    first
+        .ws
+        .send(Message::Frame(Frame::message(
+            b"held-".to_vec(),
+            OpCode::Data(Data::Text),
+            false,
+        )))
+        .unwrap();
+    // A pong establishes that the first fragment reached the parser.
+    first.ws.send(Message::Ping(vec![1].into())).unwrap();
+    assert_eq!(first.ws.read().unwrap(), Message::Pong(vec![1].into()));
+    let mut peer = connect(&fixture, &second, 2);
+    exchange(&fixture, &mut peer, "active-peer");
+    respond(&mut first, "before-continuation");
+    first
+        .ws
+        .send(Message::Frame(Frame::message(
+            b"input".to_vec(),
+            OpCode::Data(Data::Continue),
+            true,
+        )))
+        .unwrap();
+    assert_input(&fixture, &first, "held-input");
+    exchange(&fixture, &mut first, "first-again");
+    exchange(&fixture, &mut peer, "peer-again");
+    assert_eq!(fixture.actor_metrics.snapshot().peak_queue_depth, 1);
+    assert_eq!(fixture.actor_metrics.snapshot().full, 0);
+}
+
 fn close(fixture: &Fixture, mut client: Connected) {
     client.ws.close(None).unwrap();
     assert!(matches!(client.ws.read(), Ok(Message::Close(None))));

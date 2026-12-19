@@ -110,6 +110,28 @@ impl Transport {
         }
     }
 
+    pub(super) fn read_available(
+        &mut self,
+        control: &IoControl,
+        out: &mut [u8],
+    ) -> io::Result<usize> {
+        control.timeout(false)?;
+        self.tcp.read(out)
+    }
+
+    pub(super) fn wait_readable(&mut self, control: &IoControl) -> io::Result<()> {
+        let timeout = control.timeout(false)?;
+        // The poll may report both TCP and outbound. Probe the socket on
+        // every edge, even when the queued wake won the current turn.
+        if std::mem::take(&mut self.outbound_pending)
+            || self.wait(false, timeout)?
+            || !self.events.is_empty()
+        {
+            return Ok(());
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+
     pub(super) fn write(&mut self, control: &IoControl, bytes: &[u8]) -> io::Result<usize> {
         control.timeout(true)?;
         let result = self.tcp.write(bytes);
