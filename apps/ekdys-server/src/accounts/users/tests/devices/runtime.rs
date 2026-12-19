@@ -150,13 +150,27 @@ fn account_cli_checks_live_revocation_through_isolated_continuation_and_recovers
                     "{}",
                     String::from_utf8_lossy(&output.stderr)
                 );
+                assert!(output.stderr.is_empty());
                 assert_eq!(&*remote.unwrap(), b"synthetic request");
                 assert_eq!(result[0], 5);
                 let value: serde_json::Value = serde_json::from_slice(&result[5..]).unwrap();
                 assert_eq!(value["payloadHex"], encode_hex(b"ylper etomer"));
             } else {
                 assert!(!output.status.success());
-                assert_eq!(output.stderr, b"peer_account_revoked\n");
+                let diagnostic = output
+                    .stderr
+                    .strip_suffix(b"\npeer_account_revoked\n")
+                    .expect("the final status must report revocation");
+                assert!(diagnostic.len() + 1 < 1024 && !diagnostic.contains(&b'\n'));
+                let failure = diagnostic.strip_prefix(b"worker_interaction ").unwrap();
+                assert_eq!(
+                    ekdys_core::parse_json(std::str::from_utf8(failure).unwrap()).unwrap(),
+                    serde_json::json!({
+                        "cause": {"stage":"host_exchange","code":"host_exchange_failed"},
+                        "prior": null,
+                        "worker": null,
+                    })
+                );
                 assert!(result.is_empty());
                 assert!(remote.is_err());
             }
