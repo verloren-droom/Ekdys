@@ -1,5 +1,6 @@
 //! One bounded, private delivery under both original current-record owners.
 use super::*;
+mod page;
 use crate::accounts::AdministratorSession;
 use ekdys_peer::{account::management, current::Client};
 use serde_json::{Value, json};
@@ -244,64 +245,8 @@ impl UserInspection {
         page: &management::UserPage,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
-        let after = page
-            .after
-            .as_deref()
-            .and_then(ekdys_core::encoding::parse_user_id);
-        let query = page.query.as_ref().map(|query| query.to_ascii_lowercase());
         self.with_profiles(check, |directory, _, _| {
-            let mut rows: Vec<_> = directory
-                .users
-                .iter()
-                .filter(|user| after.is_none_or(|after| user.id > after))
-                .filter(|user| {
-                    query.as_ref().is_none_or(|query| {
-                        if query.contains('@') {
-                            user.email.eq_ignore_ascii_case(query)
-                        } else {
-                            format!("user:{}", encode_hex(&user.id)).contains(query)
-                        }
-                    })
-                })
-                .map(|user| (user.id, Ok(user.enabled)))
-                .collect();
-            let limit = management::USER_PAGE_SIZE;
-            rows.sort_unstable_by_key(|(id, _)| *id);
-            rows.truncate(limit + 1);
-            if !query.as_ref().is_some_and(|query| query.contains('@')) {
-                for (&id, &status) in directory
-                    .history
-                    .deletions
-                    .iter()
-                    .filter(|(id, _)| after.is_none_or(|after| **id > after))
-                {
-                    if rows.len() > limit && id > rows[limit].0 {
-                        break;
-                    }
-                    if query
-                        .as_ref()
-                        .is_none_or(|query| format!("user:{}", encode_hex(&id)).contains(query))
-                    {
-                        let index = rows.partition_point(|(current, _)| *current < id);
-                        rows.insert(index, (id, Err(status)));
-                        rows.truncate(limit + 1);
-                    }
-                }
-            }
-            let next =
-                (rows.len() > limit).then(|| format!("user:{}", encode_hex(&rows[limit - 1].0)));
-            let users: Vec<_> = rows
-                .into_iter()
-                .take(limit)
-                .map(|(id, state)| {
-                    let id = format!("user:{}", encode_hex(&id));
-                    match state {
-                        Ok(enabled) => json!({"id":id, "enabled":enabled}),
-                        Err(status) => json!({"id":id, "status":status.label()}),
-                    }
-                })
-                .collect();
-            Ok(json!({"state":"listed", "next":next, "users":users}))
+            page::list(&directory.users, &directory.history.deletions, page, check)
         })
     }
 

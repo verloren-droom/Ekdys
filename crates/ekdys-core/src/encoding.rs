@@ -40,13 +40,18 @@ pub fn decode_hex(value: &str, decoded: &mut [u8]) -> Option<()> {
 /// Encode public metadata into one canonical string. Secret output needs a
 /// caller-owned zeroizing buffer instead of this ordinary returned String.
 pub fn encode_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);
+    append_hex(&mut encoded, bytes);
+    encoded
+}
+
+/// Append public metadata to an existing buffer, e.g. a prefixed identifier.
+pub fn append_hex(encoded: &mut String, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     for byte in bytes {
         encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
         encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
-    encoded
 }
 
 #[cfg(test)]
@@ -57,6 +62,9 @@ mod tests {
     fn canonical_bytes_and_malformed_input_do_not_change_later_decoding() {
         let bytes = std::array::from_fn::<_, 256, _>(|n| n as u8);
         let text = encode_hex(&bytes);
+        let mut prefixed = String::from("prefix:");
+        append_hex(&mut prefixed, &bytes);
+        assert_eq!(&prefixed[7..], text);
         assert_eq!(text.len(), 512);
         assert_eq!(parse_hex::<256>(&text), Some(bytes));
         for invalid in ["0", "000", "aA", "ff\n", " ff", "é", "ｆ", "0\0"] {
