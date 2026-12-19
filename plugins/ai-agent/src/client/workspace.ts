@@ -1,22 +1,22 @@
 import {
-  displayTitle, formatMessage, languageAlternatives, languageMessages, utf8Bytes, validUnicode,
-  type DeviceResult, type LanguageTable, type WidgetAction, type WidgetHandler,
-  type WidgetLocalization, type WidgetSnapshot, type WidgetView,
+  displayTitle, localizeWidget, utf8Bytes, validUnicode,
+  type DeviceResult, type WidgetAction, type WidgetHandler,
+  type MessageKey, type WidgetMessage, type WidgetSnapshot, type WidgetText, type WidgetView,
 } from "@ekdys/plugin-sdk";
 import {
   providerIds, providerName, validGateway,
   type catalogRequest, type modelRequest, type readCatalog, type readReply,
   type Catalog, type Connection, type Model, type Provider,
 } from "./providers.js";
-type Messages = (typeof import("./languages/en.json"))["messages"];
-declare const EKDYS_LANGUAGES: LanguageTable<Messages>;
+import { i18n, type Messages } from "./i18n/messages.js";
+
 type Requests = {catalog: typeof catalogRequest; model: typeof modelRequest};
 type ModelSource = {
   requests?: Requests;
   catalog: typeof readCatalog;
   reply(model: Model, question: string, result?: DeviceResult): ReturnType<typeof readReply> | null;
 };
-type Notice = keyof Messages;
+type Notice = MessageKey<Messages>;
 type Stage = "offline" | "workspace" | "history" | "record" | "settings" | "endpoint" | "credential" | "models";
 type Turn = {question: string; answer: string; model: Model};
 type State = {
@@ -48,15 +48,16 @@ const providerLabel = (provider: Provider, text: Messages) =>
   provider === "custom" ? text.customGateway : providerName(provider);
 const modelLabel = (model: Model, text: Messages) => `${providerLabel(model.provider, text)} · ${model.model}`;
 
-function inputUsage(state: State, text: Messages) {
+function inputUsage(state: State, text: WidgetText<Messages>) {
+  const usage = (message: WidgetMessage<Messages>) => text("page.composer-status", message);
   const {inputTokens, model, catalog} = state;
-  if (inputTokens === null) return {label: text.usageUnavailable};
+  if (inputTokens === null) return {label: usage("usageUnavailable")};
   const limit = model && catalog?.limits && Object.hasOwn(catalog.limits, model)
     ? catalog.limits[model] : undefined;
-  if (!limit) return {label: formatMessage(text.usageCount, { tokens: inputTokens })};
+  if (!limit) return {label: usage(m => m.usageCount({ tokens: inputTokens }))};
   const percentage = Math.round(inputTokens / limit * 100);
   return {
-    label: formatMessage(text.usageRatio, { tokens: inputTokens, limit, percent: percentage }),
+    label: usage(m => m.usageRatio({ tokens: inputTokens, limit, percent: percentage })),
     progress: Math.min(10_000, Math.round(inputTokens / limit * 10_000)),
   };
 }
@@ -67,25 +68,27 @@ function modelResults(state: State) {
   const offset = page * MODELS_PER_PAGE;
   const end = offset + MODELS_PER_PAGE;
   const visible: [number, string][] = [];
-  let matches = 0;
-  for (const [index, model] of state.catalog!.models.entries()) {
-    if (search && (!search.query || !model.toLowerCase().includes(search.query))) continue;
-    if (matches === end) return {visible, hasPrevious: page > 0, hasNext: true};
-    if (matches >= offset) visible.push([index, model]);
-    matches++;
+  const models = state.catalog!.models;
+  const hasPrevious = page > 0;
+  if (!search) {
+    for (let i = offset; i < end && i < models.length; i++) visible.push([i, models[i]!]);
+    return {visible, hasPrevious, hasNext: end < models.length};
   }
-  return {
-    visible,
-    hasPrevious: page > 0,
-    hasNext: false,
-  };
+  if (!search.query) return {visible, hasPrevious, hasNext: false};
+  let matches = 0;
+  for (const [index, model] of models.entries()) {
+    if (!model.toLowerCase().includes(search.query)) continue;
+    if (matches === end) return {visible, hasPrevious, hasNext: true};
+    if (matches++ >= offset) visible.push([index, model]);
+  }
+  return {visible, hasPrevious, hasNext: false};
 }
 
 function catalogPage(modelIndex: number): number {
   return Math.floor(Math.max(0, modelIndex) / MODELS_PER_PAGE);
 }
 
-function questionLabel(question: string, index: number, text: Messages): string {
+function questionLabel(question: string, index: number, text: WidgetText<Messages>): string {
   let preview = question;
   if (utf8Bytes(question) > 128) {
     let prefix = "";
@@ -97,46 +100,48 @@ function questionLabel(question: string, index: number, text: Messages): string 
     }
     preview = `${prefix.trimEnd()}…`;
   }
-  return displayTitle(preview) ? preview : formatMessage(text.questionNumber, { number: index + 1 });
+  return displayTitle(preview) ? preview :
+    text(`action.${recordActionId(index)}`, m => m.questionNumber({ number: index + 1 }));
 }
 
-function renderView(state: State, text: Messages, notice?: Notice, requests?: Requests): WidgetView {
-  if (state.stage === "offline") return {page: {type: "compose", title: text.title}, text: text.denied, actions: []};
+function renderView(state: State, text: WidgetText<Messages>, notice?: Notice, requests?: Requests): WidgetView {
+  const { action } = text;
+  const title = (message: Notice) => text("page.title", message);
+  const body = (message: Notice) => text("text", message);
+  if (state.stage === "offline") return {page: {type: "compose", title: title("title")}, text: body("denied"), actions: []};
   const {stage, connection, model} = state;
   const profile = connection && model ? {...connection, model} : null;
-  const back = {id: "back", label: text.backToWorkspace};
-  const previous = {id: "previous", label: text.previous};
-  const history: WidgetAction = {id: "history", label: text.recentQuestions, icon: "history"};
-  const newQuestion: WidgetAction = {id: "new-question", label: text.newQuestion, icon: "add"};
+  const back = () => action("back", "backToWorkspace");
+  const previous = () => action("previous", "previous");
+  const history = () => action("history", "recentQuestions", "history");
+  const newQuestion = () => action("new-question", "newQuestion", "add");
   let view: WidgetView;
   switch (stage) {
     case "workspace": {
-      const page = {type: "compose" as const, title: text.title};
-      const settings: WidgetAction = {
-        id: "settings", label: profile ? text.modelSettings : text.chooseProvider, icon: "tune",
-      };
-      const models = {id: "models", label: model ?? text.chooseModel};
+      const page = {type: "compose" as const, title: title("title")};
+      const settings = action("settings", profile ? "modelSettings" : "chooseProvider", "tune");
+      const models = () => model ? {id: "models", label: model} : action("models", "chooseModel");
       const current = state.showLatest ? state.turns[0] : undefined;
       view = profile ? {
-        page: {...page, detail: providerLabel(profile.provider, text), headerAction: settings.id,
-          composerAction: models.id, composerStatus: inputUsage(state, text)},
-        text: current?.answer ?? text.emptyQuestion,
+        page: {...page, detail: text("page.detail", m => providerLabel(profile.provider, m)), headerAction: settings.id,
+          composerAction: "models", composerStatus: inputUsage(state, text)},
+        text: current?.answer ?? body("emptyQuestion"),
         items: current ? [{id: "question", text: current.question}] : [],
-        actions: [settings, models],
-        input: {id: "ask", label: text.writeQuestion, maxBytes: QUESTION_BYTES,
+        actions: [settings, models()],
+        input: {id: "ask", label: text("input", "writeQuestion"), maxBytes: QUESTION_BYTES,
           ...(requests && {https: requests.model(profile, profile.model, "send")})},
       } : {
-        page, text: text.welcome, actions: connection ? [models, settings] : [settings],
+        page, text: body("welcome"), actions: connection ? [models(), settings] : [settings],
       };
-      if (state.turns.length) view.actions.push(history);
-      if (current) view.actions.push(newQuestion);
+      if (state.turns.length) view.actions.push(history());
+      if (current) view.actions.push(newQuestion());
       break;
     }
     case "history":
       view = {
-        page: {type: "form", title: text.recentQuestions, backAction: back.id, headerAction: newQuestion.id},
+        page: {type: "form", title: title("recentQuestions"), backAction: "back", headerAction: "new-question"},
         text: "",
-        actions: [back, newQuestion, ...state.turns.map((turn, index) => ({
+        actions: [back(), newQuestion(), ...state.turns.map((turn, index) => ({
           id: recordActionId(index), label: questionLabel(turn.question, index, text),
         }))],
       };
@@ -144,41 +149,41 @@ function renderView(state: State, text: Messages, notice?: Notice, requests?: Re
     case "record": {
       const turn = state.turns[state.recordIndex!]!;
       view = {
-        page: {type: "compose", title: text.questionRecord, detail: modelLabel(turn.model, text), backAction: history.id},
-        text: turn.answer, items: [{id: "question", text: turn.question}], actions: [history],
+        page: {type: "compose", title: title("questionRecord"), detail: text("page.detail", m => modelLabel(turn.model, m)), backAction: "history"},
+        text: turn.answer, items: [{id: "question", text: turn.question}], actions: [history()],
       };
       break;
     }
     case "settings": {
       view = {
-        page: {type: "form", title: text.modelSettings, backAction: back.id},
-        text: text.chooseProvider, items: [],
+        page: {type: "form", title: title("modelSettings"), backAction: "back"},
+        text: body("chooseProvider"), items: [],
         actions: [...providerIds.map(id => ({
-          id, label: providerLabel(id, text),
+          id, label: text(`action.${id}`, m => providerLabel(id, m)),
           ...(id === "custom" ? {icon: "globe" as const} : requests && {https: requests.catalog({provider: id})}),
-        })), back],
+        })), back()],
       };
       if (profile) {
-        view.items!.push({id: "active", text: text.activeModel.replace("{model}", () => modelLabel(profile, text))});
+        view.items!.push({id: "active", text: text("item.active", m => m.activeModel({ model: modelLabel(profile, m) }))});
       }
       break;
     }
     case "endpoint":
       view = {
-        page: {type: "form", title: text.customGateway, backAction: previous.id},
-        text: text.gatewayAddress, actions: [previous],
-        input: {id: "endpoint", label: text.httpsAddress, maxBytes: 240},
+        page: {type: "form", title: title("customGateway"), backAction: "previous"},
+        text: body("gatewayAddress"), actions: [previous()],
+        input: {id: "endpoint", label: text("input", "httpsAddress"), maxBytes: 240},
       };
       break;
     case "credential":
       view = {
-        page: {type: "form", title: text.customGateway, backAction: previous.id},
-        text: text.connectModel,
+        page: {type: "form", title: title("customGateway"), backAction: "previous"},
+        text: body("connectModel"),
         items: [{id: "recipient", text: state.draftUrl!}],
         actions: [{
-          id: "configure", label: text.setKey, icon: "key",
+          ...action("configure", "setKey", "key"),
           ...(requests && {https: requests.catalog({provider: "custom", url: state.draftUrl!})}),
-        }, previous],
+        }, previous()],
       };
       break;
     case "models": {
@@ -188,59 +193,40 @@ function renderView(state: State, text: Messages, notice?: Notice, requests?: Re
         id: modelActionId(index), label: id, ...(requests && {https: requests.model(connection!, id, "select")}),
       }));
       if (search) {
-        const closeSearch = {id: "back-to-models", label: text.backToModels};
+        const closeSearch = action("back-to-models", "backToModels");
         view = {
-          page: {type: "form", title: text.searchModels, backAction: closeSearch.id,
-            ...(search.query ? {detail: text.modelSearchQuery.replace("{query}", search.query)} : {})},
-          text: search.query && !options.length ? text.noMatchingModels : "",
+          page: {type: "form", title: title("searchModels"), backAction: closeSearch.id,
+            ...(search.query ? {detail: text("page.detail", m => m.modelSearchQuery({ query: search.query }))} : {})},
+          text: search.query && !options.length ? body("noMatchingModels") : "",
           actions: [closeSearch, ...options],
-          input: {id: "model-query", label: text.modelName, maxBytes: MODEL_QUERY_BYTES},
+          input: {id: "model-query", label: text("input", "modelName"), maxBytes: MODEL_QUERY_BYTES},
         };
       } else {
-        const chooseProvider = {id: "settings", label: text.chooseProvider, icon: "tune" as const};
+        const chooseProvider = action("settings", "chooseProvider", "tune");
         const refresh: WidgetAction = {
-          id: "refresh-models", label: text.refreshModels, icon: "refresh",
+          ...action("refresh-models", "refreshModels", "refresh"),
           ...(requests && {https: requests.catalog(connection!, "read")}),
         };
-        const openSearch: WidgetAction = {id: "search-models", label: text.searchModels, icon: "search"};
+        const openSearch: WidgetAction = action("search-models", "searchModels", "search");
         const selectedAction = options.find(option => option.label === model)?.id;
         view = {
-          page: {type: model ? "menu" : "form", title: text.chooseModel, detail: providerLabel(connection!.provider, text),
-            backAction: back.id, headerAction: chooseProvider.id, ...(selectedAction ? {selectedAction} : {})},
-          text: state.catalog!.more ? text.partialCatalog : "",
-          actions: [back, chooseProvider, openSearch, refresh, ...options],
+          page: {type: model ? "menu" : "form", title: title("chooseModel"), detail: text("page.detail", m => providerLabel(connection!.provider, m)),
+            backAction: "back", headerAction: chooseProvider.id, ...(selectedAction ? {selectedAction} : {})},
+          text: state.catalog!.more ? body("partialCatalog") : "",
+          actions: [back(), chooseProvider, openSearch, refresh, ...options],
         };
       }
-      if (results.hasPrevious) view.actions.push({id: "previous-models", label: text.previousModels});
-      if (results.hasNext) view.actions.push({id: "next-models", label: text.nextModels});
+      if (results.hasPrevious) view.actions.push(action("previous-models", "previousModels"));
+      if (results.hasNext) view.actions.push(action("next-models", "nextModels"));
       break;
     }
   }
-  if (notice) view.page!.notice = text[notice];
+  if (notice) view.page!.notice = text("page.notice", notice);
   return view;
 }
 
-function viewLocalization(base: WidgetView, translated: WidgetView): WidgetLocalization {
-  const labels: Record<string, string> = {};
-  const add = (key: string, original?: string | null, localized?: string | null) => {
-    if (localized != null && localized !== original) labels[key] = localized;
-  };
-  add("page.title", base.page?.title, translated.page?.title);
-  add("page.detail", base.page?.detail, translated.page?.detail);
-  add("page.notice", base.page?.notice, translated.page?.notice);
-  add("page.composer-status", base.page?.composerStatus?.label, translated.page?.composerStatus?.label);
-  add("input", base.input?.label, translated.input?.label);
-  translated.actions.forEach((action, index) => {
-    add(`action.${action.id}`, base.actions[index]?.label, action.label);
-  });
-  translated.items?.forEach((item, index) => add(`item.${item.id}`, base.items?.[index]?.text, item.text));
-  return {...(translated.text === base.text ? {} : {text: translated.text}), labels};
-}
-
 function snapshot(state: State, requests?: Requests, notice?: Notice): WidgetSnapshot {
-  const view = renderView(state, languageMessages(EKDYS_LANGUAGES), notice, requests);
-  view.localizations = languageAlternatives(EKDYS_LANGUAGES, messages =>
-    viewLocalization(view, renderView(state, messages, notice)));
+  const view = localizeWidget(i18n, text => renderView(state, text, notice, requests));
   return {widgetVersion: 1, state, view};
 }
 
@@ -288,7 +274,9 @@ export function workspace(source: ModelSource | null): WidgetHandler {
     const id = event.action, value = event.value?.trim() ?? "", result = event.deviceResult;
     const requestFailed = source.requests && result?.status !== "ok";
     const recordIndex = state.stage === "history" ? state.turns.findIndex((_, index) => recordActionId(index) === id) : -1;
-    const modelList = state.stage === "models" ? modelResults(state) : undefined;
+    const choosingModel = state.stage === "models";
+    const modelList = choosingModel && (id.startsWith("select-model-") || id === "next-models" || id === "previous-models")
+      ? modelResults(state) : undefined;
     const search = state.modelSearch;
     const selectedModel = modelList?.visible.find(([index]) => modelActionId(index) === id)?.[1];
     const provider = state.stage === "settings" ? providerIds.find(provider => provider === id) : undefined;
@@ -301,7 +289,7 @@ export function workspace(source: ModelSource | null): WidgetHandler {
     } else if (recordIndex >= 0) {
       state.recordIndex = recordIndex;
       state.stage = "record";
-    } else if (id === "settings" && (state.stage === "workspace" || (modelList && !search))) {
+    } else if (id === "settings" && (state.stage === "workspace" || (choosingModel && !search))) {
       state.stage = "settings";
     } else if (id === "models" && state.stage === "workspace" && state.catalog) {
       state.stage = "models";
@@ -332,7 +320,7 @@ export function workspace(source: ModelSource | null): WidgetHandler {
       state.draftUrl = null;
       state.modelPage = 0;
       state.stage = "models";
-    } else if (id === "search-models" && modelList && !search) {
+    } else if (id === "search-models" && choosingModel && !search) {
       state.modelSearch = {query: "", page: 0};
     } else if (id === "model-query" && search) {
       if (value.length > MODEL_QUERY_BYTES || !/^[A-Za-z0-9._-]+$/u.test(value)) {
@@ -341,7 +329,7 @@ export function workspace(source: ModelSource | null): WidgetHandler {
       state.modelSearch = {query: value.toLowerCase(), page: 0};
     } else if (id === "back-to-models" && search) {
       delete state.modelSearch;
-    } else if (id === "refresh-models" && modelList && !search && state.connection) {
+    } else if (id === "refresh-models" && choosingModel && !search && state.connection) {
       if (requestFailed) return respond(state, failure(result, true));
       const catalog = source.catalog(state.connection.provider, result);
       if (!catalog) return respond(state, "invalidCatalog");

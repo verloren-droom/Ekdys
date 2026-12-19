@@ -696,7 +696,7 @@ class _AccountPanelState extends State<AccountPanel>
                     ),
                   SelectableText(
                     widget.owner,
-                    semanticsLabel: '${s.accountUserId} ${widget.owner}',
+                    semanticsLabel: '${s.account} ${widget.owner}',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color:

@@ -1,50 +1,20 @@
-import { languageAlternatives, parseJsonValue, utf8Bytes, type WidgetInput, type WidgetListItem, type WidgetSnapshot, type WidgetView, type JsonValue }
+import { i18n } from "./i18n/messages.js";
+import { parseJsonValue, utf8Bytes, type WidgetInput, type WidgetSnapshot, type JsonValue }
   from "@ekdys/plugin-sdk";
-import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask, type AttachmentFormat } from "../shared/attachments.js";
-import { attachmentAction, readAttachment, sendAttachment, type AttachmentUpload } from "./attachments.js";
+import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask } from "../shared/attachments.js";
+import { attachmentAction, readAttachment, sendAttachment } from "./attachments.js";
 
+import { type Preferences, type Entry, type ChatItem, type State,
+  conversationAction, nextPage, older, newer, latest, optionsAction, toggleMute, togglePin,
+  removeFriendAction, confirmRemoval, notifyMessages, send, syncConversation, sequenceOf, itemId,
+} from "./conversation.js";
+import { conversationView, optionsView } from "./conversation-view.js";
 import { accountName } from "./account-name.js";
 import { mentionHighlights } from "../shared/mentions.js";
 import { messageExcerpt } from "../shared/message-excerpt.js";
-import { MAX_TEXT_BYTES } from "../shared/limits.js";
-import { groupAction, groupDetails, groupView, returnToChat, type GroupMessages, type GroupPanel } from "./group-details.js";
-import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchMessages, type SearchState } from "./history-search.js";
-
-export type ConnectionMessages = SearchMessages & GroupMessages & Record<
-  "title" | "navigationLabel" | "emptyDirectory" | "chooseConversation" |
-  "retract" | "markRead" | "retractExpired" | "pin" | "removeFriend" | "createGroup" | "deletedAccount" |
-  "addContacts" | "requests" | "emptyConversation" | "requestFailed" | "withdrawnPreview" |
-  "nextDirectory" | "olderMessages" | "newerMessages" | "latestMessages" | "sentOutsideHistory" |
-  "sendAttachment" | "imageMessage" | "conversationOptions" | "muteConversation" | "confirmRemoveFriend" | "newMessages" | "conversationLimit" | "writeMessage",
-  string
->;
-
-type Preferences = { pinned: boolean; muted: boolean };
-type Entry = Preferences & {
-  key: string; friendship?: number; name?: string; lastMessageAt?: number;
-  lastMessageSequence?: number; lastMessagePreview?: string | null; unreadCount?: number;
-};
-type ChatItem = WidgetListItem & { attachmentSlot?: number; senderDeleted?: true; quoteAuthorDeleted?: true };
-export type State = {
-  entries: Entry[];
-  incoming: number;
-  unreadBefore?: number;
-  nextAfter: string | null;
-  selected: string | null;
-  nextBefore: number | null;
-  nextNewer: number | null;
-  messages: ChatItem[];
-  formats?: AttachmentFormat[];
-  attachmentLimit?: number | null;
-  attachmentCount?: number;
-  attachmentUpload?: AttachmentUpload;
-  search?: SearchState;
-  options?: "menu" | "removeFriend";
-  groupPanel?: GroupPanel;
-  members?: {id: string; name: string}[];
-  readThrough?: number;
-  syncDirectory?: true;
-};
+import { DIRECTORY_PAGE_SIZE, MAX_GROUP_MEMBERS, MAX_TEXT_BYTES, MESSAGE_PAGE_SIZE } from "../shared/limits.js";
+import { groupAction, groupDetails, groupView, returnToChat } from "./group-details.js";
+import { closeSearch, searchPage, searchView, selectMatch, startSearch, submitSearch, type SearchState } from "./history-search.js";
 
 export function resumableConversation(state: JsonValue): JsonValue {
   const current = state as State | null;
@@ -54,20 +24,6 @@ export function resumableConversation(state: JsonValue): JsonValue {
   return conversation;
 }
 
-export const conversationAction = "conversation";
-const nextPage = "next-page";
-const older = "older-messages";
-const newer = "newer-messages";
-const latest = "latest-messages";
-export const optionsAction = "conversation-options";
-const toggleMute = "toggle-conversation-mute";
-const togglePin = "toggle-conversation-pin";
-const removeFriendAction = "remove-friend";
-const confirmRemoval = "confirm-remove-friend";
-const notifyMessages = "notify-new-messages";
-export const send = "send-message";
-export const syncConversation = "sync-active-view";
-const maxMessages = 12;
 const emptyHistory = { selected: null, nextBefore: null, nextNewer: null, messages: [] };
 
 function fail(): never {
@@ -87,10 +43,6 @@ function text(value: JsonValue | undefined): string {
 function number(value: JsonValue | undefined): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) fail();
   return value;
-}
-
-export function sequenceOf(item: WidgetListItem): number {
-  return Number(item.id.slice(1));
 }
 
 function messageTime(sentAt: number | undefined) {
@@ -160,12 +112,6 @@ function selectorFor(entry: Entry) {
   return entry.key.startsWith("group:") ? { group: entry.key.slice(6) } : { peer: "user:" + entry.key.slice(5) };
 }
 
-function itemId(value: string) {
-  const separator = value.indexOf(":");
-  const prefix = value.slice(0, 1);
-  return prefix + BigInt("0x" + value.slice(separator + 1)).toString(36);
-}
-
 function sender(value: JsonValue | undefined): string {
   const raw = text(value);
   if (!/^user:[a-f0-9]{32}$/u.test(raw)) fail();
@@ -173,7 +119,7 @@ function sender(value: JsonValue | undefined): string {
 }
 
 function directory(raw: Record<string, JsonValue>): State {
-  if (!Array.isArray(raw.entries) || raw.entries.length > 8) fail();
+  if (!Array.isArray(raw.entries) || raw.entries.length > DIRECTORY_PAGE_SIZE) fail();
   const entries = raw.entries.map((value): Entry => {
     const item = fields(value);
     const id = key(item.key);
@@ -194,24 +140,11 @@ function directory(raw: Record<string, JsonValue>): State {
   };
 }
 
-function boundedMessages(messages: ChatItem[], keepOldest: boolean): ChatItem[] {
-  const retained: ChatItem[] = [];
-  const order = keepOldest ? messages : [...messages].reverse();
-  let bytes = 0;
-  for (const item of order) {
-    // Reserve view space for localized labels, actions and conversation rows.
-    bytes += utf8Bytes(JSON.stringify(item)) + 180;
-    if (bytes > 9500 || retained.length === maxMessages) break;
-    retained.push(item);
-  }
-  return keepOldest ? retained : retained.reverse();
-}
-
 function window(
   state: State, selected: Entry, raw: Record<string, JsonValue>, caller: string,
   keepHistory: boolean, deletedAccount: string,
 ): State {
-  if (!Array.isArray(raw.messages) || raw.messages.length > 2) fail();
+  if (!Array.isArray(raw.messages) || raw.messages.length > MESSAGE_PAGE_SIZE) fail();
   const deleted = (id: string) => Array.isArray(raw.deletedAccountIds) && raw.deletedAccountIds.includes("user:" + id);
   const messages = raw.messages.map((value): ChatItem => {
     const item = fields(value);
@@ -266,7 +199,7 @@ function window(
   const retainedEnd = state.messages.at(-1);
   const visible = keepHistory && lastSequence !== undefined && retained && retainedEnd &&
       lastSequence + 1 === sequenceOf(retained) && sequenceOf(retainedEnd) <= latestSequence
-    ? boundedMessages([...messages, ...state.messages], true)
+    ? [...messages, ...state.messages]
     : messages;
   const end = visible.at(-1);
   const nextNewer = end && sequenceOf(end) < latestSequence ? sequenceOf(end) : null;
@@ -284,7 +217,7 @@ function window(
   const attachmentCount = number(raw.maxCount);
   if (!Number.isInteger(attachmentCount) || attachmentCount < 1 || attachmentCount > MAX_ATTACHMENT_COUNT) fail();
   const members = raw.members;
-  if (selected.key.startsWith("group:") && (!Array.isArray(members) || members.length > 15 ||
+  if (selected.key.startsWith("group:") && (!Array.isArray(members) || members.length >= MAX_GROUP_MEMBERS ||
       members.some(id => typeof id !== "string" || !/^[0-9a-f]{32}$/u.test(id)))) fail();
   return {
     ...state, selected: entry.key, formats, attachmentLimit, attachmentCount, members: Array.isArray(members)
@@ -300,7 +233,7 @@ function window(
 }
 
 export function connected(
-  input: WidgetInput, fallback: string, catalogs: Record<string, ConnectionMessages>,
+  input: WidgetInput,
 ): WidgetSnapshot | { accountRequest: string } | { attachmentPart: string } | { attachmentStaged: true } | { actionRejected: true | "file_transfer_too_large" } {
   if (input.account === undefined) fail();
   const caller = sender(input.account.id);
@@ -321,7 +254,7 @@ export function connected(
   const rejected = { actionRejected: true as const };
   if (action === notifyMessages) {
     return state && input.event?.deviceResult
-      ? conversationView(state, fallback, catalogs)
+      ? conversationView(state)
       : rejected;
   }
   if (action === sendAttachment || action === readAttachment) {
@@ -342,24 +275,24 @@ export function connected(
       for (const receipt of attachment.sent) {
         next = appendSent(next, { ...receipt, accountNames: attachment.names ?? null }, { action: sendAttachment, value: ATTACHMENT_MESSAGE }, caller);
       }
-      return conversationView(next, fallback, catalogs);
+      return conversationView(next);
     }
-    return conversationView(attachment.upload === undefined ? current : { ...current, attachmentUpload: attachment.upload }, fallback, catalogs);
+    return conversationView(attachment.upload === undefined ? current : { ...current, attachmentUpload: attachment.upload });
   }
   const change = preferenceChange(action, input.event?.value);
   if (action === optionsAction) {
     if (!state || !target || result || state.search || state.groupPanel || state.options) return rejected;
-    return optionsView({ ...state, options: "menu" }, target, fallback, catalogs);
+    return optionsView({ ...state, options: "menu" }, target);
   }
   if (state?.options) {
     if (!target) return rejected;
     const { options, ...conversation } = state;
     if (action === returnToChat) {
-      return options === "removeFriend" ? optionsView({ ...conversation, options: "menu" }, target, fallback, catalogs) :
-        conversationView(conversation, fallback, catalogs);
+      return options === "removeFriend" ? optionsView({ ...conversation, options: "menu" }, target) :
+        conversationView(conversation);
     }
     if (action === removeFriendAction && target.friendship !== undefined && options === "menu" && !result) {
-      return optionsView({ ...state, options: "removeFriend" }, target, fallback, catalogs);
+      return optionsView({ ...state, options: "removeFriend" }, target);
     }
     if (options === "removeFriend" ? removeFriend : action === startSearch || action === groupDetails) {
       state = conversation;
@@ -373,7 +306,7 @@ export function connected(
   }
   if (state && target?.key.startsWith("group:") && (state.groupPanel || action === groupDetails)) {
     const { groupPanel, ...conversation } = state;
-    if (action === returnToChat) return conversationView(conversation, fallback, catalogs);
+    if (action === returnToChat) return conversationView(conversation);
     const group = target.key.slice(6);
     const nextPanel = groupAction(input, group, caller, groupPanel);
     if ("accountRequest" in nextPanel || "actionRejected" in nextPanel) return nextPanel;
@@ -382,7 +315,7 @@ export function connected(
       return conversationView({
         ...remaining, ...emptyHistory,
         entries: remaining.entries.filter(entry => entry.key !== target.key),
-      }, fallback, catalogs);
+      });
     }
     const entries = target.name === nextPanel.details.name ? conversation.entries : conversation.entries.map(entry =>
       entry.key === target.key ? { ...entry, name: nextPanel.details.name } : entry);
@@ -390,7 +323,7 @@ export function connected(
       nextPanel.details.members.filter(member => member.id !== caller)
         .map(({ id, name }) => ({ id, name }));
     const next = { ...conversation, groupPanel: nextPanel, entries, ...(members ? { members } : {}) };
-    return { widgetVersion: 1, state: next, view: groupView(nextPanel, group, caller, fallback, catalogs) };
+    return { widgetVersion: 1, state: next, view: groupView(nextPanel, group, caller) };
   }
   const search = state?.search;
   const selectedMatch = action === selectMatch ? search?.matches.find(match => "m" + match.sequence === input.event?.value) : undefined;
@@ -409,7 +342,7 @@ export function connected(
       if (!("value" in result)) return rejected;
       page = searchPage(query, fields(parseJsonValue(result.value)));
     }
-    return { widgetVersion: 1, state: { ...state, search: page }, view: searchView(page, fallback, catalogs) };
+    return { widgetVersion: 1, state: { ...state, search: page }, view: searchView(page) };
   }
   if (result === undefined) {
     if (syncing && (state?.search || state?.options)) return rejected;
@@ -472,7 +405,7 @@ export function connected(
     if (!target || syncDirectory) return rejected;
     const { members: _members, ...current } = state;
     return conversationView({ ...current, ...emptyHistory,
-      entries: current.entries.filter(entry => entry.key !== target.key) }, fallback, catalogs);
+      entries: current.entries.filter(entry => entry.key !== target.key) });
   }
   if (syncing && syncDirectory && state && projection) {
     const update = directory(projection);
@@ -482,34 +415,30 @@ export function connected(
     if (current.unreadBefore !== undefined || current.selected != null &&
         !update.entries.some(entry => entry.key === current.selected)) {
       const entries = current.entries.map(entry => update.entries.find(fresh => fresh.key === entry.key) ?? entry);
-      return conversationView({ ...current, incoming: update.incoming, entries },
-        fallback, catalogs, { notify: shouldNotify(input, state, entries) });
+      return conversationView({ ...current, incoming: update.incoming, entries }, { notify: shouldNotify(input, state, entries) });
     }
     return conversationView({ ...current, entries: update.entries,
       incoming: update.incoming, nextAfter: update.nextAfter,
-    }, fallback, catalogs, { notify: shouldNotify(input, state, update.entries) });
+    }, { notify: shouldNotify(input, state, update.entries) });
   }
   if (syncing && state && target && projection) {
-    const updated = window(state, target, projection, caller, false, catalogs[fallback]!.deletedAccount);
+    const updated = window(state, target, projection, caller, false, i18n.base.deletedAccount);
     const first = updated.messages[0], fresh = updated.messages.at(-1);
     const previous = state.messages.filter(item =>
       first && fresh && sequenceOf(item) < sequenceOf(first));
     // Keep already loaded history contiguous. The fresh tail can contain a retraction.
     if (first && previous.length && sequenceOf(previous.at(-1)!) + 1 === sequenceOf(first)) {
-      updated.messages = boundedMessages([...previous, ...updated.messages], false);
-      if (updated.messages[0]?.id !== first.id) {
-        updated.nextBefore = updated.messages[0]?.id === state.messages[0]?.id
-          ? state.nextBefore : sequenceOf(updated.messages[0]!);
-      }
+      updated.messages = [...previous, ...updated.messages];
+      updated.nextBefore = state.nextBefore;
     }
-    return conversationView({ ...updated, syncDirectory: true }, fallback, catalogs, {
+    return conversationView({ ...updated, syncDirectory: true }, {
       notify: shouldNotify(input, state, updated.entries),
     });
   }
   if (action === send && projection?.status !== "sent") return { actionRejected: true };
   if (change && state && target) {
     if (projection?.status === "full") {
-      return optionsView(state, target, fallback, catalogs, "conversationLimit");
+      return optionsView(state, target, "conversationLimit");
     }
     if (projection?.status !== "saved") return rejected;
     const saved = fields(projection.entry);
@@ -518,7 +447,7 @@ export function connected(
         (change.pinned !== undefined && confirmed.pinned !== change.pinned)) return rejected;
     const updated = { ...target, ...confirmed };
     const next = { ...state, entries: state.entries.map(entry => entry.key === target.key ? updated : entry) };
-    return optionsView(next, updated, fallback, catalogs);
+    return optionsView(next, updated);
   }
   if (removeFriend && (!state || !target || projection?.status !== "none")) return rejected;
   const expired = action === "retract" && projection?.status === "retract_expired" && projection.sequence === sequence;
@@ -562,7 +491,7 @@ export function connected(
     else if (action === "mark-read") {
       next = { ...state, readThrough: number(projection.readThrough), entries: state.entries.map(entry =>
         entry.key === target.key ? { ...entry, unreadCount: number(projection.unreadCount) } : entry) };
-    } else next = window(state, target, projection, caller, action === older, catalogs[fallback]!.deletedAccount);
+    } else next = window(state, target, projection, caller, action === older, i18n.base.deletedAccount);
   }
   if (next.search) {
     const { search: _finished, ...conversationState } = next;
@@ -572,184 +501,7 @@ export function connected(
     !next.messages.some(message => sequenceOf(message) === projection?.sequence);
   const notice = expired ? "retractExpired" : projection === null ? "requestFailed" :
     sentOutsideHistory ? "sentOutsideHistory" : undefined;
-  return conversationView(next, fallback, catalogs, { notice });
-}
-
-export function optionsView(
-  state: State, target: Entry, fallback: string, catalogs: Record<string, ConnectionMessages>,
-  notice?: "conversationLimit",
-): WidgetSnapshot {
-  const confirmingRemoval = state.options === "removeFriend";
-  const actions = (messages: ConnectionMessages): WidgetView["actions"] => [
-    { id: returnToChat, label: messages.backToConversation },
-    ...(confirmingRemoval ? [
-      { id: confirmRemoval, label: messages.removeFriend, destructive: true as const },
-    ] : [
-      { id: startSearch, label: messages.searchHistory, icon: "search" as const },
-      ...(target.key.startsWith("group:") ? [{ id: groupDetails, label: messages.groupDetails }] : []),
-      ...(target.friendship === undefined ? [] : [
-        { id: removeFriendAction, label: messages.removeFriend, destructive: true as const },
-      ]),
-    ]),
-  ];
-  const settings = (messages: ConnectionMessages) => confirmingRemoval ? [] : [
-    { id: togglePin, label: messages.pin, enabled: target.pinned },
-    { id: toggleMute, label: messages.muteConversation, enabled: target.muted },
-  ];
-  const message = (messages: ConnectionMessages) =>
-    confirmingRemoval ? messages.confirmRemoveFriend : notice ? messages[notice] : "";
-  const localize = (messages: ConnectionMessages) => ({
-    text: message(messages),
-    trayLabel: messages.title,
-    navigationLabel: messages.navigationLabel,
-    navigationEmptyText: messages.emptyDirectory,
-    labels: { "dialog.title": messages.conversationOptions,
-      ...Object.fromEntries(actions(messages).map(({ id, label }) => ["action." + id, label])),
-      ...Object.fromEntries(settings(messages).map(({ id, label }) => ["setting." + id, label])) },
-  });
-  const messages = catalogs[fallback]!;
-  return {
-    widgetVersion: 1,
-    state,
-    view: {
-      text: message(messages),
-      trayLabel: messages.title, actions: actions(messages),
-      settings: settings(messages),
-      dialog: { title: messages.conversationOptions, closeAction: returnToChat, menu: true },
-      localizations: languageAlternatives({ fallback, catalogs }, localize),
-    },
-  };
-}
-
-export function conversationView(
-  next: State, fallback: string, catalogs: Record<string, ConnectionMessages>,
-  { notice, notify, local = false }: {
-    notice?: "retractExpired" | "requestFailed" | "sentOutsideHistory" | undefined;
-    notify?: boolean;
-    local?: boolean;
-  } = {},
-): WidgetSnapshot {
-  const group = next.selected?.startsWith("group:");
-  const selected = next.entries.find(entry => entry.key === next.selected);
-  const directoryCommands = local ? [] : [
-    ["create-group", "createGroup", "groupAdd"],
-    ["add-contacts", "addContacts", "personAdd"],
-    ["requests", "requests", "inbox"],
-  ] as const;
-  const attachments = !local && next.selected !== null;
-  const directoryActions = [...directoryCommands.map(([id]) => id), ...(next.nextAfter === null ? [] : [nextPage])];
-  const pins: string[] = [];
-  let selectedId: string | null = null;
-  const navigationItems = next.entries.map(entry => {
-    const id = itemId(entry.key);
-    if (entry.key === next.selected) selectedId = id;
-    if (entry.pinned) pins.push(id);
-    return {
-      id, label: entry.name ?? (entry.key.startsWith("peer:") ? accountName(undefined, entry.key.slice(5)) : entry.key.slice(6)),
-      ...(entry.key.startsWith("group:") ? { group: true as const } : {}),
-      ...(entry.key.startsWith("peer:") ? { accountId: "user:" + entry.key.slice(5) } : {}),
-      ...(entry.lastMessagePreview === null
-        ? { detail: catalogs[fallback]!.withdrawnPreview }
-        : entry.lastMessagePreview ? { detail: entry.lastMessagePreview } : {}),
-      ...(entry.lastMessageAt === undefined ? {} : { lastMessageAt: entry.lastMessageAt }),
-      ...(entry.unreadCount === undefined ? {} : { unreadCount: entry.unreadCount }),
-      ...(entry.muted ? { indicator: { icon: "bellOff" as const, label: catalogs[fallback]!.muteConversation } } : {}),
-    };
-  });
-  const message = notice ?? (next.selected === null ? "chooseConversation" :
-    next.messages.length === 0 ? "emptyConversation" : undefined);
-  const label = (messages: ConnectionMessages) => ({
-    text: message === undefined ? "" : messages[message],
-    trayLabel: messages.title,
-    navigationLabel: messages.navigationLabel,
-    navigationEmptyText: messages.emptyDirectory,
-  });
-  const historicalLabels = next.messages.flatMap(item => [
-    ...(item.senderDeleted ? [`item.${item.id}.sender`] : []),
-    ...(item.quoteAuthorDeleted ? [`item.${item.id}.quote-author`] : []),
-  ]);
-  const localize = (messages: ConnectionMessages) => {
-    const labels = {
-      "status.requests": messages.requests,
-      "indicator.belloff": messages.muteConversation,
-      "action.retract": messages.retract,
-      "action.mark-read": messages.markRead,
-      ...Object.fromEntries(directoryCommands.map(([id,key]) => ["action."+id, messages[key]])),
-      ...Object.fromEntries(next.entries.filter(entry => entry.lastMessagePreview === null)
-        .map(entry => [`entry.${itemId(entry.key)}.detail`, messages.withdrawnPreview])),
-      ...(next.nextAfter === null ? {} : { [`action.${nextPage}`]: messages.nextDirectory }),
-      ...(next.nextBefore === null ? {} : { [`action.${older}`]: messages.olderMessages }),
-      ...(next.nextNewer === null ? {} : {
-        [`action.${newer}`]: messages.newerMessages,
-        [`action.${latest}`]: messages.latestMessages,
-      }),
-      ...(next.selected === null ? {} : { [`action.${optionsAction}`]: messages.conversationOptions }),
-      ...(next.selected === null ? {} : { input: messages.writeMessage }),
-      ...(attachments ? { "attachments.label": messages.sendAttachment } : {}),
-    };
-    return { ...label(messages), labels: {
-      ...labels,
-      ...Object.fromEntries(historicalLabels.slice(0, Math.max(0, 32 - Object.keys(labels).length))
-        .map(key => [key, messages.deletedAccount])),
-    } };
-  };
-  const messages = catalogs[fallback]!;
-  const defaultText = label(messages);
-  return {
-    widgetVersion: 1, state: next,
-    view: {
-      text: defaultText.text,
-      trayLabel: defaultText.trayLabel,
-      layout: "conversation",
-      ...(local ? {} : { syncAction: syncConversation, shortcutActions: ["create-group", "requests"] }),
-      ...(notify ? { notificationAction: notifyMessages } : {}),
-      ...(next.incoming>0 ? {statusItems:[{id:"requests",label:messages.requests,icon:"inbox",count:next.incoming,action:"requests"}]} : {}),
-      actions: [
-        ...(notify ? [{
-          id: notifyMessages, label: messages.newMessages, device: "client.notification.show" as const,
-        }] : []),
-        ...directoryCommands.map(([id, key, icon]) => ({ id, label: messages[key], icon })),
-        ...(next.nextAfter === null ? [] : [{ id: nextPage, label: messages.nextDirectory, icon: "more" as const }]),
-        ...(next.nextBefore === null ? [] : [{ id: older, label: messages.olderMessages, icon: "history" as const }]),
-        ...(next.nextNewer === null ? [] : [
-          { id: newer, label: messages.newerMessages },
-          { id: latest, label: messages.latestMessages, icon: "latest" as const },
-        ]),
-        ...(selected === undefined ? [] : [
-          { id: optionsAction, label: messages.conversationOptions, icon: "more" as const },
-        ]),
-      ],
-      items: next.messages.map(({ attachmentSlot: _slot, senderDeleted: _deleted, quoteAuthorDeleted: _quoted, ...item }) => {
-        if (item.text === null || item.side === undefined) return item;
-        const menuAction = item.side === "outgoing" ? { id: "retract", label: messages.retract } :
-          sequenceOf(item) > (next.readThrough ?? 0) ? { id: "mark-read", label: messages.markRead } : undefined;
-        return { ...item, canQuote: true as const,
-          ...(item.attachmentBytes === undefined ? {} : { text: item.attachmentName ?? messages.imageMessage }),
-          ...(menuAction ? { menuAction } : {}), ...(item.quote ? { quoteAction: "locate-quote" } : {}) };
-      }),
-      ...(attachments ? {
-        attachments: { pageTransfer: true, send: sendAttachment, read: readAttachment, label: messages.sendAttachment, maxBytes: next.attachmentLimit ?? null, maxCount: next.attachmentCount ?? MAX_ATTACHMENT_COUNT, formats: next.formats ?? [] },
-      } : {}),
-      ...(next.selected === null ? {} : {
-        input: { id: send, label: messages.writeMessage, maxBytes: MAX_TEXT_BYTES,
-          ...(next.selected.startsWith("group:") && next.members?.length ? { suggestions: next.members.map(({ id, name }) => ({ label: name, value: "@" + id })) } : {}) },
-      }),
-      navigation: {
-        id: conversationAction, label: defaultText.navigationLabel, emptyText: defaultText.navigationEmptyText,
-        selected: selectedId, recentFirst: true,
-        toolbarActions: directoryActions,
-        ...(selected === undefined ? {} : { headerActions: [optionsAction] }),
-        ...(pins.length === 0 ? {} : { pinned: pins }),
-        items: navigationItems,
-      },
-      localizations: {
-        ...languageAlternatives({ fallback, catalogs }, localize),
-        ...(historicalLabels.length === 0 ? {} : {
-          [fallback]: { labels: Object.fromEntries(historicalLabels.map(key => [key, messages.deletedAccount])) },
-        }),
-      },
-    },
-  };
+  return conversationView(next, { notice, keepStart: action === older || action === newer });
 }
 
 export function withdraw(state: State, id: string): State {
@@ -759,6 +511,7 @@ export function withdraw(state: State, id: string): State {
   return { ...state, entries, messages: state.messages.map(item => {
     if (item.side === undefined || item.text === null) return item;
     if (item.id === id) return { id, side: item.side, sender: item.sender!,
+      ...(item.senderDeleted ? { senderDeleted: true as const } : {}),
       ...(item.senderId === undefined ? {} : { senderId: item.senderId }), text: null,
       ...(item.time === undefined ? {} : { time: item.time }) };
     if (item.quote?.id === id) return { ...item, quote: { id, author: item.quote.author } };
@@ -788,7 +541,7 @@ export function appendSent(
     return { ...state, entries, nextNewer: sequenceOf(last) };
   }
   const selection = event.quote;
-  const original = state.messages.find(message => message.id === selection?.id);
+  const original = selection && state.messages.find(message => message.id === selection.id);
   if (selection !== undefined && (original?.text == null || original.sender === undefined)) fail();
   const attachment = receipt.attachment === undefined ? undefined : parseAttachmentReference(receipt.attachment);
   if (attachment === null) fail();
@@ -803,17 +556,14 @@ export function appendSent(
   if (original?.text != null && original.sender !== undefined && selection !== undefined) {
     const range = selection.range;
     item.quote = { id: original.id, author: original.sender };
+    if (original.senderDeleted) item.quoteAuthorDeleted = true;
     if (original.attachmentBytes !== undefined) item.quote.text = original.attachmentName ?? ATTACHMENT_MESSAGE;
     else if (range !== undefined) item.quote.text = Array.from(original.text).slice(range.start, range.end).join("");
   }
   const messages = state.messages.filter(message => message.id !== id);
   const after = messages.findIndex(message => sequenceOf(message) > sequence);
   messages.splice(after === -1 ? messages.length : after, 0, item);
-  const visible = boundedMessages(messages, false);
-  return {
-    ...state, entries, messages: visible,
-    nextBefore: visible.length < messages.length ? sequenceOf(visible[0]!) : state.nextBefore,
-  };
+  return { ...state, entries, messages };
 }
 
 function highlightMentions(conversation: string, body: string) {

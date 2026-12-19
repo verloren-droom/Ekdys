@@ -1,5 +1,7 @@
+import { GROUP_PENDING_PAGE_SIZE } from "../shared/limits.js";
+import { type Messages } from "./i18n/messages.js";
 import { accountName, accountRoleLabel } from "./account-name.js";
-import { parseJsonValue, type WidgetInput, type JsonValue } from "@ekdys/plugin-sdk";
+import { parseJsonValue, type WidgetInput, type WidgetText, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { backToGroup, type GroupRequest } from "./group-members.js";
 
 export const openAdmission = "open-group-admission";
@@ -24,21 +26,13 @@ export type AdmissionPanel = {
   stage?: "disable" | { invitation: number; outcome?: "full" | "rejected" };
 };
 
-export type AdmissionMessages = Record<
-  | "groupDetails" | "groupAdmission" | "moreGroupPending"
-  | "enableGroupRequests" | "disableGroupRequests" | "confirmDisableGroupRequests"
-  | "groupRequestsEnabled" | "groupRequestsDisabled" | "noGroupPending"
-  | "groupJoinRequest" | "groupInvite" | "groupPending" | "approveGroupRequest"
-  | "declineGroupRequest" | "cancelGroupInvite" | "groupFull" | "groupReviewRejected", string
->;
-
 const rejected = { actionRejected: true as const };
 const rowId = (entry: PendingEntry) => "group-pending-" + entry.invitation;
 const visibleEntries = ({ entries, offset }: AdmissionPanel) => entries.slice(offset, offset + rowsPerView);
 
 function pendingFor(value: Record<string, JsonValue> | null, after: number): AdmissionPanel | null {
   const enabled = value?.joinRequestsEnabled;
-  if (typeof enabled !== "boolean" || !Array.isArray(value?.entries) || value.entries.length > 8) return null;
+  if (typeof enabled !== "boolean" || !Array.isArray(value?.entries) || value.entries.length > GROUP_PENDING_PAGE_SIZE) return null;
   const entries: PendingEntry[] = [];
   const peers = new Set<string>();
   let last = after;
@@ -52,7 +46,7 @@ function pendingFor(value: Record<string, JsonValue> | null, after: number): Adm
     last = row.invitation;
   }
   const nextAfter = value.nextAfter;
-  return nextAfter === null || (entries.length === 8 && nextAfter === last)
+  return nextAfter === null || (entries.length === GROUP_PENDING_PAGE_SIZE && nextAfter === last)
     ? { entries, joinRequestsEnabled: enabled, nextAfter, offset: 0 } : null;
 }
 
@@ -114,43 +108,46 @@ export function admissionAction(input: WidgetInput, panel: AdmissionPanel | unde
   return { ...pending, entries, offset };
 }
 
-export function admissionView(panel: AdmissionPanel, owner: boolean, name: string, messages: AdmissionMessages) {
+export function admissionView(
+  panel: AdmissionPanel, owner: boolean, name: string, text: WidgetText<Messages>,
+): Pick<WidgetView, "text" | "actions" | "items"> {
   const { stage } = panel;
-  const action = (id: string, label: keyof AdmissionMessages) => ({ id, label: messages[label] });
-  const title = messages.groupAdmission + " · " + name;
+  const { action, item } = text;
   if (stage === "disable") {
     return {
-      text: messages.confirmDisableGroupRequests,
+      text: text("text", "confirmDisableGroupRequests"),
       actions: [action(backToPending, "groupPending"), action(confirmDisable, "disableGroupRequests")],
       items: [{ id: "group-name", text: name }],
     };
   }
-  const describe = (entry: PendingEntry) =>
-    accountRoleLabel(messages[entry.status === "requested" ? "groupJoinRequest" : "groupInvite"], entry.name);
+  const describe = (entry: PendingEntry) => (m: Messages) =>
+    accountRoleLabel(m[entry.status === "requested" ? "groupJoinRequest" : "groupInvite"], entry.name);
   if (stage) {
     const entry = panel.entries.find(entry => entry.invitation === stage.invitation)!;
-    const decision = entry.status === "requested"
-      ? [action(approve, "approveGroupRequest"), action(decline, "declineGroupRequest")]
-      : [action(cancelInvite, "cancelGroupInvite")];
+    const actions = [action(backToPending, "groupPending")];
+    if (stage.outcome !== "rejected") {
+      if (entry.status === "requested") actions.push(action(approve, "approveGroupRequest"), action(decline, "declineGroupRequest"));
+      else actions.push(action(cancelInvite, "cancelGroupInvite"));
+    }
     return {
-      text: stage.outcome === "rejected" ? messages.groupReviewRejected : stage.outcome === "full" ? messages.groupFull : title,
-      actions: [action(backToPending, "groupPending"), ...(stage.outcome === "rejected" ? [] : decision)],
-      items: [{ id: rowId(entry), text: describe(entry) }],
+      text: text("text", stage.outcome === "rejected" ? "groupReviewRejected" :
+        stage.outcome === "full" ? "groupFull" : "groupAdmission"),
+      actions, items: [item(rowId(entry), describe(entry))],
     };
   }
   return {
-    text: title,
+    text: text("text", "groupAdmission"),
     actions: [
       action(backToGroup, "groupDetails"),
       ...(owner ? [panel.joinRequestsEnabled ? action(disable, "disableGroupRequests") :
         action(enable, "enableGroupRequests")] : []),
-      ...visibleEntries(panel).map(entry => ({ id: rowId(entry), label: describe(entry) })),
+      ...visibleEntries(panel).map(entry => action(rowId(entry), describe(entry))),
       ...(panel.offset + rowsPerView < panel.entries.length || panel.nextAfter !== null
         ? [action(more, "moreGroupPending")] : []),
     ],
     items: [
-      { id: "group-requests-setting", text: panel.joinRequestsEnabled ? messages.groupRequestsEnabled : messages.groupRequestsDisabled },
-      ...(panel.entries.length === 0 ? [{ id: "group-pending-empty", text: messages.noGroupPending }] : []),
+      item("group-requests-setting", panel.joinRequestsEnabled ? "groupRequestsEnabled" : "groupRequestsDisabled"),
+      ...(panel.entries.length === 0 ? [item("group-pending-empty", "noGroupPending")] : []),
     ],
   };
 }

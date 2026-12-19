@@ -1,7 +1,7 @@
 //! Server settings use the plugin's real data handler with a session-local record set.
 use super::{CallError, Instant, Package, Path, Value, WIDGET_LIFETIME};
 use ekdys_app::engine::administration::{
-    Directory, MANAGEMENT_VALUE_BYTES, TransformOutput, TransformSelection,
+    Command, Directory, TransformOutput, TransformSelection, description,
 };
 use ekdys_core::{parse_json, valid_record_id};
 use ekdys_executor::{Cancellation, ExecutionReport, WorkerCommand};
@@ -45,20 +45,8 @@ pub(in crate::gui) fn mount(
         records: BTreeMap::new(),
     };
     let describe = json!({"operation": "describe", "locale": locale}).to_string();
-    let records = previous.as_ref().map_or(&next.records, |old| &old.records);
-    let (description, write) = next.invoke(worker, describe, records)?;
-    if write.is_some() {
-        return Err(INVALID.into());
-    }
+    let (description, _) = next.invoke(worker, describe, &next.records)?;
     let description = description.as_str();
-    let view = parse_json(description).map_err(|_| INVALID)?;
-    if !view["title"].is_string()
-        || !view["sections"].is_array()
-        || !view["operations"].is_array()
-        || !view["labels"].is_object()
-    {
-        return Err(INVALID.into());
-    }
     let response = json!({"status": "administration", "widgetId": id, "sequence": id,
         "plugin": next.package.manifest().name, "description": description,
         "resumed": previous.is_some(),
@@ -133,15 +121,14 @@ impl Administration {
         command: String,
         records: &BTreeMap<String, Zeroizing<String>>,
     ) -> Result<(Zeroizing<String>, Option<RecordWrite>), CallError> {
-        if command.len() > MANAGEMENT_VALUE_BYTES
-            || !parse_json(&command).is_ok_and(|value| value.is_object())
-        {
-            return Err("management_plugin_command_invalid".into());
-        }
+        let kind = Command::parse(&command)?;
         let mut input = json!({"dataVersion": 1, "state": null, "request": {
             "id": 1, "source": "administrator", "action": "admin", "value": command
         }});
         let raw = self.evaluate(worker, &input)?;
+        if kind == Command::Describe {
+            return Ok((description(&raw)?, None));
+        }
         if let Some(directory) = Directory::parse(&raw) {
             let (entries, next) = match directory {
                 Directory::Accounts => ((1..=3).map(|n| format!("user:{n:032x}")).collect(), None),

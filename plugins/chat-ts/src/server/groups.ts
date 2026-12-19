@@ -1,3 +1,4 @@
+import { MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES, GROUP_PENDING_PAGE_SIZE } from "../shared/limits.js";
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
 import { displayTitle, parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
@@ -7,12 +8,10 @@ import { canManageMember, isAssignableGroupRole, type AssignableGroupRole, type 
 import { messageText } from "../shared/text.js";
 import { account, cursor, exact, groupId, identifier, invalid, object, positiveSequence, reply, select, type Fields } from "./records.js";
 import { MODERATION, guardsMessage, messagePolicy, attachmentPolicy } from "./moderation.js";
+import { FirstPage } from "./page.js";
 import { areFriends, FRIENDS_RECORD } from "./friends.js";
 
-const MAX_PARTICIPANTS = 16;
-const MAX_NAME_BYTES = 80;
 const MAX_JOIN_REQUESTS = 8;
-const PENDING_PAGE_SIZE = 8;
 
 type Member = { id: string; role: GroupRole; joinedThrough: number; readThrough: number };
 type Invite = { id: string; invitation: number };
@@ -27,7 +26,7 @@ type Group = {
 };
 
 function name(value: unknown): value is string {
-  return messageText(value, MAX_NAME_BYTES) && value === value.trim() &&
+  return messageText(value, MAX_GROUP_NAME_BYTES) && value === value.trim() &&
     /[\p{L}\p{N}\p{P}\p{S}]/u.test(value) && !/\p{Cf}/u.test(value.replaceAll("\u200d", ""));
 }
 
@@ -39,7 +38,7 @@ function group(value: string): Group | "closed" {
   const optional = Object.hasOwn(state, "joinRequests") ? ["joinRequests"] : [];
   if (!exact(state, "name", "members", "invites", "latestInvitation", "messages", ...optional) ||
       !name(title) || !cursor(latestInvitation) || !Array.isArray(members) ||
-      !Array.isArray(invites) || members.length + invites.length > MAX_PARTICIPANTS ||
+      !Array.isArray(invites) || members.length + invites.length > MAX_GROUP_MEMBERS ||
       (optional.length !== 0 && (!Array.isArray(joinRequests) || joinRequests.length > MAX_JOIN_REQUESTS))) invalid();
 
   const messages = parseMessages(state.messages, identifier);
@@ -105,17 +104,17 @@ function command(fields: Fields): GroupCommand | ReturnType<typeof messageComman
     case "group_create": {
       const hasInvitees = Object.hasOwn(fields, "invitees");
       if (!exact(fields, "operation", "group", "name", ...(hasInvitees ? ["invitees"] : [])) ||
-          !name(fields.name) || !displayTitle(fields.name, MAX_NAME_BYTES)) invalid();
+          !name(fields.name) || !displayTitle(fields.name, MAX_GROUP_NAME_BYTES)) invalid();
       if (!hasInvitees) return { operation, name: fields.name, invitees: [] };
       const { invitees } = fields;
-      if (!Array.isArray(invitees) || invitees.length === 0 || invitees.length >= MAX_PARTICIPANTS) invalid();
+      if (!Array.isArray(invitees) || invitees.length === 0 || invitees.length >= MAX_GROUP_MEMBERS) invalid();
       const peers = invitees.map(peer => account(peer, "user:"));
       if (new Set(peers).size !== peers.length) invalid();
       return { operation, name: fields.name, invitees: peers };
     }
     case "group_rename":
       if (exact(fields, "operation", "group", "name") && name(fields.name) &&
-          displayTitle(fields.name, MAX_NAME_BYTES)) return { operation, name: fields.name };
+          displayTitle(fields.name, MAX_GROUP_NAME_BYTES)) return { operation, name: fields.name };
       break;
     case "group_lookup":
     case "group_status":
@@ -233,18 +232,17 @@ function groupEntry(state: Group, caller: string, request: GroupCommand | Return
 }
 
 function pendingEntries(state: Group, after: number) {
-  const project = ({ id, invitation }: Invite, status: "invited" | "requested") => ({
-    peer: `user:${id}`, invitation, status,
-  });
-  const entries = [
-    ...state.invites.map(entry => project(entry, "invited")),
-    ...(state.joinRequests ?? []).map(entry => project(entry, "requested")),
-  ].filter(entry => entry.invitation > after).sort((a, b) => a.invitation - b.invitation);
-  const page = entries.slice(0, PENDING_PAGE_SIZE);
+  type Pending = { id: string; status: "invited" | "requested" };
+  const page = new FirstPage<number, Pending>(GROUP_PENDING_PAGE_SIZE);
+  for (const { id, invitation } of state.invites) {
+    if (invitation > after) page.add(invitation, { id, status: "invited" });
+  }
+  for (const { id, invitation } of state.joinRequests ?? []) {
+    if (invitation > after) page.add(invitation, { id, status: "requested" });
+  }
   return reply({
     joinRequestsEnabled: state.joinRequests !== undefined,
-    entries: page,
-    nextAfter: entries.length > page.length ? page.at(-1)?.invitation ?? null : null,
+    ...page.project((invitation, { id, status }) => ({ peer: "user:" + id, invitation, status })),
   });
 }
 
@@ -254,6 +252,10 @@ function memberGroup(value: string | null, caller: string) {
   if (state === "closed") return null;
   const member = state.members.find(entry => entry.id === caller);
   return member ? { state, member } : null;
+}
+
+export function memberGroupName(value: string | null, caller: string) {
+  return memberGroup(value, caller)?.state.name;
 }
 
 export function groupSummary(value: string | null, caller: string) {
@@ -379,7 +381,7 @@ export function groups(fields: Fields, caller: string, record: DataInput["record
       if (member.role === "member" || pending === undefined) invalid();
       const index = pending.findIndex(entry => entry.id === request.peer && entry.invitation === request.invitation);
       if (index === -1) invalid();
-      if (request.approved && members.length + invites.length === MAX_PARTICIPANTS) {
+      if (request.approved && members.length + invites.length === MAX_GROUP_MEMBERS) {
         return reply({ status: "full" });
       }
       pending.splice(index, 1);
@@ -399,7 +401,7 @@ export function groups(fields: Fields, caller: string, record: DataInput["record
       if (pending !== undefined) return reply({ status: "invited", invitation: pending.invitation });
       const requested = state.joinRequests?.find(entry => entry.id === request.peer);
       if (requested !== undefined) return reply({ status: "requested", invitation: requested.invitation });
-      if (members.length + invites.length === MAX_PARTICIPANTS ||
+      if (members.length + invites.length === MAX_GROUP_MEMBERS ||
           state.latestInvitation === Number.MAX_SAFE_INTEGER) return reply({ status: "full" });
       const added = { id: request.peer, invitation: ++state.latestInvitation };
       invites.push(added);

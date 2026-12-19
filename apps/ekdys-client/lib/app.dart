@@ -80,7 +80,7 @@ class EkdysClient extends StatefulWidget {
   State<EkdysClient> createState() => _EkdysClientState();
 }
 
-class _EkdysClientState extends State<EkdysClient> {
+class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   ClientPage _page = ClientPage.plugins;
   late final AppLifecycleListener _lifecycle;
   late final DesktopTray _tray;
@@ -213,9 +213,7 @@ class _EkdysClientState extends State<EkdysClient> {
       : AccountAction.signOut;
   ClientStrings get _strings => switch (_preferences.language) {
     final ClientLanguage language => ClientStrings(language),
-    null => ClientStrings.resolve(
-      WidgetsBinding.instance.platformDispatcher.locale,
-    ),
+    null => ClientStrings.system(),
   };
 
   void _openPage(String page) {
@@ -270,9 +268,7 @@ class _EkdysClientState extends State<EkdysClient> {
     _tray.update(
       strings,
       entryGeneration: view?.trayLabel == null ? null : bridge.widgetGeneration,
-      entryLabel: view?.localizedTrayLabel(
-        strings.selectedLanguage.locale.languageCode,
-      ),
+      entryLabel: view?.localizedTrayLabel(strings.localeTag),
       accountAction: _accountAction,
       accountSession: _accountConnection.session,
       keymap: _preferences.keymap,
@@ -454,9 +450,7 @@ class _EkdysClientState extends State<EkdysClient> {
       try {
         if (connection.management?.status['registrationApprovals'] == true) {
           try {
-            await connection.management?.manageRegistration({
-              'operation': 'get-pending-count',
-            });
+            await connection.management?.refreshRegistrationCount();
           } on Exception {
             // Retain the last confirmed count until the next successful read.
           }
@@ -464,9 +458,7 @@ class _EkdysClientState extends State<EkdysClient> {
         if (current() &&
             !connection.busy &&
             connection.management?.status['userDirectory'] == true) {
-          await connection.management?.manageModeration({
-            'operation': 'pending',
-          });
+          await connection.management?.refreshAvatarSubmissions();
         }
       } on Exception {
         // Retain the last confirmed queue across temporary transport failures.
@@ -800,9 +792,7 @@ class _EkdysClientState extends State<EkdysClient> {
       barrierDismissible: false,
       builder: (_) => PluginConsentDialog(
         plugin: plugin,
-        pluginLabel: installed?.localizedLabel(
-          _strings.selectedLanguage.locale.languageCode,
-        ),
+        pluginLabel: installed?.localizedLabel(_strings.localeTag),
         permissions: permissions,
         lifetimeSeconds: lifetime,
         initialGrants: review?.granted,
@@ -957,6 +947,7 @@ class _EkdysClientState extends State<EkdysClient> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _themes = widget.themes ?? ThemeLibrary();
     _loadTheme();
     _themes.addListener(_themeChanged);
@@ -1307,6 +1298,7 @@ class _EkdysClientState extends State<EkdysClient> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _registrationPoll?.cancel();
     _workspaceSync.stop();
     if (_avatarActivity != null) {
@@ -1348,6 +1340,11 @@ class _EkdysClientState extends State<EkdysClient> {
     _scheduleTraySuspension();
     if (_appearance == _themes.active) return;
     setState(_loadTheme);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (_preferences.language == null) _preferencesChanged();
   }
 
   void _preferencesChanged() {
@@ -1738,9 +1735,7 @@ class _EkdysClientState extends State<EkdysClient> {
         title: 'Ekdys',
         debugShowCheckedModeBanner: false,
         locale: s.selectedLanguage.locale,
-        supportedLocales: [
-          for (final language in clientLanguages) language.locale,
-        ],
+        supportedLocales: ClientStrings.supportedLocales,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: _lightTheme,
         darkTheme: _darkTheme,
@@ -1822,9 +1817,7 @@ class _EkdysClientState extends State<EkdysClient> {
                       NavigationItem(
                         id: entry.name,
                         logo: bridge.library.logo(entry),
-                        label: entry.localizedLabel(
-                          s.selectedLanguage.locale.languageCode,
-                        )!,
+                        label: entry.localizedLabel(s.localeTag)!,
                         selected:
                             _page == ClientPage.workspace &&
                             (_workspaceEntry?.name ?? bridge.plugin) ==
@@ -1844,9 +1837,7 @@ class _EkdysClientState extends State<EkdysClient> {
                   final active = owner.isActive(plugin);
                   final view = active ? owner.view : null;
                   final enabled = owner.canManage(plugin);
-                  final labels = view
-                      ?.localizations[s.selectedLanguage.locale.languageCode]
-                      ?.labels;
+                  final labels = view?.localized(s.localeTag)?.labels;
                   bool isCurrent() =>
                       menuContext.mounted &&
                       identical(_ownerFor(plugin), owner) &&
@@ -1892,7 +1883,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                       kind: NoticeKind.warning,
                                       title: label,
                                       message: plugin.localizedLabel(
-                                        s.selectedLanguage.locale.languageCode,
+                                        s.localeTag,
                                       )!,
                                       dismissLabel: s.cancel,
                                       confirmLabel: label,
@@ -1931,11 +1922,7 @@ class _EkdysClientState extends State<EkdysClient> {
                     return DisabledPluginWorkspace(
                       key: ValueKey('workspace-disabled-${entry.name}'),
                       id: entry.name,
-                      title:
-                          entry.localizedLabel(
-                            s.selectedLanguage.locale.languageCode,
-                          ) ??
-                          entry.name,
+                      title: entry.localizedLabel(s.localeTag) ?? entry.name,
                       logo: owner.library.logo(entry),
                       strings: s,
                       onOpenManagement: entry.canEnable
@@ -2231,12 +2218,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                 ),
                                 title: _page == ClientPage.workspace
                                     ? (presented ?? registered[bridge.plugin])
-                                          ?.localizedLabel(
-                                            s
-                                                .selectedLanguage
-                                                .locale
-                                                .languageCode,
-                                          )
+                                          ?.localizedLabel(s.localeTag)
                                     : null,
                               ),
                             Expanded(
@@ -2343,12 +2325,7 @@ class _EkdysClientState extends State<EkdysClient> {
                                               .items
                                               .where((item) => item.name == id)
                                               .firstOrNull
-                                              ?.localizedLabel(
-                                                s
-                                                    .selectedLanguage
-                                                    .locale
-                                                    .languageCode,
-                                              ),
+                                              ?.localizedLabel(s.localeTag),
                                         ),
                                       ClientPage.workspace =>
                                         presented != null || !detached
@@ -2449,10 +2426,8 @@ class _EkdysClientState extends State<EkdysClient> {
                                   debugShowCheckedModeBanner: false,
                                   theme: Theme.of(context),
                                   locale: s.selectedLanguage.locale,
-                                  supportedLocales: [
-                                    for (final language in clientLanguages)
-                                      language.locale,
-                                  ],
+                                  supportedLocales:
+                                      ClientStrings.supportedLocales,
                                   localizationsDelegates:
                                       GlobalMaterialLocalizations.delegates,
                                   home: Scaffold(

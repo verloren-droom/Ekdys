@@ -100,7 +100,7 @@ class ClientPreviewTests(unittest.TestCase):
         framework = 'Frameworks/Flutter.framework'
         assets = 'data/flutter_assets'
         keep = ['Ekdys.exe', 'lib/libapp.so', 'plugin.dll', f'{framework}/PrivacyInfo.xcprivacy',
-                f'{assets}/assets/languages/zh.json', f'{assets}/assets/Headers/custom.lib',
+                f'{assets}/assets/brand/logo.png', f'{assets}/assets/Headers/custom.lib',
                 f'{assets}/NOTICES.Z', f'{assets}/shaders/ink_sparkle.frag']
         discard = ['Ekdys.pdb', 'Ekdys.exp', 'Ekdys.lib', 'Ekdys.debug', '.DS_Store',
                    'Ekdys.dSYM/Contents/Resources/DWARF/Ekdys', f'{framework}/Headers/Flutter.h',

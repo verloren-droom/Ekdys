@@ -16,7 +16,6 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
   testWidgets(
     'Windows text roles share the Chinese fallback and preserve custom fonts',
     (_) async {

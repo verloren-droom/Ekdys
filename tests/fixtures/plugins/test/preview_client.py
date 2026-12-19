@@ -101,10 +101,10 @@ def main():
     project.write_bytes(previous)
     receive(original)
 
-    language = root / "src/client/languages/zh.json"
+    language = root / "src/client/i18n/zh/workspace.json"
     previous = language.read_bytes()
     messages = json.loads(previous)
-    messages["messages"]["title"] = "Changed"
+    messages["title"] = "Changed"
     language.write_text(json.dumps(messages), encoding="utf-8")
     manifest, script, resources = read_build()
     if b"Changed" not in manifest or b"Changed" not in script or resources != original[2]:

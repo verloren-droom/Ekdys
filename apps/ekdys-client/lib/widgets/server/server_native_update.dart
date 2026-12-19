@@ -71,10 +71,10 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
       setState(
         () => _status = error.code == 'update_release_asset_missing'
             ? s.serverUpdateUnsigned
-            : s.updateStatusFailed,
+            : s.updateCheckFailed,
       );
     } on FormatException {
-      if (mounted) setState(() => _status = s.updateStatusFailed);
+      if (mounted) setState(() => _status = s.updateCheckFailed);
     }
   }
 

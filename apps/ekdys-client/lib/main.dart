@@ -11,7 +11,6 @@ import 'bridge/client_bridge.dart';
 import 'bridge/server_profile_platform.dart';
 import 'theme/theme_assets.dart';
 import 'theme/theme_library.dart';
-import 'strings.dart';
 import 'presentation_preferences.dart';
 import 'preview.dart';
 import 'screen_privacy.dart';
@@ -31,7 +30,6 @@ Future<void> main(List<String> arguments) async {
     );
     return;
   }
-  final languages = loadClientLanguages();
   final support = _applicationSupport();
   final themes = support.then(
     (directory) => ThemeLibrary.load(
@@ -40,10 +38,9 @@ Future<void> main(List<String> arguments) async {
           : ThemeAssetStore(Directory('${directory.path}/appearance/images')),
     ),
   );
-  final preferences = PresentationPreferences.load(languagesReady: languages);
+  final preferences = PresentationPreferences.load();
   final cli = _localExecutable();
   final (
-    _,
     library,
     settings,
     (executable, custody),
@@ -52,7 +49,6 @@ Future<void> main(List<String> arguments) async {
     nativeServerProfiles,
     screenPrivacy,
   ) = await (
-    languages,
     themes,
     preferences,
     cli,

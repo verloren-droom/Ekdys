@@ -10,8 +10,8 @@ mod repository;
 mod resources;
 pub use capability::Capability;
 pub use contributions::{
-    Contribution, MAX_CONTRIBUTIONS, MAX_PRESENTATION_LANGUAGES, NavigationBadgeType,
-    valid_display_text, valid_display_title, valid_presentation_language,
+    Contribution, MAX_CONTRIBUTIONS, NavigationBadgeType, valid_display_text, valid_display_title,
+    valid_locale_tag,
 };
 pub use plugin_api::{ApiExport, ApiField, ApiScope, PLUGIN_API_REQUEST_PREFIX};
 pub use repository::Repository;

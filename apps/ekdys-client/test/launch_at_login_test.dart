@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   const channel = MethodChannel('app.ekdys/client');
   final control = find.byKey(const ValueKey('settings-launch-at-login'));

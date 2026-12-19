@@ -33,7 +33,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await loadClientLanguages();
   final preferences = SharedPreferencesAsync();
   final themeKey = 'appearance.native-journey.$pid';
   final imageDirectory = await Directory.systemTemp.createTemp(

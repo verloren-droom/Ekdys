@@ -9,6 +9,8 @@ import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/display_text.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/account/account_panel.dart';
+import 'package:ekdys_client/widgets/server/profile_moderation.dart';
+import 'package:ekdys_client/widgets/server/server_admin_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,7 +19,6 @@ import 'support/server_connection.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
   const platform = MethodChannel('app.ekdys/account');
   const id = 'user:1234567890abcdef1234567890abcdef';
   const sample = {'uploaded': 220, 'downloaded': 460, 'elapsedMicros': 1000000};
@@ -535,7 +536,7 @@ void main() {
           if (action == 'status') return pending.future;
           return {'state': 'pending-count', 'pending': 3};
         };
-        await management.manageRegistration({'operation': 'get-pending-count'});
+        await management.refreshRegistrationCount();
         expect(management.pendingCount, 3);
         final old = management.service(ServerManagementAction.status);
         expect(connection.busy, isTrue);
@@ -558,6 +559,445 @@ void main() {
         await refresh;
         expect(current.status['generation'], 2);
         expect(connection.busy, isFalse);
+      },
+    );
+
+    test(
+      'background counts yield to active management without duplicate reads',
+      () async {
+        final started = Completer<void>();
+        final count = Completer<Object?>();
+        final calls = <Object>[];
+        var notifications = 0;
+        connection.addListener(() => notifications++);
+        respond = (action) async {
+          calls.add(action);
+          if (action == 'status') return status;
+          if (!started.isCompleted) started.complete();
+          return count.future;
+        };
+        final poll = management.refreshRegistrationCount();
+        await started.future;
+        expect(connection.busy, isFalse);
+        expect(await management.refreshRegistrationCount(), isNull);
+        final foreground = management.service(ServerManagementAction.status);
+        expect(connection.busy, isTrue);
+        await management.refreshAvatarSubmissions();
+        expect(calls, hasLength(1));
+        count.complete({'state': 'pending-count', 'pending': 3});
+        expect(await poll, 3);
+        expect(await foreground, status);
+        expect(calls.last, 'status');
+        expect(connection.busy, isFalse);
+        final last = notifications;
+        expect(await management.refreshRegistrationCount(), 3);
+        expect(notifications, last);
+      },
+    );
+
+    test(
+      'moderation policy snapshots words and confirms the full next revision',
+      () async {
+        final words = ['Hello', '一二'];
+        final update = (
+          revision: 4,
+          avatarReview: true,
+          nicknameFilter: false,
+          words: words,
+        );
+        const receipt = {
+          'revision': 5,
+          'avatar_review': true,
+          'nickname_filter': false,
+          'words': ['Hello', '一二'],
+        };
+        respond = (action) async {
+          expect(action, {
+            'profile-moderation': {
+              ...receipt,
+              'operation': 'configure',
+              'revision': 4,
+            },
+          });
+          return receipt;
+        };
+        final result = management.profileModerationPolicy(update: update);
+        words.clear();
+        final policy = (await result)!;
+        expect(policy.revision, 5);
+        expect(policy.words, receipt['words']);
+        expect(policy.words.clear, throwsUnsupportedError);
+        for (final changed in [
+          {'revision': 4},
+          {'revision': 6},
+          {'avatar_review': false},
+          {'nickname_filter': true},
+          {
+            'words': ['一二', 'Hello'],
+          },
+          {'extra': true},
+        ]) {
+          respond = (_) async => {...receipt, ...changed};
+          await expectLater(
+            management.profileModerationPolicy(
+              update: (
+                revision: 4,
+                avatarReview: true,
+                nicknameFilter: false,
+                words: policy.words,
+              ),
+            ),
+            unknown,
+          );
+        }
+        for (final invalid in [
+          ['Support', 'ＳＵＰＰＯＲＴ'],
+          [' x'],
+          ['x '],
+          ['我' * 17],
+          [''],
+        ]) {
+          expect(ServerModeration.validWords(invalid), isFalse);
+          respond = (_) async => {...receipt, 'words': invalid};
+          await expectLater(
+            management.profileModerationPolicy(),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'only matching avatar confirmations consume pending submissions',
+      () async {
+        const row = (
+          user: id,
+          name: 'Reader',
+          id: '1234567890abcdef1234567890abcdef',
+          bytes: 64 * 64 * 4 + 2,
+        );
+        final second = 'b' * 32;
+        respond = (_) async => {
+          'submissions': [row.id, second],
+        };
+        await management.refreshAvatarSubmissions();
+        expect(management.pendingAvatarSubmissions, {row.id, second});
+        respond = (_) async => {
+          'submissions': [row.id, row.id],
+        };
+        await expectLater(
+          management.refreshAvatarSubmissions(),
+          throwsFormatException,
+        );
+        for (final invalid in [
+          {'submission': second, 'approved': true},
+          {'submission': row.id, 'approved': false},
+          {'submission': row.id, 'approved': true, 'extra': 1},
+        ]) {
+          respond = (_) async => invalid;
+          await expectLater(
+            management.decideAvatar(row, approve: true),
+            unknown,
+          );
+          expect(management.pendingAvatarSubmissions, {row.id, second});
+        }
+        respond = (action) async {
+          expect(action, {
+            'profile-moderation': {
+              'operation': 'decide',
+              'user': id,
+              'submission': row.id,
+              'approve': true,
+            },
+          });
+          return {'submission': row.id, 'approved': true};
+        };
+        expect(await management.decideAvatar(row, approve: true), isTrue);
+        expect(management.pendingAvatarSubmissions, {second});
+      },
+    );
+
+    testWidgets(
+      'unknown moderation changes reconcile once without reopening the queue',
+      (tester) async {
+        final s = ClientStrings.resolve(const Locale('en'));
+        final requests = <String>[];
+        respond = (action) async {
+          final job = (action as Map)['profile-moderation'] as Map;
+          final operation = job['operation'] as String;
+          requests.add(operation);
+          return switch (operation) {
+            'policy' => {
+              'revision': requests.length > 1 ? 1 : 0,
+              'avatar_review': requests.length > 1,
+              'nickname_filter': false,
+              'words': <String>[],
+            },
+            'configure' => {'revision': 999},
+            'queue' => {'items': <Object>[], 'next': null},
+            _ => throw StateError(operation),
+          };
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ProfileModerationPanel(
+                  connection: connection,
+                  strings: s,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(requests, ['policy']);
+        final toggle = find.byKey(const ValueKey(Icons.portrait_outlined));
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text(s.accountManagementUnknown), findsOneWidget);
+        expect(requests, ['policy', 'configure', 'policy']);
+        expect(tester.widget<Switch>(toggle).value, isTrue);
+        await tester.tap(find.text(s.close));
+        await tester.pumpAndSettle();
+        expect(requests, ['policy', 'configure', 'policy']);
+        await tester.tap(find.text(s.avatarReviewQueue));
+        await tester.pumpAndSettle();
+        expect(find.text(s.avatarReviewEmpty), findsOneWidget);
+        expect(requests, ['policy', 'configure', 'policy', 'queue']);
+      },
+    );
+
+    test(
+      'avatar pages require forward cursors and publish only complete receipts',
+      () async {
+        Map<String, Object> row(int n) => {
+          'user': 'user:${n.toString().padLeft(32, '0')}',
+          'name': 'Reader $n',
+          'submission': n.toString().padLeft(32, '0'),
+          'bytes': 64 * 64 * 4 + 2,
+        };
+        final first = row(1);
+        final last = row(8);
+        final page = [for (var i = 1; i <= 8; i++) row(i)];
+        respond = (_) async => {'items': page, 'next': last['user']};
+        final result = (await management.avatarReviewPage())!;
+        expect(result.next, last['user']);
+        expect(result.rows, hasLength(8));
+        expect(result.rows.clear, throwsUnsupportedError);
+        respond = (_) async => {
+          'items': [first],
+          'next': null,
+        };
+        await management.avatarReviewPage();
+        expect(management.pendingAvatarSubmissions, {first['submission']});
+        await expectLater(
+          management.avatarReviewPage(after: result.next),
+          throwsFormatException,
+        );
+        for (final invalid in [
+          {
+            'items': [first],
+            'next': first['user'],
+          },
+          {
+            'items': [last, first],
+            'next': null,
+          },
+          {
+            'items': [first, first],
+            'next': null,
+          },
+          {
+            'items': [
+              first,
+              {...last, 'submission': first['submission']},
+            ],
+            'next': null,
+          },
+          {
+            'items': [
+              first,
+              {...last, 'name': 'unsafe\nname'},
+            ],
+            'next': null,
+          },
+          {'items': page, 'next': first['user']},
+        ]) {
+          respond = (_) async => invalid;
+          await expectLater(
+            management.avatarReviewPage(),
+            throwsFormatException,
+          );
+          expect(management.pendingAvatarSubmissions, {first['submission']});
+        }
+      },
+    );
+
+    test(
+      'avatar preview stops at cancellation or a mismatched fragment',
+      () async {
+        const row = (
+          user: id,
+          name: 'Reader',
+          id: '1234567890abcdef1234567890abcdef',
+          bytes: 64 * 64 * 4 + 2,
+        );
+        var calls = 0;
+        var mismatch = false;
+        respond = (action) async {
+          calls++;
+          expect(action, {
+            'profile-moderation': {
+              'operation': 'preview',
+              'user': row.user,
+              'submission': row.id,
+              'offset': 0,
+            },
+          });
+          return {
+            'submission': row.id,
+            'offset': mismatch ? 1 : 0,
+            'pixels': base64Encode(Uint8List(2688)),
+          };
+        };
+        expect(
+          await management.avatarReviewPreview(
+            row,
+            onProgress: (received) {
+              expect(received, 2688);
+              return false;
+            },
+          ),
+          isNull,
+        );
+        expect(calls, 1);
+        mismatch = true;
+        await expectLater(
+          management.avatarReviewPreview(row, onProgress: (_) => true),
+          throwsFormatException,
+        );
+        expect(calls, 2);
+      },
+    );
+
+    testWidgets(
+      'admin dialogs stop exposing private data when the session ends',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: Text('Home'))),
+        );
+        final session = connection.session!;
+        final context = tester.element(find.text('Home'));
+        const dialog = AlertDialog(content: Text('Private preview'));
+        final decisions = <bool?>[];
+        unawaited(
+          showServerAdminDialog<bool>(
+            context,
+            connection,
+            session,
+            dialog,
+          ).then(decisions.add),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Private preview'), findsOneWidget);
+        await tester.runAsync(connection.close);
+        await tester.pumpAndSettle();
+        expect(find.text('Private preview'), findsNothing);
+        expect(decisions, [null]);
+        expect(await tester.runAsync(() => connection.signIn({})), isTrue);
+        expect(
+          await showServerAdminDialog<bool>(
+            tester.element(find.text('Home')),
+            connection,
+            session,
+            dialog,
+          ),
+          isNull,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Private preview'), findsNothing);
+      },
+    );
+
+    test(
+      'approval pages enforce ordering and bind each decision to its request',
+      () async {
+        Map<String, Object?> entry(int n) => {
+          'id': n.toString().padLeft(32, '0'),
+          'mailbox': 'reader$n@example.test',
+          'platform': null,
+          'submitted': 1795431167,
+        };
+        final entries = [for (var i = 1; i <= 8; i++) entry(i)];
+        final first = entries.first['id'] as String;
+        final last = entries.last['id'] as String;
+        Map<String, Object?> listed(List<Object?> rows, {String? next}) => {
+          'state': 'listed',
+          'required': true,
+          'applications': rows,
+          'next': next,
+        };
+        respond = (_) async => listed(entries, next: last);
+        final result = (await management.registrationPage())!;
+        expect(result.required, isTrue);
+        expect(result.next, last);
+        expect(result.rows.clear, throwsUnsupportedError);
+        expect(result.rows.first.platform, isNull);
+        expect(
+          result.rows.first.submitted.millisecondsSinceEpoch,
+          1795431167000,
+        );
+        await expectLater(
+          management.registrationPage(after: last),
+          throwsFormatException,
+        );
+        for (final invalid in [
+          listed([entry(0)]),
+          listed([entry(2), entry(1)]),
+          listed([entry(1), entry(1)]),
+          listed([entry(1)], next: first),
+          listed(entries, next: first),
+          listed([
+            {...entry(1), 'submitted': 8640000000001},
+          ]),
+          listed([
+            {...entry(1), 'mailbox': 'a\n@example.test'},
+          ]),
+          listed([
+            {...entry(1), 'platform': 'unknown'},
+          ]),
+        ]) {
+          respond = (_) async => invalid;
+          await expectLater(
+            management.registrationPage(),
+            throwsFormatException,
+          );
+        }
+        respond = (_) async => listed([entry(1)]);
+        await management.registrationPage();
+        expect(management.pendingRegistrationCount, 1);
+        var calls = 0;
+        respond = (_) async {
+          calls++;
+          return {'state': 'decided', 'id': last, 'approved': true};
+        };
+        await expectLater(
+          management.decideRegistration(first, approve: true),
+          unknown,
+        );
+        expect(calls, 1);
+        expect(management.pendingRegistrationCount, 1);
+        respond = (_) async => {
+          'state': 'decided',
+          'id': first,
+          'approved': false,
+        };
+        expect(
+          await management.decideRegistration(first, approve: false),
+          isTrue,
+        );
+        expect(management.pendingRegistrationCount, 0);
       },
     );
 

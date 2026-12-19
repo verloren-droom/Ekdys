@@ -1,8 +1,10 @@
-import { languageAlternatives, displayTitle, parseJsonValue, type WidgetInput, type WidgetLocalization, type WidgetView } from "@ekdys/plugin-sdk";
+import { MAX_GROUP_NAME_BYTES } from "../shared/limits.js";
+import { i18n, type Messages } from "./i18n/messages.js";
+import { displayTitle, parseJsonValue, localizeWidget, type WidgetInput, type WidgetText, type WidgetView } from "@ekdys/plugin-sdk";
 
-import { admissionAction, admissionView, openAdmission, syncAdmission, type AdmissionMessages, type AdmissionPanel } from "./group-admission.js";
+import { admissionAction, admissionView, openAdmission, syncAdmission, type AdmissionPanel } from "./group-admission.js";
 import { backToGroup, manageMembers, memberLabel, membersAction, membersView, parseGroupDetails,
-  type GroupDetails, type GroupRequest, type MembersMessages, type MembersPanel } from "./group-members.js";
+  type GroupDetails, type GroupRequest, type MembersPanel } from "./group-members.js";
 
 export const groupDetails = "group-details";
 export const returnToChat = "return-to-chat";
@@ -25,11 +27,6 @@ export type GroupPanel = {
   admission?: AdmissionPanel;
   management?: MembersPanel;
 };
-export type GroupMessages = AdmissionMessages & MembersMessages & Record<
-  | "title" | "groupName" | "findGroup" | "backToConversation"
-  | "groupIdentifier" | "renameGroup" | "leaveGroup" | "disbandGroup" | "cancelGroupEdit"
-  | "confirmGroupLeave" | "confirmGroupDisband" | "groupDetailsUnavailable", string
->;
 
 const rejected = { actionRejected: true as const };
 
@@ -71,7 +68,7 @@ export function groupAction(input: WidgetInput, id: string, caller: string, curr
   if (action === submitName && mode === "rename" && details.role !== "member" && input.event?.value) {
     if (!result) {
       const name = input.event.value.trim();
-      return displayTitle(name, 80) ? request("group_rename", { name }) : rejected;
+      return displayTitle(name, MAX_GROUP_NAME_BYTES) ? request("group_rename", { name }) : rejected;
     }
     const updated = "value" in result ? parseGroupDetails(parseJsonValue(result.value), caller) : null;
     return updated === null ? rejected : { details: updated, page: 0 };
@@ -94,68 +91,61 @@ export function groupAction(input: WidgetInput, id: string, caller: string, curr
   return rejected;
 }
 
-export function groupView(
-  panel: GroupPanel, groupId: string, caller: string, fallback: string, catalogs: Record<string, GroupMessages>,
-): WidgetView {
+function groupContent(panel: GroupPanel, groupId: string, caller: string, text: WidgetText<Messages>): WidgetView {
   const { details, mode, page, admission, management } = panel;
-  const members = mode ? [] : details.members.slice(page * pageSize, (page + 1) * pageSize);
-  const actions: (readonly [string, keyof GroupMessages])[] = mode === "unavailable"
-    ? [[returnToChat, "backToConversation"]]
-    : mode === "rename" ? [[cancelEdit, "cancelGroupEdit"]]
-    : mode ? [[cancelEdit, "cancelGroupEdit"], [confirmExit, mode === "leave" ? "leaveGroup" : "disbandGroup"]]
-    : [
-        [returnToChat, "backToConversation"],
-        ...(details.role === "member" ? [] : [
-          [rename, "renameGroup"], [openAdmission, "groupAdmission"], [manageMembers, "manageGroupMembers"],
-        ] as const),
-        details.role === "owner" ? [disband, "disbandGroup"] : [leave, "leaveGroup"],
-        ...(page > 0 ? [[previousMembers, "previousGroupMembers"] as const] : []),
-        ...(details.members.length > (page + 1) * pageSize ? [[moreMembers, "moreGroupMembers"] as const] : []),
-      ];
-  const rows = (messages: GroupMessages) => mode ? [] : [
-    { id: "group-id", text: messages.groupIdentifier + " · " + groupId },
-    ...members.map((member, index) => ({
-      id: "member-" + (page * pageSize + index),
-      text: memberLabel(member, messages),
-    })),
-  ];
-  const content = (messages: GroupMessages): Pick<WidgetView, "text" | "actions" | "input"> & {
-    items: { id: string; text: string }[];
-  } => management ? membersView(management, details, caller, messages) :
-    admission ? admissionView(admission, details.role === "owner", details.name, messages) : {
-    text: mode === "unavailable" ? messages.groupDetailsUnavailable : mode === "leave" ? messages.confirmGroupLeave :
-      mode === "disband" ? messages.confirmGroupDisband : "",
-    actions: actions.map(([id, label]) => ({ id, label: messages[label] })),
-    items: rows(messages),
-    ...(mode === "rename" ? { input: { id: submitName, label: messages.groupName, maxBytes: 80 } } : {}),
+  if (management) return membersView(management, details, caller, text);
+  if (admission) return {
+    ...admissionView(admission, details.role === "owner", details.name, text),
+    ...(!admission.stage ? { syncAction: syncAdmission } : {}),
   };
-  const localized = (messages: GroupMessages): WidgetLocalization => {
-    const view = content(messages);
-    return {
-      text: view.text,
-      trayLabel: messages.title,
-      navigationLabel: messages.groupDetails,
-      navigationEmptyText: messages.groupDetails,
-      labels: {
-        "dialog.title": details.name,
-        ...(view.input ? { "dialog.submit": management ? view.input.label : messages.renameGroup } : {}),
-        ...Object.fromEntries(view.actions.map(({ id, label }) => ["action." + id, label])),
-        ...Object.fromEntries(view.items.map(({ id, text }) => ["item." + id, text])),
-        ...(view.input ? { input: view.input.label } : {}),
-      },
+  const { action, item } = text;
+  if (mode === "unavailable") return {
+    text: text("text", "groupDetailsUnavailable"), actions: [action(returnToChat, "backToConversation")],
+    items: [], syncAction: syncGroup,
+  };
+  if (mode) {
+    const cancel = action(cancelEdit, "cancelGroupEdit");
+    if (mode === "rename") return {
+      text: "", actions: [cancel], items: [],
+      input: { id: submitName, label: text("input", "groupName"), maxBytes: MAX_GROUP_NAME_BYTES },
     };
-  };
-  const messages = catalogs[fallback]!;
-  const view = content(messages);
+    return {
+      text: text("text", mode === "leave" ? "confirmGroupLeave" : "confirmGroupDisband"),
+      actions: [cancel, action(confirmExit, mode === "leave" ? "leaveGroup" : "disbandGroup")], items: [],
+    };
+  }
+  const offset = page * pageSize;
+  const actions = [action(returnToChat, "backToConversation")];
+  if (details.role !== "member") actions.push(
+    action(rename, "renameGroup"), action(openAdmission, "groupAdmission"), action(manageMembers, "manageGroupMembers"),
+  );
+  actions.push(details.role === "owner" ? action(disband, "disbandGroup") : action(leave, "leaveGroup"));
+  if (page > 0) actions.push(action(previousMembers, "previousGroupMembers"));
+  if (offset + pageSize < details.members.length) actions.push(action(moreMembers, "moreGroupMembers"));
   return {
-    ...view,
-    dialog: {title: details.name, closeAction: view.actions[0]!.id,
-      ...(view.input ? { submitLabel: management ? view.input.label : messages.renameGroup, blocked: false } : {}) },
-    ...(view.input ? { navigation: { id: "group-form", label: messages.groupDetails,
-      emptyText: messages.groupDetails, selected: null, items: [] } } : {}),
-    ...(!mode && !admission && !management || mode === "unavailable" ? { syncAction: syncGroup } : {}),
-    ...(admission && !admission.stage ? { syncAction: syncAdmission } : {}),
-    trayLabel: messages.title,
-    localizations: languageAlternatives({ fallback, catalogs }, localized),
+    text: "", actions, syncAction: syncGroup,
+    items: [
+      item("group-id", m => m.groupIdentifier + " · " + groupId),
+      ...details.members.slice(offset, offset + pageSize).map((member, index) =>
+        item("member-" + (offset + index), m => memberLabel(member, m))),
+    ],
   };
+}
+
+export function groupView(panel: GroupPanel, groupId: string, caller: string): WidgetView {
+  return localizeWidget(i18n, text => {
+    const view = groupContent(panel, groupId, caller, text);
+    const dialog = { title: panel.details.name, closeAction: view.actions[0]!.id };
+    return {
+      ...view,
+      trayLabel: text("trayLabel", "title"),
+      dialog: view.input ? {
+        ...dialog, submitLabel: text("dialog.submit", panel.management ? "findUser" : "renameGroup"), blocked: false,
+      } : dialog,
+      ...(view.input ? { navigation: {
+        id: "group-form", label: text("navigationLabel", "groupDetails"),
+        emptyText: text("navigationEmptyText", "groupDetails"), selected: null, items: [],
+      } } : {}),
+    };
+  });
 }

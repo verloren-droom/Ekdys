@@ -30,7 +30,6 @@ import 'support/server_connection.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
   final serverEntry = find.byKey(const ValueKey('server-settings'));
 
   test('all supported permissions have localized names and scope details', () {
@@ -45,6 +44,9 @@ void main() {
     };
     for (final language in clientLanguages) {
       final strings = ClientStrings(language);
+      final translations = jsonDecode(
+        File('i18n/${language.tag}/permissions.json').readAsStringSync(),
+      ) as Map;
       final unknown = strings.permissionText('client.unknown');
       for (final capability in names) {
         final text = strings.permissionText(capability);
@@ -53,10 +55,7 @@ void main() {
           isNot(unknown.description),
           reason: capability,
         );
-        expect(
-          language.messages.values,
-          containsAll([text.name, text.description]),
-        );
+        expect(translations.values, containsAll([text.name, text.description]));
       }
       expect(
         strings.permissionText('client.cameraCapture').description,
@@ -400,7 +399,7 @@ void main() {
       findsOneWidget,
     );
     expect(tester.getSize(language).width, lessThan(176));
-    final option = find.byKey(const ValueKey('language-en'));
+    final option = find.byKey(const ValueKey('language-system'));
     final selected = find.descendant(
       of: option,
       matching: find.byIcon(Icons.check_rounded),

@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../../attachment_export.dart';
@@ -28,6 +27,7 @@ import '../review/excerpt_picker.dart';
 import '../review/review_page.dart';
 import '../review/text_patch.dart';
 import 'conversation_message.dart';
+import 'conversation_viewport.dart';
 import 'attachment_transfer_progress.dart';
 import 'plugin_action_icon.dart';
 import 'plugin_avatar.dart';
@@ -113,8 +113,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   final _workspaceClosed = ValueNotifier(false);
   (_Conversation, String)? _highlight;
   Timer? _highlightTimer;
-  _Conversation? _anchorOwner;
-  final _messageAnchors = <String, GlobalKey>{};
+  var _viewport = ConversationViewport();
+  Object? _locating;
   PluginView? _backgroundView;
   (PluginView, String)? _pendingInput;
   (int, String?, PluginConnectionIssue?)? _reportedError;
@@ -132,7 +132,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   _download;
   final _viewerTransfer = ValueNotifier<AttachmentTransferControl?>(null);
   final _collapsedAttachments = <String>{};
-  final _checkedCachedAttachments = <String>{};
+  final _checkedCachedAttachments = <String, String?>{};
   _Conversation? _attachmentOwner;
   bool _savingAttachment = false;
   bool _copyingAttachment = false;
@@ -395,7 +395,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     final id = selection.item.id;
     setState(() {
       if (_expandedAttachments.containsKey(id)) _collapseAttachment(id);
-      if (content.media != null) _activeAttachmentPlayer ??= id;
+      if (content.media != null) {
+        final previous = _activeAttachmentPlayer;
+        if (previous != null) _collapseAttachment(previous);
+        _activeAttachmentPlayer = id;
+      }
       _expandedAttachments[id] = (
         selection: selection,
         content: content,
@@ -421,7 +425,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     final request = (selection: selection, token: Object());
     bool current() =>
         mounted &&
-        (!cacheOnly || !_cachePaused) &&
+        (!cacheOnly || _checkedCachedAttachments.containsKey(item.id)) &&
         _openingAttachment == request &&
         _currentAttachment(owner, item) != null;
     setState(() => _openingAttachment = request);
@@ -495,31 +499,23 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       (inlineImageBounds.longestSide * View.of(context).devicePixelRatio)
           .ceil();
 
-  bool _visibleAttachment(String id) {
-    final box = _messageAnchors[id]?.currentContext?.findRenderObject();
-    if (box == null || !box.attached) return false;
-    final viewport = RenderAbstractViewport.maybeOf(box);
-    if (viewport == null) return false;
-    final bounds = MatrixUtils.transformRect(
-      box.getTransformTo(viewport),
-      box.paintBounds,
-    );
-    return viewport.paintBounds.overlaps(bounds);
-  }
-
   @override
   void didHaveMemoryPressure() {
     _cachePaused = true;
-    _trimPreviews(pressure: true);
+    _checkedCachedAttachments.clear();
+    _trimPreviews(const {}, keepPlayer: true);
   }
 
-  void _trimPreviews({bool pressure = false}) {
+  void _trimPreviews(
+    Map<String, PluginListItem> visible, {
+    bool keepPlayer = false,
+  }) {
     if (_savingAttachment || _copyingAttachment) return;
     final expired = _expandedAttachments.keys
         .where(
           (id) =>
-              id != _activeAttachmentPlayer &&
-              (pressure || !_visibleAttachment(id)),
+              !(keepPlayer && id == _activeAttachmentPlayer) &&
+              !visible.containsKey(id),
         )
         .toList();
     if (expired.isEmpty) return;
@@ -531,8 +527,18 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     });
   }
 
-  bool _onScrollEnd(ScrollEndNotification event) {
-    if (event.depth == 0) {
+  bool _onScroll(ScrollNotification event) {
+    if (event.depth != 0) return false;
+    if (event is ScrollStartNotification) {
+      // The pending restore belongs to the old viewport, even if scrolling
+      // ends before its I/O completes. Let the next idle frame reselect it.
+      _checkedCachedAttachments.remove(_openingAttachment?.selection.item.id);
+    }
+    if (event is ScrollStartNotification && event.dragDetails != null ||
+        event is ScrollUpdateNotification && event.dragDetails != null) {
+      _locating = null;
+    }
+    if (event is ScrollEndNotification) {
       final view = bridge.view;
       if (view != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -545,32 +551,47 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     return false;
   }
 
+  // Cached media still requires explicit user intent to open a decoder.
+  bool _canRestorePreview(String? name) =>
+      attachmentImageFormat(name) != null ||
+      (name != null &&
+          attachmentMediaFormat(name) == null &&
+          supportsFileAttachmentPreview(name));
+
   void _refreshPreviews(PluginView view) {
     if (!mounted || !identical(bridge.view, view)) return;
-    _trimPreviews();
+    if (!view.conversation || _locating != null || _viewport.scrolling) return;
+    final visible = {
+      for (final item in _viewport.retainedAttachments(
+        view.items,
+        player: _activeAttachmentPlayer,
+      ))
+        item.id: item,
+    };
+    _checkedCachedAttachments.removeWhere(
+      (id, digest) =>
+          !visible.containsKey(id) || visible[id]?.attachmentSha256 != digest,
+    );
+    _trimPreviews(visible);
     if (_cachePaused ||
         bridge.busy ||
         bridge.attachmentInProgress ||
         _download != null ||
-        _openingAttachment != null ||
-        !view.conversation) {
+        _openingAttachment != null) {
       return;
     }
-    final item = view.items.reversed
+    final item = visible.values
         .where(
           (item) =>
-              item.attachmentBytes != null &&
               !_expandedAttachments.containsKey(item.id) &&
               !_collapsedAttachments.contains(item.id) &&
-              !_checkedCachedAttachments.contains(item.id) &&
-              (attachmentImageFormat(item.attachmentName) != null ||
-                  supportsFileAttachmentPreview(item.attachmentName ?? '')) &&
-              _visibleAttachment(item.id) &&
+              !_checkedCachedAttachments.containsKey(item.id) &&
+              _canRestorePreview(item.attachmentName) &&
               bridge.hasCachedAttachment(view, item),
         )
         .firstOrNull;
     if (item == null) return;
-    _checkedCachedAttachments.add(item.id);
+    _checkedCachedAttachments[item.id] = item.attachmentSha256;
     unawaited(_expandAttachment(view, item, cacheOnly: true));
   }
 
@@ -927,6 +948,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
 
   void _back() => setState(() {
     _opened = null;
+    _locating = null;
     _clearExpandedAttachments();
     _openingAttachment = null;
     _download?.control.cancel();
@@ -940,7 +962,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     input: view.input?.id,
   );
 
-  String _messageAuthor(PluginListItem item) =>
+  String _messageAuthor(PluginListItem item, Map<String, String>? labels) =>
+      labels?['item.${item.id}.sender'] ??
       item.sender ??
       (item.side == PluginMessageSide.outgoing
           ? widget.strings.conversationYou
@@ -976,13 +999,10 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     };
   }
 
-  (_Conversation, String)? _requestedQuote;
-
   Future<void> _openQuote(PluginView view, PluginListItem item) async {
-    final target = item.quote!.id;
     final owner = _conversation(view);
-    final pending = (owner, target);
-    _requestedQuote = pending;
+    final token = Object();
+    _locating = token;
     try {
       if (!await bridge.actOnItem(view, item, followQuote: true) || !mounted) {
         return;
@@ -990,33 +1010,44 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       await WidgetsBinding.instance.endOfFrame;
       final loaded = bridge.view;
       if (mounted &&
-          _requestedQuote == pending &&
+          _locating == token &&
           loaded != null &&
           _conversation(loaded) == owner) {
-        _locateMessage(loaded, target);
+        await _locateMessage(loaded, item.quote!.id);
       }
     } finally {
-      if (_requestedQuote == pending) _requestedQuote = null;
+      _finishLocating(token);
     }
   }
 
-  void _locateMessage(PluginView view, String id) {
+  void _finishLocating(Object token) {
+    if (!mounted || _locating != token) return;
+    _locating = null;
+    final view = bridge.view;
+    if (view != null) _refreshPreviews(view);
+  }
+
+  Future<void> _locateMessage(PluginView view, String id) async {
     if (!identical(bridge.view, view)) return;
-    final target = _messageAnchors[id]?.currentContext;
-    if (target == null) return;
-    setState(() => _highlight = (_conversation(view), id));
-    unawaited(
-      Scrollable.ensureVisible(
-        target,
-        alignment: 0.4,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      ),
-    );
-    _highlightTimer?.cancel();
-    _highlightTimer = Timer(const Duration(milliseconds: 1050), () {
-      setState(() => _highlight = null);
-    });
+    final index = view.items.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final token = Object();
+    _locating = token;
+    bool current() =>
+        mounted && _locating == token && identical(bridge.view, view);
+    try {
+      if (!await _viewport.reveal(view.items.length - 1 - index, current) ||
+          !current()) {
+        return;
+      }
+      setState(() => _highlight = (_conversation(view), id));
+      _highlightTimer?.cancel();
+      _highlightTimer = Timer(const Duration(milliseconds: 1050), () {
+        setState(() => _highlight = null);
+      });
+    } finally {
+      _finishLocating(token);
+    }
   }
 
   @override
@@ -1046,9 +1077,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   }) {
     final action = item.menuAction;
     if (action == null) return null;
-    final labels = view
-        .localizations[widget.strings.selectedLanguage.locale.languageCode]
-        ?.labels;
+    final labels = view.localized(widget.strings.localeTag)?.labels;
     return ContextMenuButtonItem(
       label: labels?['action.${action.id}'] ?? action.label,
       onPressed: () {
@@ -1116,6 +1145,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     }
     if (view == null || _conversation(view) != _attachmentOwner) {
       _attachmentOwner = view == null ? null : _conversation(view);
+      _locating = null;
+      _viewport = ConversationViewport();
       _cachePaused = false;
       _collapsedAttachments.clear();
       _checkedCachedAttachments.clear();
@@ -1145,7 +1176,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     }
     if (bridge.status != BridgeStatus.active || view == null) {
       _quoteDraft = null;
-      _messageAnchors.clear();
+      _locating = null;
       return const SizedBox.shrink();
     }
     final menu = view.page?.menu == true;
@@ -1234,8 +1265,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   PluginPageMenu _pageMenu(PluginView view, [OverlayChildLayoutInfo? anchor]) =>
       PluginPageMenu(
         view: view,
-        localization: view
-            .localizations[widget.strings.selectedLanguage.locale.languageCode],
+        localization: view.localized(widget.strings.localeTag),
         closeLabel: widget.strings.close,
         busy: bridge.busy,
         onAction: (action) => bridge.dispatch(action, observedView: view),
@@ -1248,8 +1278,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     PluginView? composerMenu,
   }) {
     final splitWidth = widget.serverWorkspace ? 550.0 : 660.0;
-    final localization =
-        view.localizations[widget.strings.selectedLanguage.locale.languageCode];
+    final localization = view.localized(widget.strings.localeTag);
     if (view.dialog case final dialog?) {
       final close = view.actions.firstWhere(
         (action) => action.id == dialog.closeAction,
@@ -1593,9 +1622,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     PluginView? composerMenu,
   }) {
     final declared = showEntries ? view.input : null;
-    final labels = view
-        .localizations[widget.strings.selectedLanguage.locale.languageCode]
-        ?.labels;
+    final labels = view.localized(widget.strings.localeTag)?.labels;
     final input = declared == null || labels?['input'] == null
         ? declared
         : PluginTextInput(
@@ -1606,10 +1633,6 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
             declared.https,
           );
     final owner = _conversation(view);
-    if (_anchorOwner != owner) {
-      _messageAnchors.clear();
-      _anchorOwner = owner;
-    }
     final draft = _quoteDraft;
     if (draft != null &&
         (draft.conversation != owner ||
@@ -1846,16 +1869,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           final colors = theme.colorScheme;
           final style = ClientAppearance.of(context)
               .controlsFor(theme.brightness)['conversation'];
-          final itemIds = conversation
-              ? view.items.map((item) => item.id).toSet()
-              : const <String>{};
-          _messageAnchors.removeWhere((id, _) => !itemIds.contains(id));
-          final canLocate =
-              conversation &&
-              (view.items.any((item) => itemIds.contains(item.quote?.id)) ||
-                  _requestedQuote?.$1 == owner &&
-                      itemIds.contains(_requestedQuote?.$2) ||
-                  _highlight?.$1 == owner && itemIds.contains(_highlight?.$2));
+          late final itemIds = view.items.map((item) => item.id).toSet();
           Widget message(int index) {
             final item = view.items[index];
             final fileName = item.attachmentName;
@@ -1864,16 +1878,19 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
             final preview = _expandedAttachments[item.id]?.content;
             final attachment = item.attachmentBytes != null;
             return ConversationMessage(
-              key: canLocate || attachment
-                  ? _messageAnchors.putIfAbsent(item.id, GlobalKey.new)
-                  : ValueKey(item.id),
+              key: ValueKey(item.id),
               items: view.items,
               index: index,
               strings: widget.strings,
-              labels: labels,
+              authorLabel: view.senderCaption(item, labels),
+              quoteLabel: item.quote == null
+                  ? null
+                  : labels?['item.${item.id}.quote-author'],
               highlighted: _highlight == (owner, item.id),
               account: bridge.usesAccount ? bridge.account : null,
-              image: bridge.accountAvatar(item.senderId),
+              image: item.text == null
+                  ? null
+                  : bridge.accountAvatar(item.senderId),
               onExpand: () => _showMessage(view, item),
               attachmentPreview: preview,
               attachmentTransfer:
@@ -1913,10 +1930,6 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                   !bridge.busy &&
                   !bridge.attachmentInProgress &&
                   (_clipboard?.canCopy(item.attachmentBytes ?? 0) ?? false),
-              onActivatePlayer:
-                  preview?.media != null && _activeAttachmentPlayer != item.id
-                  ? () => setState(() => _activeAttachmentPlayer = item.id)
-                  : null,
               onQuote: _quoteAction(view, item),
               menuAction: _itemMenuAction(view, item),
               onLocate: target != null && itemIds.contains(target)
@@ -1933,9 +1946,6 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
               : null;
           if (conversation) {
             _collapsedAttachments.removeWhere((id) => !itemIds.contains(id));
-            _checkedCachedAttachments.removeWhere(
-              (id) => !itemIds.contains(id),
-            );
             WidgetsBinding.instance.addPostFrameCallback(
               (_) => _refreshPreviews(view),
             );
@@ -1949,14 +1959,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                   style: theme.textTheme.bodyLarge,
                 ),
               ),
-            if (canLocate)
-              SliverToBoxAdapter(
-                child: Column(
-                  children: List.generate(view.items.length, message),
-                ),
-              )
-            else if (showEntries && view.items.isNotEmpty)
+            if (showEntries && view.items.isNotEmpty)
               SliverList.builder(
+                key: conversation ? _viewport.key : null,
                 itemCount: view.items.length,
                 itemBuilder: (context, index) {
                   if (conversation) {
@@ -2025,8 +2030,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
               Expanded(
                 child: emptyConversation == null
                     ? (conversation
-                          ? NotificationListener<ScrollEndNotification>(
-                              onNotification: _onScrollEnd,
+                          ? NotificationListener<ScrollNotification>(
+                              onNotification: _onScroll,
                               child: scroll,
                             )
                           : SelectionArea(child: scroll))
@@ -2082,7 +2087,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                               ),
                               child: QuotePreview(
                                 key: const ValueKey('plugin-quote-draft'),
-                                author: _messageAuthor(quote.source),
+                                author: _messageAuthor(quote.source, labels),
                                 text: quote.preview,
                                 removeLabel:
                                     widget.strings.conversationRemoveQuote,

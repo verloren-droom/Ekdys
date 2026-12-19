@@ -94,7 +94,6 @@ class _Client extends Fake implements HttpClient {
 
 void main() {
   if (screenshotDirectory.isNotEmpty) ScreenshotTestBinding();
-  setUpAll(loadClientLanguages);
   late Directory directory;
   late File candidate;
   final bytes = utf8.encode('synthetic release transport');

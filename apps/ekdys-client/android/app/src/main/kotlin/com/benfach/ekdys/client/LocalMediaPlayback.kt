@@ -132,6 +132,11 @@ private class PlaybackView(
             })
         }
         channel.setMethodCallHandler { call, result ->
+            if (call.method == "dispose") {
+                closePlayer()
+                result.success(null)
+                return@setMethodCallHandler
+            }
             val current = player
             if (current == null) {
                 result.success(mapOf("status" to "failed"))

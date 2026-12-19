@@ -45,7 +45,6 @@ class _Preferences extends TestServerPreferences {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const capture = String.fromEnvironment('EKDYS_TEST_CAPTURE_DIR');

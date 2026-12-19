@@ -1,20 +1,16 @@
 import '../../navigation/navigation_badge.dart';
 import '../navigation/navigation_badge.dart';
 
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../account/account_avatar.dart';
 import '../../bridge/account_connection.dart';
 import '../../strings.dart';
-import '../../display_text.dart';
 import '../client_notice.dart';
 import '../settings/settings_row.dart';
+import 'server_admin_dialog.dart';
 import 'word_list_import.dart';
-
-const _chunkSize = 2688;
 
 class ProfileModerationPanel extends StatefulWidget {
   const ProfileModerationPanel({
@@ -30,13 +26,17 @@ class ProfileModerationPanel extends StatefulWidget {
 }
 
 class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
-  List<String> _words = const [];
+  late final ServerManagement? _management;
+  bool get _current =>
+      mounted &&
+      _management != null &&
+      identical(widget.connection.management, _management);
+  ProfileModerationPolicy? _settings;
   bool _queueOpen = false;
   final _selected = <String>{};
   bool _selecting = false;
   static const _batchLimit = 4;
-  int? _revision;
-  bool _avatar = false, _filter = false, _working = false;
+  bool _working = false;
   List<AvatarReviewEntry>? _rows;
   String? _next;
   int? _previewPercent;
@@ -44,74 +44,44 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
   @override
   void initState() {
     super.initState();
+    _management = widget.connection.management;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _run(_policy);
+      if (_current) _run(_policy);
     });
-  }
-
-  Future<Map<String, Object?>> _request(
-    String op, [
-    Map<String, Object?> fields = const {},
-  ]) async {
-    if (!mounted || !widget.connection.administrator) {
-      throw StateError('session');
-    }
-    final reply = await widget.connection.management?.manageModeration({
-      'operation': op,
-      ...fields,
-    });
-    if (reply == null || !mounted) throw StateError('session');
-    return reply;
   }
 
   Future<void> _run(Future<void> Function() work) async {
-    if (_working) return;
-    final owner = widget.connection.session;
+    if (!_current || _working) return;
     setState(() => _working = true);
     try {
       await work();
     } catch (error) {
-      if (!mounted || widget.connection.session != owner) return;
-      final s = widget.strings;
-      final message = switch (error) {
-        PlatformException(
-          code: 'profile_submission_changed' || 'profile_policy_changed',
-        ) =>
-          s.profileModerationChanged,
-        PlatformException(code: 'account_busy') => s.profileModerationBusy,
-        PlatformException(code: 'account_management_timeout') =>
-          s.accountManagementTimeout,
-        PlatformException(code: 'account_management_unknown') =>
-          s.accountManagementUnknown,
-        FormatException(message: 'words') => s.nicknameWordsInvalid,
-        _ => s.accountManagementFailed,
-      };
-      await showClientError(context, s, message);
-      if (mounted &&
-          widget.connection.session == owner &&
-          error is PlatformException &&
-          (error.code == 'profile_policy_changed' ||
-              error.code == 'profile_submission_changed')) {
-        try {
-          if (error.code == 'profile_policy_changed') {
-            await _policy();
-          } else {
-            await _queue();
-          }
-        } catch (_) {
-          if (mounted) {
-            await showClientError(context, s, s.accountManagementFailed);
-          }
-        }
-      }
+      if (_current) await _report(error);
     } finally {
-      if (mounted) {
-        setState(() {
-          _working = false;
-          _previewPercent = null;
-        });
-      }
+      if (mounted) setState(() => _working = false);
     }
+  }
+
+  Future<void> _report(Object error, {String? partial}) {
+    final s = widget.strings;
+    final message = switch (error) {
+      PlatformException(
+        code: 'profile_submission_changed' || 'profile_policy_changed',
+      ) =>
+        s.profileModerationChanged,
+      PlatformException(code: 'account_busy') => s.profileModerationBusy,
+      PlatformException(code: 'account_management_timeout') =>
+        s.accountManagementTimeout,
+      PlatformException(code: 'account_management_unknown') =>
+        s.accountManagementUnknown,
+      FormatException(message: 'words') => s.nicknameWordsInvalid,
+      _ => s.accountManagementFailed,
+    };
+    return showClientError(
+      context,
+      s,
+      partial == null ? message : '$partial\n$message',
+    );
   }
 
   Future<void> _policy({
@@ -119,52 +89,52 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     bool? filter,
     List<String>? words,
   }) async {
+    if (!_current) return;
+    final previous = _settings;
     final save = review != null || filter != null || words != null;
-    final result = save
-        ? await _request('configure', {
-            'revision': _revision,
-            'avatar_review': review ?? _avatar,
-            'nickname_filter': filter ?? _filter,
-            'words': words ?? _words,
-          })
-        : await _request('policy');
-    if (result
-        case {
-          'revision': final int revision,
-          'avatar_review': final bool avatar,
-          'nickname_filter': final bool filter,
-          'words': final List list,
-        }
-        when revision >= 0 &&
-            list.length <= 32 &&
-            list.every((w) => w is String && utf8.encode(w).length <= 48)) {
-      setState(() {
-        _revision = revision;
-        _avatar = avatar;
-        _filter = filter;
-        _words = List<String>.from(list);
-      });
-    } else {
-      throw const FormatException('profile_policy');
+    final update = save
+        ? (
+            revision: previous!.revision,
+            avatarReview: review ?? previous.avatarReview,
+            nicknameFilter: filter ?? previous.nicknameFilter,
+            words: words ?? previous.words,
+          )
+        : null;
+    try {
+      final policy = await _management!.profileModerationPolicy(update: update);
+      if (_current && policy != null) setState(() => _settings = policy);
+    } on PlatformException catch (error) {
+      if (!_current) return;
+      if (!save ||
+          (error.code != 'profile_policy_changed' &&
+              error.code != 'account_management_unknown')) {
+        rethrow;
+      }
+      setState(() => _settings = null);
+      // Resolve the new revision while the notice is visible. The original
+      // write is never replayed, even if this read also fails.
+      await Future.wait([_report(error), _policy()]);
     }
   }
 
   Future<void> _editWords() async {
     final s = widget.strings;
     final owner = widget.connection.session;
-    final words = await showDialog<List<String>>(
-      context: context,
-      builder: (_) => _NicknameWords(initial: _words, strings: s),
+    if (owner == null) return;
+    final words = await showServerAdminDialog<List<String>>(
+      context,
+      widget.connection,
+      owner,
+      _NicknameWords(initial: _settings!.words, strings: s),
+      barrierDismissible: true,
     );
-    if (widget.connection.session != owner) return;
-    if (mounted && words != null) await _policy(words: words);
+    if (_current && words != null) await _policy(words: words);
   }
 
   Future<void> _queue({String? after}) async {
-    final page = await widget.connection.management?.avatarReviewPage(
-      after: after,
-    );
-    if (!mounted || page == null) return;
+    if (!_current) return;
+    final page = await _management!.avatarReviewPage(after: after);
+    if (!_current || page == null) return;
     setState(() {
       if (after == null) {
         _selected.clear();
@@ -175,177 +145,177 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     });
   }
 
-  Future<AccountAvatarImage> _loadAvatar(
-    AvatarReviewEntry row,
-    int previousBytes,
-    int totalBytes,
-  ) async {
-    final bytes = Uint8List(row.bytes);
-    for (var offset = 0; offset < bytes.length;) {
-      final result = await _request('preview', {
-        'user': row.user,
-        'submission': row.id,
-        'offset': offset,
-      });
-      if (result['submission'] != row.id ||
-          result['offset'] != offset ||
-          result['pixels'] is! String) {
-        throw const FormatException('profile_preview');
-      }
-      final part = base64Decode(result['pixels'] as String);
-      if (part.length != (bytes.length - offset).clamp(0, _chunkSize)) {
-        throw const FormatException('profile_chunk');
-      }
-      bytes.setAll(offset, part);
-      offset += part.length;
-      setState(
-        () => _previewPercent = 100 * (previousBytes + offset) ~/ totalBytes,
-      );
-    }
-    return AccountAvatarImage.decode(bytes);
+  void _clearQueue() {
+    _rows = null;
+    _next = null;
+    _selected.clear();
+    _selecting = false;
   }
 
   Future<void> _review(List<AvatarReviewEntry> rows) async {
     if (rows.isEmpty || rows.length > _batchLimit) return;
+    var completed = 0;
+    try {
+      final decision = await _previewDecision(rows);
+      if (!_current || decision == null) return;
+      for (final row in rows) {
+        final confirmed = await _management!.decideAvatar(
+          row,
+          approve: decision,
+        );
+        if (!_current) return;
+        if (!confirmed) throw PlatformException(code: 'account_busy');
+        completed++;
+        setState(() {
+          _selected.remove(row.id);
+          _rows = _rows!.where((item) => item.id != row.id).toList();
+          if (_rows!.length < 2 || _selected.isEmpty) _selecting = false;
+        });
+      }
+    } catch (error) {
+      if (!_current) return;
+      final stale =
+          error is PlatformException &&
+          (error.code == 'profile_submission_changed' ||
+              error.code == 'account_management_unknown');
+      if (!stale && completed == 0) rethrow;
+      setState(_clearQueue);
+      final partial = completed == 0
+          ? null
+          : widget.strings.reviewPartial(done: completed, total: rows.length);
+      await Future.wait([_report(error, partial: partial), _queue()]);
+      return;
+    }
+    if (_rows!.isEmpty && _next != null) await _queue(after: _next);
+  }
+
+  Future<bool?> _previewDecision(List<AvatarReviewEntry> rows) async {
     final owner = widget.connection.session;
+    if (owner == null) return null;
     final avatars = <AccountAvatarImage>[];
     final total = rows.fold<int>(0, (n, row) => n + row.bytes);
     setState(() => _previewPercent = 0);
-    var completed = 0;
     try {
       var loaded = 0;
       for (final row in rows) {
-        avatars.add(await _loadAvatar(row, loaded, total));
+        if (!_current) return null;
+        final avatar = await _management!.avatarReviewPreview(
+          row,
+          onProgress: (received) {
+            if (!_current) return false;
+            final percent = 100 * (loaded + received) ~/ total;
+            if (percent != _previewPercent) {
+              setState(() => _previewPercent = percent);
+            }
+            return true;
+          },
+        );
+        if (avatar == null) return null;
+        avatars.add(avatar);
         loaded += row.bytes;
       }
-      if (!mounted) return;
+      if (!mounted || !_current) return null;
       final s = widget.strings;
-      final route = DialogRoute<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: Text(
-            rows.length == 1 ? s.avatarReview : s.reviewSelected(rows.length),
-          ),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 12,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (i, row) in rows.indexed)
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 10,
-                        children: [
-                          Text(
-                            row.name,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          Tooltip(
-                            message: row.user,
-                            child: Text(
-                              row.user,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+      return await showServerAdminDialog<bool>(
+        context,
+        widget.connection,
+        owner,
+        Builder(
+          builder: (context) => AlertDialog(
+            scrollable: true,
+            title: Text(
+              rows.length == 1 ? s.avatarReview : s.reviewSelected(rows.length),
+            ),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (i, row) in rows.indexed)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 10,
+                          children: [
+                            Text(
+                              row.name,
+                              style: Theme.of(context).textTheme.titleSmall,
                             ),
-                          ),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final (index, frame)
-                                  in avatars[i].frames.indexed)
-                                Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    RawImage(
-                                      image: frame.image,
-                                      width: avatars[i].frames.length == 1
-                                          ? 112
-                                          : 80,
-                                      height: avatars[i].frames.length == 1
-                                          ? 112
-                                          : 80,
-                                    ),
-                                    if (avatars[i].frames.length > 1)
-                                      Text(
-                                        s.avatarFrame(index + 1),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall,
+                            Tooltip(
+                              message: row.user,
+                              child: Text(
+                                row.user,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final (index, frame)
+                                    in avatars[i].frames.indexed)
+                                  Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      RawImage(
+                                        image: frame.image,
+                                        width: avatars[i].frames.length == 1
+                                            ? 112
+                                            : 80,
+                                        height: avatars[i].frames.length == 1
+                                            ? 112
+                                            : 80,
                                       ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ],
+                                      if (avatars[i].frames.length > 1)
+                                        Text(
+                                          s.avatarFrame(index + 1),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall,
+                                        ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(s.cancel),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(s.rejectAvatar),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(s.approveAvatar),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.cancel),
-            ),
-            OutlinedButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(s.rejectAvatar),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(s.approveAvatar),
-            ),
-          ],
         ),
+        barrierDismissible: true,
       );
-      final decision = await Navigator.of(
-        context,
-        rootNavigator: true,
-      ).push(route);
-      await route.completed;
-      if (!mounted || decision == null || widget.connection.session != owner) {
-        return;
-      }
-      for (final row in rows) {
-        await _request('decide', {
-          'user': row.user,
-          'submission': row.id,
-          'approve': decision,
-        });
-        completed++;
-        _selected.remove(row.id);
-      }
-      if (mounted) setState(() => _selecting = false);
-      await _queue();
-    } catch (error) {
-      if (completed > 0 &&
-          rows.length > 1 &&
-          mounted &&
-          widget.connection.session == owner) {
-        final s = widget.strings;
-        await showClientError(
-          context,
-          s,
-          s.reviewPartial(completed, rows.length),
-        );
-        if (mounted && widget.connection.session == owner) await _queue();
-        return;
-      }
-      rethrow;
     } finally {
+      if (mounted) setState(() => _previewPercent = null);
       for (final avatar in avatars) {
         avatar.dispose();
       }
@@ -356,7 +326,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final busy = _working || widget.connection.busy;
-    final loaded = _revision != null;
+    final settings = _settings;
     Widget option(
       IconData icon,
       String title,
@@ -377,7 +347,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
           label: title,
           help: hint,
           value: enabled,
-          onChanged: busy || !loaded ? null : change,
+          onChanged: busy ? null : change,
         ),
         Align(alignment: AlignmentDirectional.centerEnd, child: action),
       ],
@@ -385,11 +355,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          s.profileModeration,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        if (!loaded) ...[
+        if (settings == null) ...[
           if (_working)
             const LinearProgressIndicator()
           else
@@ -402,7 +368,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
             Icons.portrait_outlined,
             s.avatarReview,
             s.avatarReviewHint,
-            _avatar,
+            settings.avatarReview,
             (value) => _run(() => _policy(review: value)),
             TextButton.icon(
               icon: Icon(_queueOpen ? Icons.expand_less : Icons.expand_more),
@@ -410,7 +376,10 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
               onPressed: busy
                   ? null
                   : () {
-                      setState(() => _queueOpen = !_queueOpen);
+                      setState(() {
+                        _queueOpen = !_queueOpen;
+                        if (!_queueOpen) _clearQueue();
+                      });
                       if (_queueOpen) _run(_queue);
                     },
             ),
@@ -422,7 +391,15 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
           if (_queueOpen) ...[
             if (_previewPercent != null && _previewPercent! < 100)
               LinearProgressIndicator(value: _previewPercent! / 100),
-            if (_rows?.isEmpty == true)
+            if (_rows == null)
+              if (_working)
+                const LinearProgressIndicator()
+              else
+                TextButton(
+                  onPressed: busy ? null : () => _run(_queue),
+                  child: Text(s.retryModeration),
+                ),
+            if (_rows?.isEmpty == true && _next == null)
               ListTile(title: Text(s.avatarReviewEmpty)),
             if ((_rows?.length ?? 0) > 1)
               Wrap(
@@ -515,7 +492,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
             Icons.text_fields,
             s.nicknameFilter,
             s.nicknameFilterHint,
-            _filter,
+            settings.nicknameFilter,
             (value) => _run(() => _policy(filter: value)),
             TextButton.icon(
               icon: const Icon(Icons.edit_outlined),
@@ -550,9 +527,14 @@ class _NicknameWordsState extends State<_NicknameWords> {
   Future<void> _import() async {
     setState(() => _picking = true);
     try {
-      final result = await pickWordList(items: 32, wordBytes: 48);
+      final result = await pickWordList(
+        items: ServerModeration.maxWords,
+        wordBytes: ServerModeration.maxWordBytes,
+      );
       if (mounted && result != null) {
-        if (!_valid(result)) throw const FormatException('words');
+        if (!ServerModeration.validWords(result)) {
+          throw const FormatException('words');
+        }
         _draft.text = result.join('\n');
       }
     } on Exception {
@@ -567,11 +549,6 @@ class _NicknameWordsState extends State<_NicknameWords> {
       if (mounted) setState(() => _picking = false);
     }
   }
-
-  bool _valid(List<String> words) =>
-      words.length <= 32 &&
-      words.every((w) => utf8.encode(w).length <= 48 && validNickname('x$w')) &&
-      words.map(foldNickname).toSet().length == words.length;
 
   @override
   Widget build(BuildContext context) {
@@ -616,7 +593,7 @@ class _NicknameWordsState extends State<_NicknameWords> {
                       .map((w) => w.trim())
                       .where((w) => w.isNotEmpty)
                       .toList();
-                  if (!_valid(words)) {
+                  if (!ServerModeration.validWords(words)) {
                     showClientError(context, s, s.nicknameWordsInvalid);
                     return;
                   }

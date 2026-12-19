@@ -5,23 +5,32 @@ import {
   type AppInput,
   type AppOutput,
   type DataHandler,
+  type DataInput,
 } from "@ekdys/plugin-sdk";
 import { conversationUnread, savedConversations } from "./conversations.js";
 import { friends } from "./friends.js";
 import { groups, readGroupMetadata } from "./groups.js";
 import { privateChat } from "./private.js";
-import { account, exact, identifier, invalid, object } from "./records.js";
+import { account, exact, identifier, invalid, object, type Fields } from "./records.js";
 import { MODERATION } from "./moderation.js";
 import { manageChat } from "./admin.js";
-import { language } from "./language.js";
-import { MAX_REQUEST_BYTES } from "../shared/limits.js";
+import { i18n } from "./i18n/messages.js";
+import { MAX_REPLY_BYTES, MAX_REQUEST_BYTES } from "../shared/limits.js";
 import { evaluateAccountDeletion, type AccountDeletionInput } from "./account_deletion.js";
 
 const data: DataHandler = input => {
-  const result = evaluate(input);
-  if (input.request.action !== "chat" || !("response" in result) ||
-      typeof result.response !== "string") return result;
-  const body = object(parseJsonValue(result.response));
+  const fields = object(parseJsonValue(input.request.value));
+  const result = evaluate(input, fields);
+  if (!("body" in result)) return result;
+  const response = input.request.action === "chat"
+    ? chatResponse(result.body, fields, input.request.source)
+    : JSON.stringify(result.body);
+  return { dataVersion: 1, value: result.value, response };
+};
+
+const MAX_ACCOUNT_REFS = 20;
+
+function chatResponse(body: Fields, fields: Fields, source: string): string {
   const refs = new Set<string>();
   const historyRefs = new Set<string>();
   function add(value: unknown, target = refs) {
@@ -29,9 +38,9 @@ const data: DataHandler = input => {
     const id = value.startsWith("user:") || value.startsWith("peer:") ? value.slice(5) : value;
     if (identifier(id) && id !== "0".repeat(32)) target.add("user:" + id);
   }
-  if (body.status === "sent") add(input.request.source.slice("subject:".length));
+  if (body.status === "sent") add(source.slice("subject:".length));
   if (body.status === "none" || body.status === "incoming" || body.status === "outgoing" || body.status === "friend") {
-    add(object(parseJsonValue(input.request.value)).peer);
+    add(fields.peer);
   }
   if (Array.isArray(body.messages)) {
     for (const row of body.messages) {
@@ -49,23 +58,35 @@ const data: DataHandler = input => {
   if (Array.isArray(body.members)) {
     for (const row of body.members) add(typeof row === "string" ? row : object(row).id);
   }
-  // The response still has to fit the storage transform budget. Keep the
-  // authorized body intact and attach as many display names as it can carry.
-  const count = Math.min(20, Math.floor((2048 - 44 - utf8Bytes(result.response)) / 40));
-  if (count <= 0 || (!refs.size && !historyRefs.size)) return result;
-  const history = [...historyRefs].slice(0, count);
-  const names = [...refs].filter(id => !historyRefs.has(id)).slice(0, count - history.length);
-  return { ...result, response: JSON.stringify({
-    ...body, ...(history.length ? { accountHistoryRefs: history } : {}),
-    ...(names.length ? { accountNameRefs: names } : {}),
-  }) };
-};
+  const serialized = JSON.stringify(body);
+  if (!historyRefs.size && !refs.size) return serialized;
 
-const evaluate: DataHandler = ({ request, record, guards, projection }) => {
+  // Retain verified history identities first. Each "user:" ID is ASCII, so
+  // the exact cost is its length, two quotes and a comma after the first.
+  let remaining = MAX_REPLY_BYTES - utf8Bytes(serialized);
+  let slots = MAX_ACCOUNT_REFS;
+  function take(field: string, ids: Set<string>) {
+    const selected: string[] = [];
+    const header = field.length + 6; // ,"<field>":[]
+    for (const id of ids) {
+      if (ids === refs && historyRefs.has(id)) continue;
+      const cost = (selected.length ? 1 : header) + id.length + 2;
+      if (slots === 0 || cost > remaining) break;
+      selected.push(id);
+      remaining -= cost;
+      slots--;
+    }
+    if (selected.length) body[field] = selected;
+  }
+  take("accountHistoryRefs", historyRefs);
+  take("accountNameRefs", refs);
+  return slots === MAX_ACCOUNT_REFS ? serialized : JSON.stringify(body);
+}
+
+function evaluate({ request, record, guards, projection }: DataInput, fields: Fields) {
   if (record?.fileTransferLimit !== undefined && guards) {
     guards = guards.map(guard => ({ ...guard, fileTransferLimit: record.fileTransferLimit }));
   }
-  const fields = object(parseJsonValue(request.value));
   if (request.action === "admin" && request.source === "administrator") {
     return manageChat(fields, record);
   }
@@ -105,13 +126,13 @@ const evaluate: DataHandler = ({ request, record, guards, projection }) => {
     return { ...result, fileTransferPolicy: true };
   }
   return result;
-};
+}
 
-function handle(input: AppInput | Parameters<DataHandler>[0] | AccountDeletionInput) {
+function handle(input: AppInput | DataInput | AccountDeletionInput) {
   if ("accountDeletionVersion" in input) return evaluateAccountDeletion(input);
   if ("dataVersion" in input) return data(input);
   if (input.event !== null) invalid();
-  const messages = language();
+  const messages = i18n.base;
   return {
     eventVersion: 1,
     state: null,

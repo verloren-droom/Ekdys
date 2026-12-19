@@ -55,6 +55,8 @@ def main():
         # Rust integration tests embed the generated TypeScript fixtures.
         ["npm", "--prefix", "sdk/ts", "run", "build:fixtures"],
         ["npm", "--prefix", "sdk/ts", "run", "test:built"],
+        ["node", "--test", "apps/ekdys-client/tool/localize.test.mjs"],
+        [sys.executable, "-m", "scripts.ekdys_tools.client_localization", "--check"],
         [env["CARGO"], "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"],
         ["node", "plugins/build.mjs"],
         [sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "discover",

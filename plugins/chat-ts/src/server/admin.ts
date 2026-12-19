@@ -1,17 +1,15 @@
-import type { DataInput, ManagementDirectory } from "@ekdys/plugin-sdk";
-import { adminView } from "./language.js";
+import { isLocaleTag, type DataInput, type ManagementDirectory } from "@ekdys/plugin-sdk";
+import { adminView } from "./admin-view.js";
 import { manageGroup } from "./groups.js";
-import { managePolicy, MODERATION } from "./moderation.js";
-import { exact, identifier, invalid, reply, select, type Fields } from "./records.js";
+import { managePolicy } from "./moderation.js";
+import { exact, identifier, invalid, type Fields } from "./records.js";
 
 export function manageChat(fields: Fields, record: DataInput["record"]) {
   switch (fields.operation) {
     case "describe": {
       const { locale } = fields;
-      if (!exact(fields, "operation", "locale") || typeof locale !== "string" ||
-          locale.length < 2 || locale.length > 3 || /[^a-z]/u.test(locale)) invalid();
-      if (record === undefined) return select(MODERATION);
-      return reply(adminView(locale));
+      if (!exact(fields, "operation", "locale") || !isLocaleTag(locale)) invalid();
+      return { dataVersion: 1, description: adminView(locale) } as const;
     }
     case "account_list":
       if (!exact(fields, "operation")) invalid();

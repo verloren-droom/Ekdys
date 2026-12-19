@@ -3,7 +3,8 @@ import { join, relative, resolve } from "node:path";
 import { bundleScript } from "./bundle.mjs";
 import { checkDestination, maxScriptBytes, publish, writePackage } from "./export.mjs";
 import { fileInfo, jsonBytes, readJson } from "./files.mjs";
-import { loadLanguages, localizeNavigation } from "./languages.mjs";
+import { readCatalog } from "./catalog.mjs";
+import { localizeNavigation, messageModule, writeDeclarations } from "./messages.mjs";
 import { readProject, targetManifest } from "./project.mjs";
 import { parseManifest } from "../dist/ekdys-sdk.js";
 import { prepareResources } from "./resources.mjs";
@@ -33,13 +34,15 @@ export async function readTarget(project, target, metadata) {
   const { directory, manifestPath, input, size } = files;
   if (!size) throw new Error(`${input}: implement the entry before building or previewing`);
   const manifest = targetManifest(metadata, target, await readJson(manifestPath));
-  const languages = await loadLanguages(join(directory, "languages"));
-  localizeNavigation(manifest, languages);
+  const translations = join(directory, "i18n");
+  const catalog = await readCatalog(translations);
+  localizeNavigation(manifest, catalog);
   const parsed = parseManifest(JSON.stringify(manifest));
-  return { directory, input, languages, parsed };
+  if (input.endsWith(".ts")) await writeDeclarations(catalog, translations);
+  return { directory, input, catalog, parsed };
 }
 
-export async function compileTarget(project, { input, directory, languages }, { preview = false, onInputs } = {}) {
+export async function compileTarget(project, { input, directory, catalog }, { preview = false, onInputs } = {}) {
   if (preview) {
     const entry = await findEntry(directory, "preview");
     if (entry && !entry.size) throw new Error(`${entry.input}: implement the preview entry before running dev`);
@@ -47,7 +50,7 @@ export async function compileTarget(project, { input, directory, languages }, { 
   }
   const { code, selected } = await bundleScript({
     input, cwd: project, platform: "neutral",
-    transform: { define: languages ? { EKDYS_LANGUAGES: JSON.stringify(languages) } : {} },
+    plugins: catalog ? [messageModule(catalog)] : [],
   }, files => {
     if (!preview && files.some(path => /^src[/\\](client|server)[/\\]preview\.[jt]s$/i.test(relative(project, path)))) {
       throw new Error("A production plugin cannot import a preview entry.");
@@ -60,7 +63,7 @@ export async function compileTarget(project, { input, directory, languages }, { 
   return { code, selected };
 }
 
-export async function buildPlugin(project, { output, replace = false, check, expectedTargets } = {}) {
+export async function buildPlugin(project, { output, replace = false, check, beforeCompile, expectedTargets } = {}) {
   const metadata = await readProject(project);
   const targets = [];
   for (const target of ["client", "server"]) {
@@ -76,6 +79,7 @@ export async function buildPlugin(project, { output, replace = false, check, exp
   const slug = repository?.startsWith("https://github.com/") ? repository.split("#release=")[1] : name;
   const destination = resolve(project, output ?? join("dist", `${slug}-v${version}`));
   await checkDestination(project, destination, replace);
+  await beforeCompile?.();
   await publish(destination, replace, async staging => {
     const release = join(staging, "release");
     await mkdir(release);
@@ -85,7 +89,7 @@ export async function buildPlugin(project, { output, replace = false, check, exp
       const { code, selected } = await compileTarget(project, input);
       const prepared = await prepareResources(input.directory, input.parsed, { shared: join(project, "resources"), selected });
       await check?.({
-        target, script: code, languages: input.languages, manifest: prepared.parsed,
+        target, script: code, catalog: input.catalog, manifest: prepared.parsed,
         preview: async () => (await compileTarget(project, input, { preview: true })).code,
       });
       const directory = join(staging, target);

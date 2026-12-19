@@ -12,7 +12,6 @@ import 'support/drag.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   testWidgets(
     'ordinary plugin list rows use the selected language with a text fallback',

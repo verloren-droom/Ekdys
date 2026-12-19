@@ -50,7 +50,9 @@ Future<void> main() async {
       final connected = Completer<MethodChannel?>();
       surface.value = MediaSurface(
         media: media,
-        onConnected: connected.complete,
+        onConnected: (channel) {
+          if (!connected.isCompleted) connected.complete(channel);
+        },
       );
       final player = await connected.future;
       if (player == null) throw StateError('Missing $suffix player');

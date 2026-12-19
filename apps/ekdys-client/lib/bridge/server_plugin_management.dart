@@ -1,9 +1,13 @@
 part of 'account_connection.dart';
 
-Map<String, Object?> decodePluginCommand(Map<String, Object?> response) {
+Map<String, Object?> decodePluginCommand(
+  Map<String, Object?> response, {
+  bool readOnly = false,
+}) {
   final body = response['value'];
   if (body is String &&
-      (response['status'] == 'read' || response['status'] == 'committed')) {
+      (response['status'] == 'read' ||
+          !readOnly && response['status'] == 'committed')) {
     return decodeBoundedObject(body, maxBytes: 3072, maxDepth: 12);
   }
   throw const FormatException('management_plugin_response_invalid');
@@ -190,6 +194,7 @@ extension ServerPluginManagement on ServerManagement {
     required Map<String, String> command,
   }) async {
     final value = jsonEncode(command);
+    final readOnly = command['operation'] == 'describe';
     if (utf8.encode(value).length > 176) {
       throw const FormatException('management_plugin_command_invalid');
     }
@@ -197,8 +202,8 @@ extension ServerPluginManagement on ServerManagement {
       {
         'plugin': {'plugin': plugin, 'value': value},
       },
-      mayCommit: true,
-      accept: decodePluginCommand,
+      mayCommit: !readOnly,
+      accept: (response) => decodePluginCommand(response, readOnly: readOnly),
     );
   }
 }

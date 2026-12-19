@@ -1,5 +1,6 @@
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../l10n/locale.dart';
 import '../sha256.dart';
 
 const maxPluginStorageBytes = 9007199254740991;
@@ -18,13 +19,12 @@ Map<String, T> parsePresentationLanguages<T>(
   Object? value,
   T Function(Object?) parse,
 ) {
-  if (value is! Map<String, dynamic> || value.length > 4) {
+  if (value is! Map<String, dynamic>) {
     throw const FormatException('gui_language_invalid');
   }
-  final language = RegExp(r'^[a-z]{2,3}$');
   final parsed = <String, T>{};
   for (final entry in value.entries) {
-    if (!language.hasMatch(entry.key)) {
+    if (!isLocaleTag(entry.key)) {
       throw const FormatException('gui_language_invalid');
     }
     parsed[entry.key] = parse(entry.value);

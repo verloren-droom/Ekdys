@@ -1,8 +1,7 @@
-import type { WidgetView, WidgetLocalization, JsonValue } from "@ekdys/plugin-sdk";
-import { languageAlternatives } from "@ekdys/plugin-sdk";
+import { i18n } from "./i18n/messages.js";
+import { localizeWidget, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { MAX_QUERY_BYTES, MESSAGE_PAGE_SIZE } from "../shared/limits.js";
 
-export type SearchMessages = Record<"searchHistory" | "searchHint" | "searchResults" | "noMatches" | "moreMatches", string>;
 export type SearchState = { query: string; before: number | null; matches: { sequence: number; text: string }[] };
 
 export const startSearch = "search-history";
@@ -27,26 +26,37 @@ export function searchPage(query: string, response?: Record<string, JsonValue>):
   return { query, before: nextBefore, matches };
 }
 
-export function searchView(page: SearchState, fallback: string, catalogs: Record<string, SearchMessages>): WidgetView {
+function preview(text: string): string {
+  let prefix = "";
+  let length = 0;
+  for (const character of text.trim()) {
+    prefix += character;
+    if (++length === 30) break;
+  }
+  return prefix;
+}
+
+export function searchView(page: SearchState): WidgetView {
   const rows: { id: string; label: string; detail?: string }[] = page.matches.map(match => ({
     id: "m" + match.sequence, label: "#" + match.sequence,
-    detail: Array.from(match.text.trim()).slice(0, 30).join(""),
+    detail: preview(match.text),
   }));
-  const labels = (language: SearchMessages) => ({
-    text: "", trayLabel: language.searchHistory, navigationLabel: language.searchResults,
-    navigationEmptyText: page.query ? language.noMatches : language.searchHint,
-    labels: { "dialog.title": language.searchHistory, "dialog.submit": language.searchHistory,
-      input: language.searchHint, "entry.more": language.moreMatches },
-  }) satisfies WidgetLocalization;
-  const messages = catalogs[fallback]!;
-  const base = labels(messages);
-  if (page.before !== null) rows.push({ id: "more", label: messages.moreMatches });
-  return {
-    text: "", actions: [{ id: closeSearch, label: messages.searchHistory }],
-    dialog: { title: messages.searchHistory, closeAction: closeSearch, submitLabel: messages.searchHistory, blocked: false },
-    input: { id: submitSearch, label: messages.searchHint, maxBytes: MAX_QUERY_BYTES },
-    navigation: { id: selectMatch, label: base.navigationLabel, emptyText: base.navigationEmptyText,
-      items: rows, selected: null },
-    localizations: languageAlternatives({ fallback, catalogs }, labels),
-  };
+  return localizeWidget(i18n, text => {
+    if (page.before !== null) rows.push(text.entry("more", "moreMatches"));
+    return {
+      text: "",
+      trayLabel: text("trayLabel", "searchHistory"),
+      actions: [text.action(closeSearch, "searchHistory")],
+      dialog: {
+        title: text("dialog.title", "searchHistory"), closeAction: closeSearch,
+        submitLabel: text("dialog.submit", "searchHistory"), blocked: false,
+      },
+      input: { id: submitSearch, label: text("input", "searchHint"), maxBytes: MAX_QUERY_BYTES },
+      navigation: {
+        id: selectMatch, label: text("navigationLabel", "searchResults"),
+        emptyText: text("navigationEmptyText", page.query ? "noMatches" : "searchHint"),
+        items: rows, selected: null,
+      },
+    };
+  });
 }

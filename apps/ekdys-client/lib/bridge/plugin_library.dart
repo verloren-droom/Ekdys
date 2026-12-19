@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../l10n/locale.dart';
 import '../navigation/navigation_badge.dart';
 import '../sha256.dart';
 import 'cli_connection.dart';
@@ -87,7 +88,7 @@ class InstalledPlugin {
   final String? navigationLabel;
   final Map<String, String> navigationLabels;
   String? localizedLabel(String language) =>
-      navigationLabels[language] ?? navigationLabel;
+      matchLocale(language, navigationLabels) ?? navigationLabel;
   final bool serverConnection;
   final List<NavigationBadgeType> badgeOrder;
 }

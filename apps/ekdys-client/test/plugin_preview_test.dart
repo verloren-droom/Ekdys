@@ -4,13 +4,11 @@ import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/frames.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/preview.dart';
-import 'package:ekdys_client/strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   test('preview accepts split frames and reports a failed build separately from EOF', () async {
     final header = ByteData(12)

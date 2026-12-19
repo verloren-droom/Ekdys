@@ -1,11 +1,11 @@
+import { MAX_FRIENDS, FRIEND_PAGE_SIZE, CONTACT_SEARCH_PAGE_SIZE } from "../shared/limits.js";
+import { FirstPage } from "./page.js";
 import { parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { account, cursor, exact, identifier, invalid, object, pair, positiveSequence, reply, select, type Fields } from "./records.js";
 
 export const FRIENDS_RECORD = "friends";
 const MAX_PAIRS = 64;
-const MAX_FRIENDS = 16;
 const MAX_OUTGOING = 8;
-const PAGE_SIZE = 12;
 
 type Friendship = { first: string; second: string; requestedBy: string | null; invitation: number };
 type Directory = { latestInvitation: number; pairs: Friendship[] };
@@ -103,47 +103,55 @@ function status(edge: Friendship | undefined, caller: string) {
   return { status: edge.requestedBy === caller ? "outgoing" : "incoming", invitation: edge.invitation };
 }
 
-function incomingCount(state: Directory, caller: string) {
-  let incoming = 0;
-  for (const edge of state.pairs) {
-    if (edge.requestedBy !== null && peerOf(edge, edge.requestedBy) === caller) incoming++;
-  }
-  return incoming;
-}
-
 function list(state: Directory, caller: string, { after, filter, query }: Extract<Command, { operation: "friend_list" }>) {
-  const visible = state.pairs.flatMap(edge => {
+  const page = new FirstPage<string, Friendship>(query === undefined ? FRIEND_PAGE_SIZE : CONTACT_SEARCH_PAGE_SIZE);
+  for (const edge of state.pairs) {
     const peer = peerOf(edge, caller);
-    if (peer === null || (after !== null && peer <= after) || (query !== undefined && !peer.includes(query))) return [];
-    const relation = status(edge, caller);
-    return filter === undefined || relation.status === filter
-      ? [{ peer: `user:${peer}`, ...relation }]
-      : [];
-  });
-  visible.sort((left, right) => left.peer < right.peer ? -1 : left.peer > right.peer ? 1 : 0);
-  const entries = visible.slice(0, query === undefined ? PAGE_SIZE : 5);
-  return reply({ entries, nextAfter: visible.length > entries.length ? entries.at(-1)?.peer ?? null : null });
+    if (peer === null || (after !== null && peer <= after) || (query !== undefined && !peer.includes(query))) continue;
+    if (filter !== undefined && status(edge, caller).status !== filter) continue;
+    page.add(peer, edge);
+  }
+  const { entries, nextAfter } = page.project((peer, edge) => ({ peer: "user:" + peer, ...status(edge, caller) }));
+  return reply({ entries, nextAfter: nextAfter === null ? null : "user:" + nextAfter });
 }
 
-function acceptedCount(state: Directory, id: string) {
-  return state.pairs.filter(edge => edge.requestedBy === null && (edge.first === id || edge.second === id)).length;
+function friendsFull(state: Directory, first: string, second: string) {
+  let left = 0, right = 0;
+  for (const edge of state.pairs) {
+    if (edge.requestedBy !== null) continue;
+    if (peerOf(edge, first) !== null && ++left >= MAX_FRIENDS) return true;
+    if (peerOf(edge, second) !== null && ++right >= MAX_FRIENDS) return true;
+  }
+  return false;
 }
 
 export function areFriends(record: string | null, caller: string, peers: readonly string[]): boolean {
   const { pairs } = directory(record);
-  return peers.every(peer => pairs.some(edge => edge.requestedBy === null &&
-    ((edge.first === caller && edge.second === peer) || (edge.second === caller && edge.first === peer))));
+  if (peers.length === 1) return pairs.some(edge => edge.requestedBy === null && peerOf(edge, caller) === peers[0]);
+  const remaining = new Set(peers);
+  for (const edge of pairs) {
+    if (edge.requestedBy !== null) continue;
+    const peer = peerOf(edge, caller);
+    if (peer !== null && remaining.delete(peer) && !remaining.size) return true;
+  }
+  return remaining.size === 0;
+}
+
+function collectFriends(state: Directory, caller: string, peers?: Map<string, number>) {
+  let incoming = 0;
+  for (const edge of state.pairs) {
+    const peer = peerOf(edge, caller);
+    if (peer === null) continue;
+    if (edge.requestedBy === null) peers?.set(peer, edge.invitation);
+    else if (edge.requestedBy === peer) incoming++;
+  }
+  return incoming;
 }
 
 export function friendshipDirectory(record: string | null, caller: string) {
-  const state = directory(record);
   const peers = new Map<string, number>();
-  for (const edge of state.pairs) {
-    if (edge.requestedBy !== null) continue;
-    const peer = peerOf(edge, caller);
-    if (peer !== null) peers.set(peer, edge.invitation);
-  }
-  return { peers, incoming: incomingCount(state, caller) };
+  const incoming = collectFriends(directory(record), caller, peers);
+  return { peers, incoming };
 }
 
 export function friends(fields: Fields, caller: string, record: DataInput["record"]) {
@@ -152,7 +160,7 @@ export function friends(fields: Fields, caller: string, record: DataInput["recor
   if (record === undefined) return select(FRIENDS_RECORD);
   const state = directory(record.value);
   if (request.operation === "friend_list") return list(state, caller, request);
-  if (request.operation === "friend_request_count") return reply({ incoming: incomingCount(state, caller) });
+  if (request.operation === "friend_request_count") return reply({ incoming: collectFriends(state, caller) });
 
   const [first, second] = pair(caller, request.peer);
   const index = state.pairs.findIndex(edge => edge.first === first && edge.second === second);
@@ -161,9 +169,11 @@ export function friends(fields: Fields, caller: string, record: DataInput["recor
 
   if (request.operation === "friend_request") {
     if (edge !== undefined) return reply(status(edge, caller));
-    const outgoing = state.pairs.filter(other => other.requestedBy === caller).length;
-    if (state.pairs.length === MAX_PAIRS || outgoing >= MAX_OUTGOING ||
-        state.latestInvitation === Number.MAX_SAFE_INTEGER) return reply({ status: "full" });
+    let outgoing = 0;
+    for (const other of state.pairs) {
+      if (other.requestedBy === caller && ++outgoing >= MAX_OUTGOING) return reply({ status: "full" });
+    }
+    if (state.pairs.length === MAX_PAIRS || state.latestInvitation === Number.MAX_SAFE_INTEGER) return reply({ status: "full" });
     const pending = { first, second, requestedBy: caller, invitation: ++state.latestInvitation };
     state.pairs.push(pending);
     return reply(status(pending, caller), state);
@@ -176,7 +186,7 @@ export function friends(fields: Fields, caller: string, record: DataInput["recor
     if (edge.requestedBy === null || edge.invitation !== request.invitation ||
         (edge.requestedBy === caller) !== (request.operation === "friend_cancel")) invalid();
     if (request.operation === "friend_accept") {
-      if (acceptedCount(state, first) >= MAX_FRIENDS || acceptedCount(state, second) >= MAX_FRIENDS) {
+      if (friendsFull(state, first, second)) {
         return reply({ status: "full" });
       }
       edge.requestedBy = null;

@@ -29,7 +29,6 @@ Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   test(
     'missing shortcuts use defaults, empty values disable and survive restore',

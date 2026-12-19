@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_inspection.dart';
 import '../../plugin_file_picker.dart';
+import '../../l10n/locale.dart';
 import '../../strings.dart';
 
 class LocalPluginPicker extends StatelessWidget {
@@ -139,7 +140,7 @@ class _SelectedPluginRowState extends State<_SelectedPluginRow> {
     final selected = widget.selected;
     final package = selected.package;
     final label =
-        package.navigationLabels[s.selectedLanguage.locale.languageCode] ??
+        matchLocale(s.localeTag, package.navigationLabels) ??
         package.navigationLabel ??
         package.name;
     final archive = package.archiveSha256 != null;

@@ -1,17 +1,15 @@
 export const MAX_PLUGIN_INPUT_BYTES = 2048;
 export const MAX_HTTPS_ARGUMENT_BYTES = 2048;
-export const MAX_LOCALIZED_LANGUAGES = 4;
-
-export function isLanguageCode(value: string): boolean {
-  return value.length >= 2 && value.length <= 3 && !/[^a-z]/u.test(value);
-}
 
 /** UTF-8 byte length. An unpaired surrogate counts as a replacement character. */
 export function utf8Bytes(value: string): number {
-  let bytes = 0;
-  for (const character of value) {
-    const code = character.codePointAt(0)!;
-    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  let bytes = value.length;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.codePointAt(i)!;
+    if (code <= 0x7f) continue;
+    bytes += code <= 0x7ff ? 1 : 2;
+    // A supplementary code point already contributed two UTF-16 units.
+    if (code > 0xffff) i++;
   }
   return bytes;
 }

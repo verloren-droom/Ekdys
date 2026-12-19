@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   for (final device in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
     testWidgets('${device.name} can scroll to and open an ancestor', (

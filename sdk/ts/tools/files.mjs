@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { MAX_JSON_BYTES, parseJsonValue } from "../dist/ekdys-sdk.js";
+import { MAX_JSON_BYTES, parseJsonValue } from "../src/json.ts";
 
 const decode = new TextDecoder("utf-8", { fatal: true });
 
@@ -18,28 +18,38 @@ export async function fileInfo(path) {
   return metadata;
 }
 
-// Fill an existing resource slice or allocate the exact size of an individual input.
-export async function readBytes(path, limit, buffer) {
+export async function withRegularFile(path, read) {
   if (!constants.O_NOFOLLOW) await fileInfo(path);
   const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
   try {
     const metadata = await file.stat();
-    const { size } = metadata;
-    if (!metadata.isFile() || !size || size > limit || (buffer && buffer.length !== size)) {
-      throw new Error(`${path}: expected a regular file of 1 to ${limit} bytes`);
-    }
-    const data = buffer ?? Buffer.allocUnsafe(size);
-    let offset = 0;
-    while (offset < size) {
-      const { bytesRead } = await file.read(data, offset, size - offset);
-      if (!bytesRead) throw new Error(`${path}: truncated file`);
-      offset += bytesRead;
-    }
-    if ((await file.stat()).size !== size) throw new Error(`${path}: size changed while reading`);
-    return data;
+    if (!metadata.isFile()) throw new Error(`${path}: expected a regular file`);
+    return await read(file, metadata);
   } finally {
     await file.close();
   }
+}
+
+export async function readExactly(file, path, data) {
+  let offset = 0;
+  while (offset < data.length) {
+    const { bytesRead } = await file.read(data, offset, data.length - offset);
+    if (!bytesRead) throw new Error(`${path}: truncated file`);
+    offset += bytesRead;
+  }
+  return data;
+}
+
+// Fill an existing resource slice or allocate the exact size of an individual input.
+export async function readBytes(path, limit, buffer) {
+  return withRegularFile(path, async (file, { size }) => {
+    if (!size || size > limit || (buffer && buffer.length !== size)) {
+      throw new Error(`${path}: expected a regular file of 1 to ${limit} bytes`);
+    }
+    const data = await readExactly(file, path, buffer ?? Buffer.allocUnsafe(size));
+    if ((await file.stat()).size !== size) throw new Error(`${path}: size changed while reading`);
+    return data;
+  });
 }
 
 export async function readJson(path) {

@@ -249,11 +249,32 @@ struct WidgetLocalization {
 }
 
 fn valid_label_key(key: &str) -> bool {
-    key.len() <= 48
-        && key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && key.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
-        })
+    if matches!(
+        key,
+        "input"
+            | "attachments.label"
+            | "dialog.title"
+            | "dialog.submit"
+            | "dialog.filter"
+            | "dialog.selection"
+            | "page.title"
+            | "page.detail"
+            | "page.notice"
+            | "page.composer-status"
+    ) {
+        return true;
+    }
+    let mut parts = key.split('.');
+    let (Some(kind), Some(id)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    valid_id(id)
+        && matches!(
+            (kind, parts.next(), parts.next()),
+            ("item", None | Some("sender" | "quote-author"), None)
+                | ("entry", None | Some("detail"), None)
+                | ("action" | "indicator" | "setting" | "status", None, None)
+        )
 }
 
 #[derive(Deserialize, Serialize)]
@@ -305,6 +326,7 @@ struct DialogTabs {
 struct DialogPicker {
     filter_label: String,
     selection_label: String,
+    selected: Vec<String>,
 }
 
 impl WidgetDialog {
@@ -319,7 +341,17 @@ impl WidgetDialog {
                 && view
                     .navigation
                     .as_ref()
-                    .is_some_and(|navigation| self.picker.is_some() || navigation.items.len() <= 8)
+                    .is_some_and(|navigation| match &self.picker {
+                        None => navigation.items.len() <= 8,
+                        Some(picker) => {
+                            view.items.is_empty()
+                                && navigation.selected.is_none()
+                                && (picker.selected.is_empty()
+                                    || navigation.valid_targets(&picker.selected))
+                                && valid_display_title(&picker.filter_label)
+                                && valid_display_title(&picker.selection_label)
+                        }
+                    })
         } else {
             self.blocked.is_none() && self.submit_label.is_none() && self.picker.is_none()
         };
@@ -333,10 +365,6 @@ impl WidgetDialog {
                 .iter()
                 .any(|action| action.id == self.close_action)
             && valid_display_title(&self.title)
-            && self.picker.as_ref().is_none_or(|picker| {
-                valid_display_title(&picker.filter_label)
-                    && valid_display_title(&picker.selection_label)
-            })
             && self.tabs.as_ref().is_none_or(|tabs| {
                 (2..=4).contains(&tabs.actions.len())
                     && tabs.actions.contains(&tabs.selected)
@@ -1045,9 +1073,8 @@ impl WidgetSnapshot {
             || snapshot.view.settings.len() > 8
             || snapshot.view.status_items.len() > 4
             || snapshot.view.items.len() > MAX_ITEMS
-            || snapshot.view.localizations.len() > ekdys_core::MAX_PRESENTATION_LANGUAGES
             || snapshot.view.localizations.iter().any(|(language, entry)| {
-                !ekdys_core::valid_presentation_language(language)
+                !ekdys_core::valid_locale_tag(language)
                     || entry
                         .text
                         .as_deref()
@@ -1060,7 +1087,6 @@ impl WidgetSnapshot {
                     .into_iter()
                     .flatten()
                     .any(|label| !valid_display_title(label))
-                    || entry.labels.len() > 32
                     || entry
                         .labels
                         .iter()

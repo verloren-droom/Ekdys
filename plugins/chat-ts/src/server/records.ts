@@ -1,4 +1,4 @@
-import type { JsonValue, StorageAction, StorageTransform } from "@ekdys/plugin-sdk";
+import type { JsonValue, StorageAction } from "@ekdys/plugin-sdk";
 
 export type Fields = Record<string, JsonValue>;
 
@@ -50,10 +50,8 @@ export function select(record: string, ...guards: (string | undefined)[]): Stora
   return { dataVersion: 1, operation: "transform", record, ...(keys.length === 0 ? {} : { guards: keys }) };
 }
 
-export function reply(response: JsonValue, value: JsonValue = null): StorageTransform {
-  return {
-    dataVersion: 1,
-    value: value === null ? null : JSON.stringify(value),
-    response: JSON.stringify(response),
-  };
+// The storage record has its own byte budget. Keep the response structured
+// until the outer handler attaches authorized display-name references.
+export function reply(response: JsonValue, value: JsonValue = null) {
+  return { body: object(response), value: value === null ? null : JSON.stringify(value) };
 }

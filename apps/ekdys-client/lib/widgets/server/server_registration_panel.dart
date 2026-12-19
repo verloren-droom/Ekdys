@@ -12,6 +12,7 @@ import '../page_layout.dart';
 import '../settings/settings_row.dart';
 import 'registration_mail_editor.dart';
 import 'registration_mail_sender.dart';
+import 'server_admin_dialog.dart';
 
 class RegistrationApprovals extends StatefulWidget {
   const RegistrationApprovals({
@@ -31,140 +32,116 @@ class RegistrationApprovals extends StatefulWidget {
   State<RegistrationApprovals> createState() => _RegistrationApprovalsState();
 }
 
-typedef _RegistrationApplication = ({
-  String id,
-  String mailbox,
-  String? platform,
-  DateTime submitted,
-});
-
 class _RegistrationApprovalsState extends State<RegistrationApprovals> {
+  late final ServerManagement? _management;
   bool? _required;
   bool _loading = false;
-  bool _loaded = false;
   String? _next;
-  List<_RegistrationApplication> _applications = [];
-  static final _id = RegExp(r'^[0-9a-f]{32}$');
-  static const _platforms = {
-    'android',
-    'ios',
-    'linux',
-    'macos',
-    'windows',
-    'other',
-  };
+  List<RegistrationApplication>? _applications;
+
+  bool get _current =>
+      mounted &&
+      _management != null &&
+      identical(_management, widget.connection.management);
 
   @override
   void initState() {
     super.initState();
-    _scheduleLoad();
-  }
-
-  @override
-  void didUpdateWidget(RegistrationApprovals oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.page == widget.page) return;
-    _applications = [];
-    _next = null;
-    _loaded = false;
-    _loading = false;
-    _scheduleLoad();
-  }
-
-  void _scheduleLoad() {
-    final page = widget.page;
+    _management = widget.connection.management;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.page != page) return;
-      switch (page) {
-        case ClientPage.serverRegistration when _required == null:
-          _run({'operation': 'get-policy'});
+      if (!_current) return;
+      switch (widget.page) {
+        case ClientPage.serverRegistration:
+          _run(_policy);
         case ClientPage.registrationApplications:
-          _run({'operation': 'list', 'after': null});
+          _run(_list);
         default:
           break;
       }
     });
   }
 
-  Future<void> _run(Map<String, Object?> request) async {
-    final connection = widget.connection;
-    final session = connection.session;
-    final page = widget.page;
+  Future<void> _policy({bool? update}) async {
+    final required = await _management!.registrationPolicy(update: update);
+    if (_current && required != null) setState(() => _required = required);
+  }
+
+  Future<void> _list({String? after}) async {
+    final page = await _management!.registrationPage(after: after);
+    if (!_current || page == null) return;
+    setState(() {
+      _applications = page.rows;
+      _next = page.next;
+    });
+  }
+
+  Future<void> _decide(String id, bool approved) async {
+    final confirmed = await _management!.decideRegistration(
+      id,
+      approve: approved,
+    );
+    if (!_current || !confirmed) return;
+    setState(
+      () => _applications = [
+        for (final row in _applications!)
+          if (row.id != id) row,
+      ],
+    );
+    if (_applications!.isEmpty && _next != null) await _list(after: _next);
+  }
+
+  Future<void> _run(Future<void> Function() work, {bool write = false}) async {
+    if (!_current || _loading) return;
     setState(() => _loading = true);
     try {
-      final receipt = await connection.management?.manageRegistration(request);
-      if (!mounted ||
-          receipt == null ||
-          connection.session != session ||
-          widget.page != page) {
-        return;
-      }
-      switch (receipt['state']) {
-        case 'listed':
-          final rows = receipt['applications'] as List;
-          final next = receipt['next'];
-          if (rows.length > 8 ||
-              (next != null && (next is! String || !_id.hasMatch(next)))) {
-            throw const FormatException('registration_receipt_invalid');
-          }
-          final applications = [for (final row in rows) _parse(row)];
-          setState(() {
-            _required = receipt['required'] as bool;
-            _loaded = true;
-            _applications = applications;
-            _next = next as String?;
-          });
-        case 'configured':
-          setState(() => _required = receipt['required'] as bool);
-        case 'decided':
-          setState(
-            () => _applications.removeWhere((row) => row.id == receipt['id']),
-          );
-          if (_applications.isEmpty && _next != null) {
-            await _run({'operation': 'list', 'after': null});
-          }
-      }
+      await work();
     } on Object catch (error) {
-      if (mounted && connection.session == session && widget.page == page) {
-        final s = widget.strings;
-        await showClientError(
-          context,
-          s,
-          switch (error) {
-            PlatformException(code: 'account_management_unknown') =>
-              s.accountManagementUnknown,
-            PlatformException(code: 'account_connection_failed') =>
-              s.registrationMailConnectionFailed,
-            PlatformException(code: 'account_management_timeout') =>
-              s.accountManagementTimeout,
-            PlatformException(code: 'registration_approval_busy') =>
-              s.registrationMailBusy,
-            _ => s.accountManagementFailed,
-          },
-          presentation: ['list', 'get-policy'].contains(request['operation'])
-              ? ErrorPresentation.timedToast
-              : ErrorPresentation.dialog,
-        );
+      if (!mounted || !_current) return;
+      final s = widget.strings;
+      final code = error is PlatformException ? error.code : null;
+      await showClientError(
+        context,
+        s,
+        switch (code) {
+          'account_management_unknown' => s.accountManagementUnknown,
+          'account_connection_failed' => s.registrationMailConnectionFailed,
+          'account_management_timeout' => s.accountManagementTimeout,
+          'registration_approval_busy' => s.registrationMailBusy,
+          _ => s.accountManagementFailed,
+        },
+        presentation: write
+            ? ErrorPresentation.dialog
+            : ErrorPresentation.timedToast,
+      );
+      if (write &&
+          _current &&
+          (code == 'account_management_unknown' ||
+              code == 'registration_request_missing')) {
+        // A second administrator may have decided already. Discard the stale
+        // controls and resolve the authoritative state with a read only.
+        final applications = widget.page == ClientPage.registrationApplications;
+        setState(() {
+          _loading = false;
+          _applications = null;
+          _required = null;
+          _next = null;
+        });
+        await _run(applications ? _list : _policy);
       }
     } finally {
-      if (mounted &&
-          connection.session == session &&
-          widget.page == page &&
-          _loading) {
-        setState(() => _loading = false);
-      }
+      if (_current && _loading) setState(() => _loading = false);
     }
   }
 
   Future<void> _editMailDomains() async {
     final connection = widget.connection;
     final session = connection.session;
-    final page = widget.page;
+    if (session == null || !_current || _loading) return;
     final s = widget.strings;
     setState(() => _loading = true);
     try {
       final current = await connection.management?.registrationMailDomains();
-      if (!mounted || widget.page != page || connection.session != session) {
+      if (!mounted || !_current) {
         return;
       }
       if (current == null) {
@@ -172,50 +149,52 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
       }
       setState(() => _loading = false);
       var input = current.join('\n');
-      final domains = await showDialog<List<String>>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(s.registrationMailDomains),
-          scrollable: true,
-          content: SizedBox(
-            width: 420,
-            child: TextFormField(
-              key: const ValueKey('registration-mail-domains-input'),
-              initialValue: input,
-              minLines: 3,
-              maxLines: 8,
-              maxLength: 2304,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: s.registrationMailDomains,
-                hintText: 'qq.com\n163.com\nyeah.net',
-                helperText: s.registrationMailDomainsHelp,
-                helperMaxLines: 3,
+      final domains = await showServerAdminDialog<List<String>>(
+        context,
+        connection,
+        session,
+        Builder(
+          builder: (context) => AlertDialog(
+            title: Text(s.registrationMailDomains),
+            scrollable: true,
+            content: SizedBox(
+              width: 420,
+              child: TextFormField(
+                key: const ValueKey('registration-mail-domains-input'),
+                initialValue: input,
+                minLines: 3,
+                maxLines: 8,
+                maxLength: 2304,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: s.registrationMailDomains,
+                  hintText: 'qq.com\n163.com\nyeah.net',
+                  helperText: s.registrationMailDomainsHelp,
+                  helperMaxLines: 3,
+                ),
+                onChanged: (value) => input = value,
               ),
-              onChanged: (value) => input = value,
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                key: const ValueKey('registration-mail-domains-save'),
+                onPressed: () => Navigator.pop(context, [
+                  for (final part in input.split(RegExp(r'[\s,，]+')))
+                    if (part.isNotEmpty) part,
+                ]),
+                child: Text(s.save),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              key: const ValueKey('registration-mail-domains-save'),
-              onPressed: () => Navigator.pop(context, [
-                for (final part in input.split(RegExp(r'[\s,，]+')))
-                  if (part.isNotEmpty) part,
-              ]),
-              child: Text(s.save),
-            ),
-          ],
         ),
+        barrierDismissible: true,
       );
-      if (!mounted ||
-          widget.page != page ||
-          connection.session != session ||
-          domains == null) {
+      if (!mounted || !_current || domains == null) {
         return;
       }
       setState(() => _loading = true);
@@ -225,11 +204,11 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
       if (receipt == null && connection.session == session) {
         throw PlatformException(code: 'registration_approval_busy');
       }
-      if (mounted && widget.page == page && connection.session == session) {
+      if (mounted && _current) {
         showClientSuccess(context, s.registrationMailDomainsSaved);
       }
     } on Object catch (error) {
-      if (mounted && widget.page == page && connection.session == session) {
+      if (mounted && _current) {
         setState(() => _loading = false);
         await showClientError(context, s, switch (error) {
           PlatformException(code: 'registration_mail_domains_invalid') =>
@@ -242,40 +221,16 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         });
       }
     } finally {
-      if (mounted && widget.page == page && connection.session == session) {
+      if (mounted && _current) {
         setState(() => _loading = false);
       }
     }
   }
 
-  _RegistrationApplication _parse(Object? row) {
-    if (row
-        case {
-          'id': final String id,
-          'mailbox': final String mailbox,
-          'platform': final String? platform,
-          'submitted': final int submitted,
-        }
-        when _id.hasMatch(id) &&
-            mailbox.length <= 254 &&
-            mailbox.contains('@') &&
-            submitted > 0 &&
-            submitted <= 4102444800 &&
-            (platform == null || _platforms.contains(platform))) {
-      return (
-        id: id,
-        mailbox: mailbox,
-        platform: platform,
-        submitted: DateTime.fromMillisecondsSinceEpoch(submitted * 1000),
-      );
-    }
-    throw const FormatException('registration_receipt_invalid');
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    final busy = widget.connection.busy;
+    final busy = widget.connection.busy || _loading;
     if (widget.page == ClientPage.registrationMailTemplate) {
       return RegistrationMailEditor(connection: widget.connection, strings: s);
     }
@@ -285,19 +240,17 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         spacing: 12,
         children: [
           if (_loading) const LinearProgressIndicator(),
-          if (_loaded)
+          if (_applications case final rows?)
             PageSection(
-              child: _applications.isEmpty && _next == null
+              child: rows.isEmpty
                   ? Text(s.registrationNoRequests)
-                  : _approvals(context, s, busy),
+                  : _approvals(context, s, rows, busy),
             )
           else if (!_loading)
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: OutlinedButton(
-                onPressed: busy
-                    ? null
-                    : () => _run({'operation': 'list', 'after': null}),
+                onPressed: busy ? null : () => _run(_list),
                 child: Text(s.retryManagement),
               ),
             ),
@@ -330,10 +283,13 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             onTap: busy
                 ? null
                 : () async {
-                    final saved = await showDialog<bool>(
-                      barrierDismissible: false,
-                      context: context,
-                      builder: (_) => RegistrationMailSender(
+                    final session = widget.connection.session;
+                    if (session == null || !_current) return;
+                    final saved = await showServerAdminDialog<bool>(
+                      context,
+                      widget.connection,
+                      session,
+                      RegistrationMailSender(
                         connection: widget.connection,
                         strings: s,
                       ),
@@ -356,7 +312,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             leading: const Icon(Icons.domain_outlined),
             title: Text(s.registrationMailDomains),
             trailing: const Icon(Icons.chevron_right),
-            onTap: busy || _loading ? null : _editMailDomains,
+            onTap: busy ? null : _editMailDomains,
           ),
         ),
         if (_loading) const LinearProgressIndicator(),
@@ -371,8 +327,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
               value: _required ?? false,
               onChanged: busy || _required == null
                   ? null
-                  : (value) =>
-                        _run({'operation': 'require', 'required': value}),
+                  : (value) => _run(() => _policy(update: value), write: true),
             ),
           ),
         ),
@@ -380,7 +335,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
-              onPressed: busy ? null : () => _run({'operation': 'get-policy'}),
+              onPressed: busy ? null : () => _run(_policy),
               child: Text(s.retryManagement),
             ),
           ),
@@ -407,12 +362,17 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
     );
   }
 
-  Widget _approvals(BuildContext context, ClientStrings s, bool busy) {
+  Widget _approvals(
+    BuildContext context,
+    ClientStrings s,
+    List<RegistrationApplication> rows,
+    bool busy,
+  ) {
     final local = MaterialLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final row in _applications)
+        for (final row in rows)
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -443,11 +403,10 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
                     icon: Icon(approved ? Icons.check : Icons.close),
                     onPressed: busy
                         ? null
-                        : () => _run({
-                            'operation': 'decide',
-                            'id': row.id,
-                            'approved': approved,
-                          }),
+                        : () => _run(
+                            () => _decide(row.id, approved),
+                            write: true,
+                          ),
                   ),
               ],
             ),
@@ -456,9 +415,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
-              onPressed: busy
-                  ? null
-                  : () => _run({'operation': 'list', 'after': next}),
+              onPressed: busy ? null : () => _run(() => _list(after: next)),
               child: Text(s.registrationNextPage),
             ),
           ),

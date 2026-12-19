@@ -44,7 +44,7 @@ class SettingsPanel extends StatelessWidget {
   final PresentationPreferences preferences;
   final ThemeMode theme;
   final ValueChanged<ThemeMode>? onTheme;
-  final ValueChanged<ClientLanguage>? onLanguage;
+  final ValueChanged<ClientLanguage?>? onLanguage;
   final ({ScreenPrivacyCoverage coverage, bool? active})? screenPrivacy;
   final ValueChanged<bool>? onScreenPrivacy;
   final ThemeLibrary themes;
@@ -154,19 +154,22 @@ class SettingsPanel extends StatelessWidget {
           SettingsRow(
             icon: Icons.language_rounded,
             label: Text(s.language),
-            control: SettingsSelect<ClientLanguage>(
+            control: SettingsSelect<ClientLanguage?>(
               key: const ValueKey('language-select'),
               label: s.language,
-              selected: s.selectedLanguage,
+              selected: preferences.language,
               onSelected: onLanguage,
               options: [
+                (
+                  value: null,
+                  label: s.system,
+                  key: const ValueKey('language-system'),
+                ),
                 for (final language in clientLanguages)
                   (
                     value: language,
-                    label: language.name,
-                    key: ValueKey(
-                      'language-${language.locale.toLanguageTag()}',
-                    ),
+                    label: language.nativeName,
+                    key: ValueKey('language-${language.tag}'),
                   ),
               ],
             ),

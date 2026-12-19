@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
-import 'package:ekdys_client/strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,7 +12,6 @@ import '../../../apps/ekdys-client/test/support/server_connection.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   const cli = String.fromEnvironment('EKDYS_TEST_CLI');
   const chat = String.fromEnvironment('EKDYS_TEST_CHAT_PACKAGE');

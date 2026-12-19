@@ -43,23 +43,23 @@ final class AttachmentContent {
   final int size;
   RandomAccessFile? _reader;
   Future<void>? _closing;
-  bool get _closed => _closing != null;
+  bool get isOpen => _closing == null;
   int _readers = 0;
   Completer<void>? _idle;
   Future<void>? _seek;
   Uint8List? _lastBlock;
   int _lastOffset = -1;
 
-  Uint8List? get bytes => _closed ? null : _snapshot.view;
+  Uint8List? get bytes => !isOpen ? null : _snapshot.view;
   String get digest {
-    if (_closed) throw StateError('attachment_closed');
+    if (!isOpen) throw StateError('attachment_closed');
     return _snapshot.digest ??= (Sha256Accumulator()..add(_snapshot.bytes!))
         .finish();
   }
 
   /// A closed handle can never grant a new read, even if another is alive.
   AttachmentContent share() {
-    if (_closed) throw StateError('attachment_closed');
+    if (!isOpen) throw StateError('attachment_closed');
     _snapshot.owners++;
     return AttachmentContent._(_snapshot);
   }
@@ -142,7 +142,7 @@ final class AttachmentContent {
   }
 
   Stream<Uint8List> blocks() async* {
-    if (_closed) throw StateError('attachment_closed');
+    if (!isOpen) throw StateError('attachment_closed');
     _readers++;
     try {
       if (_snapshot.view case final memory?) {
@@ -153,14 +153,14 @@ final class AttachmentContent {
       final reader = await storage.file.open();
       try {
         for (var offset = 0; offset < size; offset += blockBytes) {
-          if (_closed) throw StateError('attachment_closed');
+          if (!isOpen) throw StateError('attachment_closed');
           final block = await storage.read(
             reader,
             offset,
             min(blockBytes, size - offset),
           );
           try {
-            if (_closed) throw StateError('attachment_closed');
+            if (!isOpen) throw StateError('attachment_closed');
             yield block.asUnmodifiableView();
           } finally {
             block.fillRange(0, block.length, 0);
@@ -177,7 +177,7 @@ final class AttachmentContent {
   /// A seek reads at most one authenticated block. The result belongs to the
   /// caller. Adjacent decoder requests share the most recently opened block.
   Future<Uint8List> readAt(int position, int requested) async {
-    if (_closed || position < 0 || position >= size || requested <= 0) {
+    if (!isOpen || position < 0 || position >= size || requested <= 0) {
       throw const FormatException('attachment_range');
     }
     final offset = position - position % blockBytes;
@@ -196,7 +196,7 @@ final class AttachmentContent {
     _readers++;
     try {
       if (previous != null) await previous;
-      if (_closed) throw const FormatException('attachment_expired');
+      if (!isOpen) throw const FormatException('attachment_expired');
       if (_lastOffset != offset) {
         final storage = _snapshot.storage!;
         final reader = _reader ??= await storage.file.open();
@@ -205,7 +205,7 @@ final class AttachmentContent {
           offset,
           min(blockBytes, size - offset),
         );
-        if (_closed) {
+        if (!isOpen) {
           block.fillRange(0, block.length, 0);
           throw const FormatException('attachment_expired');
         }
@@ -224,7 +224,7 @@ final class AttachmentContent {
   /// For size-checked image and clipboard consumers that need contiguous bytes.
   /// The read-only view is borrowed until the callback completes.
   Future<T> withBytes<T>(Future<T> Function(Uint8List) use) async {
-    if (_closed) throw StateError('attachment_closed');
+    if (!isOpen) throw StateError('attachment_closed');
     _readers++;
     Uint8List? scratch;
     try {
@@ -237,7 +237,7 @@ final class AttachmentContent {
         scratch.setRange(offset, offset + block.length, block);
         offset += block.length;
       }
-      if (_closed) throw StateError('attachment_closed');
+      if (!isOpen) throw StateError('attachment_closed');
       return await use(scratch.asUnmodifiableView());
     } finally {
       scratch?.fillRange(0, size, 0);

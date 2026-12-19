@@ -34,7 +34,8 @@ class ConversationMessage extends StatelessWidget {
     required this.strings,
     required this.highlighted,
     required this.onExpand,
-    this.labels,
+    this.authorLabel,
+    this.quoteLabel,
     this.account,
     this.image,
     this.onAttachmentTap,
@@ -42,7 +43,6 @@ class ConversationMessage extends StatelessWidget {
     this.canSaveAttachment = false,
     this.onCopyAttachment,
     this.canCopyAttachment = false,
-    this.onActivatePlayer,
     this.attachmentPreview,
     this.attachmentTransfer,
     this.onQuote,
@@ -55,7 +55,8 @@ class ConversationMessage extends StatelessWidget {
   final ClientStrings strings;
   final bool highlighted;
   final VoidCallback onExpand;
-  final Map<String, String>? labels;
+  final String? authorLabel;
+  final String? quoteLabel;
   final AccountConnection? account;
   final ImageProvider? image;
   final VoidCallback? onAttachmentTap;
@@ -63,7 +64,6 @@ class ConversationMessage extends StatelessWidget {
   final bool canSaveAttachment;
   final VoidCallback? onCopyAttachment;
   final bool canCopyAttachment;
-  final VoidCallback? onActivatePlayer;
   final ConversationAttachmentPreview? attachmentPreview;
   final AttachmentTransferControl? attachmentTransfer;
   final ValueChanged<PluginQuoteRange?>? onQuote;
@@ -157,7 +157,6 @@ class ConversationMessage extends StatelessWidget {
     final image = attachmentPreview?.image;
     final text = attachmentPreview?.text;
     final media = attachmentPreview?.media;
-    final activate = onActivatePlayer;
     final mediaFormat = attachmentMediaFormat(name ?? '');
     final hasContent = _hasAttachmentContent;
     final expanded = attachmentPreview != null;
@@ -201,22 +200,16 @@ class ConversationMessage extends StatelessWidget {
         key: ValueKey('plugin-attachment-text-${item.id}'),
       );
     } else if (media != null) {
-      maxWidth = activate == null ? 480 : 280;
-      content = activate == null
-          ? ClipRRect(
-              borderRadius: radius,
-              child: PluginMediaPreview(
-                media: media,
-                format: mediaFormat!,
-                strings: strings,
-                loading: false,
-              ),
-            )
-          : TextButton.icon(
-              onPressed: activate,
-              icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
-              label: Text(strings.showAttachmentPlayer),
-            );
+      maxWidth = 480;
+      content = ClipRRect(
+        borderRadius: radius,
+        child: PluginMediaPreview(
+          media: media,
+          format: mediaFormat!,
+          strings: strings,
+          loading: false,
+        ),
+      );
     } else {
       maxWidth = 280;
       content = _attachmentSummary(
@@ -433,7 +426,6 @@ class ConversationMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = items[index];
     final body = item.text;
-    final authorLabel = labels?['item.${item.id}.sender'];
     final author = authorLabel ?? item.sender;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -446,7 +438,7 @@ class ConversationMessage extends StatelessWidget {
         child: Align(
           alignment: Alignment.center,
           child: Semantics(
-            label: [?author, label, ?item.time].join(' · '),
+            label: [?authorLabel, label, ?item.time].join(' · '),
             excludeSemantics: true,
             child: AnimatedContainer(
               key: key,
@@ -638,9 +630,7 @@ class ConversationMessage extends StatelessWidget {
                                             key: ValueKey(
                                               'plugin-quote-${item.id}',
                                             ),
-                                            author:
-                                                labels?['item.${item.id}.quote-author'] ??
-                                                quote.author,
+                                            author: quoteLabel ?? quote.author,
                                             text:
                                                 quote.text ??
                                                 strings

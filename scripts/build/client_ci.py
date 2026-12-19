@@ -18,6 +18,7 @@ from scripts.ekdys_tools.client_artifacts import (
     CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, MACOS_BUILD_INFO, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
     artifact_receipt, verify_windows_archive,
 )
+from scripts.ekdys_tools.client_localization import prepare_localization
 from scripts.ekdys_tools.client_metadata import RUNTIME_PROGRAMS, read_client_version, runtime_digests, write_client_metadata
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.macos_image import build_macos_disk_image
@@ -136,6 +137,7 @@ def main():
     dart = sdk / ('bin/cache/dart-sdk/bin/dart.exe' if args.platform == 'windows' else 'bin/cache/dart-sdk/bin/dart')
     run([flutter, '--suppress-analytics', 'config', '--no-analytics'])
     targets = {'android': 'aarch64-linux-android', 'windows': WINDOWS_TARGET, 'ios': 'aarch64-apple-ios'}
+    prepare_localization()
     write_client_metadata(APP, client_target=targets.get(args.platform))
     run([flutter, '--suppress-analytics', 'pub', 'get', '--enforce-lockfile'], APP)
     if args.platform != 'macos':

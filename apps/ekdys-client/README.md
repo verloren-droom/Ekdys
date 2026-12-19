@@ -18,7 +18,9 @@
 
 在插件管理中搜索、启停、卸载或调整权限。打开已停用的插件时，点「去启用」可定位该插件。 [工作区与导航](../../docs/contracts/host/client-ui.md#管理页工作区与外壳贡献)
 
-在设置中切换简体中文或 English。 [界面语言](../../docs/contracts/host/client-ui.md#界面语言)
+客户端默认跟随系统语言，设置中可固定为简体中文或 English，切回跟随系统后立即生效。[界面语言](../../docs/contracts/host/client-ui.md#界面语言)
+
+新增语言时，在 [i18n 目录](i18n/en/settings.json) 中按已有分组添加一个语言目录，并在 `settings.json` 中填写该语言的 `languageName` 自称。客户端准备、检查和构建会在源文件变化时自动更新 [Dart 文案](lib/l10n/messages.g.dart)。生成文件随源码提交，普通 Flutter 构建可直接使用。只有译文编译需要项目指定的 Node，无需额外安装 npm 包。工作区检查会重新核对生成结果。
 
 构建使用锁定的 Flutter 3.50.1、Dart 3.14.0 和 `material_ui` 1.11.1。
 
@@ -182,7 +184,7 @@ macOS、Linux 和 Android arm64 从应用位置查找随包 CLI。iOS 本地第�
 | lib/widgets/plugins/ | 本地插件安装、权限、管理及共用的包信息、缓存与更新弹窗 |
 | lib/widgets/server/ | 服务器配置与管理、操作计划、公告和审批 |
 | lib/widgets/workspace/ | 插件工作区、分页和列表、消息展示、输入与对话框 |
-| assets/languages/、lib/languages/catalog.dart | 每语言独立JSON包、统一目录与缺项回退；不允许主题／插件替换宿主语言 |
+| i18n/、lib/l10n/、lib/strings.dart | 分组译文、语言匹配、类型化文案与呈现规则。默认跟随系统，可固定语言。宿主与插件各自管理译文 |
 | lib/theme/ | 主题渲染、名称和样式校验、JSON／ZIP 有界导入、图片存储及默认／当前主题保护 |
 | lib/updates/ | 客户端与 CLI 更新协调、发布资产下载及本地暂存 |
 | lib/desktop_tray.dart、各桌面runner的desktop_tray | 共享托盘菜单与平台薄适配，不接管业务权威 |

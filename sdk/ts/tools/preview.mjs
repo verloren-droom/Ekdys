@@ -121,8 +121,11 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   process.on("SIGTERM", interrupt);
   child.stdin.on("error", interrupt);
 
+  const translations = join(source, target, "i18n");
   function schedule(file) {
     if (stopping) return;
+    if (file && dirname(file) === translations &&
+        (basename(file) === "messages.d.ts" || basename(file).startsWith("."))) return;
     if (!file || !/\.[cm]?[jt]sx?$/i.test(file) ||
         file.startsWith(join(source, target, "resources") + sep) || file.startsWith(shared + sep) ||
         (["plugin.js", "plugin.ts"].includes(basename(file)) && file !== cached?.files.input)) {

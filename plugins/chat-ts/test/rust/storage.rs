@@ -932,14 +932,17 @@ fn chat_moderation_survives_restart_and_blocks_stale_send() {
             .unwrap();
         serde_json::to_value(result).unwrap()
     };
-    let en = projection(&manage(
-        &mut engine,
-        json!({"operation":"describe","locale":"en"}),
-    ));
-    let zh = projection(&manage(
-        &mut engine,
-        json!({"operation":"describe","locale":"zh"}),
-    ));
+    let describe = |engine: &mut Engine, locale: &str| {
+        let before = engine.metrics().application_execution.count;
+        let result = manage(engine, json!({"operation":"describe","locale":locale}));
+        assert_eq!(engine.metrics().application_execution.count, before + 1);
+        assert_eq!(result["status"], "read");
+        assert_eq!(result["operation"], "describe");
+        assert_eq!(result["revision"], Value::Null);
+        parse_json(result["value"].as_str().unwrap()).unwrap()
+    };
+    let en = describe(&mut engine, "en");
+    let zh = describe(&mut engine, "zh");
     assert_eq!(en["title"], "Chat administration");
     assert_eq!(zh["title"], "聊天管理");
     let word = zh["operations"]
@@ -963,13 +966,7 @@ fn chat_moderation_survives_restart_and_blocks_stale_send() {
         json!({"entries":[],"nextAfter":null})
     );
 
-    assert_eq!(
-        projection(&manage(
-            &mut engine,
-            json!({"operation":"describe","locale":"fr"}),
-        )),
-        en
-    );
+    assert_eq!(describe(&mut engine, "fr"), en);
     assert_eq!(
         projection(&manage(
             &mut engine,

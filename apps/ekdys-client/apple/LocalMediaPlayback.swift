@@ -180,6 +180,11 @@ private final class MediaPlayback {
       }
     }
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "dispose" {
+        self?.releasePlayer()
+        result(nil)
+        return
+      }
       guard let self, let item = self.player.currentItem else {
         result(["status": "failed"])
         return
@@ -222,6 +227,7 @@ private final class MediaPlayback {
   }
 
   private func releasePlayer() {
+    guard observation != nil else { return }
     observation?.invalidate()
     observation = nil
     player.pause()

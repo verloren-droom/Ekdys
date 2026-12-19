@@ -1,7 +1,7 @@
 //! Only the trusted management entry can resolve a directory selection.
 use super::{DataResult, Engine, Input, MANAGEMENT_SOURCE, RequestControl};
 use crate::engine::DataOutcome;
-use crate::engine::administration::Directory;
+use crate::engine::administration::{Command, Directory, description};
 use ekdys_core::Capability;
 use zeroize::Zeroizing;
 
@@ -22,6 +22,16 @@ impl Engine {
         if self.app.manifest().name != plugin || !self.app.manifest().has_administration() {
             return Err("management_plugin_unavailable");
         }
+        // Descriptions still require the management read grant. The ticket
+        // spans the isolated call without selecting a record or a directory.
+        let description_grant = match Command::parse(&value)? {
+            Command::Describe => Some(
+                self.host
+                    .begin_call(plugin, Capability::StorageRead)
+                    .map_err(|error| error.code())?,
+            ),
+            Command::Action => None,
+        };
         let input = Input {
             version: 1,
             kind: "data".into(),
@@ -35,6 +45,24 @@ impl Engine {
             self.prepare_data_selection(MANAGEMENT_SOURCE, input, Some(control))?;
         let stop = || Self::check_request(Some(control)).is_err();
         let raw = self.validate_data_evaluation(&pending, job.execute(&stop), Some(control))?;
+        if let Some(grant) = description_grant {
+            let value = description(&raw)?;
+            self.host
+                .finish_call(plugin, grant, Capability::StorageRead)
+                .map_err(|error| error.code())?;
+            self.host
+                .finish_call(plugin, pending.ticket, Capability::AppHandle)
+                .map_err(|error| error.code())?;
+            control.check_commit()?;
+            return Ok(DataResult::new(
+                pending.id,
+                DataOutcome::Read {
+                    operation: "describe",
+                    revision: None,
+                    value: Some(value),
+                },
+            ));
+        }
         if let Some(directory) = Directory::parse(&raw) {
             let store = self.storage.as_mut().ok_or("storage_unavailable")?;
             let (entries, next) = match directory {

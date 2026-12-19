@@ -28,7 +28,11 @@ typedef PreviewPackage = ({
   Uint8List resources,
 });
 
-typedef PreviewAdministration = ({int id, Map<String, Object?> description});
+typedef PreviewAdministration = ({
+  int id,
+  String locale,
+  Map<String, Object?> description,
+});
 
 typedef _AccountWorkspace = ({AccountConnection account, int session});
 
@@ -329,6 +333,7 @@ class ClientBridge extends ChangeNotifier {
     if (!runtime.preview || administration?.id != id || busy) {
       throw const CliOperationError('gui_widget_stale');
     }
+    final readOnly = command['operation'] == 'describe';
     final response = await _request('preview_command', {
       'widgetId': id,
       'command': jsonEncode(command),
@@ -336,7 +341,7 @@ class ClientBridge extends ChangeNotifier {
     if (administration?.id != id) {
       throw const CliOperationError('gui_widget_stale');
     }
-    return decodePluginCommand(response);
+    return decodePluginCommand(response, readOnly: readOnly);
   }
 
   Future<void> preview(
@@ -392,6 +397,7 @@ class ClientBridge extends ChangeNotifier {
       final settings = server
           ? (
               id: id,
+              locale: locale,
               description: decodeBoundedObject(
                 response['description'] as String,
                 maxBytes: 3072,

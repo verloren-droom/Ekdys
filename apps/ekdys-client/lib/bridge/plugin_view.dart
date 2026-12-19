@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../l10n/locale.dart';
 import '../navigation/navigation_badge.dart';
 import '../sha256.dart';
 import 'device_access.dart';
@@ -80,9 +81,25 @@ final class PluginView {
   final String? notificationAction;
   final List<PluginAction> shortcutActions;
 
-  String? localizedTrayLabel(String language) => trayLabel == null
-      ? null
-      : localizations[language]?.trayLabel ?? trayLabel;
+  PluginLocalization? localized(String tag) => matchLocale(tag, localizations);
+
+  String? senderCaption(PluginListItem item, Map<String, String>? labels) {
+    final field = 'item.${item.id}.sender';
+    final caption = labels?[field];
+    if (caption != null || item.text != null || item.sender == null) {
+      return caption;
+    }
+    // The SDK also emits the default caption for a withdrawn item. Its
+    // presence distinguishes that caption from an ordinary sender name.
+    return localizations.values.any(
+          (language) => language.labels[field] == item.sender,
+        )
+        ? item.sender
+        : null;
+  }
+
+  String? localizedTrayLabel(String tag) =>
+      trayLabel == null ? null : localized(tag)?.trayLabel ?? trayLabel;
 
   factory PluginView.parse(Map<String, dynamic> response) {
     final revision = response['revision'];
@@ -209,6 +226,9 @@ final class PluginView {
             conversation,
           )
         : null;
+    if (dialog?.picker != null && listItems.isNotEmpty) {
+      throw const FormatException('gui_dialog_invalid');
+    }
     if ((navigation != null || listItems.isNotEmpty) &&
         utf8.encode(jsonEncode(view)).length > 15 * 1024) {
       throw const FormatException('gui_view_invalid');
@@ -439,18 +459,46 @@ final class PluginView {
 String _label(Object? value) => displayTitle(boundedText(value, 128));
 
 Map<String, String> _parseLabelOverrides(Object? raw) {
-  if (raw is! Map<String, dynamic> || raw.length > 32) {
+  if (raw is! Map<String, dynamic>) {
     throw const FormatException('gui_language_invalid');
   }
-  final key = RegExp(r'^[a-z][a-z0-9.-]{0,47}$');
   final labels = <String, String>{};
   for (final entry in raw.entries) {
-    if (key.firstMatch(entry.key)?.end != entry.key.length) {
+    if (!_isLabelKey(entry.key)) {
       throw const FormatException('gui_language_invalid');
     }
     labels[entry.key] = _label(entry.value);
   }
   return Map.unmodifiable(labels);
+}
+
+bool _isLabelKey(String key) {
+  switch (key) {
+    case 'input' ||
+        'attachments.label' ||
+        'dialog.title' ||
+        'dialog.submit' ||
+        'dialog.filter' ||
+        'dialog.selection' ||
+        'page.title' ||
+        'page.detail' ||
+        'page.notice' ||
+        'page.composer-status':
+      return true;
+  }
+  return switch (key.split('.')) {
+    [
+      'action' || 'indicator' || 'setting' || 'status' || 'entry' || 'item',
+      final id,
+    ] ||
+    ['entry', final id, 'detail'] ||
+    [
+      'item',
+      final id,
+      'sender' || 'quote-author',
+    ] => _viewIdentifier.firstMatch(id)?.end == id.length,
+    _ => false,
+  };
 }
 
 final class PluginDialog {
@@ -467,7 +515,12 @@ final class PluginDialog {
   final String closeAction;
   final String? submitLabel;
   final bool blocked;
-  final ({String filterLabel, String selectionLabel})? picker;
+  final ({
+    String filterLabel,
+    String selectionLabel,
+    Map<String, PluginPageEntry> selected,
+  })?
+  picker;
   final ({List<String> actions, String selected})? tabs;
   final bool menu;
 
@@ -542,8 +595,19 @@ final class PluginDialog {
     final picker = raw['picker'];
     if (raw.containsKey('picker')) {
       if (picker is! Map<String, dynamic> ||
-          !exactFields(picker, {'filterLabel', 'selectionLabel'})) {
+          !exactFields(picker, {'filterLabel', 'selectionLabel', 'selected'}) ||
+          navigation.selected != null ||
+          picker['selected'] is! List) {
         throw const FormatException('gui_dialog_invalid');
+      }
+      final candidates = {
+        for (final entry in navigation.items) entry.id: entry,
+      };
+      final selected = <String, PluginPageEntry>{};
+      for (final id in picker['selected'] as List) {
+        final entry = candidates.remove(id);
+        if (entry == null) throw const FormatException('gui_dialog_invalid');
+        selected[entry.id] = entry;
       }
       return PluginDialog(
         title,
@@ -553,6 +617,7 @@ final class PluginDialog {
         (
           filterLabel: _label(picker['filterLabel']),
           selectionLabel: _label(picker['selectionLabel']),
+          selected: Map.unmodifiable(selected),
         ),
         null,
       );

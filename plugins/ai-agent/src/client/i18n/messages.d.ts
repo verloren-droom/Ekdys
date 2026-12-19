@@ -1,0 +1,63 @@
+// Generated from i18n sources. Do not edit.
+import type { Localization } from "@ekdys/plugin-sdk";
+
+export interface Messages {
+  readonly activeModel: (values: { model: string }) => string;
+  readonly activeModelMissing: string;
+  readonly backToModels: string;
+  readonly backToWorkspace: string;
+  readonly cancelled: string;
+  readonly catalogUnavailable: string;
+  readonly chooseModel: string;
+  readonly chooseProvider: string;
+  readonly connectFailed: string;
+  readonly connectModel: string;
+  readonly customGateway: string;
+  readonly denied: string;
+  readonly dnsFailed: string;
+  readonly emptyQuestion: string;
+  readonly gatewayAddress: string;
+  readonly httpsAddress: string;
+  readonly invalidCatalog: string;
+  readonly invalidGateway: string;
+  readonly invalidModelQuery: string;
+  readonly invalidReply: string;
+  readonly keyNeeded: string;
+  readonly keyRejected: string;
+  readonly modelName: string;
+  readonly modelSearchQuery: (values: { query: string }) => string;
+  readonly modelSettings: string;
+  readonly modelsRefreshed: string;
+  readonly newQuestion: string;
+  readonly nextModels: string;
+  readonly noMatchingModels: string;
+  readonly partialCatalog: string;
+  readonly patchControls: string;
+  readonly previous: string;
+  readonly previousModels: string;
+  readonly privateReply: string;
+  readonly providerUnavailable: string;
+  readonly publicAddressRequired: string;
+  readonly questionNumber: (values: { number: number }) => string;
+  readonly questionRecord: string;
+  readonly rateLimited: string;
+  readonly recentQuestions: string;
+  readonly redirectRefused: string;
+  readonly refreshModels: string;
+  readonly requestFailed: string;
+  readonly requestRejected: string;
+  readonly searchModels: string;
+  readonly setKey: string;
+  readonly timeout: string;
+  readonly title: string;
+  readonly tlsFailed: string;
+  readonly unavailable: string;
+  readonly unknown: string;
+  readonly usageCount: (values: { tokens: number }) => string;
+  readonly usageRatio: (values: { tokens: number; limit: number; percent: number }) => string;
+  readonly usageUnavailable: string;
+  readonly welcome: string;
+  readonly writeQuestion: string;
+}
+
+export declare const i18n: Localization<Messages>;

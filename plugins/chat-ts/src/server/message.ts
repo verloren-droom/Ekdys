@@ -4,10 +4,9 @@ import { account, cursor, exact, identifier, invalid, object, positiveSequence, 
 import { messageText, normalizeForMatch, searchQuery } from "../shared/text.js";
 
 import { ATTACHMENT_MESSAGE, attachmentFormatMask, parseAttachmentReference, type AttachmentReference, type AttachmentFormat } from "../shared/attachments.js";
-import { MAX_MESSAGES, MAX_TEXT_BYTES, MESSAGE_PAGE_SIZE as PAGE_SIZE } from "../shared/limits.js";
+import { MAX_MESSAGES, MAX_REPLY_BYTES, MAX_TEXT_BYTES, MESSAGE_PAGE_SIZE as PAGE_SIZE } from "../shared/limits.js";
 const MAX_QUOTE_BYTES = 96;
 
-const MAX_REPLY_BYTES = 2048;
 // Leave room in the host's 32 KiB record for the group roster and pending requests.
 const MAX_MESSAGE_HISTORY_BYTES = 28 * 1024;
 

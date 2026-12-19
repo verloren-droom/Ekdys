@@ -38,28 +38,23 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   Duration _retry = Duration.zero;
   _Playback? _playback;
   double? _scrub;
-  bool _pending = false;
-  _PlaybackRequest? _queued;
+  _PlaybackRequest? _pending;
+  final _queued = <_PlaybackRequest>[];
   bool _failed = false;
-  bool _visible = true;
-  late final AppLifecycleListener _lifecycle;
 
-  @override
-  void initState() {
-    super.initState();
-    _lifecycle = AppLifecycleListener(
-      onHide: () => _show(false),
-      onPause: () => _show(false),
-      onResume: () => _show(true),
-    );
-  }
-
-  void _show(bool visible) {
-    if (_visible == visible) return;
-    setState(() {
-      _visible = visible;
-      _resetPlayer();
-    });
+  // A delayed state reply must not lose a seek or a rapid play/pause toggle.
+  // Only the most recent intent of each kind is relevant.
+  bool get _playing {
+    for (final request in _queued.reversed) {
+      if (request.command == 'play' || request.command == 'pause') {
+        return request.command == 'play';
+      }
+    }
+    return switch (_pending?.command) {
+      'play' => true,
+      'pause' => false,
+      _ => _playback?.playing == true,
+    };
   }
 
   void _resetPlayer() {
@@ -69,15 +64,17 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     _retry = Duration.zero;
     _playback = null;
     _scrub = null;
-    _pending = false;
-    _queued = null;
+    _pending = null;
+    _queued.clear();
     _failed = false;
   }
 
   @override
   void didUpdateWidget(PluginMediaPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.media, widget.media)) {
+    if (!identical(oldWidget.media, widget.media) ||
+        oldWidget.failure != widget.failure ||
+        oldWidget.format != widget.format) {
       _resetPlayer();
     }
   }
@@ -124,12 +121,20 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   Future<void> _request(String command, [int? position]) async {
     final player = _player;
     if (player == null) return;
-    if (_pending) {
-      if (command != 'state') _queued = (command: command, position: position);
+    final request = (command: command, position: position);
+    if (_pending != null) {
+      if (command == 'state') return;
+      setState(() {
+        _queued.removeWhere(
+          (item) => (item.command == 'seek') == (command == 'seek'),
+        );
+        _queued.add(request);
+      });
       return;
     }
     _poll?.cancel();
-    _pending = true;
+    _pending = request;
+    if (command == 'play' || command == 'pause') setState(() {});
     _Playback? next;
     var failed = false;
     try {
@@ -159,31 +164,32 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
       failed = true;
     }
     if (!mounted || !identical(player, _player)) return;
-    _pending = false;
+    _pending = null;
+    if (failed) {
+      setState(() {
+        _resetPlayer();
+        _failed = true;
+      });
+      return;
+    }
     final delay = _nextUpdate(next);
-    if (failed || next != _playback) {
+    if (next != _playback || command != 'state') {
       setState(() {
         _playback = next;
         if (next == null) _scrub = null;
-        _failed = failed;
       });
     }
-    final queued = _queued;
-    _queued = null;
-    if (failed) return;
-    if (queued != null && next != null) {
+    if (next != null && _queued.isNotEmpty) {
+      final queued = _queued.removeAt(0);
       unawaited(_request(queued.command, queued.position));
     } else if (next == null || next.playing) {
-      _poll = Timer(delay, () {
-        unawaited(_request('state'));
-      });
+      _poll = Timer(delay, () => unawaited(_request('state')));
     }
   }
 
   @override
   void dispose() {
     _resetPlayer();
-    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -202,26 +208,25 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     final video = widget.format == LocalMediaFormat.video;
     final colors = Theme.of(context).colorScheme;
     final foreground = video ? Colors.white : colors.onSurface;
+    final player = _player;
     final playback = _playback;
     final failure =
         widget.failure ??
         (_failed ? widget.strings.attachmentPreviewUnsupported : null);
     final waiting =
         widget.loading ||
-        ((widget.media != null && _visible) &&
-            playback == null &&
-            failure == null);
-    final playing = playback?.playing == true;
+        ((widget.media != null) && playback == null && failure == null);
+    final playing = _playing;
     final position = (_scrub?.round() ?? playback?.position ?? 0).clamp(
       0,
       playback?.duration ?? 0,
     );
     final media = widget.media;
-    final surface = media != null && _visible && failure == null
+    final surface = media != null && failure == null
         ? MediaSurface(
-            key: ObjectKey(media),
             media: media,
             onConnected: _connected,
+            onSuspended: () => setState(_resetPlayer),
           )
         : null;
     final pendingOrError = switch (failure) {
@@ -285,8 +290,13 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                           : widget.strings.playAttachment,
                       onPressed: playback == null
                           ? null
-                          : () =>
-                                unawaited(_request(playing ? 'pause' : 'play')),
+                          : () {
+                              if (identical(player, _player)) {
+                                unawaited(
+                                  _request(_playing ? 'pause' : 'play'),
+                                );
+                              }
+                            },
                       color: foreground,
                       disabledColor: foreground.withValues(alpha: 0.4),
                       icon: Icon(
@@ -300,6 +310,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                         builder: (context, constraints) {
                           _trackWidth = constraints.maxWidth;
                           return Slider(
+                            key: ObjectKey(player),
                             padding: const EdgeInsets.all(8),
                             value: position.toDouble(),
                             max: playback?.duration.toDouble() ?? 1,
@@ -307,8 +318,13 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                             inactiveColor: foreground.withValues(alpha: 0.24),
                             onChanged: playback == null
                                 ? null
-                                : (value) => setState(() => _scrub = value),
+                                : (value) {
+                                    if (identical(player, _player)) {
+                                      setState(() => _scrub = value);
+                                    }
+                                  },
                             onChangeEnd: (value) {
+                              if (!identical(player, _player)) return;
                               setState(() => _scrub = null);
                               unawaited(_request('seek', value.round()));
                             },

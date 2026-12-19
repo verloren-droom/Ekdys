@@ -40,11 +40,12 @@ async def check(executable):
     administration = b"""
     globalThis.handle = ({request, record}) => {
       if (request.action !== "admin" || request.source !== "administrator") throw Error();
-      if (!record) return {dataVersion: 1, operation: "transform", record: "test:settings"};
       const describe = JSON.parse(request.value).operation === "describe";
       const page = {title: "Test", labels: {}, operations: [{id: "list", label: "List"}],
         sections: [{label: "Users", icon: "people", actions: ["list"], rows: []}]};
-      return {dataVersion: 1, value: null, response: JSON.stringify(describe ? page : {entries: []})};
+      if (describe) return {dataVersion: 1, description: page};
+      if (!record) return {dataVersion: 1, operation: "transform", record: "test:settings"};
+      return {dataVersion: 1, value: null, response: JSON.stringify({entries: []})};
     };
     """
 
@@ -68,7 +69,7 @@ async def check(executable):
                 ("script failure", frame(b"invalid syntax"), b"preview-error"),
                 ("reload", frame(source.replace(b"Increment", b"Add")), b"preview-ready"),
                 ("administration", frame(administration, settings), b"preview-ready"),
-                ("read-only description", frame(administration.replace(b"value: null", b'value: "write"'),
+                ("read-only description", frame(administration.replace(b"description: page", b'description: page, value: "write"'),
                                                 settings), b"preview-error"),
                 ("invalid list", frame(administration.replace(b"entries: []", b"entries: 0"),
                                        settings), b"preview-error"),

@@ -1,5 +1,18 @@
 part of 'account_connection.dart';
 
+typedef RegistrationApplication = ({
+  String id,
+  String mailbox,
+  String? platform,
+  DateTime submitted,
+});
+
+typedef RegistrationPage = ({
+  bool required,
+  List<RegistrationApplication> rows,
+  String? next,
+});
+
 extension ServerRegistration on ServerManagement {
   Future<RegistrationMailTemplateState?> registrationMailTemplate({
     ({int revision, RegistrationMailTemplate? template})? update,
@@ -93,11 +106,13 @@ extension ServerRegistration on ServerManagement {
     Map<String, Object?> registration, {
     required bool mayCommit,
     required T Function(Map<String, Object?>) accept,
+    bool background = false,
   }) async {
     if (_status['registrationApprovals'] != true) return null;
     return _request(
       {'registration': registration},
       mayCommit: mayCommit,
+      background: background,
       accept: accept,
     );
   }
@@ -123,62 +138,126 @@ extension ServerRegistration on ServerManagement {
     );
   }
 
-  Future<Map<String, Object?>?> manageRegistration(
-    Map<String, Object?> registration,
-  ) {
-    return _registration(
-      registration,
-      mayCommit: !const {
-        'list',
-        'get-policy',
-        'get-pending-count',
-      }.contains(registration['operation']),
-      accept: (response) {
-        final valid = switch ((registration['operation'], response)) {
-          (
-            'get-pending-count',
-            {'state': 'pending-count', 'pending': final int count},
-          ) =>
-            response.length == 2 && count >= 0 && count <= 64,
-          (
-            'list',
-            {
-              'state': 'listed',
-              'required': bool _,
-              'applications': List _,
-              'next': Object? _,
-            },
-          ) =>
-            response.length == 4,
-          (
-            'decide',
-            {
-              'state': 'decided',
-              'id': final String id,
-              'approved': final bool approved,
-            },
-          ) =>
-            id == registration['id'] &&
-                approved == registration['approved'] &&
-                response.length == 3,
-          ('get-policy', {'state': 'configured', 'required': bool _}) =>
-            response.length == 2,
-          (
-            'require',
-            {'state': 'configured', 'required': final bool required},
-          ) =>
-            required == registration['required'] && response.length == 2,
-          _ => false,
-        };
-
-        if (!valid) throw const FormatException('registration_receipt_invalid');
-        switch (response['state']) {
-          case 'pending-count':
-            _pendingRegistrations = response['pending'] as int;
-          case 'decided' when pendingRegistrationCount > 0:
-            _pendingRegistrations--;
+  Future<int?> refreshRegistrationCount() => _registration(
+    {'operation': 'get-pending-count'},
+    mayCommit: false,
+    background: true,
+    accept: (response) {
+      if (response case {'state': 'pending-count', 'pending': final int count}
+          when response.length == 2 && count >= 0 && count <= 64) {
+        if (_pendingRegistrations != count) {
+          _pendingRegistrations = count;
+          _connection._changed();
         }
-        return response;
+        return count;
+      }
+      throw const FormatException('registration_receipt_invalid');
+    },
+  );
+
+  Future<bool?> registrationPolicy({bool? update}) => _registration(
+    update == null
+        ? {'operation': 'get-policy'}
+        : {'operation': 'require', 'required': update},
+    mayCommit: update != null,
+    accept: (response) {
+      if (response case {'state': 'configured', 'required': final bool required}
+          when response.length == 2 && (update == null || update == required)) {
+        return required;
+      }
+      throw const FormatException('registration_receipt_invalid');
+    },
+  );
+
+  Future<bool> decideRegistration(String id, {required bool approve}) async {
+    if (!_applicationId.hasMatch(id)) return false;
+    return await _registration(
+          {'operation': 'decide', 'id': id, 'approved': approve},
+          mayCommit: true,
+          accept: (response) {
+            if (response.length != 3 ||
+                response['state'] != 'decided' ||
+                response['id'] != id ||
+                response['approved'] != approve) {
+              throw const FormatException('registration_receipt_invalid');
+            }
+            if (_pendingRegistrations > 0) _pendingRegistrations--;
+            return true;
+          },
+        ) ??
+        false;
+  }
+
+  static final _applicationId = RegExp(r'^(?!0{32}$)[0-9a-f]{32}$');
+  static const _platforms = {
+    'android',
+    'ios',
+    'linux',
+    'macos',
+    'windows',
+    'other',
+  };
+
+  Future<RegistrationPage?> registrationPage({String? after}) {
+    const pageSize = 8;
+    if (after != null && !_applicationId.hasMatch(after)) return Future.value();
+    return _registration(
+      {'operation': 'list', 'after': after},
+      mayCommit: false,
+      accept: (receipt) {
+        const invalid = FormatException('registration_receipt_invalid');
+        if (receipt
+            case {
+              'state': 'listed',
+              'required': final bool required,
+              'applications': final List entries,
+              'next': final String? next,
+            }
+            when receipt.length == 4 && entries.length <= pageSize) {
+          final rows = <RegistrationApplication>[];
+          var previous = after;
+          for (final entry in entries) {
+            if (entry
+                case {
+                  'id': final String id,
+                  'mailbox': final String mailbox,
+                  'platform': final String? platform,
+                  'submitted': final int submitted,
+                }
+                when entry.length == 4 &&
+                    _applicationId.hasMatch(id) &&
+                    (previous == null || id.compareTo(previous) > 0) &&
+                    AccountConnection.validAccountMailbox(mailbox) &&
+                    (platform == null || _platforms.contains(platform)) &&
+                    // Check the DateTime range in seconds before multiplication.
+                    submitted > 0 &&
+                    submitted <= 8640000000000) {
+              rows.add((
+                id: id,
+                mailbox: mailbox,
+                platform: platform,
+                submitted: DateTime.fromMillisecondsSinceEpoch(
+                  submitted * 1000,
+                ),
+              ));
+              previous = id;
+            } else {
+              throw invalid;
+            }
+          }
+          if (next != null && (rows.length != pageSize || next != previous)) {
+            throw invalid;
+          }
+          if (after == null && next == null) {
+            _pendingRegistrations = rows.length;
+          }
+          return (
+            required: required,
+            rows: List<RegistrationApplication>.unmodifiable(rows),
+            next: next,
+          );
+        }
+        throw invalid;
       },
     );
   }

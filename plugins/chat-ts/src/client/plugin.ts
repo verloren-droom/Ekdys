@@ -1,16 +1,14 @@
 import type { WidgetHandler } from "@ekdys/plugin-sdk";
 import { connected, navigationCount } from "./connected.js";
-import { offline, social, type Messages } from "./social.js";
-
-declare const EKDYS_LANGUAGES: { fallback: string; catalogs: Record<string, Messages> };
-const { fallback, catalogs } = EKDYS_LANGUAGES;
+import { social } from "./social.js";
+import { offline } from "./social-view.js";
 
 const handle: WidgetHandler = input => {
   if (input.widgetVersion !== 1) throw new Error("invalid_chat_widget_event");
   const disconnected = input.accountResult?.status === "denied";
-  const payload = disconnected ? offline({ ...input, state: null, event: null }, fallback, catalogs) :
-    input.account === undefined ? offline(input, fallback, catalogs) :
-    social(input, fallback, catalogs) ?? connected(input, fallback, catalogs);
+  const payload = disconnected ? offline({ ...input, state: null, event: null }) :
+    input.account === undefined ? offline(input) :
+    social(input) ?? connected(input);
   if ("view" in payload) {
     const count = navigationCount(payload.state);
     if (count > 0) payload.view.badge = { count };

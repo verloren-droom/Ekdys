@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   testWidgets('PNG produces a single round avatar frame', (tester) async {
     final png = File('../../tests/fixtures/client-ui/swatch.png')

@@ -1,5 +1,7 @@
+import { MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES } from "../shared/limits.js";
+import { type Messages } from "./i18n/messages.js";
 import { accountName, accountRoleLabel } from "./account-name.js";
-import { displayTitle, parseJsonValue, type WidgetInput, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
+import { displayTitle, parseJsonValue, type WidgetInput, type WidgetText, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { canManageMember, isAssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
 import { contactId } from "./contact-id.js";
 
@@ -26,15 +28,6 @@ type Stage =
   | { kind: "rejected" };
 export type MembersPanel = { page: number; stage?: Stage };
 
-export type MembersMessages = Record<
-  | "groupDetails" | "groupOwner" | "groupAdmin" | "groupMember" | "manageGroupMembers"
-  | "moreGroupMembers" | "previousGroupMembers" | "findUser" | "groupInviteMember"
-  | "backToGroupMembers" | "noManageableMembers" | "groupRemoveMember" | "groupPromoteMember"
-  | "groupDemoteMember" | "groupTransferOwner" | "confirmGroupRemove" | "confirmGroupTransfer"
-  | "confirmGroupRole" | "confirmGroupMemberChange" | "groupMemberChangeRejected"
-  | Notice, string
->;
-
 const rejected = { actionRejected: true as const };
 const labels = {
   "remove-group-member": "groupRemoveMember",
@@ -45,8 +38,8 @@ const labels = {
 
 export function parseGroupDetails(value: JsonValue, caller: string): GroupDetails | null {
   if (!value || typeof value !== "object" || Array.isArray(value) || value.status !== "member" ||
-      !displayTitle(value.name, 80) || !groupRole(value.role) || !Array.isArray(value.members) ||
-      value.members.length < 1 || value.members.length > 16) return null;
+      !displayTitle(value.name, MAX_GROUP_NAME_BYTES) || !groupRole(value.role) || !Array.isArray(value.members) ||
+      value.members.length < 1 || value.members.length > MAX_GROUP_MEMBERS) return null;
   const members: GroupMember[] = [];
   const ids = new Set<string>();
   for (const row of value.members) {
@@ -64,7 +57,7 @@ function groupRole(value: unknown): value is GroupRole {
   return value === "owner" || isAssignableGroupRole(value);
 }
 
-export function memberLabel(member: GroupMember, messages: MembersMessages): string {
+export function memberLabel(member: GroupMember, messages: Messages): string {
   const role = member.role === "owner" ? messages.groupOwner : member.role === "admin" ? messages.groupAdmin : messages.groupMember;
   return accountRoleLabel(role, member.name);
 }
@@ -146,44 +139,44 @@ export function membersAction(input: WidgetInput, panel: MembersPanel, details: 
   };
 }
 
-type MembersView = Pick<WidgetView, "text" | "actions" | "input"> & { items: { id: string; text: string }[] };
-
-export function membersView(panel: MembersPanel, details: GroupDetails, caller: string, messages: MembersMessages): MembersView {
+export function membersView(
+  panel: MembersPanel, details: GroupDetails, caller: string, text: WidgetText<Messages>,
+): Pick<WidgetView, "text" | "actions" | "items" | "input"> {
   const { page, stage } = panel;
-  const action = (id: string, label: keyof MembersMessages) => ({ id, label: messages[label] });
-  const back = action(backToMembers, "backToGroupMembers");
-  const title = messages.manageGroupMembers + " · " + details.name;
+  const { action, item } = text;
+  const back = () => action(backToMembers, "backToGroupMembers");
   switch (stage?.kind) {
     case "invite":
-      return { text: messages.groupInviteMember, actions: [back], items: [],
-        input: { id: submitInvite, label: messages.findUser, maxBytes: 37 } };
+      return { text: text("text", "groupInviteMember"), actions: [back()], items: [],
+        input: { id: submitInvite, label: text("input", "findUser"), maxBytes: 37 } };
     case "notice":
-      return { text: messages[stage.text], actions: [back], items: [{ id: "account", text: stage.id }] };
+      return { text: text("text", stage.text), actions: [back()], items: [{ id: "account", text: stage.id }] };
     case "rejected":
-      return { text: messages.groupMemberChangeRejected, actions: [action(backToGroup, "groupDetails")], items: [] };
+      return { text: text("text", "groupMemberChangeRejected"), actions: [action(backToGroup, "groupDetails")], items: [] };
     case "member": {
       const target = details.members.find(member => member.id === stage.id)!;
       const change = stage.change;
-      const text = change === "remove-group-member" ? messages.confirmGroupRemove :
-        change === "transfer-group" ? messages.confirmGroupTransfer : change ? messages.confirmGroupRole : title;
+      const prompt = change === "remove-group-member" ? "confirmGroupRemove" :
+        change === "transfer-group" ? "confirmGroupTransfer" : change ? "confirmGroupRole" : "manageGroupMembers";
       return {
-        text, items: [{ id: "account", text: memberLabel(target, messages) }],
-        actions: [back, ...(change ? [action(confirm, labels[change])] :
+        text: text("text", prompt), items: [item("account", m => memberLabel(target, m))],
+        actions: [back(), ...(change ? [action(confirm, labels[change])] :
           changes(details.role, target).map(change => action(change, labels[change])))],
       };
     }
     default: {
       const candidates = manageable(details, caller);
-      const rows = candidates.slice(page * pageSize, (page + 1) * pageSize);
+      const offset = page * pageSize;
+      const rows = candidates.slice(offset, offset + pageSize);
       return {
-        text: title,
-        items: rows.length ? [] : [{ id: "no-members", text: messages.noManageableMembers }],
+        text: text("text", "manageGroupMembers"),
+        items: rows.length ? [] : [item("no-members", "noManageableMembers")],
         actions: [
           action(backToGroup, "groupDetails"),
-          { ...action(invite, "groupInviteMember"), icon: "personAdd" },
-          ...rows.map((member, index) => ({ id: rowId(page * pageSize + index), label: memberLabel(member, messages) })),
+          action(invite, "groupInviteMember", "personAdd"),
+          ...rows.map((member, index) => action(rowId(offset + index), m => memberLabel(member, m))),
           ...(page > 0 ? [action(previous, "previousGroupMembers")] : []),
-          ...((page + 1) * pageSize < candidates.length ? [action(more, "moreGroupMembers")] : []),
+          ...(offset + pageSize < candidates.length ? [action(more, "moreGroupMembers")] : []),
         ],
       };
     }

@@ -112,6 +112,11 @@ def client(node, mode, process, directory):
 def moderation(process, command):
     payload = json.dumps(command, ensure_ascii=False, separators=(",", ":"))
     receipt = json.loads(process._request(f"plugin-admin {CHAT_PLUGIN} {payload}"))
+    if command.get("operation") == "describe" and (
+        receipt.get("status") != "read" or receipt.get("operation") != "describe"
+        or receipt.get("revision") is not None
+    ):
+        raise RuntimeError("chat_moderation_description_invalid")
     if receipt["status"] not in ("read", "committed"):
         raise RuntimeError("chat_moderation_rejected")
     return json.loads(receipt["value"])
@@ -173,6 +178,7 @@ def main():
                 for locale, title, label, field in (
                     ("en", "Chat administration", "Add blocked term", "Term"),
                     ("zh", "聊天管理", "添加屏蔽词", "词语"),
+                    ("zh-Hans-CN", "聊天管理", "添加屏蔽词", "词语"),
                     ("fr", "Chat administration", "Add blocked term", "Term"),
                 ):
                     view = moderation(process, {"operation": "describe", "locale": locale})

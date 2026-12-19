@@ -192,7 +192,7 @@ Windows 客户端可在「设置 → 连接」中导入部署方提供的公开 
 
 输出 `"transport":"ready"` 表示配置所选的 HTTPS、普通账号或管理员端点已通过连接核验。该命令无需账号凭据。
 
-本机回环验证使用 `python3 -m scripts.checks.client account --flutter /absolute/path/to/flutter`。验证创建合成账号、TLS 证书及密文配置，使用 macOS 原生通道连接实际 CLI 与回环服务。实际插件的账号长连接和业务终端由各插件提供验收入口。 [插件目录](../../plugins/README.md)
+本机回环验证使用 `python3 -m scripts.checks.client account`。验证创建合成账号、TLS 证书及密文配置，使用 macOS 原生通道连接实际 CLI 与回环服务。实际插件的账号长连接和业务终端由各插件提供验收入口。 [插件目录](../../plugins/README.md)
 
 ## 客户端证书开关与审批
 

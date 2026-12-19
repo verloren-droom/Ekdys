@@ -8,237 +8,7 @@ import '../page_layout.dart';
 import '../search_input.dart';
 import 'word_list_import.dart';
 
-typedef _Operation = ({
-  String id,
-  String label,
-  String? field,
-  bool confirm,
-  ({int items, int bytes})? wordList,
-  String? setting,
-  bool detail,
-  ({String label, String? keyPrefix})? search,
-  ({String read, String label})? rowStatus,
-  ({String id, String label, IconData icon})? toggleOff,
-  IconData icon,
-});
-typedef _Section = ({
-  String title,
-  IconData icon,
-  List<_Operation> actions,
-  List<_Operation> rows,
-});
-
-class _Description {
-  const _Description(this.title, this.sections, this.labels);
-  final String title;
-  final List<_Section> sections;
-  final Map<String, String> labels;
-
-  static _Description parse(Map<String, Object?> data) {
-    Never invalid() =>
-        throw const FormatException('management_plugin_response_invalid');
-    String label(Object? value) =>
-        value is String ? displayTitle(value, maxCharacters: 80) : invalid();
-    IconData actionIcon(Object? icon, IconData fallback) => switch (icon) {
-      null => fallback,
-      'volumeOn' => Icons.volume_up_outlined,
-      'volumeOff' => Icons.volume_off_outlined,
-      _ => invalid(),
-    };
-    final identifier = RegExp(r'^[a-zA-Z][a-zA-Z_]{0,31}$');
-    final byId = <String, _Operation>{};
-    if (data['operations'] case final List entries
-        when entries.isNotEmpty && entries.length <= 16) {
-      for (final entry in entries) {
-        if (entry case {'id': final String id, 'label': final String name}
-            when identifier.hasMatch(id) &&
-                !byId.containsKey(id) &&
-                entry.keys.every(
-                  (key) => const {
-                    'id',
-                    'label',
-                    'field',
-                    'confirm',
-                    'wordList',
-                    'setting',
-                    'detail',
-                    'search',
-                    'rowStatus',
-                    'toggleOff',
-                    'icon',
-                  }.contains(key),
-                ) &&
-                (!entry.containsKey('confirm') || entry['confirm'] is bool)) {
-          final limits = entry['wordList'];
-          final wordList = switch (limits) {
-            {'items': final int items, 'bytes': final int bytes}
-                when limits.length == 2 &&
-                    items > 0 &&
-                    items <= 32 &&
-                    bytes > 0 &&
-                    bytes <= 64 &&
-                    entry.containsKey('field') &&
-                    entry['confirm'] != true =>
-              (items: items, bytes: bytes),
-            null when !entry.containsKey('wordList') => null,
-            _ => invalid(),
-          };
-          final setting = entry['setting'];
-          if (setting != null &&
-              (setting is! String || !identifier.hasMatch(setting))) {
-            invalid();
-          }
-          final rawSearch = entry['search'];
-          final search = switch (rawSearch) {
-            {'label': final String name} when rawSearch.length == 1 => (
-              label: label(name),
-              keyPrefix: null,
-            ),
-            {'label': final String name, 'keyPrefix': final String prefix}
-                when rawSearch.length == 2 &&
-                    RegExp(r'^[a-z][a-z0-9_-]{0,15}:$').hasMatch(prefix) =>
-              (label: label(name), keyPrefix: prefix),
-            null when !entry.containsKey('search') => null,
-            _ => invalid(),
-          };
-          if ((entry.containsKey('detail') && entry['detail'] != true) ||
-              (search != null &&
-                  (entry.containsKey('field') || entry['confirm'] == true))) {
-            invalid();
-          }
-          final rawStatus = entry['rowStatus'];
-          final rowStatus = switch (rawStatus) {
-            null => null,
-            {'read': final String read, 'label': final String name}
-                when rawStatus.length == 2 &&
-                    identifier.hasMatch(read) &&
-                    read != id &&
-                    !entry.containsKey('field') =>
-              (read: read, label: label(name)),
-            _ => invalid(),
-          };
-          final toggleOff = switch (entry['toggleOff']) {
-            null when !entry.containsKey('toggleOff') => null,
-            {'id': final String off, 'label': final String title}
-                when (entry['toggleOff'] as Map).keys.every(
-                      (key) => const {'id', 'label', 'icon'}.contains(key),
-                    ) &&
-                    identifier.hasMatch(off) &&
-                    off != id =>
-              (
-                id: off,
-                label: label(title),
-                icon: actionIcon(
-                  entry['toggleOff']['icon'],
-                  Icons.toggle_off_outlined,
-                ),
-              ),
-            _ => invalid(),
-          };
-          if ((!entry.containsKey('field') &&
-                  (setting != null || toggleOff != null)) ||
-              (toggleOff != null &&
-                  (setting != null ||
-                      entry['detail'] == true ||
-                      entry['confirm'] == true))) {
-            invalid();
-          }
-          byId[id] = (
-            id: id,
-            label: label(name),
-            field: entry.containsKey('field') ? label(entry['field']) : null,
-            wordList: wordList,
-            confirm: entry['confirm'] == true,
-            setting: setting as String?,
-            detail: entry['detail'] == true,
-            search: search,
-            rowStatus: rowStatus,
-            toggleOff: toggleOff,
-            icon: actionIcon(entry['icon'], Icons.toggle_on_outlined),
-          );
-        } else {
-          invalid();
-        }
-      }
-    } else {
-      invalid();
-    }
-    final sections = <_Section>[];
-    final used = <String>{};
-    List<_Operation> resolve(Object? items) {
-      if (items is! List || items.length > byId.length) invalid();
-      return [
-        for (final id in items)
-          if (id is String && byId.containsKey(id) && used.add(id))
-            byId[id]!
-          else
-            invalid(),
-      ];
-    }
-
-    if (data['sections'] case final List items
-        when items.isNotEmpty && items.length <= 8) {
-      for (final item in items) {
-        if (item
-            case {
-              'label': final String name,
-              'icon': final String icon,
-              'actions': final List actions,
-              'rows': final List rows,
-            }
-            when item.length == 4 && actions.isNotEmpty) {
-          final commands = resolve(actions);
-          final rowCommands = resolve(rows);
-          final toggles = rowCommands.where((op) => op.toggleOff != null);
-          if (commands.first.field != null ||
-              commands.first.confirm ||
-              commands.any((op) => op.toggleOff != null || op.detail) ||
-              commands
-                      .where((op) => op.setting != null)
-                      .map((op) => op.setting)
-                      .toSet()
-                      .length !=
-                  commands.where((op) => op.setting != null).length ||
-              rowCommands.any((op) => op.field == null || op.setting != null) ||
-              toggles.length > 1 ||
-              (toggles.isNotEmpty && commands.first.rowStatus == null)) {
-            invalid();
-          }
-          sections.add((
-            title: label(name),
-            icon: switch (icon) {
-              'people' => Icons.people_outline,
-              'groups' => Icons.forum_outlined,
-              'filter' => Icons.filter_alt_outlined,
-              'timer' => Icons.timer_outlined,
-              'attachments' => Icons.attach_file,
-              _ => Icons.tune,
-            },
-            actions: commands,
-            rows: rowCommands,
-          ));
-        } else {
-          invalid();
-        }
-      }
-    } else {
-      invalid();
-    }
-    if (used.length != byId.length) invalid();
-    final labels = <String, String>{};
-    if (data['labels'] case final Map items when items.length <= 40) {
-      for (final entry in items.entries) {
-        if (entry.key is! String || !identifier.hasMatch(entry.key as String)) {
-          invalid();
-        }
-        labels[entry.key as String] = label(entry.value);
-      }
-    } else {
-      invalid();
-    }
-    return _Description(label(data['title']), sections, labels);
-  }
-}
+part 'plugin_administration_description.dart';
 
 class ServerPluginAdministration extends StatefulWidget {
   const ServerPluginAdministration({
@@ -272,11 +42,15 @@ class ServerPluginAdministration extends StatefulWidget {
 class _ServerPluginAdministrationState
     extends State<ServerPluginAdministration> {
   _Description? _description;
+  String? _descriptionLocale;
+  bool _needsDescription = true;
+  bool _scheduled = false;
+  bool _initialLoad = true;
   int _section = 0;
   _Operation? _list;
   Map<String, Object?>? _page;
   Set<String> _activeRows = const {};
-  ({String title, String subject, Map<String, Object?> data})? _details;
+  ({String operation, String subject, Map<String, Object?> data})? _details;
   double _listOffset = 0;
   bool _retry = false;
   bool _loading = false;
@@ -292,16 +66,33 @@ class _ServerPluginAdministrationState
   @override
   void initState() {
     super.initState();
+    _scheduleDescription();
+  }
+
+  // Serialize with the active command. Rapid preference changes collapse into
+  // a single read of the latest locale, never a retry of the active command.
+  void _scheduleDescription() {
+    if (!_needsDescription || _scheduled || _loading || widget.busy) return;
+    _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      await _load();
-      if (_current) widget.onLoaded?.call(_page != null);
+      _scheduled = false;
+      if (!_current || _loading || widget.busy) return;
+      _needsDescription = false;
+      if (_descriptionLocale != widget.strings.localeTag) await _load();
+      if (_initialLoad && _current && !_needsDescription) {
+        _initialLoad = false;
+        widget.onLoaded?.call(_page != null);
+      }
     });
   }
 
   @override
   void didUpdateWidget(ServerPluginAdministration oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.strings.localeTag != oldWidget.strings.localeTag) {
+      _needsDescription = true;
+    }
+    _scheduleDescription();
     final showDetails = widget.showDetails;
     if (oldWidget.showDetails == showDetails) return;
     if (!showDetails) _details = null;
@@ -322,6 +113,9 @@ class _ServerPluginAdministrationState
   }
 
   bool get _current => mounted && widget.current();
+  bool get _busy =>
+      _loading || widget.busy || _descriptionLocale != widget.strings.localeTag;
+
   Future<Map<String, Object?>> _request(
     String id, {
     String? value,
@@ -376,21 +170,30 @@ class _ServerPluginAdministrationState
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _loading = false;
-        });
+        setState(() => _loading = false);
+        _scheduleDescription();
       }
     }
   }
 
   Future<void> _load() => _run(() async {
-    final view = _Description.parse(
-      await _request(
-        'describe',
-        locale: widget.strings.selectedLanguage.locale.languageCode,
-      ),
-    );
+    final locale = widget.strings.localeTag;
+    final response = await _request('describe', locale: locale);
+    if (locale != widget.strings.localeTag) return;
+    final view = _Description.parse(response);
+    final list = _list;
+    if (list != null) {
+      _section = view.translatedSection(_description!.sections[_section]);
+      _list = view.sections[_section].actions.firstWhere(
+        (op) => op.id == list.id,
+      );
+      _description = view;
+      _descriptionLocale = locale;
+      _retry = _page == null;
+      return;
+    }
     _description = view;
+    _descriptionLocale = locale;
     final index = view.sections.indexWhere(
       (section) => section.actions.first.id == widget.initialSection,
     );
@@ -535,7 +338,7 @@ class _ServerPluginAdministrationState
         await showClientError(
           context,
           s,
-          s.wordImportPartial(confirmedCount, words.length),
+          s.wordImportPartial(done: confirmedCount, total: words.length),
         );
       }
       if (current()) await _read(list);
@@ -543,56 +346,57 @@ class _ServerPluginAdministrationState
   }
 
   Future<void> _perform(_Operation op, {String? item}) async {
-    if (_loading || !_current) return;
+    final list = _list;
+    if (list == null || _busy || !_current) return;
     if (op.field == null && item == null) {
       await _run(() => _read(op));
       return;
     }
-    final s = widget.strings;
-    String? value = item;
-    if (value == null) {
-      value = await showDialog<String>(
-        context: context,
-        builder: (_) => _ManagementValue(
-          title: op.label,
-          field: op.field!,
-          strings: s,
-          initial: op.setting == null
-              ? ''
-              : _page?[op.setting]?.toString() ?? '',
-        ),
-      );
-      if (value == null || !_current) return;
-    }
-    if (!mounted) return;
-    if (op.confirm) {
-      final confirmed = await showClientNotice(
-        context,
-        kind: NoticeKind.warning,
-        title: op.label,
-        message: value,
-        dismissLabel: s.cancel,
-        confirmLabel: op.label,
-      );
-      if (confirmed != true) return;
-    }
-    if (!_current) return;
     await _run(() async {
+      final s = widget.strings;
+      bool current() =>
+          _current &&
+          !widget.busy &&
+          _list == list &&
+          s.localeTag == widget.strings.localeTag;
+      final value =
+          item ??
+          await showDialog<String>(
+            context: context,
+            builder: (_) => _ManagementValue(
+              title: op.label,
+              field: op.field!,
+              strings: s,
+              initial: op.setting == null
+                  ? ''
+                  : _page?[op.setting]?.toString() ?? '',
+            ),
+          );
+      if (value == null || !mounted || !current()) return;
+      if (op.confirm) {
+        final confirmed = await showClientNotice(
+          context,
+          kind: NoticeKind.warning,
+          title: op.label,
+          message: value,
+          dismissLabel: s.cancel,
+          confirmLabel: op.label,
+        );
+        if (confirmed != true || !current()) return;
+      }
       final result = await _request(op.id, value: value);
       if (result['status'] == 'full') {
         throw StateError('management_plugin_operation_declined');
       }
       if (op.detail) {
-        if (!mounted || !_current) {
-          return;
-        }
+        if (!mounted || !_current) return;
         _listOffset =
             Scrollable.maybeOf(context, axis: Axis.vertical)?.position.pixels ??
             0;
-        _details = (title: op.label, subject: value!, data: result);
+        _details = (operation: op.id, subject: value, data: result);
         widget.onOpenDetails();
       } else {
-        await _read(_list!);
+        await _read(list);
       }
     });
   }
@@ -601,10 +405,16 @@ class _ServerPluginAdministrationState
   Widget build(BuildContext context) {
     final s = widget.strings;
     final view = _description;
-    final busy = _loading || widget.busy;
+    final busy = _busy;
     final theme = Theme.of(context);
     if (widget.showDetails) {
       if (_details case final details? when view != null) {
+        final operation = view.sections[_section].rows
+            .where((op) => op.id == details.operation && op.detail)
+            .firstOrNull;
+        if (operation == null) {
+          return PageSection(child: Text(s.pluginSettingsUnavailable));
+        }
         return PageSection(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -612,7 +422,7 @@ class _ServerPluginAdministrationState
             children: [
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(details.title, style: theme.textTheme.titleLarge),
+                title: Text(operation.label, style: theme.textTheme.titleLarge),
                 subtitle: SelectableText(visibleManifestText(details.subject)),
               ),
               _Report(value: details.data, labels: view.labels),
@@ -664,9 +474,11 @@ class _ServerPluginAdministrationState
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(
-              onPressed: busy
+              onPressed: _loading || widget.busy
                   ? null
-                  : () => view == null ? _load() : _run(() => _read(_list!)),
+                  : () => _descriptionLocale != s.localeTag
+                        ? _load()
+                        : _run(() => _read(_list!)),
               icon: const Icon(Icons.refresh),
               label: Text(s.retryManagement),
             ),
@@ -776,6 +588,7 @@ class _ServerPluginAdministrationState
                         ),
                       for (final item in matches)
                         ListTile(
+                          key: ValueKey((view, page, item)),
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(section.icon),
                           title: SelectableText(visibleManifestText(item)),
@@ -794,6 +607,13 @@ class _ServerPluginAdministrationState
                                   tooltip: s.pluginActions,
                                   enabled: !busy,
                                   onSelected: (op) {
+                                    if (!mounted ||
+                                        _busy ||
+                                        view != _description ||
+                                        _page != page ||
+                                        !_current) {
+                                      return;
+                                    }
                                     if (op.toggleOff != null) {
                                       _toggle(
                                         op,

@@ -14,7 +14,7 @@ from scripts.ekdys_tools.client_artifacts import check_host_assets
 class MacosSignedTests(unittest.TestCase):
     def test_release_resources_keep_runtime_assets_and_reject_debug_artifacts(self):
         assets = 'Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets'
-        check_host_assets([f'{assets}/assets/languages/index.json', f'{assets}/NOTICES.Z',
+        check_host_assets([f'{assets}/assets/brand/logo.png', f'{assets}/NOTICES.Z',
                            f'{assets}/shaders/stretch_effect.frag', 'Contents/MacOS/ekdys-worker',
                            'Contents/Resources/PrivacyInfo.xcprivacy'])
         for path in (f'{assets}/kernel_blob.bin', 'Contents/MacOS/Ekdys.debug.dylib',

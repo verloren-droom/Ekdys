@@ -1,7 +1,8 @@
 /** Bounded declarations and local composition; Rust owns registration and authorization. */
 import type { ExtensionEvent, ExtensionHandler, ExtensionInvocation } from "./event.js";
 import { validApiExport, type PluginApiExport } from "./plugin-api.js";
-import { displayTitle, hasExactFields, isLanguageCode, MAX_LOCALIZED_LANGUAGES, shortIdentifier } from "./validation.js";
+import { displayTitle, hasExactFields, shortIdentifier } from "./validation.js";
+import { isLocaleTag } from "./locale.js";
 
 export const MAX_CONTRIBUTIONS = 8;
 
@@ -64,8 +65,8 @@ export function validateContributions(
           !displayTitle(entry.label)) invalid();
       const labels = entry.labels;
       if (hasLabels && (labels === null || typeof labels !== "object" || Array.isArray(labels) ||
-          Object.keys(labels).length > MAX_LOCALIZED_LANGUAGES || Object.entries(labels).some(([language, text]) =>
-            !isLanguageCode(language) || !displayTitle(text)))) invalid();
+          Object.entries(labels).some(([language, text]) =>
+            !isLocaleTag(language) || !displayTitle(text)))) invalid();
       const badgeOrder = entry.badgeOrder;
       if (hasBadgeOrder && (!Array.isArray(badgeOrder) || badgeOrder.length !== badgeTypes.length ||
           !badgeTypes.every(badge => badgeOrder.includes(badge)))) invalid();

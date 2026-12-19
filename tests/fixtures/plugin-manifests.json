@@ -1,4 +1,7 @@
 [
+  {"name":"locale-script-region","valid":true,"manifest":{"formatVersion":1,"name":"dev.example.workspace","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"contributions":[{"type":"ui.navigation","label":"Tasks","labels":{"en":"Tasks","zh-Hant":"任務","zh-Hant-TW":"工作","pt-BR":"Tarefas","es-419":"Tareas","de":"Aufgaben"}}]}},
+  {"name":"locale-wrong-case","valid":false,"manifest":{"formatVersion":1,"name":"dev.example.workspace","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"contributions":[{"type":"ui.navigation","label":"Tasks","labels":{"zh-hant":"Bad"}}]}},
+  {"name":"locale-noncanonical-region","valid":false,"manifest":{"formatVersion":1,"name":"dev.example.workspace","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"contributions":[{"type":"ui.navigation","label":"Tasks","labels":{"de_DE":"Bad"}}]}},
   {"name":"author","valid":true,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"示例团队"}},
   {"name":"author-null","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":null}},
   {"name":"author-blank","valid":false,"manifest":{"formatVersion":1,"name":"dev.test.example","version":"0.1.1","apiVersion":1,"target":"client","main":"plugin.js","permissions":[],"author":"  "}},

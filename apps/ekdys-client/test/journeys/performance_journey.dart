@@ -22,7 +22,6 @@ import 'package:path_provider/path_provider.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
-  await loadClientLanguages();
   final frames = <FrameTiming>[];
   WidgetsBinding.instance.addTimingsCallback(frames.addAll);
   final phases = <Map<String, Object>>[];

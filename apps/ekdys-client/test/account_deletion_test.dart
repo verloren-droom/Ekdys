@@ -14,7 +14,6 @@ import 'support/widget_screenshots.dart';
 
 void main() {
   ScreenshotTestBinding();
-  setUpAll(loadClientLanguages);
 
   testWidgets('deletion confirmation is pinned to the displayed session', (
     tester,

@@ -1,16 +1,17 @@
-import '../client_notice.dart';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../bridge/server_announcement.dart';
 import '../../strings.dart';
+import '../../navigation/navigation_badge.dart';
+import '../client_notice.dart';
+import '../navigation/navigation_badge.dart';
 import '../search_input.dart';
 import 'profile_moderation.dart';
 import 'server_admin_dialog.dart';
 
-class ServerUserList extends StatefulWidget {
+class ServerUserList extends StatelessWidget {
   const ServerUserList({
     super.key,
     required this.connection,
@@ -25,15 +26,46 @@ class ServerUserList extends StatefulWidget {
   final void Function(String, bool)? onSelection;
 
   @override
-  State<ServerUserList> createState() => _ServerUserListState();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: connection,
+    builder: (context, _) {
+      final owner = connection.management;
+      if (owner == null) return const SizedBox.shrink();
+      // End the lifetime of the search, pages and moderation controls with
+      // the exact management session, including re-login as the same user.
+      return _Directory(key: ObjectKey(owner), list: this, owner: owner);
+    },
+  );
 }
 
-class _ServerUserListState extends State<ServerUserList> {
+class _Directory extends StatefulWidget {
+  const _Directory({super.key, required this.list, required this.owner});
+
+  final ServerUserList list;
+  final ServerManagement owner;
+
+  @override
+  State<_Directory> createState() => _DirectoryState();
+}
+
+class _DirectoryState extends State<_Directory> {
+  bool get _current =>
+      mounted && identical(widget.list.connection.management, widget.owner);
+
   final _search = TextEditingController();
   List<ServerUser>? _users;
-  int? _loadedSession;
+  bool _started = false;
   String? _next;
   String? _appliedQuery;
+
+  void _loadFirstPage() {
+    if (_started || widget.list.connection.busy) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_current || _started || widget.list.connection.busy) return;
+      _started = true;
+      _load();
+    });
+  }
 
   @override
   void dispose() {
@@ -42,10 +74,9 @@ class _ServerUserListState extends State<ServerUserList> {
   }
 
   Future<void> _load({String? after}) async {
-    final connection = widget.connection;
-    final session = connection.session;
-    final s = widget.strings;
-    if (session == null || connection.busy) return;
+    final connection = widget.list.connection;
+    final s = widget.list.strings;
+    if (!_current || connection.busy) return;
     final query = after == null ? _search.text.trim() : _appliedQuery;
     if (query != null && query.isNotEmpty && !validServerUserQuery(query)) {
       await showClientError(
@@ -58,22 +89,18 @@ class _ServerUserListState extends State<ServerUserList> {
       return;
     }
     try {
-      final page = await connection.management?.listUsers(
+      final page = await widget.owner.listUsers(
         after: after,
         query: query?.isNotEmpty == true ? query : null,
       );
-      if (!mounted || connection.session != session || page == null) return;
+      if (!_current || page == null) return;
       setState(() {
-        _users = [
-          if (after != null && _loadedSession == session) ...?_users,
-          ...page.users,
-        ];
-        _loadedSession = session;
+        _users = [if (after != null) ...?_users, ...page.users];
         _next = page.next;
         _appliedQuery = query;
       });
     } catch (error) {
-      if (!mounted || connection.session != session) return;
+      if (!mounted || !identical(connection.management, widget.owner)) return;
       await showClientError(
         context,
         s,
@@ -93,12 +120,12 @@ class _ServerUserListState extends State<ServerUserList> {
   }
 
   Future<void> _details(ServerUser user) async {
-    final owner = widget.connection;
+    final owner = widget.list.connection;
     final session = owner.session;
-    final s = widget.strings;
-    if (session == null) return;
+    final s = widget.list.strings;
+    if (!_current || session == null) return;
     try {
-      final details = await owner.management?.userDetails(user.id);
+      final details = await widget.owner.userDetails(user.id);
       if (!mounted || owner.session != session || details == null) return;
       await showServerAdminDialog<void>(
         context,
@@ -119,106 +146,108 @@ class _ServerUserListState extends State<ServerUserList> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.connection,
-    builder: (context, _) {
-      final s = widget.strings;
-      final users =
-          widget.connection.administrator &&
-              widget.connection.session == _loadedSession
-          ? _users
-          : null;
-      final selection = widget.selected;
-      final colors = Theme.of(context).colorScheme;
-      final busy = widget.connection.busy || !widget.connection.administrator;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          if (selection == null && widget.connection.administrator)
-            ProfileModerationPanel(
-              key: ValueKey(widget.connection.session),
-              connection: widget.connection,
-              strings: s,
-            ),
-          SearchInput(
-            key: const ValueKey('search-server-users'),
-            label: s.searchServerUsers,
-            controller: _search,
-            maxLength: 254,
+  Widget build(BuildContext context) {
+    final s = widget.list.strings;
+    final management = widget.owner;
+    _loadFirstPage();
+    final users = _users;
+    final selection = widget.list.selected;
+    final colors = Theme.of(context).colorScheme;
+    final busy = widget.list.connection.busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (selection == null)
+          ExpansionTile(
             enabled: !busy,
-            onSearch: () => _load(),
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: busy ? null : () => _load(),
-                icon: Icon(
-                  users == null ? Icons.groups_outlined : Icons.refresh,
-                ),
-                label: Text(
-                  users == null ? s.loadServerUsers : s.refreshServerUsers,
-                ),
+            leading: NavigationBadgeIcon(
+              badge: NavigationBadge(
+                count: management.pendingAvatarSubmissions.length,
               ),
-              if ((users == null ? null : _next) case final next?)
-                TextButton(
-                  onPressed: busy ? null : () => _load(after: next),
-                  child: Text(s.moreServerUsers),
-                ),
+              child: const Icon(Icons.portrait_outlined),
+            ),
+            title: Text(s.profileModeration),
+            children: [
+              ProfileModerationPanel(
+                connection: widget.list.connection,
+                strings: s,
+              ),
             ],
           ),
-          if (users != null && users.isEmpty)
-            Text(
-              _appliedQuery?.isNotEmpty == true
-                  ? s.noMatchingUsers
-                  : s.serverUsersEmpty,
+        SearchInput(
+          key: const ValueKey('search-server-users'),
+          label: s.searchServerUsers,
+          controller: _search,
+          maxLength: 254,
+          enabled: !busy,
+          onSearch: () => _load(),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => _load(),
+              icon: const Icon(Icons.refresh),
+              label: Text(s.refreshServerUsers),
             ),
-          if (users != null)
-            for (final user in users.where(
-              (user) =>
-                  selection == null ||
-                  user.deletionStatus == null ||
-                  selection.contains(user.id),
-            ))
-              Material(
-                color: colors.surfaceContainer,
-                borderRadius: BorderRadius.circular(12),
-                child: selection == null
-                    ? ListTile(
-                        leading: const Icon(Icons.person_outline),
-                        title: Text(user.id),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: busy ? null : () => _details(user),
-                        subtitle: Text(
-                          _userStatus(s, user.enabled, user.deletionStatus),
-                        ),
-                      )
-                    : CheckboxListTile(
-                        controlAffinity: ListTileControlAffinity.leading,
-                        title: Text(user.id),
-                        subtitle: Text(
-                          _userStatus(s, user.enabled, user.deletionStatus),
-                        ),
-                        value: selection.contains(user.id),
-                        onChanged:
-                            busy ||
-                                !selection.contains(user.id) &&
-                                    (!user.enabled ||
-                                        selection.length >=
-                                            maxAnnouncementRecipients)
-                            ? null
-                            : (value) => widget.onSelection?.call(
-                                user.id,
-                                value == true,
-                              ),
-                      ),
+            if ((users == null ? null : _next) case final next?)
+              TextButton(
+                onPressed: busy ? null : () => _load(after: next),
+                child: Text(s.moreServerUsers),
               ),
-        ],
-      );
-    },
-  );
+          ],
+        ),
+        if (users != null && users.isEmpty)
+          Text(
+            _appliedQuery?.isNotEmpty == true
+                ? s.noMatchingUsers
+                : s.serverUsersEmpty,
+          ),
+        if (users != null)
+          for (final user in users.where(
+            (user) =>
+                selection == null ||
+                user.deletionStatus == null ||
+                selection.contains(user.id),
+          ))
+            Material(
+              color: colors.surfaceContainer,
+              borderRadius: BorderRadius.circular(12),
+              child: selection == null
+                  ? ListTile(
+                      leading: const Icon(Icons.person_outline),
+                      title: Text(user.id),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: busy ? null : () => _details(user),
+                      subtitle: Text(
+                        _userStatus(s, user.enabled, user.deletionStatus),
+                      ),
+                    )
+                  : CheckboxListTile(
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(user.id),
+                      subtitle: Text(
+                        _userStatus(s, user.enabled, user.deletionStatus),
+                      ),
+                      value: selection.contains(user.id),
+                      onChanged:
+                          busy ||
+                              !selection.contains(user.id) &&
+                                  (!user.enabled ||
+                                      selection.length >=
+                                          maxAnnouncementRecipients)
+                          ? null
+                          : (value) => widget.list.onSelection?.call(
+                              user.id,
+                              value == true,
+                            ),
+                    ),
+            ),
+      ],
+    );
+  }
 }
 
 class ServerUserDetails extends StatelessWidget {

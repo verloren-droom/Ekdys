@@ -270,9 +270,7 @@ class _ClientStatusBarState extends State<ClientStatusBar> {
             widget.pluginOrder,
             (item) => item.id,
           );
-    final labels = view
-        ?.localizations[strings.selectedLanguage.locale.languageCode]
-        ?.labels;
+    final labels = view?.localized(strings.localeTag)?.labels;
     final colors = Theme.of(context).colorScheme;
     return DecoratedBox(
       key: const ValueKey('client-status-bar'),

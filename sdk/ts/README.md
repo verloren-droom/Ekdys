@@ -17,7 +17,7 @@ npx --no-install ekdys-plugin init --name dev.yourname.hello --description "向�
 
 npm 将本地包的相对路径写入 `package.json` 和 `package-lock.json`，并将 SDK 安装到 `node_modules/@ekdys/plugin-sdk/`。源码按包名 `@ekdys/plugin-sdk` 导入。团队和 CI 在运行 `npm ci` 前需要将同一份压缩包放到约定路径。请把开发依赖放在插件资源目录之外。
 
-初始化生成空的 `src/client/plugin.ts`、预览入口 `preview.ts`、目标清单 `plugin.json` 以及空的 `resources/` 和 `languages/` 目录。预览入口仅导入正式入口，示例数据按需添加。使用 `--language js` 可创建 JavaScript 入口。在同一项目中运行 `npx --no-install ekdys-plugin init --target server` 即可添加服务端。填写处理器后运行 `npm run build`。已有自定义构建命令时可直接运行 `npx --no-install ekdys-plugin build`。
+初始化生成空的 `src/client/plugin.ts`、预览入口 `preview.ts`、目标清单 `plugin.json` 以及空的 `resources/` 和 `i18n/` 目录。预览入口仅导入正式入口，示例数据按需添加。使用 `--language js` 可创建 JavaScript 入口。在同一项目中运行 `npx --no-install ekdys-plugin init --target server` 即可添加服务端。填写处理器后运行 `npm run build`。已有自定义构建命令时可直接运行 `npx --no-install ekdys-plugin build`。
 
 项目根目录的 `package.json` 统一维护插件信息。初始化时可以通过 `--name`、`--version`、`--author`、`--description` 和 `--repository` 填写，已有值默认沿用。已有 `npm init` 生成的单段小写名称时，工具会为它补上 `dev.example.` 前缀。缺少 `name` 时使用目录名生成。发布前请确认项目标识归属。之后直接编辑该文件即可同步预览和打包。
 
@@ -42,7 +42,7 @@ npm 将本地包的相对路径写入 `package.json` 和 `package-lock.json`，�
 - `description` 为可选的单行简介，最多 512 个 UTF-8 字节。空字符串在导出时省略。`repository` 可填写 HTTPS 地址或含 `url` 的 npm 仓库对象，支持 `git+https://` 和 `.git` 后缀。
 - `src/client/plugin.json` 和 `src/server/plugin.json` 各自声明清单格式 `formatVersion`、宿主接口 `apiVersion`、权限 `permissions`、贡献 `contributions` 和插件依赖 `dependencies`。npm 依赖留在 `package.json`。
 - `init` 自动填写两个协议版本。最小源码清单为 `{"formatVersion":1,"apiVersion":1,"permissions":[]}`。预览和构建均校验声明的版本，缺失或不支持时会提示错误。SDK 分别从 `src/client` 和 `src/server` 读取 `plugin.ts` 或 `plugin.js`，每端只选一个。构建后自动写入 `target`、`main: "plugin.js"` 及资源表。`package.json` 的 `main` 供 npm 模块使用，插件无需填写。
-- `resources/` 由两个目标共用，与目标目录下的资源文件名应当互异。各端可在 `languages/index.json` 声明 `fallback` 和 `languages`，并用 `{"locale":"en","messages":{...}}` 提供词条。工具校验语言目录，注入 `EKDYS_LANGUAGES`，并用各语言的 `title` 生成导航标签。
+- `resources/` 由两个目标共用，与目标目录下的资源文件名应当互异。各端把译文放进 `i18n/<语言标识>/<分组>.json`，例如 `i18n/zh/workspace.json`。开发预览和构建自动检查译文、生成类型和导航标题。入口用 `import { i18n } from "./i18n/messages.js"` 访问 `i18n.base`、`i18n.select(tag)` 和 `i18n.overrides(render)`。
 
 运行 `npm run build` 生成可直接安装的 `dist/<包名>-v<版本>/<目标>/`，并在同级 `release/` 中生成各目标的 `.tar.gz` 和 `checksums.json`，其中包括包和归档各自的 SHA-256。本地项目可省略 `repository`。可通过 `--output DIRECTORY` 指定路径。初始化生成的 `npm run build` 使用 `--replace`，重复构建成功后替换上次的输出。直接运行 `ekdys-plugin build` 默认要求新目录。已有完整安装清单和 `plugin.js` 时，运行 `npx --no-install ekdys-plugin pack SOURCE OUTPUT` 生成本地目录、`ekdys-plugin.tar.gz` 和两项 SHA-256 摘要。
 

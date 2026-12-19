@@ -59,7 +59,6 @@ Future<void> runPluginPreview(CliConnection runtime) async {
 
   var result = 0;
   try {
-    await loadClientLanguages();
     await runtime.connect(runtime.executable);
     if (runtime.status != RuntimeStatus.ready) {
       throw CliOperationError(runtime.error ?? 'preview_runtime_unavailable');
@@ -71,14 +70,8 @@ Future<void> runPluginPreview(CliConnection runtime) async {
     await stdout.flush();
     await for (final package in previewPackages(reader)) {
       if (package != null) {
-        final language = ClientStrings.resolve(
-          WidgetsBinding.instance.platformDispatcher.locale,
-        );
-        await bridge.preview(
-          package,
-          reset: false,
-          locale: language.selectedLanguage.locale.languageCode,
-        );
+        final language = ClientStrings.system();
+        await bridge.preview(package, reset: false, locale: language.localeTag);
         if (bridge.error != null) stderr.writeln(bridge.error);
       }
       builds.value = (package: package);
@@ -116,7 +109,7 @@ Future<void> runPluginPreview(CliConnection runtime) async {
   exit(result);
 }
 
-class PluginPreview extends StatelessWidget {
+class PluginPreview extends StatefulWidget {
   const PluginPreview(
     this.bridge,
     this.builds, {
@@ -128,21 +121,41 @@ class PluginPreview extends StatelessWidget {
   final ValueChanged<bool>? onSettingsLoaded;
 
   @override
+  State<PluginPreview> createState() => _PluginPreviewState();
+}
+
+class _PluginPreviewState extends State<PluginPreview>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
+    final strings = ClientStrings.system();
+    final bridge = widget.bridge;
+    final builds = widget.builds;
     return MaterialApp(
+      locale: strings.selectedLanguage.locale,
       debugShowCheckedModeBanner: false,
-      supportedLocales: [
-        for (final language in clientLanguages) language.locale,
-      ],
+      supportedLocales: ClientStrings.supportedLocales,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: clientTheme(Brightness.light),
       darkTheme: clientTheme(Brightness.dark),
       home: ListenableBuilder(
         listenable: Listenable.merge([bridge, builds]),
         builder: (context, child) {
-          final strings = ClientStrings.resolve(
-            Localizations.localeOf(context),
-          );
           final package = builds.value?.package;
           final error = builds.value != null && package == null
               ? strings.previewBuildFailed
@@ -161,7 +174,7 @@ class PluginPreview extends StatelessWidget {
                       : () => bridge.preview(
                           package,
                           reset: true,
-                          locale: strings.selectedLanguage.locale.languageCode,
+                          locale: strings.localeTag,
                         ),
                 ),
               ],
@@ -185,7 +198,7 @@ class PluginPreview extends StatelessWidget {
                           bridge,
                           strings,
                           bridge.administration!,
-                          onSettingsLoaded,
+                          widget.onSettingsLoaded,
                         )
                       : bridge.view != null
                       ? PluginWorkspace(bridge: bridge, strings: strings)
@@ -245,7 +258,9 @@ class _SettingsPreviewState extends State<_SettingsPreview> {
             busy: bridge.busy,
             allowImport: false,
             current: () => bridge.administration?.id == settings.id,
-            command: (command) async => command['operation'] == 'describe'
+            command: (command) async =>
+                command['operation'] == 'describe' &&
+                    command['locale'] == settings.locale
                 ? settings.description
                 : bridge.previewCommand(settings.id, command),
             initialSection: _section,

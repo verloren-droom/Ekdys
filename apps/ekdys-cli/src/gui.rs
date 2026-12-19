@@ -1214,6 +1214,9 @@ fn run_gui(
                 let source = channel.read_text(source_bytes, input_deadline)?;
                 let resources = channel.read_bytes(resource_bytes, input_deadline)?;
                 if let Operation::Preview { reset, locale, .. } = operation {
+                    if !ekdys_core::valid_locale_tag(&locale) {
+                        return Err("gui_language_invalid".into());
+                    }
                     Package::from_parts_with_resources(manifest, source, resources)
                         .map_err(CallError::from)
                         .and_then(|package| {

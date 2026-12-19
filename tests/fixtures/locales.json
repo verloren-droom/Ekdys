@@ -1,0 +1,17 @@
+{
+  "valid": ["en", "zh", "fil", "zh-Hant", "pt-BR", "es-419", "de-CH", "sr-Latn-RS", "cmn-Hans-419"],
+  "invalid": ["", "a", "engl", "ZH", "zh_CN", "en-us", "en-US\n", " zh", "zh-Hant-", "en-01", "zh-hans", "zh-HANS", "en-United", "en-US-Latn", "en-1234", "es-４１９", "eñ", "en-GB-x", "en--US", "zh-Hant-Hant", "de-DE-DE", "constructor", "__proto__"],
+  "matches": [
+    ["zh-Hant-TW", ["en", "zh", "zh-TW", "zh-Hant", "zh-Hant-TW"], "zh-Hant-TW"],
+    ["zh-Hant-TW", ["en", "zh", "zh-TW", "zh-Hant"], "zh-Hant"],
+    ["zh-Hant-TW", ["zh", "zh-Hans", "zh-TW"], "zh-TW"],
+    ["zh-Hant-TW", ["zh", "zh-Hans"], "zh"],
+    ["zh-Hant", ["zh-Hans", "en"], null],
+    ["zh", ["zh-Hant", "zh-Hans"], null],
+    ["pt-BR", ["pt-PT", "pt"], "pt"],
+    ["es-419", ["es", "es-419"], "es-419"],
+    ["fr-CA", ["en", "fr-FR"], null],
+    ["en-bad", ["en"], null],
+    ["de", ["de", "fr"], "de"]
+  ]
+}

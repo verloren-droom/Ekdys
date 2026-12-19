@@ -88,7 +88,7 @@ export async function initialize(project, options) {
     await writeFile(join(source, `plugin.${language}`), "", { flag: "wx" });
     await writeFile(join(source, `preview.${language}`), 'import "./plugin.js";\n', { flag: "wx" });
     await mkdir(join(source, "resources"));
-    await mkdir(join(source, "languages"));
+    await mkdir(join(source, "i18n"));
     await writeFile(temporary, jsonBytes(metadata), { flag: "wx" });
     await rename(temporary, path);
   } catch (error) {

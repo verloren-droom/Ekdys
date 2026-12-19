@@ -250,10 +250,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    plugin.localizedLabel(
-                          s.selectedLanguage.locale.languageCode,
-                        ) ??
-                        plugin.name,
+                    plugin.localizedLabel(s.localeTag) ?? plugin.name,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
@@ -302,9 +299,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final bridge = widget.ownerFor?.call(plugin) ?? this.bridge;
     final stage = bridge.startupStageFor(plugin);
     final active = activeView != null;
-    final title =
-        plugin.localizedLabel(s.selectedLanguage.locale.languageCode) ??
-        plugin.name;
+    final title = plugin.localizedLabel(s.localeTag) ?? plugin.name;
     final identity = Row(
       children: [
         IconTheme.merge(
@@ -572,7 +567,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final items = library.items;
-    final language = s.selectedLanguage.locale.languageCode;
+    final language = s.localeTag;
     final query = _query;
     final matching = query.isEmpty
         ? items

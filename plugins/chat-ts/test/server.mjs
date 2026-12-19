@@ -2,22 +2,100 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { loadHandler } from "./bundle.mjs";
 
-export function checkServer(source, { fallback, catalogs }, manifest) {
+function checkDirectoryPages(handle, request, caller, groupId, group) {
+  const idAt = i => i.toString(16).padStart(32, "0");
+  // Input order must not determine which rows a page retains.
+  const pairs = Array.from({length: 32}, (_, index) => {
+    const invitation = (index * 19) % 32 + 1;
+    const first = idAt(invitation);
+    return {first, second: caller, invitation, requestedBy: invitation <= 16 ? null : first};
+  });
+  const friends = {latestInvitation: 32, pairs};
+  const run = (fields, value, guard) => {
+    const result = JSON.parse(handle({dataVersion: 1, request: request(fields),
+      record: {value: JSON.stringify(value)},
+      ...(guard === undefined ? {} : {guards: [{value: JSON.stringify(guard)}]}),
+    }));
+    assert.equal(result.value, null);
+    assert(Buffer.byteLength(result.response) <= 2048);
+    return JSON.parse(result.response);
+  };
+  function pages(fields, record, guard, limit, cursorOf) {
+    let after = fields.after;
+    const rows = [];
+    do {
+      const page = run({...fields, after}, record, guard);
+      if (fields.requests) assert.equal(page.incoming, 16);
+      assert(page.entries.length <= limit);
+      rows.push(...page.entries);
+      if (page.nextAfter !== null) {
+        assert.equal(page.entries.length, limit);
+        assert.equal(page.nextAfter, cursorOf(page.entries.at(-1)));
+        assert(after === null || page.nextAfter > after);
+      }
+      after = page.nextAfter;
+    } while (after !== null);
+    return rows;
+  }
+  const list = {operation: "friend_list", after: null};
+  const friendPages = (filter, size) => pages({...list, ...filter}, friends, undefined, size, row => row.peer);
+  const ordered = Array.from({length:32}, (_, i) => "user:" + idAt(i + 1));
+  assert.deepEqual(friendPages({},12).map(row => row.peer), ordered);
+  assert.deepEqual(friendPages({query: "0"},5).map(row => row.peer), ordered);
+  assert.deepEqual(friendPages({status: "incoming"},12).map(row => row.peer), ordered.slice(16));
+  assert.deepEqual(friendPages({status: "outgoing"},12), []);
+
+  const saved = [
+    {key: "group:" + groupId, pinned: false, muted: true},
+    {key: "peer:" + idAt(2), pinned: true, muted: false},
+    {key: "peer:" + idAt(18), pinned: false, muted: true},
+  ];
+  const directory = {operation: "conversation_list", after: null, requests: true};
+  const entries = pages(directory, saved, friends, 8, row => row.key);
+  assert.deepEqual(entries.map(row => row.key), [
+    saved[0].key, ...ordered.slice(0,16).map(user => "peer:" + user.slice(5)), saved.at(-1).key,
+  ]);
+  assert.deepEqual(entries[2], {...saved[1], peer: ordered[1], friendship: 2});
+  assert.deepEqual(entries.at(-1), {...saved[2], peer: ordered[17]});
+  assert.throws(() => run(directory, saved), /chat_request_invalid/);
+  const search = {operation:"conversation_list", after:null, details:true, query:"room"};
+  assert.deepEqual(JSON.parse(handle({dataVersion:1, request:request(search)})), {
+    dataVersion:1, operation:"transform", record:"conversations:" + caller,
+  });
+  assert.deepEqual(run(search, saved.slice(1)), {entries:[], nextAfter:null});
+
+  const pending = Array.from({length:15}, (_,i) => ({invitation:i+1, id:idAt(i+1)}));
+  const roster = {...group, members: group.members.slice(0,1), latestInvitation: 15,
+    invites: pending.filter(row => row.invitation % 2).reverse(),
+    joinRequests: pending.filter(row => !(row.invitation % 2)).reverse()};
+  const actions = pages({operation:"group_pending",group:groupId,after:0}, roster, undefined, 8,
+    row => row.invitation);
+  assert.deepEqual(actions, pending.map(({id,invitation}) => ({
+    peer:"user:" + id, invitation, status: invitation % 2 ? "invited" : "requested",
+  })));
+}
+
+export function checkServer(source, { defaultLocale, messages: tables }, manifest) {
+  const expected = tag => Object.fromEntries(Array.from(tables.get(tag), ([key, message]) => [key, message.parts[0]]));
+  const base = expected(defaultLocale);
   let now = 1_700_000_000_000;
   const handle = loadHandler(source, () => now);
   const initial = JSON.parse(handle({ eventVersion: 1, state: null, event: null }));
-  assert.equal(initial.view.text, catalogs[fallback].serviceTitle);
-  assert.equal(initial.view.input.label, catalogs[fallback].serviceInput);
+  assert.equal(initial.view.text, base.serviceTitle);
+  assert.equal(initial.view.input.label, base.serviceInput);
   assert(typeof initial.view.text === "string" && typeof initial.view.input.label === "string");
-  for (const locale of [...Object.keys(catalogs), "zzz"]) {
-    const messages = catalogs[locale] ?? catalogs[fallback];
+  const cases = [...tables.keys()].map(tag => [tag, tag]);
+  for (const [locale, resolved] of [...cases, ["zzz", defaultLocale], ["zh-Hans-CN", "zh"], ["es-419", defaultLocale]]) {
+    const messages = expected(resolved);
     const output = JSON.parse(handle({
       dataVersion: 1,
       request: { action: "admin", source: "administrator", value: JSON.stringify({ operation: "describe", locale }) },
-      record: { value: null },
     }));
-    const view = JSON.parse(output.response);
-    assert(Buffer.byteLength(output.response) <= 2048, `management description ${locale} exceeds wire budget at ${Buffer.byteLength(output.response)} bytes`);
+    assert.deepEqual(Object.keys(output).sort(), ["dataVersion", "description"]);
+    assert.equal(output.dataVersion, 1);
+    const view = output.description;
+    const size = Buffer.byteLength(JSON.stringify(view));
+    assert(size <= 2048, `management description ${locale} exceeds wire budget at ${size} bytes`);
     assert.deepEqual(view.sections.flatMap(({actions,rows}) => [...actions,...rows]).sort(),view.operations.map(op=>op.id).sort());
     assert.equal(view.title, messages.adminTitle);
     assert.deepEqual(view.operations.find(({id}) => id === "mute").toggleOff, {
@@ -254,6 +332,7 @@ export function checkServer(source, { fallback, catalogs }, manifest) {
     members: group.members.map(({ id, role }) => ({ id: `user:${id}`, role })),
   });
   const request = value => ({action:"chat",source:"subject:"+caller,value:JSON.stringify(value)});
+  checkDirectoryPages(handle, request, caller, groupId, group);
   const groupWindow = JSON.parse(handle({ dataVersion:1,record:{value:JSON.stringify(group)},
     request:request({operation:"conversation_window",group:groupId,before:null}), guards: [{ value: null }] }));
   assert(Buffer.byteLength(groupWindow.response) <= 2048);
@@ -292,7 +371,7 @@ export function checkServer(source, { fallback, catalogs }, manifest) {
     operation: "conversation_list", after: null, details: true, query: group.name.slice(0, 2).toLowerCase(),
   }) };
   const searchBatch = JSON.parse(handle({
-    ...search, record: {value: JSON.stringify(entries)}, guards: [{value: null}],
+    ...search, record: {value: JSON.stringify(entries)},
   }));
   assert.equal(searchBatch.records.length, 5);
   const searchResult = JSON.parse(JSON.parse(handle({...search, projection: {

@@ -6,7 +6,7 @@ import { errorCode, hasExactFields, ownDataFields, recordId, recordRevision, saf
 
 const MAX_REQUEST_BYTES = 16_384;
 const MAX_RESULT_BYTES = 24_576;
-const MAX_VALUE_BYTES = 2_048;
+export const MAX_DATA_VALUE_BYTES = 2_048;
 export const MAX_RECORD_BYTES = 65_536;
 export const MAX_RECORD_RANGE_BYTES = 8_192;
 
@@ -47,7 +47,31 @@ export type ManagementDirectory = {
   dataVersion: 1;
   operation: "accounts" | { keys: { prefix: string; after: string | null } };
 };
-export type DataHandler = (input: DataInput) => StorageAction | StorageTransform | ManagementDirectory | { dataVersion: 1; records: string[]; context: string };
+/** A read-only answer to an administrator's describe request. No record selection. */
+export type ManagementDescription = {
+  dataVersion: 1;
+  description: {
+    title: string;
+    labels: Record<string, string>;
+    sections: { label: string; icon: string; actions: string[]; rows: string[] }[];
+    operations: {
+      id: string;
+      label: string;
+      field?: string;
+      confirm?: boolean;
+      wordList?: { items: number; bytes: number };
+      setting?: string;
+      detail?: true;
+      search?: { label: string; keyPrefix?: string };
+      rowStatus?: { read: string; label: string };
+      icon?: "volumeOn" | "volumeOff";
+      toggleOff?: { id: string; label: string; icon?: "volumeOn" | "volumeOff" };
+    }[];
+  };
+};
+
+export type DataHandler = (input: DataInput) => StorageAction | StorageTransform | ManagementDirectory
+  | ManagementDescription | { dataVersion: 1; records: string[]; context: string };
 
 type DataResultBase = { version: 1; kind: "data_result"; id: number };
 export type DataRangeResult = DataResultBase & (
@@ -78,7 +102,7 @@ export class DataValidationError extends Error {
 function invalid(code: DataErrorCode): never { throw new DataValidationError(code); }
 
 function body(value: unknown): value is string {
-  return typeof value === "string" && validUnicode(value) && utf8Bytes(value) <= MAX_VALUE_BYTES;
+  return typeof value === "string" && validUnicode(value) && utf8Bytes(value) <= MAX_DATA_VALUE_BYTES;
 }
 
 function object(value: JsonValue, fields: readonly string[], code: DataErrorCode): Record<string, JsonValue> {

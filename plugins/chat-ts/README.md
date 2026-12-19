@@ -79,6 +79,6 @@ python3 -c 'from pathlib import Path; from scripts.build.logos import png; asset
 
 ## 语言文件
 
-两端各自维护语言表，默认回退到英文。添加语言时，复制该目标的 `en.json`，修改翻译和 `locale`，再把语言代码加入相应的 `index.json`。构建时会校验键名并将文案打入各自的包。 [客户端语言索引](src/client/languages/index.json) · [服务端语言索引](src/server/languages/index.json)
+客户端和服务端各自维护译文。添加语言时在相应的 `i18n/` 下新建语言目录并放入对应分组即可。SDK 自动发现语言、检查参数、生成类型和导航标题。 [客户端文案](src/client/i18n/en/workspace.json) · [管理文案](src/server/i18n/en/administration.json) · [多语言用法](../../sdk/ts/GUIDE.md#多语言)
 
 管理员可在服务端插件设置的屏蔽词列表中导入 UTF-8 JSON，例如 `{"words":["示例"]}`。文件上限为 8 KiB，每次最多 16 个词，每词最多 32 个 UTF-8 字节。确认后逐个添加，已有词保留。连接中断或词表已满时可核对已确认的数量和最新词表。

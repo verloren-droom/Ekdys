@@ -29,7 +29,6 @@ import 'support/widget_screenshots.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
   test(
     'a busy tray applies only the latest pending menu and drains before close',
     () async {
@@ -897,7 +896,7 @@ void main() {
       expect(find.textContaining(strings.logGeneration(2)), findsOneWidget);
       await goBack(ClientPage.serverManagement);
       await openPage(ClientPage.serverUsers);
-      await tap(find.text(strings.loadServerUsers));
+      expect(find.text(strings.refreshServerUsers), findsOneWidget);
       expect(find.text(disabledId), findsOneWidget);
       expect(find.text(strings.serverUserDisabled), findsOneWidget);
       final userSearch = find.byKey(const ValueKey('search-server-users'));
@@ -914,7 +913,7 @@ void main() {
       await tap(find.text(strings.announcementToast));
       await tap(find.text(strings.announcementFirstConnection));
       await tap(find.text(strings.announcementSelectedUsers));
-      await tap(find.text(strings.loadServerUsers));
+      expect(find.text(strings.refreshServerUsers), findsOneWidget);
       await tap(find.text(enabledId));
       final title = find.byKey(const ValueKey('announcement-title'));
       await tester.ensureVisible(title);

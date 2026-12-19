@@ -37,59 +37,81 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
   bool _loading = true;
   bool _invalidated = false;
 
+  Object? _read;
+
   @override
   void initState() {
     super.initState();
     widget.owner.addListener(_checkOwner);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_load());
-    });
+    _start();
+  }
+
+  @override
+  void didUpdateWidget(PluginAttachmentDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ownerChanged = !identical(widget.owner, oldWidget.owner);
+    if (ownerChanged) {
+      oldWidget.owner.removeListener(_checkOwner);
+      widget.owner.addListener(_checkOwner);
+    }
+    if (ownerChanged || !identical(oldWidget.content, widget.content)) {
+      _invalidated = false;
+      _start();
+    } else if (oldWidget.fileName != widget.fileName ||
+        oldWidget.byteLength != widget.byteLength) {
+      _start();
+    } else {
+      _checkOwner();
+    }
   }
 
   void _checkOwner() {
     if (_invalidated || widget.current()) return;
-    _clearMedia();
     setState(() {
+      _read = null;
       _file = null;
+      _media = null;
       _invalidated = true;
       _loading = false;
     });
   }
 
-  bool _current() => mounted && !_invalidated && widget.current();
-
-  void _clearMedia() {
+  void _start() {
+    if (_invalidated) return;
+    _file = null;
     _media = null;
+    _loading = true;
+    final token = _read = Object();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_read == token) unawaited(_load(token));
+    });
   }
 
-  Future<void> _load() async {
+  Future<void> _load(Object token) async {
+    _checkOwner();
+    if (_read != token) return;
+    final content = widget.content;
+    final name = widget.fileName;
+    final length = widget.byteLength ?? content.size;
     LocalMedia? media;
     ({AttachmentText? text, int length})? file;
     try {
-      if (!_current()) {
-        _checkOwner();
-        return;
-      }
-      final fileName = widget.fileName;
-      final byteLength = widget.byteLength;
-      if (byteLength != null && !supportsFileAttachmentPreview(fileName)) {
-        file = (text: null, length: byteLength);
+      if (attachmentMediaFormat(name) case final format?) {
+        media = await openLocalMedia(content, format);
       } else {
-        if (attachmentMediaFormat(fileName) case final format?) {
-          media = await openLocalMedia(widget.content, format);
-        } else {
-          final text = await attachmentTextPreview(widget.content);
-          file = (text: text, length: widget.content.size);
-        }
+        final text = supportsFileAttachmentPreview(name)
+            ? await attachmentTextPreview(content)
+            : null;
+        file = (text: text, length: length);
       }
     } on Exception {
       // Present a local error without including attachment contents.
     }
-    if (!_current()) {
-      if (mounted) _checkOwner();
-      return;
-    }
+    if (_read != token) return;
+    _checkOwner();
+    if (_invalidated) return;
     setState(() {
+      _read = null;
       _file = file;
       _media = media;
       _loading = false;
@@ -99,8 +121,7 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
   @override
   void dispose() {
     widget.owner.removeListener(_checkOwner);
-    _clearMedia();
-    _file = null;
+    _read = null;
     super.dispose();
   }
 

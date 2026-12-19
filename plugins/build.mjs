@@ -24,9 +24,9 @@ await ensureSdk();
 const { buildPlugin } = await import("../sdk/ts/tools/build.mjs");
 for (const plugin of requested.length ? new Set(requested) : packages.keys()) {
   const project = join(root, plugin);
-  compile(join(project, "tsconfig.json"));
   const { check } = await import(`./${plugin}/test/build.mjs`);
   await buildPlugin(project, {
+    beforeCompile: () => compile(join(project, "tsconfig.json")),
     output: "dist", replace: true, check, expectedTargets: packages.get(plugin),
   });
 }

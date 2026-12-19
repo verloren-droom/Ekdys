@@ -1,211 +1,23 @@
-import { languageAlternatives,type WidgetHandler, type WidgetInput, type WidgetLocalization, type WidgetSnapshot, type WidgetView, type JsonValue, parseJsonValue, utf8Bytes} from "@ekdys/plugin-sdk";
+import { type WidgetHandler, type WidgetInput, type JsonValue, parseJsonValue } from "@ekdys/plugin-sdk";
+import { CONTACT_SEARCH_PAGE_SIZE, FRIEND_PAGE_SIZE, MAX_FRIENDS, MAX_GROUP_MEMBERS } from "../shared/limits.js";
+import { accountName } from "./account-name.js";
+import { connected, resumableConversation } from "./connected.js";
+import { contactId } from "./contact-id.js";
+import {
+  type Contact, type FormState, type GroupForm, type Requests, type RequestDirection, type SearchForm,
+  acceptContact, addContacts, availableContactActions, categoryId, closeId, createGroup,
+  declineContact, friendId, moreContacts, moreFriends, moreRequests, receivedRequests, sentRequests, syncRequests,
+  withdrawFriend, withdrawJoin,
+} from "./contacts.js";
+import { formView, resultView } from "./social-view.js";
 
-import {connected, resumableConversation, type ConnectionMessages} from "./connected.js";
-import {accountName} from "./account-name.js";
-import {contactId} from "./contact-id.js";
+type Reply = WidgetInput["accountResult"];
+type Payload = ReturnType<WidgetHandler>["payload"];
+const rejected = { actionRejected: true as const };
+const request = (value: JsonValue) => ({ accountRequest: JSON.stringify(value) });
 
-export type Messages = ConnectionMessages&Record<
-  |"title"|"navigationLabel"|"navigationEmptyText"|"createGroup"|"addContacts"|"close"|"unavailable"|
-  "groupName"|"friends"|"noFriends"|"filterFriends"|"selectedMembers"|"requestFriend"|"requestJoin"|
-  "accept"|"decline"|"saveGroup"|"pending"|"moreFriends"|"done"|"requests"|"more"|"findUser"|"findGroup"|
-  "search"|"categories"|"users"|"groups"|"noResults"|"pendingGroupRequest"|"withdrawGroupRequest"|
-  "groupRequestWithdrawn"|"groupWithdrawalRejected"|
-  "receivedFriendRequests"|"sentFriendRequests"|"noReceivedFriendRequests"|"noSentFriendRequests"|
-  "acceptFriendRequest"|"withdrawFriendRequest"|"friendRequestWithdrawn"|
-  "friendRequestChanged"|"resultFriend"|"resultPending"|"resultGroup",
-  string>;
-
-const createGroup = "create-group";
-const addContacts = "add-contacts";
-const toolbarActions = [createGroup, addContacts];
-const categoryId = "search-category";
-const closeId = "close-dialog";
-const withdrawJoin = "withdraw-group-request";
-const syncRequests = "sync-friend-requests";
-const receivedRequests = "received-friend-requests";
-const sentRequests = "sent-friend-requests";
-const moreRequests = "more-requests";
-const withdrawFriend = "withdraw-friend-request";
-const moreContacts = "more-contact-results";
-const acceptContact = "accept-contact";
-const declineContact = "decline-contact";
-const contactActions = {
-  "request-friend": "requestFriend", [withdrawFriend]: "withdrawFriendRequest",
-  [acceptContact]: "accept", [declineContact]: "decline",
-  "join-group": "requestJoin", [withdrawJoin]: "withdrawGroupRequest", "save-group": "saveGroup",
-} as const;
-type ContactAction = keyof typeof contactActions;
-type ContactCategory = "users"|"groups";
-type RequestDirection = "incoming" | "outgoing";
-
-function contactLabel(text: Messages, category: ContactCategory) {
-  return category === "users" ? text.findUser : text.findGroup;
-}
-
-function presentation(
-  text: Messages,
-  page: string|null,
-  category: ContactCategory,
-): Required<WidgetLocalization> {
-  if (page === null) {
-    return {
-      text: text.unavailable,
-      trayLabel: text.title,
-      navigationLabel: text.navigationLabel,
-      navigationEmptyText: text.navigationEmptyText,
-      labels: {},
-    };
-  }
-  const creating = page === createGroup;
-  return {
-    text: text.unavailable,
-    trayLabel: text.title,
-    navigationLabel: creating ? text.friends : text.categories,
-    navigationEmptyText: creating ? text.noFriends : text.noResults,
-    labels: creating ? {
-      "dialog.title": text.createGroup,
-      "dialog.submit": text.createGroup,
-      "dialog.filter": text.filterFriends,
-      "dialog.selection": text.selectedMembers,
-      input: text.groupName,
-    } :
-                       {
-                         "dialog.title": text.addContacts,
-                         "dialog.submit": text.search,
-                         "entry.users": text.users,
-                         "entry.groups": text.groups,
-                         input: contactLabel(text, category),
-                       },
-  };
-}
-
-type Form = {
-  page: string; category: ContactCategory; friends: string[]; names?: Record<string, string>; selected: string[]; group: string;
-  next: string | null; search?: {query: string; results: Contact[]; next: string | null}
-};
-type Contact = {
-  kind: "contact"; target: string; status: string; invitation: number | null; name: string;
-  withdrawalRejected?: true;
-  friendNotice?: "friendRequestWithdrawn" | "friendRequestChanged";
-};
-type RequestNotice = NonNullable<Contact["friendNotice"]>;
-type Requests = {
-  kind: "requests"; direction: RequestDirection;
-  entries: {peer: string; invitation: number; name: string}[]; next: string | null;
-  notice?: RequestNotice;
-};
-type FormState = Form|Contact|Requests;
-type Catalogs = Record<string, Messages>;
-
-function formView(
-  page: string|null, category: ContactCategory, fallback: string, catalogs: Catalogs, form?: Form) {
-  const messages = catalogs[fallback]!;
-  const labels = (messages: Messages) => {
-    const localized = presentation(messages, page, category);
-    if (form) {
-      localized.text = form.search && form.search.results.length === 0 && !form.search.next
-        ? messages.noResults : "";
-      if (form.next) localized.labels["entry.more"] = messages.moreFriends;
-      for (const [index, contact] of (form.search?.results ?? []).entries()) {
-        const status = resultStatus(messages, contact);
-        if (status) localized.labels[`entry.result-${index}.detail`] = status;
-        for (const action of availableContactActions(contact)) {
-          localized.labels[`action.${action}`] = messages[contactActions[action]];
-        }
-      }
-      if (form.search?.next) localized.labels[`action.${moreContacts}`] = messages.more;
-    }
-    return localized;
-  };
-  const label = labels(messages);
-  const common = {
-    text: label.text,
-    trayLabel: label.trayLabel,
-    localizations: languageAlternatives({ fallback, catalogs }, labels),
-  };
-  const navigation = {label: label.navigationLabel, emptyText: label.navigationEmptyText};
-  const creating = page === createGroup;
-  const resultActions = new Map<ContactAction, string[]>();
-  form?.search?.results.forEach((contact, index) => {
-    for (const action of availableContactActions(contact)) {
-      const ids = resultActions.get(action) ?? [];
-      ids.push("result-" + index);
-      resultActions.set(action, ids);
-    }
-  });
-  const view: WidgetView = page === null ?
-    {
-      ...common,
-      layout: "conversation",
-      actions: [],
-      navigation: {
-        ...navigation,
-        id: "conversation",
-        selected: null,
-        items: [],
-        toolbarActions: [],
-        recentFirst: true,
-      },
-    } :
-    {
-      ...common,
-      actions: [{id: closeId, label: messages.close},
-        ...(form?.search?.next ? [{id: moreContacts, label: messages.more}] : [])],
-      dialog: {
-        title: creating ? messages.createGroup : messages.addContacts,
-        closeAction: closeId,
-        submitLabel: creating ? messages.createGroup : messages.search,
-        blocked: form === undefined,
-        ...(creating && {
-          picker: {
-            filterLabel: messages.filterFriends,
-            selectionLabel: messages.selectedMembers,
-          }
-        }),
-      },
-      input: creating ? {id: "group-name", label: messages.groupName, maxBytes: 80} :
-                        {id: "contact-query", label: contactLabel(messages, category), maxBytes: 128},
-      ...(
-        creating && form ? {items: form.selected.map((peer, i) => ({id: "s" + i, text: form.names?.[peer] ?? accountName(undefined, peer)}))} :
-                           {}),
-      navigation: creating ? {
-        ...navigation,
-        id: "select-member",
-        selected: null,
-        items: [
-          ...(form?.friends ?? []).map((peer, index) => ({id: "f" + index, label: form?.names?.[peer] ?? accountName(undefined, peer)})),
-          ...(form?.next ? [{id: "more", label: messages.moreFriends}] : [])
-        ],
-      } :
-                             {
-                               ...navigation,
-                               id: categoryId,
-                               selected: category,
-                               items: [
-                                 {id: "users", label: messages.users},
-                                 {id: "groups", label: messages.groups},
-                                 ...(form?.search?.results ?? []).map((contact, index) => {
-                                   const detail = resultStatus(messages, contact);
-                                   return {
-                                     id: "result-" + index,
-                                     label: contact.name || contact.target.slice(contact.target.indexOf(":") + 1),
-                                     ...(detail ? {detail} : {}),
-                                     ...(contact.target.startsWith("user:") ?
-                                       {accountId: contact.target} : {group: true as const}),
-                                   };
-                                 }),
-                               ],
-                               ...(resultActions.size > 0 ? {entryActions: Array.from(resultActions, ([id, items]) => ({
-                                 id, items, label: messages[contactActions[id]],
-                               }))} : {}),
-                             },
-    };
-  const state: JsonValue = form ?? page;
-  return {widgetVersion: 1 as const, state, view};
-}
-export function offline(input: WidgetInput, fallback: string, catalogs: Catalogs) {
-  if (input.event !== null) throw new Error("chat_login_required");
-  return formView(null, "users", fallback, catalogs);
+function validInvitation(value: JsonValue | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function object(value: JsonValue|undefined): Record<string, JsonValue> {
@@ -216,7 +28,7 @@ function object(value: JsonValue|undefined): Record<string, JsonValue> {
 function requestPage(
   data: Record<string, JsonValue>, direction: RequestDirection, after: string | null,
 ): Requests | null {
-  if (!Array.isArray(data.entries) || data.entries.length > 12) return null;
+  if (!Array.isArray(data.entries) || data.entries.length > FRIEND_PAGE_SIZE) return null;
   let previous = after;
   const entries: Requests["entries"] = [];
   for (const item of data.entries) {
@@ -228,36 +40,13 @@ function requestPage(
     previous = peer;
   }
   const { nextAfter } = data;
-  if (nextAfter !== null && (entries.length !== 12 || nextAfter !== previous)) return null;
+  if (nextAfter !== null && (entries.length !== FRIEND_PAGE_SIZE || nextAfter !== previous)) return null;
   return { kind: "requests", direction, entries, next: nextAfter };
 }
 
-function resultStatus(messages: Messages, contact: Contact) {
-  if (contact.friendNotice) return messages[contact.friendNotice];
-  if (contact.withdrawalRejected) return messages.groupWithdrawalRejected;
-  if (contact.status === "requested") return messages.pendingGroupRequest;
-  if (contact.target.startsWith("group:")) return messages.resultGroup;
-  if (contact.status === "friend") return messages.resultFriend;
-  if (contact.status === "incoming" || contact.status === "outgoing") return messages.resultPending;
-}
-
-function availableContactActions(contact: Contact): ContactAction[] {
-  if (contact.friendNotice) return [];
-  switch (contact.status) {
-    case "none": return ["request-friend"];
-    case "outgoing": return [withdrawFriend];
-    case "incoming":
-    case "invited": return [acceptContact, declineContact];
-    case "available": return ["join-group"];
-    case "requested": return contact.withdrawalRejected ? [] : [withdrawJoin];
-    case "member": return ["save-group"];
-    default: return [];
-  }
-}
-
 function searchContacts(
-  form: Form, action: string, value: string | undefined, result: WidgetInput["accountResult"],
-  self: string, fallback: string, catalogs: Catalogs,
+  form: SearchForm, action: string, value: string | undefined, result: WidgetInput["accountResult"],
+  self: string,
 ) {
   const group = form.category === "groups";
   const kind = group ? "group" : "user";
@@ -269,7 +58,7 @@ function searchContacts(
   const id = !more ? contactId(query, kind) : null;
   const target = id === null ? null : `${kind}:${id}`;
   const show = (results: Contact[], next: string | null = null) =>
-    formView(form.page, form.category, fallback, catalogs, {...form, search: {query, results, next}});
+    formView({...form, search: {query, results, next}});
   if (!query || target === self || (!group && !/^[a-f0-9]{1,32}$/u.test(query)) ||
       (more && after === null)) return show([]);
   if (!result) {
@@ -301,7 +90,7 @@ function searchContacts(
   }
   const {entries, nextAfter} = fetched;
   const required = group ? /^group:[a-f0-9]{32}$/u : /^user:[a-f0-9]{32}$/u;
-  if (!Array.isArray(entries) || entries.length > 5 ||
+  if (!Array.isArray(entries) || entries.length > CONTACT_SEARCH_PAGE_SIZE ||
       (nextAfter !== null && (typeof nextAfter !== "string" || !required.test(nextAfter) ||
         (after !== null && nextAfter <= after)))) return {actionRejected: true as const};
   let previous = after;
@@ -318,293 +107,195 @@ function searchContacts(
   return show(matches, nextAfter);
 }
 
-function resultView(state: Requests|Contact, fallback: string, catalogs: Catalogs): WidgetSnapshot {
-  const actions: [string, keyof Messages][] = [[closeId, "close"]];
-  if (state.kind === "requests") {
-    actions.push([receivedRequests, "receivedFriendRequests"], [sentRequests, "sentFriendRequests"]);
-    if (state.next) actions.push([moreRequests, "more"]);
-  } else {
-    for (const action of availableContactActions(state)) actions.push([action, contactActions[action]]);
+function friendsPage(form: GroupForm, reply: Reply, self: string): Payload {
+  if (!reply) return request({ operation: "friend_list", status: "friend", after: form.next });
+  if (reply.status !== "read") return rejected;
+  const data = object(parseJsonValue(reply.value));
+  const { entries, nextAfter } = data;
+  if (!Array.isArray(entries) || entries.length > FRIEND_PAGE_SIZE ||
+      form.friends.length + entries.length > MAX_FRIENDS) return rejected;
+  const friends = form.friends.slice();
+  let previous = form.next;
+  for (const entry of entries) {
+    const { peer, status } = object(entry);
+    if (status !== "friend" || typeof peer !== "string" || !/^user:[a-f0-9]{32}$/u.test(peer) ||
+        peer === self || (previous !== null && peer <= previous)) return rejected;
+    friends.push({ peer, name: accountName(data, peer) });
+    previous = peer;
   }
-  const inbox = state.kind === "requests" && state.direction === "incoming";
-  const requestActions: ContactAction[] = state.kind === "requests" && state.entries.length > 0
-    ? inbox ? [acceptContact, declineContact] : [withdrawFriend]
-    : [];
-  const requestActionLabel = (m: Messages, id: ContactAction) =>
-    id === acceptContact ? m.acceptFriendRequest : m[contactActions[id]];
-  const title = (messages: Messages) =>
-    state.kind === "requests" ? messages.requests : messages.addContacts;
-  const label = (m: Messages) => ({
-    text: state.kind === "requests"                          ? state.notice ? m[state.notice] : "" :
-      state.friendNotice                                     ? m[state.friendNotice] :
-      state.withdrawalRejected                               ? m.groupWithdrawalRejected :
-      state.status === "requested"                           ? m.pendingGroupRequest :
-      state.status === "cancelled"                           ? m.groupRequestWithdrawn :
-      state.status === "outgoing"                            ? m.pending :
-      ["friend", "saved", "declined"].includes(state.status) ? m.done :
-                                                               "",
-    trayLabel: m.title,
-    navigationLabel: state.kind === "requests"
-      ? m[inbox ? "receivedFriendRequests" : "sentFriendRequests"]
-      : m.requests,
-    navigationEmptyText: state.kind === "requests"
-      ? m[inbox ? "noReceivedFriendRequests" : "noSentFriendRequests"]
-      : m.noResults,
-    labels: { "dialog.title": title(m),
-      ...Object.fromEntries(actions.map(([id, key]) => ["action." + id, m[key]])),
-      ...Object.fromEntries(requestActions.map(id => ["action." + id, requestActionLabel(m, id)])) },
+  if (nextAfter !== null && (entries.length !== FRIEND_PAGE_SIZE || nextAfter !== previous)) return rejected;
+  return formView({ ...form, friends, next: nextAfter });
+}
+
+function groupAction(
+  form: GroupForm, action: string, value: string | undefined, reply: Reply, self: string,
+): Payload {
+  if (action === moreFriends && form.next) return friendsPage(form, reply, self);
+  if (action === "select-member") {
+    const index = form.friends.findIndex((_, i) => friendId(i) === value);
+    if (index === -1 || reply) return rejected;
+    const selected = form.selected.includes(index)
+      ? form.selected.filter(i => i !== index) : [...form.selected, index];
+    if (selected.length >= MAX_GROUP_MEMBERS) return rejected;
+    return formView({ ...form, selected });
+  }
+  if (action !== "group-name" || !value?.trim()) return rejected;
+  if (!reply) return request({
+    operation: "group_create", group: form.group, name: value.trim(),
+    ...(form.selected.length ? { invitees: form.selected.map(index => form.friends[index]!.peer) } : {}),
   });
-  const messages = catalogs[fallback]!;
-  const labels = label(messages);
-  const view: WidgetView = {
-    text: labels.text,
-    trayLabel: labels.trayLabel,
-    actions: actions.map(([id, key]) => ({id, label: messages[key]})),
-    ...(state.kind === "requests" ? { syncAction: syncRequests } : {}),
-    dialog: {
-      title: title(messages),
-      closeAction: closeId,
-      ...(state.kind === "requests" ? {
-        tabs: { actions: [receivedRequests, sentRequests], selected: inbox ? receivedRequests : sentRequests },
-      } : {}),
-    },
-    localizations: languageAlternatives({ fallback, catalogs }, label),
-    ...(
-      state.kind === "requests" ?
-        {
-          navigation: {
-            id: "friend-request-entry",
-            label: labels.navigationLabel,
-            emptyText: labels.navigationEmptyText,
-            selected: null,
-            items: state.entries.map((entry, i) => ({id: "r" + i, label: entry.name, accountId: entry.peer})),
-            ...(requestActions.length ? {entryActions: requestActions.map(id => ({
-              id, label: requestActionLabel(messages, id), items: state.entries.map((_, i) => "r" + i),
-            }))} : {}),
-          }
-        } :
-        {items: [{id: "target", text: state.target.startsWith("group:")
-          ? [state.name, state.target].filter(Boolean).join(" · ")
-          : state.name || accountName(undefined, state.target)}]}),
-  };
-  return {widgetVersion: 1, state, view};
+  if (!("value" in reply)) return rejected;
+  const data = object(parseJsonValue(reply.value));
+  if (data.status !== "member" || data.role !== "owner" || data.name !== value.trim()) return rejected;
+  return resultView({ kind: "contact", target: "group:" + form.group, status: "member",
+    name: data.name, invitation: null });
 }
 
-export function social(input: WidgetInput, fallback: string, catalogs: Catalogs):
-  ReturnType<WidgetHandler>["payload"]|undefined {
-  const previous = input.state && typeof input.state === "object" &&
-    !Array.isArray(input.state) && "dialogReturn" in input.state
-    ? input.state.dialogReturn ?? null : resumableConversation(input.state);
-  const result = socialAction(input, fallback, catalogs, previous);
-  if (previous !== null && result && "view" in result && result.view.dialog &&
-      result.state !== null && typeof result.state === "object" && !Array.isArray(result.state)) {
-    const action = input.event?.action;
-    const original = input.state as FormState | null;
-    const incoming = original && "kind" in original
-      ? original.kind === "contact" ? original.status === "incoming" : original.direction === "incoming"
-      : input.event?.value?.startsWith("result-") &&
-        original?.search?.results[Number(input.event.value.slice(7))]?.status === "incoming";
-    const decided = input.accountResult?.status === "committed" &&
-      (action === acceptContact || action === declineContact) &&
-      incoming;
-    const dialogReturn = decided && typeof previous === "object" && !Array.isArray(previous) &&
-      typeof previous.incoming === "number"
-      ? { ...previous, incoming: Math.max(0, previous.incoming - 1) } : previous;
-    return { ...result, state: { ...result.state, dialogReturn } };
-  }
-  return result;
-}
-
-function socialAction(input: WidgetInput, fallback: string, catalogs: Catalogs, previous: JsonValue):
-  ReturnType<WidgetHandler>["payload"]|undefined {
-  const event = input.event;
-  if (!event || !input.account) return;
-  const action = event.action;
-  const state = input.state as FormState | null;
-  const form = state && "page" in state ? state : null;
-  const contact = state && "kind" in state && state.kind === "contact" ? state : null;
-  const requests = state && "kind" in state && state.kind === "requests" ? state : null;
-  const reply = input.accountResult;
-  const request = (value: JsonValue) => ({accountRequest: JSON.stringify(value)});
-  const rejected = {actionRejected: true as const};
-  if (form?.page === addContacts && (action === "contact-query" || action === moreContacts)) {
-    return searchContacts(form, action, event.value, reply, input.account.id, fallback, catalogs);
-  }
-  if (form?.page === addContacts && form.search && Object.hasOwn(contactActions, action)) {
-    const search = form.search;
-    const index = search.results.findIndex((_, index) => "result-" + index === event.value);
-    const selected = search.results[index];
-    if (!selected || !availableContactActions(selected).includes(action as ContactAction)) return rejected;
-    const changed = socialAction({...input, state: selected}, fallback, catalogs, previous);
-    if (!changed || !("view" in changed)) return changed;
-    const result = changed.state as Contact;
-    const {friendNotice, ...contact} = result;
-    const updated = result.status === "declined" && !result.target.startsWith("group:")
-      ? {...contact, status: "none"} : result.status === "cancelled"
-      ? {...contact, status: "available"} : friendNotice === "friendRequestWithdrawn" ? contact : result;
-    return formView(form.page, form.category, fallback, catalogs, {...form,
-      search: {...search, results: search.results.map((contact, i) => i === index ? updated : contact)}});
-  }
-  if (requests && Object.hasOwn(contactActions, action)) {
-    const selected = requests.entries.find((_, i) => event.value === "r" + i);
-    if (!selected) return rejected;
-    const row: Contact = {kind: "contact", target: selected.peer, name: selected.name,
-      status: requests.direction, invitation: selected.invitation};
-    if (!availableContactActions(row).includes(action as ContactAction)) return rejected;
-    const changed = socialAction({...input, state: row}, fallback, catalogs, previous);
-    if (!changed || !("view" in changed)) return changed;
-    const {friendNotice: notice} = changed.state as Contact;
-    const {notice: _notice, ...list} = requests;
-    const entries = notice === "friendRequestChanged" ? list.entries : list.entries.filter(entry => entry !== selected);
-    return resultView({...list, entries, ...(notice ? {notice} : {})}, fallback, catalogs);
-  }
-  if (action === closeId && (form || contact || requests)) {
-    return connected({...input, state: previous, event: null}, fallback, catalogs);
-  }
-  if (!form && !contact && !requests && ![...toolbarActions, "requests"].includes(action)) return;
-  const friendDecision = contact && !contact.target.startsWith("group:") &&
-    (action === withdrawFriend || action === acceptContact || action === declineContact);
-  if (friendDecision && reply?.status === "rejected") {
-    return resultView({ ...contact, friendNotice: "friendRequestChanged" }, fallback, catalogs);
-  }
-  if (reply && !("value" in reply) &&
-      !(reply.status === "rejected" && contact && action === withdrawJoin)) return rejected;
-  const data = reply && "value" in reply ? object(parseJsonValue(reply.value)) : null;
-  const direction = action === "requests" || requests && action === receivedRequests ? "incoming" :
-    requests && action === sentRequests ? "outgoing" :
-    requests && (action === moreRequests || action === syncRequests) ? requests.direction : undefined;
-  if (direction) {
-    const after = action === moreRequests ? requests?.next : null;
-    if (action === moreRequests && !after) return rejected;
-    if (!reply) return request({ operation: "friend_list", status: direction, after: after ?? null });
-    if (reply.status !== "read" || !data) return rejected;
-    const page = requestPage(data, direction, after ?? null);
-    return page ? resultView(page, fallback, catalogs) : rejected;
-  }
-  if (toolbarActions.includes(action)) {
-    if (action === createGroup && !data)
-      return request({operation: "friend_list", status: "friend", after: null});
-    const friends = action === createGroup && Array.isArray(data?.entries) ?
-      data.entries.map(e => object(e).peer)
-        .filter((p): p is string => typeof p === "string" && !!contactId(p, "user")) :
-      [];
-    return formView(action, "users", fallback, catalogs, {
-      page: action,
-      category: "users",
-      friends,
-      names: Object.fromEntries(friends.map(peer => [peer, accountName(data, peer)])),
-      selected: [],
-      group: input.account.requestId,
-      next: typeof data?.nextAfter === "string" ? data.nextAfter : null
-    });
-  }
-  if (form && action === categoryId && (event.value === "users" || event.value === "groups")) {
-    const {search: _search, ...next} = form;
-    return formView(form.page, event.value, fallback, catalogs, {...next, category: event.value});
-  }
-  if (form && action === "select-member") {
-    if (event.value === "more" && form.next) {
-      if (!data) return request({operation: "friend_list", status: "friend", after: form.next});
-      if (!Array.isArray(data.entries)) return rejected;
-      const friends = [...new Set([
-        ...form.friends, ...data.entries.map(entry => {
-          const peer = object(entry).peer;
-          if (typeof peer !== "string" || !contactId(peer, "user"))
-            throw new Error("invalid_friend_request");
-          return peer;
-        })
-      ])];
-      if (friends.length > 16) return rejected;
-      return formView(
-        form.page, form.category, fallback, catalogs,
-        {...form, friends, names: {...form.names,
-          ...Object.fromEntries(friends.filter(peer => form.names?.[peer] === undefined)
-            .map(peer => [peer, accountName(data, peer)]))},
-          next: typeof data.nextAfter === "string" ? data.nextAfter : null});
-    }
-    const peer = form.friends.find((_, i) => event.value === "f" + i);
-    if (!peer) return rejected;
-    const selected =
-      form.selected.includes(peer) ? form.selected.filter(p => p !== peer) : [...form.selected, peer];
-    if (selected.length > 8) return rejected;
-    return formView(form.page, form.category, fallback, catalogs, {...form, selected});
-  }
-  let target = contact?.target ?? "";
-  if (form && action === "group-name") {
-    if (!event.value) return rejected;
-    target = "group:" + form.group;
-    if (!data) {
-      const body = {
-        operation: "group_create",
-        group: form.group,
-        name: event.value,
-        ...(form.selected.length ? {invitees: form.selected} : {})
-      };
-      // IDs are ASCII. Name and JSON escaping have to fit the account's 512 byte limit.
-      const accountRequest = JSON.stringify(body);
-      return utf8Bytes(accountRequest) <= 512 ? { accountRequest } : rejected;
-    }
-  } else if (contact) {
-    const group = target.startsWith("group:");
-    const id = target.slice(6);
-    if (action === withdrawFriend) {
-      if (group || contact.status !== "outgoing" || contact.friendNotice ||
-          !validInvitation(contact.invitation)) return rejected;
-      if (!reply) return request({ operation: "friend_cancel", peer: target, invitation: contact.invitation });
-      return reply.status === "committed" && data?.status === "none"
-        ? resultView({ ...contact, status: "none", invitation: null, friendNotice: "friendRequestWithdrawn" }, fallback, catalogs)
-        : rejected;
-    }
-    if (action === acceptContact || action === declineContact) {
-      if (contact.friendNotice || contact.status !== (group ? "invited" : "incoming") ||
-          !validInvitation(contact.invitation)) return rejected;
-      if (!group && reply && (reply.status !== "committed" ||
-          (action === acceptContact
-            ? data?.status !== "friend" || data.friendship !== contact.invitation
-            : data?.status !== "none"))) return rejected;
-    }
-    if (action === withdrawJoin) {
-      if (!group || contact.status !== "requested" || contact.withdrawalRejected ||
-          !validInvitation(contact.invitation)) return rejected;
-      if (!reply) return request({operation: "group_join_cancel", group: id, invitation: contact.invitation});
-      if (reply.status === "rejected")
-        return resultView({...contact, withdrawalRejected: true}, fallback, catalogs);
-      return reply.status === "committed" && data?.status === "cancelled"
-        ? resultView({...contact, status: "cancelled", invitation: null}, fallback, catalogs) : rejected;
-    }
-    if (!data) {
-      switch (action) {
-        case "request-friend":
-          return request({operation: "friend_request", peer: target});
-        case "join-group":
-          return request({operation: "group_join_request", group: id});
-        case "save-group":
-          return request({operation: "conversation_add", group: id});
-        case acceptContact:
-        case declineContact:
-          const operation =
-            (group ? "group_" : "friend_") + (action === acceptContact ? "accept" : "decline");
-          return request(
-            {operation, ...(group ? {group: id} : {peer: target}), invitation: contact.invitation});
-        default:
-          return rejected;
+function changeContact(contact: Contact, action: string, reply: Reply):
+  Contact | ReturnType<typeof request> | typeof rejected {
+  if (!availableContactActions(contact).some(id => id === action)) return rejected;
+  const { target, invitation } = contact;
+  const group = target.startsWith("group:");
+  const id = target.slice(6);
+  const decision = action === acceptContact || action === declineContact;
+  if ((decision || action === withdrawFriend || action === withdrawJoin) && !validInvitation(invitation)) return rejected;
+  if (!reply) {
+    switch (action) {
+      case "request-friend": return request({ operation: "friend_request", peer: target });
+      case withdrawFriend: return request({ operation: "friend_cancel", peer: target, invitation });
+      case "join-group": return request({ operation: "group_join_request", group: id });
+      case withdrawJoin: return request({ operation: "group_join_cancel", group: id, invitation });
+      case "save-group": return request({ operation: "conversation_add", group: id });
+      case acceptContact:
+      case declineContact: {
+        const operation = (group ? "group_" : "friend_") + (action === acceptContact ? "accept" : "decline");
+        return request({ operation, ...(group ? { group: id } : { peer: target }), invitation });
       }
+      default: return rejected;
     }
   }
-  if (!data || typeof data.status !== "string" || data.status === "full") return rejected;
-  if (["requested", "invited", "incoming", "outgoing"].includes(data.status) &&
-      !validInvitation(data.invitation)) return rejected;
-  return resultView(
-    {
-      kind: "contact",
-      target,
-      status: friendDecision && action === declineContact ? "declined" : data.status,
-      name: typeof data.name === "string" ? data.name : contact?.name ?? "",
-      invitation: validInvitation(data.invitation) ? data.invitation : null,
-    },
-    fallback, catalogs);
+  if (reply.status === "rejected") {
+    if (!group && (decision || action === withdrawFriend)) return { ...contact, friendNotice: "friendRequestChanged" };
+    if (action === withdrawJoin) return { ...contact, withdrawalRejected: true };
+  }
+  if (!("value" in reply)) return rejected;
+  const data = object(parseJsonValue(reply.value));
+  const { status } = data;
+  if (typeof status !== "string" || status === "full") return rejected;
+  if (action === withdrawFriend) {
+    return reply.status === "committed" && status === "none"
+      ? { ...contact, status, invitation: null, friendNotice: "friendRequestWithdrawn" } : rejected;
+  }
+  if (action === withdrawJoin) {
+    return reply.status === "committed" && status === "cancelled" ? { ...contact, status, invitation: null } : rejected;
+  }
+  if (decision) {
+    if (reply.status !== "committed") return rejected;
+    if (action === acceptContact) {
+      if (group ? status !== "member" : status !== "friend" || data.friendship !== invitation) return rejected;
+    } else if (status !== (group ? "declined" : "none")) return rejected;
+  }
+  if (["requested", "invited", "incoming", "outgoing"].includes(status) && !validInvitation(data.invitation)) return rejected;
+  return {
+    kind: "contact", target, status: action === declineContact ? "declined" : status,
+    name: typeof data.name === "string" ? data.name : contact.name,
+    invitation: validInvitation(data.invitation) ? data.invitation : null,
+  };
 }
 
-function validInvitation(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+function updateSearch(form: SearchForm, action: string, value: string | undefined, reply: Reply): Payload {
+  const { search } = form;
+  if (!search) return rejected;
+  const index = search.results.findIndex((_, i) => "result-" + i === value);
+  const selected = search.results[index];
+  if (!selected) return rejected;
+  const result = changeContact(selected, action, reply);
+  if (!("kind" in result)) return result;
+  const { friendNotice, ...contact } = result;
+  const updated = result.status === "declined" && !result.target.startsWith("group:")
+    ? { ...contact, status: "none" } : result.status === "cancelled"
+    ? { ...contact, status: "available" } : friendNotice === "friendRequestWithdrawn" ? contact : result;
+  const results = search.results.slice();
+  results[index] = updated;
+  return formView({ ...form, search: { ...search, results } });
+}
+
+function updateRequests(requests: Requests, action: string, value: string | undefined, reply: Reply): Payload {
+  const selected = requests.entries.find((_, i) => value === "r" + i);
+  if (!selected) return rejected;
+  const result = changeContact({
+    kind: "contact", target: selected.peer, name: selected.name,
+    status: requests.direction, invitation: selected.invitation,
+  }, action, reply);
+  if (!("kind" in result)) return result;
+  const { friendNotice: notice } = result;
+  const { notice: _notice, ...list } = requests;
+  const entries = notice === "friendRequestChanged" ? list.entries : list.entries.filter(entry => entry !== selected);
+  return resultView({ ...list, entries, ...(notice ? { notice } : {}) });
+}
+
+function listRequests(direction: RequestDirection, after: string | null, reply: Reply): Payload {
+  if (!reply) return request({ operation: "friend_list", status: direction, after });
+  if (reply.status !== "read") return rejected;
+  const page = requestPage(object(parseJsonValue(reply.value)), direction, after);
+  return page ? resultView(page) : rejected;
+}
+
+function socialAction(
+  state: FormState | null, event: NonNullable<WidgetInput["event"]>, account: NonNullable<WidgetInput["account"]>,
+  reply: Reply,
+): Payload {
+  const { action, value } = event;
+  if (action === "requests") return listRequests("incoming", null, reply);
+  if (action === createGroup) return friendsPage({
+    page: createGroup, friends: [], selected: [], group: account.requestId, next: null,
+  }, reply, account.id);
+  if (action === addContacts) return formView({ page: addContacts, category: "users" });
+  if (!state) return rejected;
+  if ("page" in state) {
+    if (state.page === createGroup) return groupAction(state, action, value, reply, account.id);
+    if (action === categoryId && (value === "users" || value === "groups")) {
+      return formView({ page: addContacts, category: value });
+    }
+    if (action === "contact-query" || action === moreContacts) {
+      return searchContacts(state, action, value, reply, account.id);
+    }
+    return updateSearch(state, action, value, reply);
+  }
+  if (state.kind === "requests") {
+    if (action === moreRequests) return state.next ? listRequests(state.direction, state.next, reply) : rejected;
+    if (action === receivedRequests) return listRequests("incoming", null, reply);
+    if (action === sentRequests) return listRequests("outgoing", null, reply);
+    if (action === syncRequests) return listRequests(state.direction, null, reply);
+    return updateRequests(state, action, value, reply);
+  }
+  const result = changeContact(state, action, reply);
+  return "kind" in result ? resultView(result) : result;
+}
+
+function incomingRequest(state: FormState | null, value: string | undefined) {
+  if (!state) return false;
+  if ("kind" in state) return state.kind === "contact" ? state.status === "incoming" : state.direction === "incoming";
+  return state.page === addContacts && value?.startsWith("result-") &&
+    state.search?.results[Number(value.slice(7))]?.status === "incoming";
+}
+
+export function social(input: WidgetInput): Payload | undefined {
+  const { event, account, accountResult, state } = input;
+  if (!event || !account) return;
+  const { action, value } = event;
+  const objectState = state && typeof state === "object" && !Array.isArray(state) ? state : null;
+  const current = objectState && ("page" in objectState || "kind" in objectState) ? objectState as FormState : null;
+  if (!current && action !== createGroup && action !== addContacts && action !== "requests") return;
+  const previous = objectState && "dialogReturn" in objectState
+    ? objectState.dialogReturn ?? null : resumableConversation(state);
+  if (action === closeId) return connected({ ...input, state: previous, event: null });
+  const result = socialAction(current, event, account, accountResult);
+  if (!previous || typeof previous !== "object" || Array.isArray(previous) || !("view" in result) ||
+      !result.state || typeof result.state !== "object" || Array.isArray(result.state)) return result;
+  const decided = accountResult?.status === "committed" && (action === acceptContact || action === declineContact) &&
+    incomingRequest(current, value);
+  const dialogReturn = decided && typeof previous.incoming === "number"
+    ? { ...previous, incoming: Math.max(0, previous.incoming - 1) } : previous;
+  return { ...result, state: { ...result.state, dialogReturn } };
 }

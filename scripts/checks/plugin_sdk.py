@@ -16,12 +16,12 @@ PUBLIC_FILES = (
     "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs", "README.md",
 )
 PROBE = """import {
-  attachmentPartCount, createLanguageTable, languageAlternatives, utf8Bytes, type PluginHandler,
+  attachmentPartCount, isLocaleTag, matchLocale, utf8Bytes, type PluginHandler,
 } from "@ekdys/plugin-sdk";
 const handle: PluginHandler = () => ({ capability: "host.echo", payload: utf8Bytes("汉") });
-const languages = createLanguageTable("en", { en: { title: "Tasks" }, zh: { title: "任务" } });
-const labels = languageAlternatives(languages, messages => messages.title);
-if (handle(null).payload !== 3 || labels["zh"] !== "任务" || attachmentPartCount(1153) !== 2) {
+const labels = { en: "Tasks", zh: "任务", "zh-Hant": "任務" };
+if (handle(null).payload !== 3 || !isLocaleTag("zh-Hant-TW") ||
+    matchLocale("zh-Hant-TW", labels) !== "任務" || attachmentPartCount(1153) !== 2) {
   throw new Error("SDK consumer failed");
 }
 """
@@ -71,25 +71,47 @@ def verify(archive):
             if (set(manifest) - {"formatVersion", "apiVersion", "permissions", "contributions"}
                     or manifest["formatVersion"] != 1 or manifest["apiVersion"] != 1 or manifest["permissions"]
                     or set(path.name for path in source.iterdir()) != {
-                        "plugin.json", entry, f"preview{Path(entry).suffix}", "resources", "languages"}
+                        "plugin.json", entry, f"preview{Path(entry).suffix}", "resources", "i18n"}
                     or (source / f"preview{Path(entry).suffix}").read_text() != 'import "./plugin.js";\n'
                     or (source / entry).stat().st_size
-                    or any(any((source / name).iterdir()) for name in ("resources", "languages"))):
+                    or any(any((source / name).iterdir()) for name in ("resources", "i18n"))):
                 raise ValueError("plugin initialization must create an empty target")
-            script = 'globalThis.handle = () => EKDYS_LANGUAGES.catalogs.zh.title;\n'
+            script = ('import { i18n } from "./i18n/messages.js";\n'
+                      'globalThis.handle = () => i18n.select("zh-Hans-CN").title;\n')
             if target == "client":
                 script += ('import { resources } from "@ekdys/plugin-sdk";\n'
                            'globalThis.message = () => resources.readText("message.txt");\n')
             (source / entry).write_text(script, encoding="utf-8")
-            (source / "languages/index.json").write_text('{"fallback":"en","languages":["en","zh"]}', encoding="utf-8")
             for locale, title in (("en", "Tasks"), ("zh", "任务")):
-                (source / f"languages/{locale}.json").write_text(
-                    json.dumps(dict(locale=locale, messages=dict(title=title))), encoding="utf-8",
+                folder = source / "i18n" / locale
+                folder.mkdir()
+                (folder / "workspace.json").write_text(
+                    json.dumps({"title": title, "count": "{n:int}"}), encoding="utf-8",
                 )
         resource = b"hello from the exported plugin"
         (consumer / "src/client/resources/message.txt").write_bytes(resource)
         (consumer / "src/client/resources/unused.txt").write_bytes(b"unused")
         run(["npm", "run", "build"], consumer)
+        (consumer / "translations.mts").write_text(
+            'import { localizeWidget } from "@ekdys/plugin-sdk";\n'
+            'import { i18n } from "./src/client/i18n/messages.js";\n'
+            'const label: string = i18n.base.count({n: 1});\n'
+            'localizeWidget(i18n, text => {\n'
+            '  // @ts-expect-error unknown widget display field\n'
+            '  text("page.tilte", "title");\n'
+            '  // @ts-expect-error placeholders require an explicit formatter\n'
+            '  text("page.title", "count");\n'
+            '  // @ts-expect-error unknown message\n'
+            '  text("text", "missing");\n'
+            '  return {text: text("text", m => m.count({n: 2})),\n'
+            '    actions: [{id:"open", label:text("action.open", "title")}]};\n'
+            '});\n'
+            '// @ts-expect-error incorrect named parameter type\n'
+            'i18n.base.count({n: "1"});\n'
+            '// @ts-expect-error missing translation\n'
+            'i18n.base.missing;\n')
+        run(["node", str(ROOT / "node_modules/typescript/bin/tsc"), "--strict", "--module",
+             "nodenext", "--target", "es2022", "--noEmit", "translations.mts"], consumer)
         local = consumer / "dist/org.example.tasks-v1.2.3"
         if set(path.name for path in local.iterdir()) != {"client", "server", "release"}:
             raise ValueError("local export should produce installable directories and archives")

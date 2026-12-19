@@ -74,6 +74,8 @@ server插件可用`MediaHandler`接收原`DataInput`，通过`createMediaPreview
 
 控件处理器接收当前状态和用户动作，返回供客户端渲染的视图。输入与快照均使用 `widgetVersion: 1`。 [控件协议](../../docs/contracts/host/widgets.md)
 
+数据处理器可用 `MAX_DATA_VALUE_BYTES` 计算一般数据值的 UTF-8 预算。列表可用 `MAX_WIDGET_ITEMS` 和 `MAX_WIDGET_LIST_VIEW_BYTES` 按实际内容分页。含导航或非空列表的视图按紧凑 JSON 的 UTF-8 字节数计入预算，包括已选字段的翻译。
+
 `@ekdys/plugin-sdk` 提供 `WidgetHandler`、`WidgetInput`、`WidgetSnapshot` 和 `WidgetView`。视图可声明一个 `WidgetTextInput`、有界 `WidgetListItem` 列表和 `WidgetAction` 按钮。文本提交在事件中包含 `action` 和 `value`。`parseWidgetSnapshot` 校验精确字段和预算，失败统一抛出静态 `WidgetValidationError`。原始样例在 `tests/fixtures/widgets.json`，由 Rust、TS 和 Flutter 共用。
 
 用 `input.granted.includes("client.file.read")` 判断是否显示导入按钮。该列表反映本次输入时的插件授权，系统仍可能拒绝或取消操作。以下声明让用户选择一个最多 1024 字节的 TXT、CSV 或 JSON 文件。
@@ -98,18 +100,43 @@ const action = { id: "import", label: "导入文本", device: "client.file.read"
 
 ### 多语言
 
-插件维护自己的语言目录。构建时用 `createLanguageTable(fallback, catalogs)` 检查语言标签、翻译键和命名占位符是否一致。语言表可传给 `languageMessages(table, locale)` 按首选语言选取目录，找不到时使用默认目录。用 `languageAlternatives(table, render)` 从同一份目录生成导航标签或控件翻译，`formatMessage(template, values)` 按名称替换占位符。
+在目标目录的 `i18n/` 下按语言放入译文即可。`npm run dev` 和 `npm run build` 会发现语言和分组，为 TypeScript 入口自动生成 `i18n/messages.d.ts`。运行时的 `messages.js` 由工具直接编入目标包。客户端和服务端各自只包含自己的译文。
+
+例如在 `src/client/i18n/en/workspace.json` 放入英文文案。
+
+```json
+{"title":"Tasks","count":"{count:int} tasks","owner":"Assigned to {name}"}
+```
+
+在 `src/client/i18n/zh/workspace.json` 放入对应的中文译文。
+
+```json
+{"title":"任务","count":"{count:int} 项任务","owner":"负责人为 {name}"}
+```
 
 ```ts
-const table = createLanguageTable("en", {
-  en: { title: "Tasks", count: "{count} tasks" },
-  zh: { title: "任务", count: "{count} 项任务" },
-});
-const messages = languageMessages(table, "zh-CN");
-const title = messages.title;
-const labels = languageAlternatives(table, messages => messages.title);
-const detail = formatMessage(messages.count, { count: 3 });
+import { localizeWidget } from "@ekdys/plugin-sdk";
+import { i18n } from "./i18n/messages.js";
+
+const messages = i18n.select("zh-Hant-TW");
+const detail = messages.count({ count: 3 });
+const view = localizeWidget(i18n, text => ({
+  text: text("text", m => m.owner({ name: "Ada" })),
+  page: { type: "form", title: text("page.title", "title") },
+  actions: [text.action("open", "title", "inbox")],
+}));
 ```
+
+- 为已有语言添加分组时使用相同的小写文件名，可含数字和连字符。每个分组的键在目标内唯一。参数 `{name}` 接受字符串，`{count:int}` 接受安全整数，参数可以换序和重复。`{{code}}` 原样显示。工具会指出缺失或错误的文件和词条。
+- 含导航入口时，静态的 `title` 会自动填入导航清单。默认文案用 `i18n.base`，在选择特定语言或提供控件覆盖时才构造相应的语言表。
+- `localizeWidget` 只构建一次页面。用 `text(显示字段, 静态键或文案函数)` 标记需要翻译的内容，SDK 自动生成默认文本和有差异的译文。字段名使用 `text`、`trayLabel`、`navigationLabel`、`navigationEmptyText` 或[控件标签键](../../docs/contracts/host/widgets.md)。编辑器会提示支持的字段和可选静态键。带参数的文案需要传入函数，参数名和类型都由翻译源生成。文案函数只格式化内容。请求、分页、用户输入和权限都留在外层。
+- `text.action(id, 文案, 可选图标)`、`text.entry(id, 文案)` 和 `text.item(id, 文案)` 可以直接创建动作、导航项和列表项。字段名由 ID 自动生成。多处复用同一个字段时使用同一键或同一文案函数，避免相互覆盖。
+- 撤回提示会显示显式指定的 `item.<id>.sender`。SDK 自动为默认语言保留这个标签，即使各语言译文相同。需要自定义显示覆盖时可直接使用 `i18n.overrides`。
+- 单一语言自动成为默认语言，多种语言时优先使用 `en`。要指定其他默认语言或多种语言均非英文，在 `i18n/manifest.json` 写入 `{"defaultLocale":"fr"}`。优先匹配完整标识，再依次尝试书写系统、地区和基础语言。示例 `zh-Hant-TW` 可匹配 `zh-Hant`、`zh-TW`、`zh`，没有可用译文时显示目标的默认文案。
+
+### 候选选择
+
+表单的 `dialog.picker` 使用 `{ filterLabel, selectionLabel, selected }`。把已有的导航候选 ID 按选择顺序放入 `selected`，让 `navigation.selected` 保持 `null`，省去 `view.items` 的副本。客户端会标出已选候选，使用当前语言的标题并保留筛选框。把“加载更多”声明为普通动作，即使筛选后没有候选也能继续翻页。
 
 ### 附件分片
 
@@ -140,6 +167,8 @@ const record = await downloadRecord(async (range, signal) => {
 ```
 
 该示例仅展示传输回调职责，`connection`不是SDK提供的全局对象；适配器仍须停止取消后的I/O并回收自己的资源。辅助函数顺序读取最多八段，核对请求号、固定revision、总长、连续offset及精确片长，完整成功后返回`{revision,value:Uint8Array}`；缺失为`{revision:null,value:null}`，已有空记录保留正修订及空数组。取消、总期限、拒绝、错序、截断或修订变化不会交付部分结果，也不自动重试；SDK清零自身失败缓冲，成功数组转交调用方，JS字符串和外部副本不保证擦除。SDK总期限与每片服务端请求期限分别承担各自职责，不是服务器父任务或跨段原子授权。
+
+管理员的 `describe` 请求只携带当前 `locale`。处理函数用 `i18n.select(locale)` 生成这一种语言的控件文案，直接返回 `{ dataVersion: 1, description: view }`（`ManagementDescription`）。描述不选择记录或目录，不返回写入内容。各语言保持相同的操作标识，切换语言时宿主可沿用当前页和搜索内容。
 
 数据库codec由可信Rust管理，公开SDK不选择压缩或取得SQL接口；读取回执始终描述还原后的原始正文，base64仅为二进制文本传输编码。实现与真实worker／WSS／SQLCipher验证状态见[进度](../../docs/development/progress.md)，不能用SDK逻辑测试代替完整消费者或平台验收。
 

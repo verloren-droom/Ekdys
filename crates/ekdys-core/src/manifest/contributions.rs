@@ -101,9 +101,7 @@ fn read_labels<'de, D: serde::Deserializer<'de>>(
         fn visit_map<M: de::MapAccess<'de>>(self, mut source: M) -> Result<Self::Value, M::Error> {
             let mut labels = BTreeMap::new();
             while let Some((language, label)) = source.next_entry()? {
-                if labels.len() == MAX_PRESENTATION_LANGUAGES
-                    || labels.insert(language, label).is_some()
-                {
+                if labels.insert(language, label).is_some() {
                     return Err(de::Error::custom("invalid localized labels"));
                 }
             }
@@ -145,10 +143,37 @@ pub fn valid_display_text(label: &str, max_bytes: usize) -> bool {
         })
 }
 
-pub const MAX_PRESENTATION_LANGUAGES: usize = 4;
+/// Subset used on the wire by the host, preview, and SDK. Requiring a
+/// canonical spelling keeps equivalent tags from shadowing one another.
+pub fn valid_locale_tag(value: &str) -> bool {
+    let mut parts = value.split('-');
+    let language = parts.next().unwrap_or_default();
+    if !(2..=3).contains(&language.len()) || !language.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    let mut region = parts.next();
+    if let Some(script) = region.filter(|part| part.len() == 4) {
+        let bytes = script.as_bytes();
+        if !bytes[0].is_ascii_uppercase() || !bytes[1..].iter().all(u8::is_ascii_lowercase) {
+            return false;
+        }
+        region = parts.next();
+    }
+    region.is_none_or(|part| {
+        (part.len() == 2 && part.bytes().all(|b| b.is_ascii_uppercase()))
+            || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))
+    }) && parts.next().is_none()
+}
 
-pub fn valid_presentation_language(value: &str) -> bool {
-    (2..=3).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_lowercase())
+#[test]
+fn canonical_locale_tags_match_the_shared_fixtures() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/fixtures/locales.json")).unwrap();
+    for (case, expected) in [("valid", true), ("invalid", false)] {
+        for tag in data[case].as_array().unwrap() {
+            assert_eq!(valid_locale_tag(tag.as_str().unwrap()), expected, "{tag}");
+        }
+    }
 }
 
 impl Manifest {
@@ -205,9 +230,8 @@ impl Manifest {
                 Contribution::Navigation { label, labels, .. } => {
                     if navigation
                         || !valid_display_title(label)
-                        || labels.len() > MAX_PRESENTATION_LANGUAGES
                         || labels.iter().any(|(lang, text)| {
-                            !valid_presentation_language(lang) || !valid_display_title(text)
+                            !valid_locale_tag(lang) || !valid_display_title(text)
                         })
                     {
                         return Err(ManifestError);

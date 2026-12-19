@@ -52,6 +52,11 @@ bool CheckForms() {
   if (!mail.waiting()) return false;
   mail.Select(AccountEmail::Page::recovery);
   if (mail.waiting()) return false;
+  mail.expires = std::chrono::steady_clock::now() + std::chrono::seconds(75);
+  const auto countdown = mail.Countdown("{time} · {time}");
+  const auto separator = countdown.find(" · ");
+  if (countdown.find("{time}") != std::string::npos || separator == std::string::npos ||
+      countdown.substr(0, separator) != countdown.substr(separator + std::string(" · ").size())) return false;
   mail.expires = std::chrono::steady_clock::now();
   if (!mail.due(false) || !mail.Countdown("{time}").empty()) return false;
   login.password = "0123456789012345";

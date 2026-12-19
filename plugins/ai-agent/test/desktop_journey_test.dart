@@ -465,7 +465,6 @@ void main() {
   } else {
     _ScreenshotBinding();
   }
-  setUpAll(loadClientLanguages);
   testWidgets(
     'installed workspace fetches models and renders the composer at both widths',
     (tester) async {

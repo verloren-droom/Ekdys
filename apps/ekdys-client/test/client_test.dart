@@ -279,14 +279,18 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
   final Map<String, Uint8List> attachmentBytes;
   int reads = 0;
   final cached = <String>{};
+  final cacheQueries = <String>{};
   Completer<void>? downloadGate;
   int completedReads = 0;
   final previews = <AttachmentContent>[];
   bool denyReuse = false;
 
   @override
-  bool hasCachedAttachment(PluginView observed, PluginListItem item) =>
-      identical(view, observed) && cached.contains(item.id);
+  bool hasCachedAttachment(PluginView observed, PluginListItem item) {
+    cacheQueries.add(item.id);
+    return identical(view, observed) && cached.contains(item.id);
+  }
+
   final sent = <(String?, Uint8List, String?)>[];
   Completer<void>? uploadGate;
   Completer<void>? publishGate;
@@ -793,7 +797,6 @@ void main() {
   } else {
     ScreenshotTestBinding();
   }
-  setUpAll(loadClientLanguages);
 
   test('attachment sizes use storage units', () {
     final strings = ClientStrings.resolve(const Locale('en'));
@@ -4077,38 +4080,6 @@ void main() {
       }
     }
   });
-  test(
-    'bundled language packs have matching keys and partial packs fall back',
-    () {
-      final english = ClientStrings.resolve(const Locale('en'));
-      final chinese = ClientStrings.resolve(const Locale('zh'));
-      expect(
-        chinese.selectedLanguage.messages.keys.toSet(),
-        english.selectedLanguage.messages.keys.toSet(),
-      );
-      expect(chinese.settings, '设置');
-      expect(ClientStrings.resolve(const Locale('xx')).settings, 'Settings');
-      final french = ClientLanguage.parse(
-        '{"locale":"fr","name":"Français","messages":{"settings":"Réglages"}}',
-        'fr',
-      );
-      expect(ClientStrings(french).settings, 'Réglages');
-      expect(ClientStrings(french).account, english.account);
-      final traditionalChinese = ClientLanguage.parse(
-        '{"locale":"zh-Hant-HK","name":"繁體中文（香港）","messages":{}}',
-        'zh-Hant-HK',
-      );
-      expect(traditionalChinese.locale.toLanguageTag(), 'zh-Hant-HK');
-      expect(ClientStrings(traditionalChinese).settings, english.settings);
-      expect(
-        () => ClientLanguage.parse(
-          '{"locale":"fr","name":"French","messages":{"settings":12}}',
-          'fr',
-        ),
-        throwsFormatException,
-      );
-    },
-  );
   WidgetController.hitTestWarningShouldBeFatal = true;
   testWidgets('plugin pages split on wide screens and open inline on phones', (
     tester,
@@ -5377,16 +5348,9 @@ void main() {
     },
   );
 
-  testWidgets('cached attachment previews follow the visible messages', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1150, 1300);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  _ImageWorkspaceBridge cachedNotes() {
     final bytes = Uint8List.fromList('notes'.codeUnits);
     final bridge = _ImageWorkspaceBridge(bytes);
-    addTearDown(bridge.dispose);
     final items = List.generate(
       40,
       (index) => PluginListItem(
@@ -5412,6 +5376,18 @@ void main() {
         pageTransfer: false,
       ),
     );
+    return bridge;
+  }
+
+  testWidgets('cached attachment previews follow the visible messages', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1150, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bridge = cachedNotes();
+    addTearDown(bridge.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -5425,7 +5401,9 @@ void main() {
     await tester.pumpAndSettle();
     final original = bridge.reads;
     expect(original, greaterThan(4));
-    expect(original, lessThan(items.length));
+    expect(original, lessThan(bridge.cached.length));
+    expect(bridge.cacheQueries, hasLength(original));
+    expect(bridge.cacheQueries, isNot(contains('notes-0')));
     final newest = find.byKey(
       const ValueKey('plugin-attachment-text-notes-39'),
     );
@@ -5446,6 +5424,50 @@ void main() {
     expect(bridge.reads, afterReturn);
     await tester.pumpWidget(const SizedBox.shrink());
     tester.binding.handleMemoryPressure();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('scrolling retires pending restores until the new rows settle', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1150, 580);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gate = Completer<void>();
+    final bridge = cachedNotes()..downloadGate = gate;
+    await tester.pumpWidget(EkdysClient(bridge: bridge));
+    await tester.pumpAndSettle();
+    expect(bridge.reads, 1);
+    final newest = find.byKey(const ValueKey('plugin-attachment-notes-39'));
+    final scroll = Scrollable.of(
+      tester.element(newest),
+      axis: Axis.vertical,
+    ).position;
+    unawaited(
+      scroll.animateTo(
+        scroll.maxScrollExtent,
+        duration: const Duration(seconds: 1),
+        curve: Curves.linear,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(bridge.completedReads, 0);
+    expect(bridge.reads, 1);
+    await tester.pumpAndSettle();
+    expect(bridge.completedReads, greaterThan(0));
+    expect(newest, findsNothing);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('plugin-attachment-text-notes-39')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
 
@@ -6437,6 +6459,7 @@ void main() {
     final clip = File('../../tests/fixtures/media/playback.mp4')
         .readAsBytesSync();
     final bridge = _ImageWorkspaceBridge(clip);
+    bridge.cached.add('clip');
     bridge.show(
       'alice',
       attachments: (
@@ -6520,6 +6543,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('plugin-page-alice')));
     await tester.pumpAndSettle();
     expect(bridge.reads, 0);
+    expect(bridge.cacheQueries, isEmpty);
     expect(find.byIcon(Icons.play_circle_outline_rounded), findsOneWidget);
     final card = find.byKey(const ValueKey('plugin-attachment-clip'));
     await tester.tap(card);
@@ -6731,6 +6755,47 @@ void main() {
     expect(find.text(message), findsNothing);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('distant quotes locate a lazy variable-height row on demand', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1150, 580);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final bridge = _WorkspaceBridge(conversation: true);
+    bridge.show(
+      'alice',
+      items: [
+        for (var i = 0; i < 60; i++)
+          PluginListItem(
+            'message-$i',
+            'Paragraph $i ' * (1 + i % 20),
+            side: PluginMessageSide.incoming,
+          ),
+        const PluginListItem(
+          'reply',
+          'Latest response',
+          side: PluginMessageSide.outgoing,
+          quote: (id: 'message-2', author: 'Alice', text: 'Paragraph 2'),
+        ),
+      ],
+    );
+    await tester.pumpWidget(EkdysClient(bridge: bridge));
+    await tester.pumpAndSettle();
+    final target = find.byKey(const ValueKey('plugin-item-message-2'));
+    expect(target, findsNothing);
+    final reply = find.byKey(const ValueKey('plugin-quote-reply'));
+    await tester.tap(reply);
+    await tester.pumpAndSettle();
+    expect(target, findsOneWidget);
+    final decoration =
+        tester.widget<AnimatedContainer>(target).decoration! as BoxDecoration;
+    expect(decoration.boxShadow, isNotEmpty);
+    expect(reply, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
 

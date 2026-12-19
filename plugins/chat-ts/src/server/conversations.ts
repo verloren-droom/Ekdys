@@ -1,13 +1,14 @@
+import { DIRECTORY_PAGE_SIZE, CONTACT_SEARCH_PAGE_SIZE, MAX_REPLY_BYTES } from "../shared/limits.js";
 import { parseJsonValue, utf8Bytes, type DataInput } from "@ekdys/plugin-sdk";
 import { account, exact, groupId, identifier, invalid, object, pair, reply, select, type Fields } from "./records.js";
 import { friendshipDirectory, FRIENDS_RECORD } from "./friends.js";
 
-import { groupSummary, readGroupMetadata } from "./groups.js";
+import { FirstPage } from "./page.js";
+import { groupSummary, memberGroupName, readGroupMetadata } from "./groups.js";
 import { privateSummary, privateUnread } from "./private.js";
 import { messageText, normalizeForMatch } from "../shared/text.js";
 
 const MAX_CONVERSATIONS = 24;
-const PAGE_SIZE = 8;
 
 type Entry = { key: string; pinned: boolean; muted: boolean };
 type Command =
@@ -98,7 +99,7 @@ function detailedPage(projection: NonNullable<DataInput["projection"]>, caller: 
   const page = object(parseJsonValue(projection.context));
   const { entries, incoming, nextAfter } = page;
   if (!Array.isArray(entries) || projection.values.length < 1 || projection.values.length > entries.length ||
-      entries.length > PAGE_SIZE || !(nextAfter === null || validKey(nextAfter, caller))) invalid();
+      entries.length > DIRECTORY_PAGE_SIZE || !(nextAfter === null || validKey(nextAfter, caller))) invalid();
   const rows: Fields[] = [];
   const result = { entries: rows, nextAfter,
     ...(typeof incoming === "number" ? { incoming } : {}) };
@@ -112,18 +113,29 @@ function detailedPage(projection: NonNullable<DataInput["projection"]>, caller: 
     const entry = object(entries[index]);
     const key = entry.key;
     if (!validKey(key, caller)) invalid();
-    const summary = key.startsWith("group:") ? groupSummary(value, caller) : privateSummary(value, caller, key.slice(5));
     const cursor = index + 1 < entries.length ? key : nextAfter;
-    const name = summary && "name" in summary && typeof summary.name === "string"
-      ? summary.name : "";
-    if (summary === null || (match !== undefined &&
-        (!match || !name || !(key.slice(6).includes(match) || normalizeForMatch(name).includes(match))))) {
-      result.nextAfter = cursor;
-      continue;
+    let row: Fields;
+    if (match !== undefined) {
+      if (!key.startsWith("group:")) invalid();
+      const name = memberGroupName(value, caller);
+      if (!name || !match || (!key.slice(6).includes(match) && !normalizeForMatch(name).includes(match))) {
+        result.nextAfter = cursor;
+        continue;
+      }
+      row = { key, name };
+    } else {
+      const summary = key.startsWith("group:") ? groupSummary(value, caller) : privateSummary(value, caller, key.slice(5));
+      if (summary === null) {
+        result.nextAfter = cursor;
+        continue;
+      }
+      row = { ...entry, ...summary };
     }
-    const row = match === undefined ? { ...entry, ...summary } : { key, name };
     const addedBytes = utf8Bytes(JSON.stringify(row)) + (rows.length === 0 ? 0 : 1);
-    if (headerBytes + cursorBytes(cursor) + rowBytes + addedBytes > 2048) break;
+    if (headerBytes + cursorBytes(cursor) + rowBytes + addedBytes > MAX_REPLY_BYTES) {
+      if (index === 0) invalid();
+      break;
+    }
     rows.push(row);
     rowBytes += addedBytes;
     result.nextAfter = cursor;
@@ -131,8 +143,48 @@ function detailedPage(projection: NonNullable<DataInput["projection"]>, caller: 
   return reply(result);
 }
 
+type DirectoryRequest = Extract<Command, { operation: "conversation_list" }>;
+type Guard = NonNullable<DataInput["guards"]>[number];
+
+function directoryPage(state: Entry[], caller: string, request: DirectoryRequest, guard?: Guard) {
+  const { after, query, requests } = request;
+  if (query !== undefined) {
+    // Saved keys are already sorted, and all group keys precede peer keys.
+    const entries: { key: string }[] = [];
+    for (const { key } of state) {
+      if (!key.startsWith("group:")) break;
+      if (after !== null && key <= after) continue;
+      if (entries.length === CONTACT_SEARCH_PAGE_SIZE) return { entries, nextAfter: entries.at(-1)!.key };
+      entries.push({ key });
+    }
+    return { entries, nextAfter: null };
+  }
+  if (guard === undefined) invalid();
+  const { peers, incoming } = friendshipDirectory(guard.value, caller);
+  const page = new FirstPage<string, Entry & { friendship?: number }>(DIRECTORY_PAGE_SIZE);
+  for (const entry of state) {
+    if (after !== null && entry.key <= after) continue;
+    const peer = entry.key.startsWith("peer:") ? entry.key.slice(5) : undefined;
+    const friendship = peer === undefined ? undefined : peers.get(peer);
+    if (peer !== undefined && friendship !== undefined) {
+      peers.delete(peer);
+      page.add(entry.key, { ...entry, friendship });
+    } else {
+      page.add(entry.key, entry);
+    }
+  }
+  for (const [peer, friendship] of peers) {
+    const key = "peer:" + peer;
+    if (after === null || key > after) page.add(key, { key, pinned: false, muted: false, friendship });
+  }
+  return {
+    ...page.project((_, entry) => request.details ? entry : project(entry)),
+    ...(requests ? { incoming } : {}),
+  };
+}
+
 export function savedConversations(
-  fields: Fields, caller: string, record: DataInput["record"], guard: NonNullable<DataInput["guards"]>[number] | undefined, projection: DataInput["projection"],
+  fields: Fields, caller: string, record: DataInput["record"], guard: Guard | undefined, projection: DataInput["projection"],
 ) {
   const request = command(fields, caller);
   if (projection) {
@@ -140,39 +192,16 @@ export function savedConversations(
     return detailedPage(projection, caller, request.query);
   }
   if (record === undefined) {
-    return select(`conversations:${caller}`, request.operation === "conversation_list" ? FRIENDS_RECORD : undefined);
+    const friends = request.operation === "conversation_list" && request.query === undefined;
+    return select(`conversations:${caller}`, friends ? FRIENDS_RECORD : undefined);
   }
   const state = entries(record.value, caller);
   if (request.operation === "conversation_list") {
-    if (guard === undefined) invalid();
-    const combined = new Map<string, ReturnType<typeof project> & { friendship?: number }>(
-      state.map(entry => [entry.key, project(entry)]),
-    );
-    const { peers, incoming } = friendshipDirectory(guard.value, caller);
-    for (const [peer, friendship] of peers) {
-      const key = `peer:${peer}`;
-      const entry = combined.get(key) ?? { key, peer: `user:${peer}`, pinned: false, muted: false };
-      combined.set(key, { ...entry, friendship });
-    }
-    const after = request.after;
-    const keys = [...combined.keys()].filter(key => (after === null || key > after) &&
-      (request.query === undefined || key.startsWith("group:"))).sort();
-    const page = keys.slice(0, request.query === undefined ? PAGE_SIZE : 5);
-    if (request.details && page.length) {
-      const entries = page.map(key => {
-        const { pinned, muted, friendship } = combined.get(key)!;
-        return { key, pinned, muted, ...(friendship === undefined ? {} : { friendship }) };
-      });
-      return { dataVersion: 1 as const,
-        records: page.map(key => key.startsWith("group:") ? key : pair(caller, key.slice(5)).join("")),
-        context: JSON.stringify({ entries, ...(request.requests ? { incoming } : {}),
-          nextAfter: keys.length > page.length ? page.at(-1) : null }) };
-    }
-    return reply({
-      ...(request.requests ? { incoming } : {}),
-      entries: page.map(key => combined.get(key)!),
-      nextAfter: keys.length > page.length ? page.at(-1) ?? null : null,
-    });
+    const page = directoryPage(state, caller, request, guard);
+    if (!request.details || page.entries.length === 0) return reply(page);
+    const records = page.entries.map(({ key }) =>
+      key.startsWith("group:") ? key : pair(caller, key.slice(5)).join(""));
+    return { dataVersion: 1 as const, records, context: JSON.stringify(page) };
   }
 
   const { key } = request;

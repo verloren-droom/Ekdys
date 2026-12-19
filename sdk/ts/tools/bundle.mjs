@@ -11,7 +11,7 @@ export async function bundleScript(options, onInputs) {
       if (entry?.type === "chunk") selected = usedResources(this, entry);
     },
   };
-  const build = await rolldown({ ...options, plugins: [usage] });
+  const build = await rolldown({ ...options, plugins: [...(options.plugins ?? []), usage] });
   try {
     const { output } = await build.generate({
       file: "plugin.js", format: "iife", codeSplitting: false, sourcemap: false,

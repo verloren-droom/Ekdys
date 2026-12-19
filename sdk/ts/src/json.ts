@@ -1,4 +1,4 @@
-import { utf8Bytes, validUnicode } from "./validation.js";
+import { utf8Bytes, validUnicode } from "./validation.ts";
 
 export const MAX_JSON_BYTES = 65_536;
 export const MAX_JSON_DEPTH = 32;

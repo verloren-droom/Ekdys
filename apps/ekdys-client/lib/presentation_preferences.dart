@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier, ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'l10n/messages.g.dart' show ClientLanguage, clientLanguagesByTag;
 import 'navigation/navigation_folder.dart';
 import 'shortcuts.dart';
-import 'strings.dart';
 import 'theme/theme_config.dart';
 
 /// Public display preferences, separate from plugin permissions and data.
@@ -64,7 +64,6 @@ class PresentationPreferences extends ChangeNotifier {
 
   static Future<PresentationPreferences> load({
     SharedPreferencesAsync? storage,
-    Future<void>? languagesReady,
   }) async {
     final store = storage ?? SharedPreferencesAsync();
     final preferences = PresentationPreferences(
@@ -98,15 +97,7 @@ class PresentationPreferences extends ChangeNotifier {
       preferences._hiddenPluginStatus = _hiddenIds(values[_pluginStatusKey]);
       preferences._hiddenBadges = _hiddenIds(values[_badgesKey]);
       preferences._hiddenNavigation = _hiddenIds(values[_hiddenNavigationKey]);
-      if (values[_languageKey] case final String code) {
-        if (languagesReady != null) await languagesReady;
-        for (final language in clientLanguages) {
-          if (language.locale.toLanguageTag() == code) {
-            preferences._language = language;
-            break;
-          }
-        }
-      }
+      preferences._language = clientLanguagesByTag[values[_languageKey]];
       for (final mode in ThemeMode.values) {
         if (mode.name == values[_modeKey]) preferences._themeMode = mode;
       }
@@ -159,9 +150,9 @@ class PresentationPreferences extends ChangeNotifier {
     return preferences;
   }
 
-  Future<void> selectLanguage(ClientLanguage language) => _save(
+  Future<void> selectLanguage(ClientLanguage? language) => _save(
     _languageKey,
-    language.locale.toLanguageTag(),
+    language?.tag ?? 'system',
     () => _language = language,
   );
 
@@ -358,7 +349,9 @@ class PresentationPreferences extends ChangeNotifier {
     Future<void> Function()? restore,
   }) async {
     if (busy || _disposed) return;
-    final pending = Future<void>.sync(() async {
+    // Publish the pending write before an injected persistence callback can
+    // reenter this notifier and start a conflicting edit.
+    final pending = Future<void>.microtask(() async {
       if (beforePersist != null) await beforePersist();
       try {
         await persist?.call(key, value);

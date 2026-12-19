@@ -14,10 +14,12 @@ import tempfile
 import time
 
 from scripts import ROOT
+from scripts.ekdys_tools.apple_account import account_probe_command
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, MACOS_BUILD_INFO, prepare_release_bundle
 from scripts.ekdys_tools.processes import run_process_group
 from scripts.ekdys_tools.rust_toolchain import cargo_target_dir, rust_environment
+from scripts.ekdys_tools.client_localization import prepare_localization
 from scripts.ekdys_tools.client_metadata import runtime_digests, write_client_metadata
 from scripts.ekdys_tools.android_runtime import build_runtime as build_android_runtime, verify_runtime as verify_android_runtime
 
@@ -59,7 +61,7 @@ def account_signing_entitlements(profile, bundle_identifier):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('prepare', 'check', 'ui', 'build', 'native', 'performance', 'account', 'android'))
-    parser.add_argument('--flutter', type=Path, required=True, help='Path to the stable Flutter executable')
+    parser.add_argument('--flutter', type=Path, help='Flutter executable for client builds and UI checks')
     parser.add_argument('--pub-cache', type=Path)
     parser.add_argument('--pub-hosted-url', help='Explicit package registry, if the existing cache uses a mirror')
     parser.add_argument('--offline', action='store_true', help='Use only already downloaded SDK packages')
@@ -91,8 +93,9 @@ def main():
         parser.error('--ndk is required for Android builds')
     if args.android_unsigned and args.mode != 'android':
         parser.error('--android-unsigned requires android mode')
-    flutter = args.flutter.resolve(strict=True)
     env = os.environ.copy()
+    if args.offline:
+        env["CARGO_NET_OFFLINE"] = "true"
     env.update(FLUTTER_SUPPRESS_ANALYTICS='true', DART_SUPPRESS_ANALYTICS='true', CI='true')
     if args.pub_cache:
         env['PUB_CACHE'] = str(args.pub_cache.resolve())
@@ -126,7 +129,34 @@ def main():
             raise RuntimeError(f'{label} failed; see {log}')
         return log
 
+    if args.mode == 'account':
+        if sys.platform != 'darwin':
+            raise SystemExit('The native account adapter currently requires macOS')
+        rust = rust_environment(env)
+        cargo = rust['CARGO']
+        target_root = cargo_target_dir(rust)
+        with tempfile.TemporaryDirectory(prefix='account-probe-', dir=EVIDENCE) as directory:
+            probe = Path(directory) / 'account-gui-probe'
+            run('account-swift', account_probe_command(probe))
+            run('account-cli', [cargo, 'build', '--locked', '-p', 'ekdys-cli'], selected=rust)
+            selected = dict(rust, EKDYS_TEST_CLI=str(target_root/'debug/ekdys-cli'),
+                            EKDYS_TEST_ACCOUNT_GUI=str(probe))
+            run('account-server', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
+                'accounts::devices::remote::password::',
+                '--', '--ignored', '--test-threads=1'], selected=selected)
+            run('account-plugin-wire', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
+                'server_rejects_plugin_ids_from_other_packages_or_connections'], selected=selected)
+            if args.chat_package:
+                selected['EKDYS_TEST_CHAT_CLIENT'] = str(args.chat_package.resolve(strict=True))
+                run('account-plugins', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
+                    'accounts::devices::remote::plugins::', '--', '--ignored'], selected=selected)
+        return
+
+    if args.flutter is None:
+        parser.error('--flutter is required for client builds and UI checks')
+    flutter = args.flutter.resolve(strict=True)
     flutter_command = [flutter, '--suppress-analytics']
+    prepare_localization()
     write_client_metadata(APP)
     run('flutter-version', [*flutter_command, '--version', '--machine'], APP, timeout=30)
     if args.mode == 'prepare':
@@ -155,26 +185,6 @@ def main():
         return
     cargo = rust['CARGO']
     target_root = cargo_target_dir(rust)
-    if args.mode == 'account':
-        if sys.platform != 'darwin':
-            raise SystemExit('The native account adapter currently requires macOS')
-        probe = EVIDENCE/'account-gui-probe'
-        run('account-swift', ['swiftc', '-O', '-o', probe,
-            APP/'apple/AccountChannel.swift', APP/'apple/AccountExchange.swift',
-            APP/'macos/Runner/AccountSession.swift', ROOT/'tests/platform/account/macos_session.swift'])
-        run('account-cli', [cargo, 'build', '--locked', '-p', 'ekdys-cli'], selected=rust)
-        selected = dict(rust, EKDYS_TEST_CLI=str(target_root/'debug/ekdys-cli'),
-                        EKDYS_TEST_ACCOUNT_GUI=str(probe))
-        run('account-server', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
-            'accounts::devices::remote::password::',
-            '--', '--ignored', '--test-threads=1'], selected=selected)
-        run('account-plugin-wire', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
-            'server_rejects_plugin_ids_from_other_packages_or_connections'], selected=selected)
-        if args.chat_package:
-            selected['EKDYS_TEST_CHAT_CLIENT'] = str(args.chat_package.resolve(strict=True))
-            run('account-plugins', [cargo, 'test', '--locked', '-p', 'ekdys-server', '--test', 'startup',
-                'accounts::devices::remote::plugins::', '--', '--ignored'], selected=selected)
-        return
     if args.mode in ('check', 'ui'):
         if args.mode == 'check':
             run('rust-format', [cargo, 'fmt', '-p', 'ekdys-cli', '--', '--check'], selected=rust)

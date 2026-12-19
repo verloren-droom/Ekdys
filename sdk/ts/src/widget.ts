@@ -3,9 +3,13 @@
 import { isDeviceOperation, type Capability, type DeviceOperation } from "./manifest.js";
 import { MAX_WIDGET_ATTACHMENT_COUNT } from "./attachment.js";
 import { parseJsonValue, type JsonValue } from "./json.js";
-import { MAX_HTTPS_ARGUMENT_BYTES, MAX_LOCALIZED_LANGUAGES, MAX_PLUGIN_INPUT_BYTES, boundedText, displayTitle, hasExactFields, isLanguageCode, shortIdentifier, utf8Bytes } from "./validation.js";
+import { MAX_HTTPS_ARGUMENT_BYTES, MAX_PLUGIN_INPUT_BYTES, boundedText, displayTitle, hasExactFields, shortIdentifier, utf8Bytes } from "./validation.js";
+import { isLocaleTag } from "./locale.js";
+import { isWidgetLabel } from "./widget-text.js";
 
 export const WIDGET_VERSION = 1 as const;
+export const MAX_WIDGET_ITEMS = 12;
+export const MAX_WIDGET_LIST_VIEW_BYTES = 15 * 1024;
 type ActionLabel = { id: string; label: string };
 export type WidgetAttachments = { pageTransfer?: boolean; send: string; read: string; label: string; maxBytes: number | null; maxCount: number; formats: string[] };
 const actionIcons = ["add", "personAdd", "groupAdd", "inbox", "refresh", "more", "search", "history", "latest", "bell", "bellOff", "terminal", "tune", "key", "globe"] as const;
@@ -50,7 +54,7 @@ export type WidgetDialog = {
   title: string;
   closeAction: string;
 } & (
-  | { submitLabel: string; blocked: boolean; picker?: { filterLabel: string; selectionLabel: string }; tabs?: never; menu?: never }
+  | { submitLabel: string; blocked: boolean; picker?: { filterLabel: string; selectionLabel: string; selected: string[] }; tabs?: never; menu?: never }
   | { submitLabel?: never; blocked?: never; picker?: never; tabs?: { actions: string[]; selected: string }; menu?: true }
 );
 export type WidgetLocalization = {
@@ -152,10 +156,9 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
   if (has("trayLabel") && !displayTitle(view.trayLabel)) invalid();
   if (has("localizations")) {
     const raw = view.localizations;
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw) ||
-        Object.keys(raw).length > MAX_LOCALIZED_LANGUAGES) invalid();
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) invalid();
     for (const [language, value] of Object.entries(raw)) {
-      if (!isLanguageCode(language)) invalid();
+      if (!isLocaleTag(language)) invalid();
       const fields = ["text", "trayLabel", "navigationLabel", "navigationEmptyText", "labels"]
         .filter(field => value !== null && typeof value === "object" && Object.hasOwn(value, field));
       const labels = object(value, fields);
@@ -164,10 +167,8 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
       if (fields.includes("labels")) {
         const overrides = labels.labels;
         if (overrides === null || typeof overrides !== "object" || Array.isArray(overrides) ||
-            Object.keys(overrides).length > 32 ||
             Object.entries(overrides).some(([key, label]) =>
-              key.length > 48 || !/^[a-z]/u.test(key) ||
-              /[^a-z0-9.-]/u.test(key) || !displayTitle(label))) invalid();
+              !isWidgetLabel(key) || !displayTitle(label))) invalid();
       }
     }
   }
@@ -253,7 +254,7 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
         !Number.isSafeInteger(attachments.maxBytes) || attachments.maxBytes < 1)))) invalid();
   const isItemAction = (id: string) => menuIds.has(id) || quoteIds.has(id) || id === attachments?.send || id === attachments?.read;
   if (has("items")) {
-    if (!Array.isArray(view.items) || view.items.length > 12) invalid();
+    if (!Array.isArray(view.items) || view.items.length > MAX_WIDGET_ITEMS) invalid();
     const ids = new Set<string>();
     const withdrawn = new Set<string>();
     const quotedWithText: string[] = [];
@@ -320,7 +321,8 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
   }
   let navigationId: string | undefined;
   const entryActionIds = new Set<string>();
-  let navigationCount = 0;
+  let navigationIds: Set<string> | undefined;
+  let hasSelection = false;
   if (has("navigation")) {
     const raw = view.navigation!;
     const optional = ["toolbarActions", "headerActions", "entryActions", "recentFirst", "pinned"].filter(key =>
@@ -385,7 +387,8 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
     if (navigation.selected !== null && (typeof navigation.selected !== "string" || !ids.has(navigation.selected))) invalid();
     if (conversation && Array.isArray(view.items) && view.items.length > 0 && navigation.selected === null) invalid();
     navigationId = navigation.id;
-    navigationCount = navigation.items.length;
+    navigationIds = ids;
+    hasSelection = navigation.selected !== null;
   }
   if (has("dialog")) {
     const raw = view.dialog!;
@@ -399,12 +402,15 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
     if (conversation || !displayTitle(dialog.title) || typeof dialog.closeAction !== "string" ||
         !seen.has(dialog.closeAction)) invalid();
     if (form ? navigationId === undefined || !displayTitle(dialog.submitLabel) ||
-        typeof dialog.blocked !== "boolean" || tabs || menu || (!picker && navigationCount > 8) :
+        typeof dialog.blocked !== "boolean" || tabs || menu || (!picker && navigationIds!.size > 8) :
         optional.some(key => key !== "tabs" && key !== "menu")) invalid();
     if (menu && (dialog.menu !== true || tabs || navigationId !== undefined)) invalid();
     if (picker) {
-      const labels = object(dialog.picker!, ["filterLabel", "selectionLabel"]);
-      if (!displayTitle(labels.filterLabel) || !displayTitle(labels.selectionLabel)) invalid();
+      const { filterLabel, selectionLabel, selected } = object(dialog.picker!, ["filterLabel", "selectionLabel", "selected"]);
+      if (!displayTitle(filterLabel) || !displayTitle(selectionLabel) || hasSelection ||
+          (Array.isArray(view.items) && view.items.length > 0) ||
+          !Array.isArray(selected) || selected.length > navigationIds!.size || new Set(selected).size !== selected.length ||
+          selected.some(id => typeof id !== "string" || !navigationIds!.has(id))) invalid();
     }
     if (tabs) {
       const { actions, selected } = object(dialog.tabs!, ["actions", "selected"]);
@@ -417,7 +423,7 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
       (!shortIdentifier(view.syncAction) || seen.has(view.syncAction) || view.syncAction === inputId ||
        view.syncAction === navigationId || isItemAction(view.syncAction) || entryActionIds.has(view.syncAction))) invalid();
   if ((has("navigation") || Array.isArray(view.items) && view.items.length > 0) &&
-      utf8Bytes(JSON.stringify(view)) > 15360) invalid();
+      utf8Bytes(JSON.stringify(view)) > MAX_WIDGET_LIST_VIEW_BYTES) invalid();
   if (has("statusItems")) {
     if (!Array.isArray(view.statusItems) || view.statusItems.length > 4) invalid();
     const ids = new Set<string>();

@@ -3,3 +3,15 @@
 
 # The CLI checks exact package bytes before authorizing fixture execution.
 tests/fixtures/plugins/** text=auto eol=lf
+
+# Translation fingerprints and generated code must match on every build host.
+apps/ekdys-client/i18n/** text eol=lf
+apps/ekdys-client/tool/localize.mjs text eol=lf
+apps/ekdys-client/lib/l10n/messages.g.dart text eol=lf
+sdk/ts/tools/catalog.mjs text eol=lf
+sdk/ts/tools/files.mjs text eol=lf
+sdk/ts/tools/generated.mjs text eol=lf
+sdk/ts/src/json.ts text eol=lf
+sdk/ts/src/locale.ts text eol=lf
+sdk/ts/src/validation.ts text eol=lf
+plugins/*/src/*/i18n/messages.d.ts text eol=lf

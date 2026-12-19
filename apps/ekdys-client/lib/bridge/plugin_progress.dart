@@ -5,21 +5,18 @@ const maxPluginResourcesBytes = 8 * 1024 * 1024;
 const maxPluginArchiveBytes = 10 * 1024 * 1024;
 
 enum PluginStage {
-  checking('pluginProgressChecking'),
-  reading('pluginProgressReading'),
-  manifest('pluginProgressManifest'),
-  source('pluginProgressSource'),
-  resources('pluginProgressResources'),
-  archive('pluginProgressArchive'),
-  verifying('pluginProgressVerifying'),
-  installing('pluginProgressInstalling'),
-  starting('pluginProgressStarting'),
-  opening('pluginProgressOpening'),
-  reviewing('pluginProgressReviewing'),
-  stopping('pluginProgressStopping');
-
-  const PluginStage(this.messageKey);
-  final String messageKey;
+  checking,
+  reading,
+  manifest,
+  source,
+  resources,
+  archive,
+  verifying,
+  installing,
+  starting,
+  opening,
+  reviewing,
+  stopping;
 
   static PluginStage? initial(String operation) => switch (operation) {
     'server_plugin_check_update' ||

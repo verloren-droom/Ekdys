@@ -1,4 +1,5 @@
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/network_policy.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme.dart';
@@ -14,7 +15,112 @@ import 'support/widget_screenshots.dart';
 
 void main() {
   ScreenshotTestBinding();
-  setUpAll(loadClientLanguages);
+  test('merge independent edits and keep conflicting limits as a pair', () {
+    NetworkRules rules(String allow, String deny, int? total, int perIp) =>
+        NetworkRules(
+          allow: [allow],
+          deny: [deny],
+          limits: (total: total, perIp: perIp),
+        );
+    final before = rules('192.0.2.1', '192.0.2.2', 80, 8);
+    final mine = rules('192.0.2.3', '192.0.2.2', null, 128);
+    final current = rules('192.0.2.1', '192.0.2.4', 30, 3);
+    final merged = reviewNetworkChanges(before, mine, current);
+    expect(merged.conflicts, {NetworkField.limits});
+    for (final choice in [merged.current, merged.edited]) {
+      expect(choice.allow, mine.allow);
+      expect(choice.deny, current.deny);
+      expect(() => choice.deny.clear(), throwsUnsupportedError);
+    }
+    expect(merged.current.limits, current.limits);
+    expect(merged.edited.limits, mine.limits);
+    expect(reviewNetworkChanges(before, mine, mine).conflicts, isEmpty);
+    expect(
+      reviewNetworkChanges(before, before, mine).current.matches(mine),
+      isTrue,
+    );
+    expect(
+      reviewNetworkChanges(before, mine, before).current.matches(mine),
+      isTrue,
+    );
+    final rival = rules('192.0.2.5', '192.0.2.6', 50, 4);
+    final both = reviewNetworkChanges(before, merged.edited, rival);
+    expect(both.conflicts, NetworkField.values.toSet());
+    expect(both.current.matches(rival), isTrue);
+    expect(both.edited.matches(merged.edited), isTrue);
+  });
+  test('receipts bind rules to the same deployment and adjacent revision', () {
+    ServerNetworkPolicy policy(
+      int revision, {
+      String scope = 'a',
+      int perIp = 6,
+    }) => ServerNetworkPolicy.parse({
+      'scope': scope * 64,
+      'revision': revision,
+      'rules': {
+        'allow': [],
+        'deny': [],
+        'maxConnections': null,
+        'maxPerIp': perIp,
+      },
+    });
+    final draft = policy(11);
+    expect(policy(11).confirms(draft), isTrue);
+    expect(policy(12).confirms(draft), isTrue);
+    expect(policy(10).confirms(draft), isFalse);
+    expect(policy(13).confirms(draft), isFalse);
+    expect(policy(12, scope: 'b').confirms(draft), isFalse);
+    expect(policy(12, perIp: 7).confirms(draft), isFalse);
+    expect(() => policy(1 << 32), throwsFormatException);
+    expect(() => policy(-1), throwsFormatException);
+  });
+  test(
+    'connection limits reject overflow and preserve canonical decimal input',
+    () {
+      for (final input in [
+        '',
+        '0',
+        '01',
+        ' 1',
+        '+1',
+        '-1',
+        '1.0',
+        '1e2',
+        '4294967296',
+        '42949672951',
+      ]) {
+        expect(parseServerConnectionLimit(input), isNull, reason: input);
+      }
+      for (final value in [1, 8, 9, 256, 4294967295]) {
+        expect(parseServerConnectionLimit('$value'), value);
+      }
+      bool valid(Object? total, Object? perIp) {
+        try {
+          ServerNetworkPolicy.parse({
+            'scope': 'a' * 64,
+            'revision': 1,
+            'rules': {
+              'allow': [],
+              'deny': [],
+              'maxConnections': total,
+              'maxPerIp': perIp,
+            },
+          });
+          return true;
+        } on FormatException {
+          return false;
+        }
+      }
+
+      expect(valid(null, 4294967295), isTrue);
+      expect(valid(4294967295, 4294967295), isTrue);
+      expect(valid(4294967296, 1), isFalse);
+      expect(valid(512, 513), isFalse);
+      expect(valid(null, 0), isFalse);
+      expect(valid(1.0, 1), isFalse);
+      expect(valid(null, true), isFalse);
+    },
+  );
   test('canonical IPv4 rules and private details reject invalid receipts', () {
     expect(canonicalServerNetwork('192.0.2.0/24'), '192.0.2.0/24');
     expect(canonicalServerNetwork('192.0.2.1/32'), '192.0.2.1');
@@ -78,6 +184,7 @@ void main() {
         'resources': null,
         'userDirectory': true,
       };
+      var directoryReads = 0, policyReads = 0, detailReads = 0;
       var revision = 2;
       var rules = <String, Object?>{
         'allow': ['192.0.2.0/24'],
@@ -86,6 +193,9 @@ void main() {
         'maxPerIp': 4,
       };
       var stale = false;
+      var uncertain = false;
+      var failRead = false;
+      var writes = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'signInAdministrator') {
           return {
@@ -99,17 +209,30 @@ void main() {
         if (action == 'status') return status;
         if (action case {'network-policy': final Map policy}) {
           if (policy['operation'] == 'set') {
+            writes++;
             expect(policy['scope'], 'a' * 64);
             expect(policy['revision'], revision);
             if (stale) {
+              rules = {
+                ...rules,
+                'deny': ['192.0.2.66'],
+                'maxPerIp': 128,
+              };
+              revision++;
               return {'state': 'rejected', 'code': 'network_policy_changed'};
             }
             rules = Map.from(policy['rules']);
             revision++;
+            if (uncertain) {
+              throw PlatformException(code: 'account_management_unknown');
+            }
+          } else if (failRead) {
+            throw PlatformException(code: 'account_management_timeout');
           }
           return {'scope': 'a' * 64, 'revision': revision, 'rules': rules};
         }
-        if (action case {'profile-moderation': _}) {
+        if (action case {'profile-moderation': {'operation': 'policy'}}) {
+          policyReads++;
           return {
             'revision': 0,
             'avatar_review': false,
@@ -118,6 +241,7 @@ void main() {
           };
         }
         if (action case {'users': _}) {
+          directoryReads++;
           return {
             'state': 'listed',
             'next': null,
@@ -131,6 +255,7 @@ void main() {
           return {'id': deletedUser, 'status': 'deleted'};
         }
         if (action case {'user-details': {'user': user}}) {
+          detailReads++;
           return {
             'id': user,
             'enabled': true,
@@ -213,28 +338,109 @@ void main() {
       await tap(find.text(s.cancel));
       expect(revision, 2);
       await tap(find.text(s.serverNetworkPolicy));
-      await tap(find.byKey(ValueKey(s.serverNetworkTotal)));
-      await tap(find.text(s.serverNetworkUnlimited).last);
+      final total = find.byKey(ValueKey(s.serverNetworkTotal));
+      final perIp = find.byKey(ValueKey(s.serverNetworkPerIp));
+      await tester.enterText(total, '1');
+      await tester.pump();
+      expect(tester.widget<TextField>(perIp).controller!.text, '1');
+      await tester.enterText(total, '512');
+      await tester.pump();
+      expect(tester.widget<TextField>(perIp).controller!.text, '4');
+      await tester.enterText(perIp, '513');
+      await tester.pump();
+      expect(find.text(s.serverNetworkLimitInvalid), findsOneWidget);
+      expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
+      await tester.enterText(perIp, '256');
+      await tester.pump();
+      await tap(button(s.save));
+      expect(revision, 3);
+      expect(rules['maxConnections'], 512);
+      expect(rules['maxPerIp'], 256);
+      await tap(find.text(s.serverNetworkPolicy));
+      await tap(find.text(s.serverNetworkUnlimited));
+      expect(total, findsNothing);
       await captureWidgetScreenshot(tester, root, 'network-policy');
       await tester.enterText(deny, '192.0.2.23/32');
       await tester.pump();
       await tap(button(s.save));
-      expect(revision, 3);
+      expect(revision, 4);
       expect(rules['maxConnections'], isNull);
-      expect(rules['maxPerIp'], 4);
+      expect(rules['maxPerIp'], 256);
       expect(rules['deny'], ['192.0.2.23']);
       expect(find.byType(AlertDialog), findsNothing);
       await tap(find.text(s.serverNetworkPolicy));
       stale = true;
+      final allow = find.widgetWithText(TextField, s.serverNetworkAllow);
+      await tester.enterText(allow, '192.0.2.0/25');
       await tester.enterText(deny, '');
       await tester.pump();
       await tap(button(s.save));
       expect(find.text(s.serverNetworkChanged), findsOneWidget);
+      expect(
+        find.text(s.serverNetworkCurrentValue('192.0.2.66')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(s.serverNetworkDraftValue(s.serverNetworkEmpty)),
+        findsOneWidget,
+      );
+      expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
+      expect(writes, 3);
+      expect(tester.widget<TextField>(deny).controller!.text, '192.0.2.66');
+      expect(tester.widget<TextField>(allow).controller!.text, '192.0.2.0/25');
+      expect(tester.widget<TextField>(perIp).controller!.text, '128');
+      stale = false;
+      await tap(find.text(s.serverNetworkUseEdits));
+      expect(tester.widget<TextField>(deny).controller!.text, isEmpty);
+      expect(writes, 3);
+      await tap(button(s.save));
+      expect(writes, 4);
+      expect(rules['deny'], isEmpty);
+      expect(rules['allow'], ['192.0.2.0/25']);
+      expect(rules['maxPerIp'], 128);
+
+      await tap(find.text(s.serverNetworkPolicy));
+      uncertain = true;
+      failRead = true;
+      await tester.enterText(deny, '192.0.2.99');
+      await tester.pump();
+      await tap(button(s.save));
+      expect(writes, 5);
+      expect(find.text(s.serverNetworkReadFailed), findsOneWidget);
+      expect(find.text(s.accountManagementUnknown), findsOneWidget);
+      expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
+      failRead = false;
+      await tap(find.text(s.serverNetworkRetry));
+      expect(writes, 5);
+      expect(find.text(s.serverNetworkVerified), findsOneWidget);
       expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
       await tap(find.text(s.cancel));
+      uncertain = false;
+
+      final proposed = {
+        ...rules,
+        'allow': ['192.0.2.45'],
+      };
+      final update = ServerNetworkPolicy.parse({
+        'scope': 'a' * 64,
+        'revision': revision,
+        'rules': proposed,
+      });
+      final submitted = account.management!.networkPolicy(update: update);
+      (proposed['allow'] as List).clear();
+      proposed['maxPerIp'] = 0;
+      expect(await submitted, isNotNull);
+      expect(rules['maxPerIp'], 128);
+      expect(rules['allow'], ['192.0.2.45']);
       await tap(find.byKey(const ValueKey('open-serverUsers')));
-      await tap(find.text(s.loadServerUsers));
+      expect((directoryReads, policyReads, detailReads), (1, 0, 0));
+      expect(find.text(s.avatarReviewQueue), findsNothing);
+      await tap(find.text(s.profileModeration));
+      expect(find.text(s.avatarReviewQueue), findsOneWidget);
+      expect((directoryReads, policyReads, detailReads), (1, 1, 0));
+      await tap(find.text(s.profileModeration));
       await tap(find.text(user));
+      expect((directoryReads, policyReads, detailReads), (1, 1, 1));
       expect(find.text('lin@example.test'), findsOneWidget);
       expect(find.text('192.0.2.17\n198.51.100.28'), findsOneWidget);
       await captureWidgetScreenshot(tester, root, 'user-connections');

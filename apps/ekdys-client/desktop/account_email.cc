@@ -87,8 +87,10 @@ std::string AccountEmail::Countdown(std::string text) const {
   if (seconds <= 0) return {};
   auto time = std::to_string(seconds / 60) + (seconds % 60 < 10 ? ":0" : ":") +
               std::to_string(seconds % 60);
-  const auto marker = text.find("{time}");
-  if (marker != std::string::npos) text.replace(marker, 6, time);
+  for (auto marker = text.find("{time}"); marker != std::string::npos;
+       marker = text.find("{time}", marker + time.size())) {
+    text.replace(marker, 6, time);
+  }
   return text;
 }
 

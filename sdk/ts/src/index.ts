@@ -74,8 +74,9 @@ export {
   type PluginContribution,
   type ExtensionRegistration,
 } from "./contribution.js";
-export { displayTitle, isLanguageCode, MAX_LOCALIZED_LANGUAGES, utf8Bytes, validUnicode } from "./validation.js";
-export { createLanguageTable, languageMessages, languageAlternatives, formatMessage, type LanguageTable } from "./language.js";
+export { displayTitle, utf8Bytes, validUnicode } from "./validation.js";
+export { isLocaleTag, matchLocale, type Localization } from "./locale.js";
+export { localizeWidget, type MessageKey, type WidgetMessage, type WidgetText, type WidgetTextField } from "./widget-text.js";
 
 export {
   WIDGET_ATTACHMENT_PART_CHARS,
@@ -90,6 +91,8 @@ export {
 } from "./attachment.js";
 export {
   WIDGET_VERSION,
+  MAX_WIDGET_ITEMS,
+  MAX_WIDGET_LIST_VIEW_BYTES,
   type WidgetAttachments,
   WidgetValidationError,
   parseWidgetSnapshot,
@@ -136,6 +139,7 @@ export {
   type EventResult,
 } from "./event.js";
 export {
+  MAX_DATA_VALUE_BYTES,
   MAX_RECORD_BYTES,
   MAX_RECORD_RANGE_BYTES,
   DataValidationError,
@@ -150,6 +154,7 @@ export {
   type StorageTransform,
   type DataHandler,
   type ManagementDirectory,
+  type ManagementDescription,
   type DataRangeResult,
   type DataFailureResult,
   type DataResult,

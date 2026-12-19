@@ -16,7 +16,6 @@ import 'support/widget_screenshots.dart';
 
 void main() {
   ScreenshotTestBinding();
-  setUpAll(loadClientLanguages);
 
   testWidgets(
     'administrator pages, filters and confirms clearing matching logs',

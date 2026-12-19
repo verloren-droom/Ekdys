@@ -367,7 +367,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     final session = connection.session;
     final strings = widget.strings;
     return ServerPluginAdministration(
-      key: ValueKey((session, target, strings.selectedLanguage.locale)),
+      key: ValueKey((session, target)),
       current: () =>
           connection.session == session &&
           administrationTarget(connection) == target,
@@ -514,6 +514,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                 ClientPage.registrationMailTemplate ||
                 ClientPage.registrationApplications when approvals => [
                   RegistrationApprovals(
+                    key: ValueKey((connection.management, widget.page)),
                     connection: connection,
                     strings: s,
                     page: widget.page,

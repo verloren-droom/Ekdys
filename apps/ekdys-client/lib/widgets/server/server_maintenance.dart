@@ -269,8 +269,8 @@ class _ServerMaintenancePanelState extends State<ServerMaintenancePanel> {
             ),
             Text(
               s.operationDeliveryCount(
-                plan['confirmed'] as int,
-                plan['recipients'] as int,
+                seen: plan['confirmed'] as int,
+                total: plan['recipients'] as int,
               ),
             ),
             Wrap(

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseWidgetSnapshot } from "@ekdys/plugin-sdk";
+import { MAX_WIDGET_ITEMS, MAX_WIDGET_LIST_VIEW_BYTES, parseWidgetSnapshot } from "@ekdys/plugin-sdk";
 import { loadHandler } from "./bundle.mjs";
 
 export function checkPreview(source) {
@@ -23,7 +23,12 @@ export function checkPreview(source) {
   const found = render("search-text", "ＨＥＬＬＯ");
   assert.deepEqual(found.navigation.items.map(item => item.id), ["m3", "m2", "more"]);
   assert.deepEqual(render().navigation, found.navigation);
-  assert.deepEqual(render("search-match", "more").navigation.items.map(item => item.id), ["m1"]);
+  assert.equal(found.trayLabel, "Search messages");
+  assert.equal(found.localizations.zh.labels["entry.more"], "更早的结果");
+  const last = render("search-match", "more");
+  assert.deepEqual(last.navigation.items.map(item => item.id), ["m1"]);
+  assert.equal(last.localizations.zh.labels["entry.more"], undefined);
+  assert.equal(last.localizations.zh.labels["entry.m1.detail"], undefined);
   assert.equal(render("search-match", "m1").items[0].text, "Hello!");
   render("conversation-options");
   render("search-history");
@@ -71,6 +76,9 @@ export function checkClient(source) {
   const notificationDirectory = entries => ({entries, incoming: 0, nextAfter: null});
   const baseline = render(null, null, notificationDirectory([firstPeer]));
   assert.equal(baseline.view.notificationAction, undefined);
+  for (const id of ["action.next-page", "action.older-messages", "action.notify-new-messages", "input", "attachments.label"]) {
+    assert.equal(baseline.view.localizations.zh.labels[id], undefined);
+  }
   const freshPeer = {...firstPeer, lastMessageAt: 101, lastMessageSequence: 5, unreadCount: 2};
   const syncEvent = {action: "sync-active-view"};
   const withoutNotifications = checked(JSON.parse(handle({
@@ -187,6 +195,18 @@ export function checkClient(source) {
   assert.equal(retained.view.localizations.en.labels["item.m1.sender"], "Deleted account");
   assert.equal(retained.view.localizations.zh.labels["item.m1.sender"], "已注销账号");
   assert.equal(retained.view.localizations.zh.labels["item.m2.quote-author"], "已注销账号");
+  const formerMember = render(list.state, {action:"conversation", value:list.view.navigation.items[0].id}, {
+    name:"Group", messages:[{sequence:1, sender:"user:"+author, text:"Original"}],
+    deletedAccountIds:["user:"+author], members:[], unreadCount:0,
+    readThrough:1, nextBefore:null, nextAfter:null, latestSequence:1,
+  });
+  const replyToFormer = checked(JSON.parse(handle({
+    widgetVersion:1, state:formerMember.state, account,
+    event:{action:"send-message", value:"Reply", quote:{id:"m1", range:{start:0,end:1}}},
+    accountResult:{status:"committed",value:JSON.stringify({sequence:2,status:"sent"})},
+  })).payload);
+  assert.equal(replyToFormer.view.localizations.zh.labels["item.m2.quote-author"],"已注销账号");
+  assert.equal(replyToFormer.view.items[1].quote.text, "O");
   const sync = selected.view.syncAction;
   assert.deepEqual(JSON.parse(intent(selected, sync).accountRequest),
     {operation: "conversation_window", group: id, before: null});
@@ -212,7 +232,40 @@ export function checkClient(source) {
   });
   assert.equal(changedWhileOpen.view.navigation.selected, null);
   const menu = snapshot => checked(intent(snapshot, "conversation-options"));
+  const peers = Array.from({length:16}, (_, i) => ({
+    peer: "user:" + (i+1).toString(16).padStart(32,"0"), status:"friend", friendship:i+1,
+  }));
+  const firstFriends = {entries:peers.slice(0,12),nextAfter:peers[11].peer};
+  const opened = checked(reply(selected,"create-group","read",firstFriends));
+  assert.deepEqual(opened.view.dialog.picker.selected, []);
+  assert.equal(opened.view.navigation.items.length, 12);
+  assert.equal(opened.view.actions.at(-1).id, "more-friends");
+  assert.equal(opened.view.items, undefined);
+  assert.equal(opened.view.localizations.zh.labels["entry.groups"], undefined);
+  let choosing = checked(intent(opened, "select-member", "f1"));
+  choosing = checked(intent(choosing, "select-member", "f0"));
+  const unchanged = structuredClone(choosing);
+  const more = JSON.parse(intent(choosing, "more-friends").accountRequest);
+  assert.deepEqual(more, {operation:"friend_list",status:"friend",after:firstFriends.nextAfter});
+  for (const entries of [[peers[11]], [peers[13], peers[12]], [peers[12], peers[12]]]) {
+    assert.deepEqual(reply(choosing, "more-friends", "read", {entries,nextAfter:null}),
+      {actionRejected:true});
+  }
+  assert.deepEqual(choosing, unchanged);
+  choosing = checked(reply(choosing, "more-friends", "read", {entries:peers.slice(12),nextAfter:null}));
+  assert.deepEqual(choosing.view.dialog.picker.selected, ["f1","f0"]);
+  assert.equal(choosing.view.localizations.zh.labels["action.more-friends"], undefined);
+  for (let i=2; i<15; ++i) choosing = checked(intent(choosing, "select-member", "f"+i));
+  assert.deepEqual(intent(choosing, "select-member", "f15"), {actionRejected:true});
+  const longName = '"'.repeat(80);
+  const create = intent(choosing, "group-name", longName).accountRequest;
+  assert(Buffer.byteLength(create) > 512 && Buffer.byteLength(create) <= 2048);
+  assert.deepEqual(JSON.parse(create).invitees,[peers[1],peers[0], ...peers.slice(2,15)].map(p=>p.peer));
+  assert.equal(checked(intent(choosing, "select-member", "f1")).view.dialog.picker.selected.length,14);
   const add = checked(intent(selected, "add-contacts"));
+  assert.equal(add.state.friends, undefined);
+  assert.equal(add.view.localizations.zh.labels["dialog.filter"], undefined);
+  assert.equal(add.view.localizations.zh.labels["action.more-contact-results"], undefined);
   assert.deepEqual(add.view.badge, selected.view.badge);
   assert.deepEqual(JSON.parse(intent(add, "contact-query", "BBB").accountRequest),
     {operation: "friend_list", query: "bbb", after: null});
@@ -294,11 +347,14 @@ export function checkClient(source) {
   const details = render(options.state,{action:"group-details"},memberDetails);
   assert.equal(details.view.items[1].text,"Owner · User-"+author.slice(0, 8));
   assert.equal(details.view.localizations.zh.labels["item.member-0"],"群主 · User-"+author.slice(0, 8));
+  assert.equal(details.view.localizations.zh.labels["dialog.title"], undefined);
+  assert.equal(details.view.localizations.zh.labels["input"], undefined);
   assert(details.view.actions.some(action => action.id === "leave-group"));
   assert.deepEqual(intent(details,"rename-group"),{actionRejected:true});
   assert.deepEqual(intent(details,"disband-group"),{actionRejected:true});
   const leaving = parseWidgetSnapshot(JSON.stringify(intent(details,"leave-group")));
   assert.deepEqual(JSON.parse(intent(leaving,"confirm-group-exit").accountRequest),{operation:"group_leave",group:id});
+  assert.equal(leaving.view.localizations.zh.labels["item.member-0"], undefined);
   const cancelled = parseWidgetSnapshot(JSON.stringify(intent(leaving,"cancel-group-edit")));
   assert.deepEqual(cancelled.view.items,details.view.items);
   const left = parseWidgetSnapshot(JSON.stringify(JSON.parse(handle({
@@ -409,6 +465,48 @@ export function checkClient(source) {
   const returned = render(combined.state, { action: "newer-messages" }, page(15, 16));
   assert.deepEqual(returned.view.items.map(({ id }) => id), ["m15", "m16"]);
   assert(!returned.view.actions.some(({ id }) => id === "newer-messages"));
+  function history(first, last, body) {
+    const result = page(first, last);
+    for (const message of result.messages) message.text = body;
+    return result;
+  }
+  function fillHistory(body) {
+    let current = render(next.state, {action: "latest-messages"}, history(15, 16, body));
+    for (let first = 13; first >= 1; first -= 2) {
+      current = render(current.state, {action: "older-messages"}, history(first, first + 1, body));
+      assert(Buffer.byteLength(JSON.stringify(current.view)) <= MAX_WIDGET_LIST_VIEW_BYTES);
+      assert.equal(current.view.items[0].id, "m" + first);
+      assert.deepEqual(current.view.items.map(row => row.id), current.state.messages.map(row => row.id));
+    }
+    return current;
+  }
+  // The same number of input bytes can consume different amounts on the wire.
+  // Short unescaped rows fill the window, while quoted rows leave a cursor.
+  const plain = fillHistory("x".repeat(576));
+  assert.equal(plain.view.items.length, MAX_WIDGET_ITEMS);
+  const escaped = '"'.repeat(576);
+  let cursor = fillHistory(escaped);
+  assert(cursor.view.items.length < MAX_WIDGET_ITEMS);
+  assert.equal(cursor.state.nextBefore, null);
+  const visible = cursor.view.items.map(row => row.id);
+  while (cursor.state.nextNewer !== null) {
+    const after = JSON.parse(intent(cursor, "newer-messages").accountRequest).after;
+    assert.equal(after, visible.length);
+    cursor = render(cursor.state, {action:"newer-messages"},
+      history(after + 1, Math.min(16, after + 2), escaped));
+    visible.push(...cursor.view.items.map(row => row.id));
+  }
+  assert.deepEqual(visible, Array.from({length:16}, (_,i) => "m" + (i + 1)));
+  const sentTail = render(plain.state, {action:"latest-messages"}, history(15, 16, escaped));
+  let tail = sentTail;
+  for (let sequence = 17; sequence <= 28; sequence++) {
+    tail = render(tail.state, {action:"send-message", value:escaped}, {status:"sent", sequence});
+    assert.equal(tail.view.items.at(-1).id, "m" + sequence);
+    assert.equal(tail.state.nextNewer, null);
+  }
+  assert(tail.view.items.length < MAX_WIDGET_ITEMS);
+  assert.equal(JSON.parse(intent(tail, "older-messages").accountRequest).before,
+    29 - tail.view.items.length);
   const incoming = selected.view.items[0];
   const revoked = JSON.parse(handle({widgetVersion:1,state:selected.state,account,event:{action:"latest-messages"},
     accountResult:{status:"denied"}})).payload;

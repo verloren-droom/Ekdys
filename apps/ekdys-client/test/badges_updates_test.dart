@@ -60,7 +60,6 @@ const info = ClientBuildInfo(
 void main() {
   if (screenshotDirectory.isNotEmpty) ScreenshotTestBinding();
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   test(
     'badge aggregation keeps count and attention and ignores cleared items',

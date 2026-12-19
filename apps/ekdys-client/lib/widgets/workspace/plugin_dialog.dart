@@ -91,6 +91,17 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
     final empty =
         widget.localization?.navigationEmptyText ?? navigation.emptyText;
 
+    final secondaryActions = [
+      for (final action in view.actions)
+        if (action.id != dialog.closeAction)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: widget.busy ? null : () => widget.onAction(action),
+              child: Text(_label('action.${action.id}', action.label)),
+            ),
+          ),
+    ];
     final submit = ValueListenableBuilder(
       valueListenable: _draft,
       builder: (context, draft, _) => FilledButton(
@@ -173,17 +184,7 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
                   dialog.submitLabel == null)
                 Text(empty),
               for (final item in entries) Text(item.text!),
-              for (final action in view.actions)
-                if (action.id != dialog.closeAction)
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton(
-                      onPressed: widget.busy
-                          ? null
-                          : () => widget.onAction(action),
-                      child: Text(_label('action.${action.id}', action.label)),
-                    ),
-                  ),
+              ...secondaryActions,
             ],
           )
         : LayoutBuilder(
@@ -225,7 +226,10 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
                               title: OverflowLabel(
                                 _label('entry.${entry.id}', entry.label),
                               ),
-                              selected: entry.id == navigation.selected,
+                              selected: picker.selected.containsKey(entry.id),
+                              trailing: picker.selected.containsKey(entry.id)
+                                  ? const Icon(Icons.check, size: 18)
+                                  : null,
                               onTap: widget.busy
                                   ? null
                                   : () => widget.onSelect(entry.id),
@@ -234,6 +238,7 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
                       );
                     },
                   ),
+                  ...secondaryActions,
                 ],
               );
               final details = Column(
@@ -245,7 +250,8 @@ class _PluginDialogPanelState extends State<PluginDialogPanel> {
                     _label('dialog.selection', picker.selectionLabel),
                     style: typography.labelLarge,
                   ),
-                  for (final item in entries) Text(item.text!),
+                  for (final entry in picker.selected.values)
+                    Text(_label('entry.${entry.id}', entry.label)),
                   if (note.isNotEmpty) Text(note),
                   Align(
                     alignment: AlignmentDirectional.centerEnd,

@@ -84,6 +84,13 @@ enum AccountManagement {
     return AccountExchange.validSubject(login) ? login : nil
   }
 
+  // Flutter boxes booleans and floating-point values as NSNumber too.
+  private static func unsigned32(_ raw: Any?) -> UInt32? {
+    guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(number) else { return nil }
+    return UInt32(exactly: number)
+  }
+
   static func validAction(_ action: Any) -> Bool {
     if let action = action as? String { return ["status", "restart", "start", "stop", "check-native-update"].contains(action) }
     if let publication = action as? [String: [UInt8]], publication.count == 1,
@@ -166,10 +173,10 @@ enum AccountManagement {
       if change["operation"] as? String == "read" { return change.count == 1 }
       guard change["operation"] as? String == "set", change.count == 4,
             let scope = change["scope"] as? String, AccountChannel.hex(scope, length: 32) != nil,
-            let revision = change["revision"] as? Int, UInt32(exactly: revision) != nil,
+            unsigned32(change["revision"]) != nil,
             let rules = change["rules"] as? [String: Any], rules.count == 4,
-            let perIP = rules["maxPerIp"] as? Int, (1...8).contains(perIP),
-            rules["maxConnections"] is NSNull || (rules["maxConnections"] as? Int).map({ (perIP...8).contains($0) }) == true,
+            let perIP = unsigned32(rules["maxPerIp"]), perIP > 0,
+            rules["maxConnections"] is NSNull || unsigned32(rules["maxConnections"]).map({ $0 >= perIP }) == true,
             let allow = rules["allow"] as? [String], let deny = rules["deny"] as? [String]
       else { return false }
       return [allow, deny].allSatisfy { $0.count <= 32 && $0.allSatisfy { (1...18).contains($0.utf8.count) } }
@@ -177,7 +184,7 @@ enum AccountManagement {
     if let change = envelope["file-transfer-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
       guard change["operation"] as? String == "set", change.count == 4,
-            let revision = change["revision"] as? Int, UInt32(exactly: revision) != nil,
+            unsigned32(change["revision"]) != nil,
             change["enabled"] is Bool, let text = change["maxBytes"] as? String,
             let limit = UInt64(text), limit > 0, String(limit) == text else { return false }
       return true
@@ -186,7 +193,7 @@ enum AccountManagement {
       switch change["operation"] as? String {
       case "policy", "pending": return change.count == 1
       case "configure":
-        guard change.count == 5, let revision = change["revision"] as? Int, UInt32(exactly: revision) != nil,
+        guard change.count == 5, unsigned32(change["revision"]) != nil,
               change["avatar_review"] is Bool, change["nickname_filter"] is Bool,
               let words = change["words"] as? [String] else { return false }
         return words.count <= 32 && words.allSatisfy { (1...48).contains($0.utf8.count) }

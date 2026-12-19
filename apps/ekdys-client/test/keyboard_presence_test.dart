@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadClientLanguages);
 
   for (final platform in [
     TargetPlatform.android,
