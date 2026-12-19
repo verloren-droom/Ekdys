@@ -2,14 +2,15 @@
 use crate::process_name::Role as ProcessRole;
 use ekdys_executor::with_launch;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::sys::socket::{MsgFlags, recv};
 use std::{
     ffi::OsString,
     io::{Read, Write},
     net::Shutdown,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, OwnedFd},
     os::unix::net::UnixStream,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -109,16 +110,12 @@ impl Process {
         if Instant::now() >= deadline {
             return Err("management_deadline");
         }
-        // Child diagnostics are never forwarded as an arbitrary remote result.
+        // Leave the first line intact for the supervisor's fixed failure classification.
         let mut byte = Zeroizing::new([0; 1]);
-        match self.diagnostic.read(&mut *byte) {
+        match recv(self.diagnostic.as_raw_fd(), &mut *byte, MsgFlags::MSG_PEEK) {
             Ok(0) => (),
             Ok(_) => return Err("management_service_failed"),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                ) => {}
+            Err(nix::errno::Errno::EAGAIN | nix::errno::Errno::EINTR) => {}
             Err(_) => return Err("management_process_io"),
         }
         Ok(())
@@ -189,16 +186,49 @@ impl Process {
             }
         }
     }
-    pub fn running(&mut self) -> Result<(), &'static str> {
-        match self
-            .child
+    pub fn exit_status(&mut self) -> Result<Option<ExitStatus>, &'static str> {
+        self.child
             .as_mut()
             .ok_or("management_service_stopped")?
             .try_wait()
-        {
-            Ok(None) => Ok(()),
-            _ => Err("management_service_failed"),
+            .map_err(|_| "management_process_io")
+    }
+
+    pub fn failure_code(
+        &mut self,
+        probe_failure: Option<&'static str>,
+    ) -> Result<Option<&'static str>, &'static str> {
+        let status = self.exit_status()?;
+        if status.is_none() && probe_failure.is_none() {
+            return Ok(None);
         }
+        if self.registration_instance.is_some() {
+            return Ok(Some("account_directory_selection_unknown"));
+        }
+        let code = match status {
+            Some(status) if status.success() => "management_service_exited",
+            Some(status) if status.code().is_none() => "management_service_terminated",
+            _ => self
+                .diagnostic_code()
+                .or(probe_failure)
+                .unwrap_or("management_service_failed"),
+        };
+        Ok(Some(code))
+    }
+
+    fn diagnostic_code(&mut self) -> Option<&'static str> {
+        let mut bytes = Zeroizing::new([0; 64]);
+        let size = self.diagnostic.read(&mut *bytes).ok()?;
+        let line = bytes[..size].split_inclusive(|b| *b == b'\n').next()?;
+        Some(match line {
+            b"actor_failed\n" => "actor_failed",
+            b"network_failed\n" => "network_failed",
+            b"network_owner_failed\n" => "network_owner_failed",
+            b"account_listener_failed\n" => "account_listener_failed",
+            b"background_owner_exited\n" => "background_owner_exited",
+            b"worker_deadline_exceeded\n" => "worker_deadline_exceeded",
+            _ => return None,
+        })
     }
     pub fn resources(&mut self, deadline: Instant) -> Option<resources::Usage> {
         // This is the owned child. Its PID cannot be reused before it is reaped.
@@ -270,13 +300,7 @@ impl Process {
     ) -> Result<(), &'static str> {
         loop {
             self.check(deadline, check)?;
-            let status = self
-                .child
-                .as_mut()
-                .ok_or("management_service_stopped")?
-                .try_wait()
-                .map_err(|_| "management_process_io")?;
-            if let Some(status) = status {
+            if let Some(status) = self.exit_status()? {
                 self.child.take();
                 ProcessRole::Standalone.set();
                 return if status.success() {

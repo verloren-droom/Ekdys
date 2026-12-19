@@ -866,6 +866,8 @@ final class ClientStrings {
   String get accountManagementUnknown => _text('accountManagementUnknown');
   String get applicationServiceRunning => _text('applicationServiceRunning');
   String get applicationServiceStopped => _text('applicationServiceStopped');
+  String get applicationServiceFailed => _text('applicationServiceFailed');
+  String get applicationServiceRecovery => _text('applicationServiceRecovery');
   String get refreshServerStatus => _text('refreshServerStatus');
   String get serverAnnouncement => _text('serverAnnouncement');
   String get pluginNotificationPrompt => _text('pluginNotificationPrompt');

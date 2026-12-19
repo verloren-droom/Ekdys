@@ -35,7 +35,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       const channel = MethodChannel('app.ekdys/account');
       const events = [
-        ('management', 'configure-plugin', 'completed', null),
+        ('service', 'service-exit', 'failed', 'management_service_terminated'),
         ('service', 'restart', 'completed', null),
         ('management', 'publish-packages', 'completed', null),
         (
@@ -45,12 +45,7 @@ void main() {
           'registration_mail_sender_unverified',
         ),
         ('management', 'network-policy.set', 'completed', null),
-        (
-          'transport',
-          'management-transport',
-          'failed',
-          'peer_conversation_unknown',
-        ),
+        ('management', 'configure-plugin', 'completed', null),
         ('management', 'announcement.create', 'completed', null),
         ('management', 'maintenance.save', 'completed', null),
         ('management', 'configure-plugin', 'partial', 'permission_denied'),
@@ -88,6 +83,24 @@ void main() {
         }
         if (call.method != 'manageAdministrator') return null;
         final action = call.arguments['action'];
+        if (action == 'status') {
+          return {
+            'state': 'stopped',
+            'serviceFailure': 'management_service_terminated',
+            'generation': 3,
+            'plugins': null,
+            'packageSelection': {
+              'application': {
+                'name': 'dev.ekdys.chat-ts',
+                'version': '0.1.1',
+                'sha256': '01' * 32,
+                'packageBytes': 12288,
+              },
+              'extension': null,
+            },
+            'resources': null,
+          };
+        }
         if (action case {
           'logs': {
             'before': final int? before,
@@ -174,7 +187,7 @@ void main() {
       tester.view.physicalSize = const Size(1080, 690);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await tester.pumpWidget(
+      Future<void> showPage(ClientPage page) => tester.pumpWidget(
         RepaintBoundary(
           key: root,
           child: MaterialApp(
@@ -189,16 +202,17 @@ void main() {
               body: Column(
                 children: [
                   PageHeader(
-                    page: ClientPage.serverLogs,
+                    page: page,
                     strings: s,
                     onOpen: (_) {},
                     padding: const EdgeInsets.all(12),
                   ),
                   Expanded(
                     child: ServerManagementPanel(
+                      key: ValueKey(page),
                       connection: account,
                       strings: s,
-                      page: ClientPage.serverLogs,
+                      page: page,
                       onOpen: (_) {},
                     ),
                   ),
@@ -208,6 +222,13 @@ void main() {
           ),
         ),
       );
+      await showPage(ClientPage.serverManagement);
+      await tester.pumpAndSettle();
+      expect(find.text(s.applicationServiceFailed), findsOneWidget);
+      expect(find.text('management_service_terminated'), findsOneWidget);
+      expect(find.text(s.applicationServiceRecovery), findsOneWidget);
+      await captureWidgetScreenshot(tester, root, 'failure');
+      await showPage(ClientPage.serverLogs);
       await tester.pumpAndSettle();
       Future<void> tap(Finder finder) async {
         await tester.tap(finder);
@@ -215,6 +236,10 @@ void main() {
       }
 
       expect(find.text(s.logCount(events.length)), findsOneWidget);
+      expect(
+        find.textContaining(s.serverLogAction('service-exit')),
+        findsOneWidget,
+      );
       await captureWidgetScreenshot(tester, root, 'desktop');
       await tap(find.text(s.logOlder));
       expect(find.textContaining('#1.14'), findsOneWidget);

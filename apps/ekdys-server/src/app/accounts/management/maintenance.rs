@@ -6,6 +6,9 @@ use ekdys_peer::account::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct Pending {
     id: String,
     action: MaintenanceAction,
@@ -29,7 +32,13 @@ fn rejected(code: &str) -> Value {
     json!({"state":"rejected","code":code})
 }
 impl Supervisor {
-    pub(super) fn wakeup(&self) -> Option<Instant> {
+    pub(super) fn invalidate_maintenance(&mut self) {
+        if let Some(job) = self.pending.take() {
+            self.last_maintenance = Some(json!({"id":job.id,"state":"changed"}));
+        }
+    }
+
+    pub(super) fn maintenance_wakeup(&self) -> Option<Instant> {
         self.pending.as_ref().map(|p| p.next)
     }
     pub(super) fn protects_rule(&self, id: &str) -> bool {
@@ -152,7 +161,10 @@ impl Supervisor {
         reading: &Cell<bool>,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        if self.wakeup().is_none_or(|wake| Instant::now() < wake) {
+        if self
+            .maintenance_wakeup()
+            .is_none_or(|wake| Instant::now() < wake)
+        {
             return Ok(());
         }
         let mut job = self.pending.take().expect("due maintenance");

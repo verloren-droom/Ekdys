@@ -1,5 +1,6 @@
 //! One caller-owned IPv4 connection; shared by peer exchange, package HTTPS and SMTP.
 use std::{
+    io::ErrorKind,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
@@ -15,6 +16,15 @@ pub(crate) use platform::{IoStream, Listener, bind, from_pending, from_socket, p
 pub use platform::{Stream, connect};
 
 pub(crate) const CANCEL_REVIEW_INTERVAL: Duration = Duration::from_millis(25);
+
+/// A pending connection can disappear before accept returns a socket.
+/// Callers recheck shutdown and the original deadline before trying again.
+pub fn retry_accept(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::Interrupted | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+    )
+}
 
 /// Destination policy for package downloads and SMTP submission. LAN transports have separate rules.
 pub fn is_public_ipv4(address: Ipv4Addr) -> bool {
@@ -45,7 +55,18 @@ pub fn first_public_ipv4(endpoints: impl IntoIterator<Item = SocketAddr>) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{first_public_ipv4, is_public_ipv4};
+    use super::{ErrorKind, first_public_ipv4, is_public_ipv4, retry_accept};
+
+    #[test]
+    fn accept_retries_only_interrupts_and_dropped_connections() {
+        assert!(retry_accept(ErrorKind::Interrupted));
+        assert!(retry_accept(ErrorKind::ConnectionAborted));
+        assert!(retry_accept(ErrorKind::ConnectionReset));
+        assert!(!retry_accept(ErrorKind::WouldBlock));
+        assert!(!retry_accept(ErrorKind::PermissionDenied));
+        assert!(!retry_accept(ErrorKind::OutOfMemory));
+        assert!(!retry_accept(ErrorKind::Other));
+    }
 
     #[test]
     fn dns_selection_skips_disallowed_addresses_and_returns_the_validated_ip() {

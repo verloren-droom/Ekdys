@@ -162,7 +162,9 @@ call_error为null只表示本次授权及应用前提检查通过，不承诺队
 
 会话管理命令`revoke session <subject-id>`与`revoke credential <subject-id>`由受信入口直接交网络SessionControl执行，前者只撤销当前会话，后者另使对应引导凭据在本进程内失效，精确命令及限制见[会话契约](event-sessions.md)。它们不占actor控制邮箱，也不修改Engine业务状态或Host授权；其余命令继续走原actor/Engine管理通路，未知命令保持`unknown_control`。网络撤销与dispatch_connected共用原连接close标志，开始及最终提交检查仍有效；结果已提交时不追溯回滚，主体请求号上界不因会话撤销或重新登录清零。网络模块的会话锁失效明确返回管理拒绝，输入监督和原network→actor→control收尾优先级保持。
 
-监听线程独占连接线程句柄，私有连接owner借用原共享停机标志，不维护第二份取消状态。正常停止或接入失败时，结束接入并关闭listener，显式收尾再次确保停机已发布后join所有尚存连接；失败分支或外部监督可更早发布停机。一个连接panic不跳过其余join，返回`network_owner_failed`。监听线程自身panic展开时，owner先发布同一停机信号并join全部登记线程，再允许外层网络退出通知关闭；保留原panic，由主监督器报告`network_failed`，不在析构中打印或再次主动panic。该异常路径停止执行accept，listener句柄随Net随后析构，不宣称在连接join前已关闭。回收不借metrics/session锁，正常显式收尾保留错误；析构仅兜底。协作停机继续依赖连接原有I/O期限和OS调度，不增加join硬期限，也不覆盖abort、强制终止或任意失控线程。
+应用、账号和管理监听器在 `accept` 时遇到系统中断、待接入连接中止或重置，复核取消和原期限后继续接收下一条连接。没有就绪连接时等待可读事件。其他监听错误仍由监听所有者报告。
+
+监听线程独占连接线程句柄，私有连接owner借用原共享停机标志，不维护第二份取消状态。正常停止或监听失败时，结束接入并关闭listener，显式收尾再次确保停机已发布后join所有尚存连接；失败分支或外部监督可更早发布停机。一个连接panic不跳过其余join，返回`network_owner_failed`。监听线程自身panic展开时，owner先发布同一停机信号并join全部登记线程，再允许外层网络退出通知关闭；保留原panic，由主监督器报告`network_failed`，不在析构中打印或再次主动panic。该异常路径停止执行accept，listener句柄随Net随后析构，不宣称在连接join前已关闭。回收不借metrics/session锁，正常显式收尾保留错误；析构仅兜底。协作停机继续依赖连接原有I/O期限和OS调度，不增加join硬期限，也不覆盖abort、强制终止或任意失控线程。
 
 正常停机显式结束扩展lane：停止新输入/投递，废止客户端登记，清空排队、取消在途并join，不执行排队事件，不提交收尾时才得到的成功输出。正常 `worker_cancelled` 不作为停机故障；尚未由轮询消费的其他执行错误保留原静态码，扩展线程panic返回 `extension_panicked`。actor返回该收尾终态，主入口在两个owner均join后保留真实失败，不能仅凭actor线程正常返回就认定退出成功。已经由正常轮询记录的普通扩展失败保持既有诊断语义，不追溯修改之后的正常停机结果；`worker_cleanup_failed`沿上述Engine终止故障保留，始终使收尾失败。Engine析构复用取消/join作为异常展开兜底，不在析构中再次panic，也不代替可返回错误的显式收尾。
 

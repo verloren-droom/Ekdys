@@ -406,6 +406,7 @@ fn exercise_management(cli: Option<&Path>) {
         (path, hash)
     });
     let mut current: Option<Current> = None;
+    let mut offline_authority = None;
     let mut generation = 0;
     let mut publication = [0; 32];
     let mut log_revision = None;
@@ -430,7 +431,7 @@ fn exercise_management(cli: Option<&Path>) {
         Action::Status,
         Action::Restart,
         Action::Status,
-        Action::Status,
+        Action::Start,
         Action::Status,
         Action::SelectPlan([0; 32]),
         Action::Status,
@@ -528,6 +529,11 @@ fn exercise_management(cli: Option<&Path>) {
             _ => {}
         }
         let rollback = step == 27;
+        if step == 13 {
+            // Lose only the application authority. The administrator retains
+            // a separate live authority and must be able to start a new generation.
+            offline_authority = Some(current.take().unwrap().finish());
+        }
         if rollback {
             deployment
                 .fixture
@@ -600,8 +606,10 @@ fn exercise_management(cli: Option<&Path>) {
                 frame(channel.get_mut(), &manifest);
                 let activation = line(&mut channel);
                 let next = selection(&activation, &hash, revision);
-                let authority = if let Some(mut old) = current.take() {
-                    let mut authority = old.finish();
+                let previous = offline_authority
+                    .take()
+                    .or_else(|| current.take().map(|mut old| old.finish()));
+                let authority = if let Some(mut authority) = previous {
                     authority
                         .activate(authority.state().unwrap().generation, next, &|| Ok(()))
                         .unwrap();
@@ -706,6 +714,17 @@ fn exercise_management(cli: Option<&Path>) {
                     value["plugins"]["application"]["call_error"], "plugin_disabled",
                     "step {step}: {value}"
                 );
+            }
+            if step == 13 {
+                assert_eq!(value["state"], "stopped");
+                assert_eq!(value["generation"], generation);
+                assert_eq!(value["serviceFailure"], "current_unavailable");
+                assert!(value["resources"].is_null());
+            }
+            if step == 14 {
+                assert_eq!(value["state"], "ready");
+                assert_eq!(value["generation"], generation);
+                assert!(value.get("serviceFailure").is_none());
             }
             if step == 15 {
                 assert_eq!(value["state"], "ready");

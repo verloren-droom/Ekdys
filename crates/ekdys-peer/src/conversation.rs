@@ -280,12 +280,8 @@ impl Listener {
                         return Ok((stream, permit));
                     }
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                    ) =>
-                {
+                Err(error) if tcp::retry_accept(error.kind()) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     self.wait(control)?
                 }
                 Err(_) => return Err(control.check().err().unwrap_or("peer_accept_failed")),

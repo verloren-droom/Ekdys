@@ -674,8 +674,9 @@ impl<'a> Service<'a> {
                         rearm_listener = false;
                         break;
                     }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    Err(e) if tcp::retry_accept(e.kind()) => {
                         control.check()?;
+                        rearm_listener = true;
                     }
                     Err(_) => return Err(control.check().err().unwrap_or("peer_accept_failed")),
                 }

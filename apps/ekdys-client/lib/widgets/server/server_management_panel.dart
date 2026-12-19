@@ -297,7 +297,9 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       ),
       ServerManagementAction.start => (
         s.startApplicationService,
-        s.applicationServiceStopped,
+        management.status['serviceFailure'] == null
+            ? s.applicationServiceStopped
+            : s.applicationServiceRecovery,
       ),
       ServerManagementAction.status => null,
     };
@@ -600,6 +602,20 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final running = management['state'] == 'ready';
+    final failure = management['serviceFailure'] as String?;
+    final (icon, color, title) = switch ((running, failure)) {
+      (true, _) => (
+        Icons.check_circle_outline,
+        colors.primary,
+        s.applicationServiceRunning,
+      ),
+      (false, null) => (
+        Icons.stop_circle_outlined,
+        colors.onSurfaceVariant,
+        s.applicationServiceStopped,
+      ),
+      _ => (Icons.error_outline, colors.error, s.applicationServiceFailed),
+    };
     final resource = management['resources'] as Map?;
     final cpu = resource?['cpuBasisPoints'] as int?;
     final memory = resource?['residentBytes'] as int?;
@@ -624,23 +640,15 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         children: [
           Row(
             children: [
-              Icon(
-                running
-                    ? Icons.check_circle_outline
-                    : Icons.stop_circle_outlined,
-                color: running ? colors.primary : colors.onSurfaceVariant,
-              ),
+              Icon(icon, color: color),
               const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  running
-                      ? s.applicationServiceRunning
-                      : s.applicationServiceStopped,
-                  style: theme.textTheme.titleLarge,
-                ),
-              ),
+              Expanded(child: Text(title, style: theme.textTheme.titleLarge)),
             ],
           ),
+          if (failure != null) ...[
+            SelectableText(failure, style: TextStyle(color: colors.error)),
+            Text(s.applicationServiceRecovery),
+          ],
           LayoutBuilder(
             builder: (context, constraints) {
               final scale = MediaQuery.textScalerOf(context).scale(14) / 14;

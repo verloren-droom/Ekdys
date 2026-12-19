@@ -18,6 +18,11 @@ Map<String, Object?> _parseManagementStatus(Map value) {
   };
   final advertised = value.keys.where(capabilities.contains);
   final running = value['state'] == 'ready';
+  final failed = value.containsKey('serviceFailure');
+  if (failed) {
+    if (running) throw const FormatException('account_response_invalid');
+    cliErrorCode(value['serviceFailure']);
+  }
   final publication = value['packagePublication'];
   final publishing = value.containsKey('packagePublication');
   final resources = value['resources'];
@@ -41,6 +46,7 @@ Map<String, Object?> _parseManagementStatus(Map value) {
       value.length !=
           5 +
               advertised.length +
+              (failed ? 1 : 0) +
               (publishing ? 2 : 0) +
               (maintenance ? 1 : 0) +
               (hasMailbox ? 1 : 0) ||

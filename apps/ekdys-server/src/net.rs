@@ -318,7 +318,7 @@ impl Net {
                         break;
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if ekdys_peer::tcp::retry_accept(e.kind()) => continue,
                 Err(_) => {
                     self.shared.shutdown.store(true, Ordering::Release);
                     failed = true;

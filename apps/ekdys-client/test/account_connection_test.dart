@@ -498,6 +498,34 @@ void main() {
     });
 
     test(
+      'a service fault is visible only while stopped and clears on recovery',
+      () async {
+        const fault = {'serviceFailure': 'management_service_terminated'};
+        respond = (_) async => {...status, ...fault};
+        await expectLater(
+          management.service(ServerManagementAction.status),
+          throwsFormatException,
+        );
+        expect(management.status, status);
+        respond = (_) async => {
+          ...status,
+          ...fault,
+          'state': 'stopped',
+          'plugins': null,
+        };
+        await management.service(ServerManagementAction.status);
+        expect(management.status['serviceFailure'], fault['serviceFailure']);
+        expect(
+          await management.service(ServerManagementAction.restart),
+          isNull,
+        );
+        respond = (_) async => {...status, 'generation': 2};
+        await management.service(ServerManagementAction.status);
+        expect(management.status['serviceFailure'], isNull);
+      },
+    );
+
+    test(
       'a new login of the same account discards pending calls and counts',
       () async {
         final pending = Completer<Object?>();

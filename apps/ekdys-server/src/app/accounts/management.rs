@@ -237,6 +237,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     )?;
     let mut supervisor = Supervisor {
         process: None,
+        service_failure: None,
         participant_id: owner.id().to_owned(),
         deployment: selected.deployment,
         plan,
@@ -273,10 +274,11 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 break;
             }
             if supervisor
-                .wakeup()
+                .maintenance_wakeup()
                 .is_some_and(|wake| Instant::now() >= wake)
             {
-                let until = (Instant::now() + Duration::from_secs(15)).min(expires);
+                supervisor.observe_service(None)?;
+                let until = (Instant::now() + ekdys_peer::EXCHANGE_TIMEOUT).min(expires);
                 channel.deadline = until;
                 let current = owner.as_ref().ok_or("account_session_closed")?;
                 supervisor.tick(&mut channel, &reading, &|| {
@@ -289,12 +291,15 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                     })
                 })?;
             }
-            service.set_conversation_wakeup(supervisor.wakeup());
+            // Reap an idle service even with no administrator connected. A wakeup
+            // does not consume a request or interrupt an admitted conversation.
+            service.set_conversation_wakeup(supervisor.next_wakeup());
             let outcome = ekdys_server::accounts::AdministratorOwner::serve_management_next(
                 &mut owner,
                 &mut service,
                 |action, current| {
-                    channel.deadline = (Instant::now() + Duration::from_secs(15)).min(expires);
+                    channel.deadline = (Instant::now() + ekdys_peer::EXCHANGE_TIMEOUT).min(expires);
+                    supervisor.observe_service(None)?;
                     if matches!(action, Action::Participant(_)) {
                         let result = supervisor.execute(action, &mut channel, &reading, current);
                         if let Err(code) = result {
@@ -325,6 +330,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 },
             );
             if outcome == Err("peer_service_wakeup") {
+                supervisor.observe_service(None)?;
                 continue;
             }
             if !password_only {
@@ -412,6 +418,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
 struct Supervisor {
     participant_id: String,
     process: Option<Process>,
+    service_failure: Option<&'static str>,
     deployment: [u8; 32],
     plan: Plan,
     generation: u64,
@@ -429,6 +436,32 @@ struct Supervisor {
     password_management: Option<(std::net::SocketAddrV4, AdministratorService)>,
 }
 impl Supervisor {
+    fn next_wakeup(&self) -> Option<Instant> {
+        let maintenance = self.maintenance_wakeup();
+        if self.process.is_none() {
+            return maintenance;
+        }
+        let review = Instant::now() + ekdys_peer::EXCHANGE_TIMEOUT;
+        Some(maintenance.map_or(review, |due| due.min(review)))
+    }
+
+    // A failed read-only status exchange leaves the child stream unusable.
+    // Never recover a submitted change here: its outcome may be unknown.
+    fn observe_service(&mut self, probe_failure: Option<&'static str>) -> Result<(), &'static str> {
+        let Some(child) = self.process.as_mut() else {
+            return Ok(());
+        };
+        let Some(code) = child.failure_code(probe_failure)? else {
+            return Ok(());
+        };
+        child.cleanup()?;
+        self.process.take();
+        self.service_failure = Some(code);
+        self.invalidate_maintenance();
+        self.record("service-exit", "failed", Some(code));
+        Ok(())
+    }
+
     fn directory(&self) -> Option<&UserInspection> {
         if self.managed_directory {
             self.process.as_ref()?.accounts.as_ref()
@@ -500,6 +533,7 @@ impl Supervisor {
                                 | "management_package_selection_mismatch"
                                 | "management_native_update_unavailable"
                                 | "management_service_stopped"
+                                | "management_status_busy"
                                 | "management_plan_mismatch"
                                 | "maintenance_changed"
                                 | "announcement_busy"
@@ -542,9 +576,8 @@ impl Supervisor {
             let source = match action {
                 "supervisor-start" | "supervisor-stop" => "supervisor",
                 "management-transport" | "listener-close" => "transport",
-                "start" | "stop" | "restart" | "status" | "participant" | "service-close" => {
-                    "service"
-                }
+                "start" | "stop" | "restart" | "status" | "participant" | "service-close"
+                | "service-exit" => "service",
                 _ => "management",
             };
             let code = code.filter(|code| {
@@ -606,7 +639,26 @@ impl Supervisor {
                     json!({"state":"plan-selected","hash":encode_hex(&expected),"publication":self.plan.publication_hash()?.map(|hash|encode_hex(&hash))}),
                 )
             }
-            Action::Status => self.status(deadline, check),
+            Action::Status => match self.status(deadline, check) {
+                Err("management_status_busy") => {
+                    Ok(json!({"state":"rejected","code":"management_status_busy"}))
+                }
+                Err(
+                    code @ ("management_service_failed"
+                    | "management_process_io"
+                    | "current_unavailable"
+                    | "current_rejected"
+                    | "current_files_retired"
+                    | "current_files_deadline"
+                    | "management_output_invalid"
+                    | "management_output_limit"),
+                ) if self.process.is_some() => {
+                    check()?;
+                    self.observe_service(Some(code))?;
+                    self.status(deadline, check)
+                }
+                result => result,
+            },
             Action::ClearLogs(cleanup) => Ok(match &mut self.journal {
                 Some(journal) => {
                     journal.cleanup(&cleanup.filter, Some(&cleanup.review), deadline, check)
@@ -629,6 +681,9 @@ impl Supervisor {
                 update.execute(selection, deadline, check)
             }
             Action::Stop | Action::Restart | Action::Start => {
+                if action != Action::Start && self.service_failure.is_some() {
+                    return Ok(json!({"state":"rejected","code":"management_service_stopped"}));
+                }
                 if action != Action::Stop && self.plan.serve.is_none() {
                     return Ok(json!({"state":"rejected","code":"management_application_missing"}));
                 }
@@ -997,7 +1052,9 @@ impl Supervisor {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         let deadline = channel.deadline;
-        let child = self.process.as_mut().ok_or("management_service_stopped")?;
+        let Some(child) = self.process.as_mut() else {
+            return Ok(json!({"state":"rejected","code":"management_service_stopped"}));
+        };
         let command = action.command().ok_or("management_action_invalid")?;
         child.write(format!("{command}\n").as_bytes(), deadline, check)?;
         // Explicit permission prompts and encrypted publication
@@ -1037,11 +1094,22 @@ impl Supervisor {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         let (plugins, resources) = if let Some(child) = self.process.as_mut() {
-            child.running()?;
             child.write(b"status\n", deadline, check)?;
             let line = child
                 .line(deadline, check)?
                 .ok_or("management_service_failed")?;
+            if let Some(code) = line.strip_prefix("control_rejected ") {
+                return Err(match code {
+                    "current_files_busy" | "control_cancelled" | "control_deadline" => {
+                        "management_status_busy"
+                    }
+                    "current_unavailable" => "current_unavailable",
+                    "current_rejected" => "current_rejected",
+                    "current_files_retired" => "current_files_retired",
+                    "current_files_deadline" => "current_files_deadline",
+                    _ => "management_output_invalid",
+                });
+            }
             let plugins = ekdys_core::parse_json(&line).map_err(|_| "management_output_invalid")?;
             if !plugins.is_object() {
                 return Err("management_output_invalid");
@@ -1057,6 +1125,9 @@ impl Supervisor {
             "packageSelection": PackageSelection::read(self.plan.serve.as_deref()).ok(),
             "resources": resources,
         });
+        if let Some(code) = self.service_failure {
+            receipt["serviceFailure"] = code.into();
+        }
         if self.announcements.is_some() {
             receipt["announcements"] = true.into();
         }
@@ -1183,9 +1254,12 @@ impl Supervisor {
                 {
                     return Err("management_output_invalid");
                 }
-                child.running()?;
+                if child.exit_status()?.is_some() {
+                    return Err("management_service_failed");
+                }
                 check()?;
                 self.generation = next;
+                self.service_failure = None;
                 self.plan_changed = false;
                 return Ok(());
             }

@@ -60,6 +60,7 @@ cd ekdys-server
 | 登录与管理 | 在客户端「用户」导入公开连接配置后登录。[图形登录](../../docs/development/local-servers.md#图形登录) · [服务器管理](../../docs/development/local-servers.md#远程管理与受信部署计划) |
 | 查看与清理日志 | 管理员进入「用户 → 服务器管理 → 运行日志」，默认自动跟随最新记录。翻阅历史时暂停，回到顶部或点击播放按钮继续。可组合日期、级别和关键词筛选，输入 `#2.14` 精确查找事件。清理时核对跨页匹配总数。 |
 | 调整日志用量 | `./ekdys-server --help-accounts` 查看参数。在 `--serve-admin` 的密码、邮箱选项之后和公告等选项之前加入 `--log-pages 1024`，重启管理服务生效。 |
+| 应用服务异常停止 | 在「服务器管理」核对故障码，在「运行日志」按 `service-exit` 查找对应代次。确认当前配置和账号目录后点击「启动应用服务」。如出现 `account_directory_selection_unknown`，先由部署者核实目录修订及摘要、重新选定启动计划。原代次的待执行维护计划会失效。 |
 | 配置账号与邮件 | `./ekdys-server setup --help` · [私密终端设置](../../docs/development/private-setup.md) |
 | 签名安装与更新 | `./ekdys-server update --help` · [更新步骤](../../docs/development/updates.md#使用) |
 
