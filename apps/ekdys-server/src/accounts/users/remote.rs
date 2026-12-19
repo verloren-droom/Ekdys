@@ -308,12 +308,7 @@ impl UserDirectory {
             return Err("account_unauthorized");
         }
         let password = std::str::from_utf8(&secret).map_err(|_| "account_unauthorized")?;
-        let session = self.login(
-            &format!("user:{}", encode_hex(&selected.user)),
-            password,
-            started,
-            control,
-        )?;
+        let session = self.login(&encode_user_id(&selected.user), password, started, control)?;
         Ok((session, secret))
     }
 
@@ -397,7 +392,7 @@ impl UserDirectory {
             self.selected_device(selected)?;
             let binding = conversation.account_binding()?;
             let challenge = self.prepare_device_login(
-                &format!("user:{}", encode_hex(&selected.user)),
+                &encode_user_id(&selected.user),
                 selected.generation,
                 &encode_hex(&selected.key),
                 started,
@@ -431,7 +426,7 @@ impl UserDirectory {
         prefix: &[u8],
     ) -> Result<(), &'static str> {
         self.with_session(session, control, |identity, current| {
-            if identity.id() != format!("user:{}", encode_hex(&user)) || identity.role() != "user" {
+            if parse_user_id(identity.id()) != Some(user) || identity.role() != "user" {
                 return Err("account_unauthorized");
             }
             let mut response = prefix.to_vec();
@@ -603,7 +598,7 @@ impl DirectoryAccess<'_> {
                 let credential = Credential::parse(&raw, true)?;
                 drop(raw);
                 if let Some(secret) = credential.password() {
-                    let id = format!("user:{}", encode_hex(&received.user));
+                    let id = encode_user_id(&received.user);
                     let name = mailbox.as_ref().map_or(id.as_str(), |login| login.mailbox);
                     let attempt = self.with(&authentication, |owner| {
                         owner.prepare_password_login(name, Instant::now(), &authentication)

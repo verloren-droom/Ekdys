@@ -94,7 +94,7 @@ impl RecoveryCandidate {
                 .map_err(|_| "user_recovery_unknown")?;
             Ok((
                 ActivatedUser {
-                    id: format!("user:{}", encode_hex(&user)),
+                    id: encode_user_id(&user),
                     selection: replacement.selection,
                     password: Some(replacement.password),
                 },

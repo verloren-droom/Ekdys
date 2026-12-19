@@ -1,5 +1,6 @@
 //! Account-owned profile policy and revision-bound avatar review.
 use super::*;
+use ekdys_core::encoding::write_user_id;
 use ekdys_peer::account::management::{self, ProfileModeration};
 use nix::{
     errno::Errno,
@@ -9,6 +10,7 @@ use nix::{
 use profile::ReviewState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -453,6 +455,19 @@ impl<'a> Profiles<'a> {
         Ok((u8::from(!blocked), true))
     }
 
+    // Authenticate and validate once. Drop the pixels before reading the
+    // nickname or moving on to another account.
+    fn pending_avatar(&self, user: &str) -> Result<Option<(String, usize)>, &'static str> {
+        let record = self.record(user, Field::Avatar)?;
+        let Some((_, ciphertext)) = record.target.read_optional()? else {
+            return Ok(None);
+        };
+        let bytes = record.decrypt(&ciphertext)?;
+        Ok(Portrait::parse(&bytes)?
+            .pending
+            .map(|(id, pixels)| (encode_hex(id), pixels.len())))
+    }
+
     pub(in crate::accounts::users) fn manage(
         &self,
         action: &ProfileModeration,
@@ -488,42 +503,44 @@ impl<'a> Profiles<'a> {
             }),
             Pending => {
                 let mut submissions = Vec::new();
+                let mut subject = String::new();
                 for user in users.iter().filter(|user| user.enabled) {
                     check()?;
-                    let subject = format!("user:{}", encode_hex(&user.id));
-                    if let Some(bytes) = self.record(&subject, Field::Avatar)?.read()?
-                        && let Some((id, _)) = Portrait::parse(&bytes)?.pending
-                    {
-                        submissions.push(encode_hex(id));
+                    write_user_id(&mut subject, &user.id);
+                    if let Some((id, _)) = self.pending_avatar(&subject)? {
+                        submissions.push(id);
                     }
                 }
                 Ok(json!({"submissions": submissions}))
             }
             Queue { after } => {
-                let mut ids = users
+                const PAGE: usize = 8;
+                let after = after.as_deref().and_then(parse_user_id).unwrap_or_default();
+                // Order only the IDs we visit. Whether an account has a
+                // submission is known only after reading its encrypted record.
+                let mut ids: BinaryHeap<_> = users
                     .iter()
-                    .filter(|u| u.enabled)
-                    .map(|u| &u.id)
-                    .collect::<Vec<_>>();
-                ids.sort_unstable();
+                    .filter(|u| u.enabled && u.id > after)
+                    .map(|u| Reverse(&u.id))
+                    .collect();
                 let mut rows = Vec::new();
                 let mut next = None;
-                for id in ids {
-                    let user = format!("user:{}", encode_hex(id));
-                    if after.as_ref().is_some_and(|cursor| user <= *cursor) {
+                let mut user = String::new();
+                while let Some(Reverse(id)) = ids.pop() {
+                    check()?;
+                    write_user_id(&mut user, id);
+                    let Some((submission, bytes)) = self.pending_avatar(&user)? else {
                         continue;
+                    };
+                    if rows.len() == PAGE {
+                        next = rows.last().map(|v: &Value| v["user"].clone());
+                        break;
                     }
-                    let bytes = self
-                        .record(&user, Field::Avatar)?
-                        .read()?
-                        .unwrap_or_default();
-                    if let Some((id, pixels)) = Portrait::parse(&bytes)?.pending {
-                        if rows.len() == 8 {
-                            next = rows.last().map(|v: &Value| v["user"].clone());
-                            break;
-                        }
-                        rows.push(json!({"name":display_name(self, &user)?.as_str(), "user":user, "submission":encode_hex(id), "bytes":pixels.len()}));
-                    }
+                    check()?;
+                    let name = display_name(self, &user)?;
+                    rows.push(json!({
+                        "name":name.as_str(), "user":user, "submission":submission, "bytes":bytes
+                    }));
                 }
                 Ok(json!({"items":rows,"next":next}))
             }
@@ -534,9 +551,8 @@ impl<'a> Profiles<'a> {
                 user, submission, ..
             } => {
                 let action_on_submission = || {
-                    if !users.iter().any(|u| {
-                        Some(u.id) == ekdys_core::encoding::parse_user_id(user) && u.enabled
-                    }) {
+                    let user_id = parse_user_id(user).ok_or(missing)?;
+                    if !users.iter().any(|u| u.id == user_id && u.enabled) {
                         return Err(missing);
                     }
                     let record = self.record(user, Field::Avatar)?;
@@ -767,6 +783,18 @@ mod tests {
         time.set(time.get() + 60);
         assert_eq!(submit(&mut candidate.clone()), 2);
         let first = id();
+        let queue_action = ProfileModeration::Queue { after: None };
+        assert_eq!(
+            store.manage(&queue_action, &active.users, &|| Err("cancelled")),
+            Err("cancelled")
+        );
+        let after = ProfileModeration::Queue {
+            after: Some(user.clone()),
+        };
+        assert_eq!(
+            store.manage(&after, &active.users, &|| panic!("cursor already passed")),
+            Ok(json!({"items":[], "next":null}))
+        );
         assert_eq!(
             manage(ProfileModeration::Pending).unwrap(),
             json!({"submissions":[first]})

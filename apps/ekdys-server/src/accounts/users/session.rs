@@ -108,7 +108,7 @@ impl UserSession {
             instance: Some(instance),
             user,
             identity: UserIdentity {
-                id: format!("user:{}", encode_hex(&user)),
+                id: encode_user_id(&user),
             },
             expires,
             authentication,

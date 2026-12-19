@@ -243,7 +243,7 @@ impl PreparedEmailChange<'_, '_> {
             published = true;
             let active = self.change.owner.0.as_mut().expect("published owner");
             let user = &mut active.users[self.change.index];
-            let id = format!("user:{}", encode_hex(&user.id));
+            let id = encode_user_id(&user.id);
             user.email = std::mem::take(&mut self.change.recipient);
             user.material = self.material;
             user.devices.clear();

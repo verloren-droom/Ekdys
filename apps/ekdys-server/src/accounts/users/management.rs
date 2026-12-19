@@ -134,12 +134,10 @@ impl AdministratorSession {
         let result = self
             .with_current(&|| check(control), |target, deployment, current| {
                 let active = owner.active()?;
+                let id = parse_user_id(&activated.id).ok_or("user_activation_unknown")?;
                 if deployment != &active.deployment
                     || activated.selection.record_hash != encode_hex(&active.hash)
-                    || !active
-                        .users
-                        .iter()
-                        .any(|u| activated.id == format!("user:{}", encode_hex(&u.id)) && u.enabled)
+                    || !active.users.iter().any(|u| u.id == id && u.enabled)
                 {
                     return Err("user_activation_unknown");
                 }

@@ -111,7 +111,7 @@ impl UserDirectory {
             return Err("account_deletion_capacity");
         }
         let user = active.users[index].id;
-        let id = format!("user:{}", encode_hex(&user));
+        let id = encode_user_id(&user);
         let directory = active
             .target
             .directory

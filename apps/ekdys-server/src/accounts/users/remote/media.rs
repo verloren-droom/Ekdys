@@ -122,7 +122,7 @@ impl UserDirectory {
             .map_err(|c| MediaError::new(c, "account_authorize"))?;
         self.selected_user(selected)
             .map_err(|c| MediaError::new(c, "account_authorize"))?;
-        let user = format!("user:{}", encode_hex(&selected.user));
+        let user = encode_user_id(&selected.user);
         if route.shared.is_none() && access.store.context().namespace() != user {
             return Err(MediaError::new(
                 "account_media_namespace_denied",

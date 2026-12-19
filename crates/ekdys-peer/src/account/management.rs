@@ -815,8 +815,7 @@ pub fn execute_public(
     conversation.check_release()?;
     if matches!(login, password::LoginName::Mailbox(_)) {
         let mut status = value;
-        status["accountId"] =
-            format!("user:{}", ekdys_core::encoding::encode_hex(&selected.user)).into();
+        status["accountId"] = ekdys_core::encoding::encode_user_id(&selected.user).into();
         return serde_json::to_vec(&status)
             .map(Zeroizing::new)
             .map_err(|_| "peer_management_protocol");

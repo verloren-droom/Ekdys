@@ -19,6 +19,21 @@ pub fn parse_user_id(value: &str) -> Option<[u8; 16]> {
         .filter(|id| *id != [0; 16])
 }
 
+/// Encode an account ID without allocating an intermediate hex string.
+pub fn encode_user_id(id: &[u8; 16]) -> String {
+    let mut text = String::new();
+    write_user_id(&mut text, id);
+    text
+}
+
+/// Replace a scratch buffer while scanning public account identifiers.
+pub fn write_user_id(text: &mut String, id: &[u8; 16]) {
+    text.clear();
+    text.reserve("user:".len() + 2 * id.len());
+    text.push_str("user:");
+    append_hex(text, id);
+}
+
 /// Decode canonical hex into a caller-sized buffer.
 pub fn decode_hex(value: &str, decoded: &mut [u8]) -> Option<()> {
     fn digit(byte: u8) -> Option<u8> {
@@ -57,6 +72,18 @@ pub fn append_hex(encoded: &mut String, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_text_reuses_the_buffer_and_matches_the_canonical_parser() {
+        let mut text = encode_user_id(&[1; 16]);
+        assert_eq!(text, "user:01010101010101010101010101010101");
+        let capacity = text.capacity();
+        write_user_id(&mut text, &[0xaf; 16]);
+        assert_eq!(text.capacity(), capacity);
+        assert_eq!(parse_user_id(&text), Some([0xaf; 16]));
+        assert!(parse_user_id(&text.to_ascii_uppercase()).is_none());
+        assert!(parse_user_id(&encode_user_id(&[0; 16])).is_none());
+    }
 
     #[test]
     fn canonical_bytes_and_malformed_input_do_not_change_later_decoding() {

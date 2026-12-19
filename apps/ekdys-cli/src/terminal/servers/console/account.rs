@@ -237,7 +237,10 @@ fn commands(
     deadline: Instant,
 ) -> Result<Value, &'static str> {
     let identity = |state| {
-        let mut value = serde_json::json!({"state":state, "id":format!("user:{}", encode_hex(&selection.user)), "role":"user", "authority":encode_hex(&selection.instance), "deployment":encode_hex(&selection.deployment)});
+        let mut value = serde_json::json!({
+            "state":state, "id":ekdys_core::encoding::encode_user_id(&selection.user), "role":"user",
+            "authority":encode_hex(&selection.instance), "deployment":encode_hex(&selection.deployment)
+        });
         if let Some(generation) = generation {
             value["deviceGeneration"] = generation.into();
         } else {

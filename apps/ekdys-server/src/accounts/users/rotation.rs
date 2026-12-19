@@ -156,7 +156,7 @@ impl PreparedPasswordRotation<'_, '_> {
             )?;
             let active = self.owner.0.as_mut().expect("published owner");
             let user = &mut active.users[self.index];
-            let id = format!("user:{}", encode_hex(&user.id));
+            let id = encode_user_id(&user.id);
             user.material = self.replacement.material;
             user.devices.clear();
             let id_bytes = user.id;

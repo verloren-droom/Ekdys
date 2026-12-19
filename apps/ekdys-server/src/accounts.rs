@@ -23,6 +23,7 @@ mod presence;
 mod remote;
 pub use current::AdministratorOwner;
 pub mod mail;
+mod page;
 mod password;
 pub mod registration;
 mod resume;

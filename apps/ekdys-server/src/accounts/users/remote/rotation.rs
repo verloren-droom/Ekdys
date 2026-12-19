@@ -171,7 +171,7 @@ fn send_credential(
     }
     let value: Credential<'_> =
         serde_json::from_slice(delivery).map_err(|_| "user_password_rotation_unknown")?;
-    if value.id != format!("user:{}", encode_hex(user))
+    if parse_user_id(value.id) != Some(*user)
         || value.role != "user"
         || value.record_hash != encode_hex(&candidate.hash)
         || value.revision != candidate.revision

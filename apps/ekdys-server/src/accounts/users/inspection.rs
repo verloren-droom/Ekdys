@@ -96,7 +96,7 @@ fn enabled_ids(users: &[User]) -> Vec<String> {
     users
         .iter()
         .filter(|user| user.enabled)
-        .map(|user| format!("user:{}", encode_hex(&user.id)))
+        .map(|user| encode_user_id(&user.id))
         .collect()
 }
 
@@ -220,7 +220,14 @@ impl UserInspection {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         self.with_profiles(check, |directory, profiles, current| {
-            profiles.manage(action, &directory.users, current)
+            use management::ProfileModeration::{Pending, Queue};
+            // with_profiles revalidates the directory and authority before
+            // and after the scan. Poll cancellation between individual reads.
+            let guard = match action {
+                Pending | Queue { .. } => check,
+                _ => current,
+            };
+            profiles.manage(action, &directory.users, guard)
         })
     }
 
@@ -330,7 +337,7 @@ fn encode(active: &Active) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         .users
         .iter()
         .map(|user| UserRow {
-            id: format!("user:{}", encode_hex(&user.id)),
+            id: encode_user_id(&user.id),
             email: &user.email,
             enabled: user.enabled,
             devices: user

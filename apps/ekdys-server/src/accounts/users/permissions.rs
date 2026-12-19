@@ -110,8 +110,8 @@ pub(super) fn reports(entries: &[Entry]) -> Vec<Report> {
         .iter()
         .map(|e| Report {
             revision: e.revision.to_string(),
-            user: format!("user:{}", encode_hex(&e.user)),
-            issuer: format!("user:{}", encode_hex(&e.issuer)),
+            user: encode_user_id(&e.user),
+            issuer: encode_user_id(&e.issuer),
             issuer_hash: encode_hex(&e.issuer_hash),
             object: encode_hex(&e.object),
             operation: if e.granted { "grant" } else { "revoke" },

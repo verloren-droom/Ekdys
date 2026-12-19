@@ -139,6 +139,28 @@ impl Snapshot {
             .filter(move |request| request.decision == Decision::Pending && retained(request, time))
     }
 
+    fn pending_page(&self, time: u64, after: Option<&str>) -> Value {
+        let mut page = super::page::FirstPage::<_, _, PAGE>::new();
+        for request in self.pending(time) {
+            let id = request.id.as_str();
+            if after.is_none_or(|cursor| id > cursor) {
+                page.insert(id, request);
+            }
+        }
+        let more = page.has_more();
+        let applications: Vec<_> = page
+            .rows()
+            .map(|(id, request)| {
+                json!({
+                    "id":id,"mailbox":request.mailbox.as_str(),"platform":request.platform,
+                    "submitted":request.submitted,
+                })
+            })
+            .collect();
+        let next = more.then(|| &applications[PAGE - 1]["id"]);
+        json!({"state":"listed","required":self.required,"applications":applications,"next":next})
+    }
+
     fn template(&self) -> Option<&MailTemplate> {
         self.mail_template.as_ref()?.template.as_ref()
     }
@@ -453,21 +475,11 @@ impl RegistrationApprovals {
                 .map_or_else(sender_unavailable, SavedSender::receipt));
         }
         if let Change::List { after } = change {
-            let snapshot = self.with_directory_lease(None, |target| self.read_target(target))?;
-            let time = now()?;
-            let mut pending: Vec<_> = snapshot
-                .pending(time)
-                .filter(|request| after.as_ref().is_none_or(|id| request.id > *id))
-                .collect();
-            pending.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-            let next = (pending.len() > PAGE).then(|| &pending[PAGE - 1].id);
-            let applications = pending.iter().take(PAGE).map(|request| json!({
-                "id":request.id,"mailbox":request.mailbox.as_str(),"platform":request.platform,
-                "submitted":request.submitted,
-            })).collect::<Vec<_>>();
             current()?;
-            return Ok(json!({"state":"listed","required":snapshot.required,
-                "applications":applications,"next":next}));
+            let snapshot = self.with_directory_lease(None, |target| self.read_target(target))?;
+            let page = snapshot.pending_page(now()?, after.as_deref());
+            current()?;
+            return Ok(page);
         }
         self.update(current, |snapshot, _| match change {
             Change::Require { required } => {
@@ -827,6 +839,48 @@ mod tests {
     use crate::accounts::tests::Directory;
 
     #[test]
+    fn pending_pages_only_include_current_unresolved_applications_in_id_order() {
+        let time = WEEK + 1;
+        let applications = (1..=2 * PAGE + 3)
+            .rev()
+            .map(|n| Application {
+                id: format!("{n:032x}"),
+                directory: [1; 32],
+                certificate: [2; 32],
+                mailbox: Zeroizing::new(format!("user{n}@example.test")),
+                platform: None,
+                submitted: if n == 3 { 1 } else { time },
+                decision: match n {
+                    1 => Decision::Approved,
+                    2 => Decision::Rejected,
+                    _ => Decision::Pending,
+                },
+                delivery_until: None,
+            })
+            .collect();
+        let snapshot = Snapshot {
+            version: 1,
+            required: true,
+            applications,
+            mail_domains: vec![],
+            mail_template: None,
+            mail_sender: None,
+        };
+        let first = snapshot.pending_page(time, None);
+        let cursor = format!("{:032x}", PAGE + 3);
+        assert_eq!(first["next"], cursor);
+        let last = snapshot.pending_page(time, Some(&cursor));
+        assert_eq!(last["next"], Value::Null);
+        for (page, start) in [(first, 4), (last, PAGE + 4)] {
+            let rows = page["applications"].as_array().unwrap();
+            assert_eq!(rows.len(), PAGE);
+            for (offset, row) in rows.iter().enumerate() {
+                assert_eq!(row["id"], format!("{:032x}", start + offset));
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_registration_domains_default_open_and_apply_to_pending_requests() {
         let directory = Directory::new();
         let path = directory.path().with_file_name("approvals.enc");
@@ -836,6 +890,10 @@ mod tests {
         RegistrationApprovals::initialize(&path, &deployment, key()).unwrap();
         let store = open();
         let current = || Ok(());
+        assert_eq!(
+            store.change(Change::List { after: None }, &|| Err("cancelled")),
+            Err("cancelled")
+        );
         let submit = |store: &RegistrationApprovals, mailbox| {
             store
                 .submit(

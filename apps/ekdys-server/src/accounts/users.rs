@@ -11,6 +11,7 @@ use crate::{
     encoding::{encode_hex, parse_hex},
     private_file::{Role, Target},
 };
+use ekdys_core::encoding::{encode_user_id, parse_user_id};
 use ekdys_private::envelope::ConfidentialKey;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
@@ -512,7 +513,7 @@ impl UserDirectory {
         };
         let ciphertext = active.seal(Edit::Add(&user), revision)?;
         let candidate = ActivatedUser {
-            id: format!("user:{}", encode_hex(&id)),
+            id: encode_user_id(&id),
             selection: DirectorySelection {
                 record_hash: record_hash(&ciphertext),
                 revision,

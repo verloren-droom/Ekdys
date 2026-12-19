@@ -788,7 +788,7 @@ fn run_login(
             &control,
             |session, selected, current| {
                 operation(
-                    &format!("user:{}", encode_hex(&selected.user)),
+                    &ekdys_core::encoding::encode_user_id(&selected.user),
                     session,
                     current,
                 )

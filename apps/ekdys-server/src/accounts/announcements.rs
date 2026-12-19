@@ -375,16 +375,14 @@ impl Announcements {
         if let Some(history) = &poll.history {
             let snapshot = self.read()?;
             let time = now()?;
-            let mut eligible: Vec<_> = snapshot
+            let mut eligible = snapshot
                 .rules
                 .iter()
                 .rev()
                 .filter(|rule| rule.for_user(&user))
-                .filter_map(|rule| rule.occurrence(time, connected).map(|at| (rule, at)))
-                .collect();
+                .filter_map(|rule| rule.occurrence(time, connected).map(|at| (rule, at)));
             let history = if let Some(id) = &history.rule {
                 let notice = eligible
-                    .into_iter()
                     .find(|(rule, _)| &rule.id == id)
                     .map(|(rule, at)| rule.notice(rule.id.clone(), at));
                 History {
@@ -392,6 +390,7 @@ impl Announcements {
                     notice,
                 }
             } else {
+                let mut eligible: Vec<_> = eligible.collect();
                 eligible.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
                 History {
                     notice: None,
