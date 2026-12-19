@@ -99,12 +99,16 @@ class CheckCliTests(unittest.TestCase):
         recovered = run()
         self.assertEqual(initial[0], 0)
         self.assertIn("Workspace checks passed", initial[2])
-        self.assertEqual(len(initial[1]), 16)
+        self.assertEqual(len(initial[1]), 18)
         self.assertEqual(initial[1][0].args[0], [selected_environment["CARGO"], "fmt", "--all", "--check"])
         self.assertEqual(initial[1][-1].args[0], [sys.executable, "-m", "scripts.checks.docs"])
         commands = [call.args[0] for call in initial[1]]
         build_fixtures = commands.index(["npm", "--prefix", "sdk/ts", "run", "build:fixtures"])
-        self.assertEqual(commands[build_fixtures + 1], ["npm", "--prefix", "sdk/ts", "run", "test:built"])
+        self.assertEqual(commands[build_fixtures + 1:build_fixtures + 4], [
+            ["npm", "--prefix", "sdk/ts", "run", "test:built"],
+            ["node", "--test", "apps/ekdys-client/tool/localize.test.mjs"],
+            [sys.executable, "-m", "scripts.ekdys_tools.client_localization", "--check"],
+        ])
         self.assertLess(build_fixtures, commands.index([
             selected_environment["CARGO"], "clippy", "--workspace", "--all-targets",
             "--locked", "--offline", "--", "-D", "warnings",

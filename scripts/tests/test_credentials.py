@@ -122,7 +122,7 @@ class DeploymentAuthorizationProvisioningTests(unittest.TestCase):
              "packageHash": "e2b0358bd91eb704df50d61755b3b2d25bf43572af495c58c39ee8ec1f6e3481",
              "capabilities": ["host.app.handle"]},
             {"id": "dev.ekdys.autoreply",
-             "packageHash": "92d45d86d0b30461d8e9b05c535ce2451d20dba157339e036e753cfdc3ec33a7",
+             "packageHash": "2cdce65545934df959fb754c0798621a00d7a8154f5fd04b80bcb0ef6d294a13",
              "capabilities": ["host.event.subscribe", "host.event.read", "host.app.invoke"]},
         ]
         self.assertEqual(server_fixture.reference_authorization(), expected)

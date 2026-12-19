@@ -166,10 +166,22 @@ test("extension composition dispatches one exact topic and snapshots registratio
   assert.equal(observed.length, 2);
 });
 
+test("extension registrations validate and retain exactly the fields they read", () => {
+  const reads = [];
+  const handler = createExtensionHandler([{
+    get id() { reads.push("id"); return "first"; },
+    get topic() { reads.push("topic"); return "message"; },
+    get handle() { reads.push("handle"); return () => ({ action: "send", value: "received" }); },
+  }]);
+  assert.deepEqual(handler(event("message")).invocation, { action: "send", value: "received" });
+  assert.deepEqual(reads.sort(), ["handle", "id", "topic"]);
+});
+
 test("extension registration conflicts and callback failures remain explicit", () => {
   const registration = { id: "first", topic: "message", handle: () => null };
   for (const registrations of [
     null, {}, [null], [{ ...registration, handle: null }],
+    [{ ...registration, topic: "Invalid" }], [{ ...registration, id: "x".repeat(33) }],
     [{ ...registration, extra: true }],
     [registration, { ...registration, topic: "notice" }],
     [registration, { ...registration, id: "second" }],

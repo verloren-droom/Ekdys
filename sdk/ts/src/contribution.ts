@@ -35,6 +35,14 @@ export type ExtensionRegistration = Readonly<{
   handle: (event: ExtensionEvent) => ExtensionInvocation | null;
 }>;
 
+// Both boundaries enforce the same names and uniqueness. A worker only
+// needs its callback map, so it can omit manifest and UI validation entirely.
+function availableSubscription(
+  id: unknown, topic: unknown, ids: ReadonlySet<string>, topics: { has(topic: string): boolean },
+): boolean {
+  return shortIdentifier(id) && shortIdentifier(topic) && !ids.has(id) && !topics.has(topic);
+}
+
 /** Internal shared declaration check; callers own their boundary's error type. */
 export function validateContributions(
   value: unknown, invalid: () => never,
@@ -88,8 +96,7 @@ export function validateContributions(
       continue;
     }
     if (!hasExactFields(entry, ["type", "id", "topic"]) ||
-        entry.type !== "event.subscription" || !shortIdentifier(entry.id) ||
-        !shortIdentifier(entry.topic) || ids.has(entry.id) || topics.has(entry.topic)) invalid();
+        entry.type !== "event.subscription" || !availableSubscription(entry.id, entry.topic, ids, topics)) invalid();
     ids.add(entry.id);
     topics.add(entry.topic);
     result.push({ type: "event.subscription", id: entry.id, topic: entry.topic });
@@ -127,16 +134,16 @@ export function createExtensionHandler(
   registrations: readonly ExtensionRegistration[],
 ): ExtensionHandler {
   if (!Array.isArray(registrations) || registrations.length > MAX_CONTRIBUTIONS) invalidRegistration();
-  const declarations: PluginContribution[] = [];
+  const ids = new Set<string>();
   const handlers = new Map<string, ExtensionRegistration["handle"]>();
   for (const registration of registrations) {
     if (registration === null || typeof registration !== "object" || Array.isArray(registration) ||
-        !hasExactFields(registration, ["id", "topic", "handle"]) ||
-        typeof registration.handle !== "function") invalidRegistration();
-    declarations.push({ type: "event.subscription", id: registration.id, topic: registration.topic });
-    handlers.set(registration.topic, registration.handle);
+        !hasExactFields(registration, ["id", "topic", "handle"])) invalidRegistration();
+    const { id, topic, handle } = registration;
+    if (typeof handle !== "function" || !availableSubscription(id, topic, ids, handlers)) invalidRegistration();
+    ids.add(id);
+    handlers.set(topic, handle);
   }
-  validateContributions(declarations, invalidRegistration);
   return (input) => {
     if (input === null || typeof input !== "object" || Array.isArray(input) ||
         input.eventVersion !== 1 || input.state !== null || input.event === null ||
