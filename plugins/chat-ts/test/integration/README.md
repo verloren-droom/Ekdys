@@ -1,21 +1,9 @@
 # 本机聊天测试
 
-在仓库根目录准备 LAN IPv4/TLS 测试所需的同源构建。省略地址时服务端按受信启动配置选择系统默认出站路由的 RFC 1918 接口地址，证书 SAN 和客户端连接均使用该地址。服务端需要[原生 SQLCipher](../../../../docs/development/m2/storage.md)，在 PATH 中选用 [SDK 指定的 Node 版本](../../../../sdk/ts/README.md)。以下命令使用已准备的本机 SQLCipher 前缀，保留原固定 Rust 工具链。
+在仓库根目录准备 LAN IPv4/TLS 测试所需的同源构建。省略地址时服务端按受信启动配置选择系统默认出站路由的 RFC 1918 接口地址，证书 SAN 和客户端连接均使用该地址。服务端需要[原生 SQLCipher](../../../../docs/development/m2/storage.md)，在 PATH 中选用 [SDK 指定的 Node 版本](../../../../sdk/ts/README.md)。安装仓库锁定的 npm 依赖后，以下入口会按需构建聊天包和当前场景需要的可执行文件。构建使用仓库固定的 Rust 工具链和本地依赖，默认读取 `.cache/storage-native/install`，其他原生库路径可用 `--sqlcipher-prefix` 指定。直接运行完整的双账号测试和重启恢复检查：
 
 ```sh
-npm --prefix sdk/ts run build
-node plugins/build.mjs chat-ts
-python3 - <<'PY'
-from pathlib import Path
-import subprocess
-from scripts.ekdys_tools.sqlcipher import storage_environment
-
-env, _ = storage_environment(Path(".cache/storage-native/install"))
-subprocess.run([env["CARGO"], "build", "--target-dir", "target/product-storage",
-                "--locked", "--offline", "--features", "ekdys-server/sqlcipher",
-                "-p", "ekdys-server", "-p", "ekdys-worker", "-p", "ekdys-cli"],
-               env=env, check=True)
-PY
+PYTHONPATH=. python3 plugins/chat-ts/test/integration/server.py
 ```
 
 ## 局域网聊天终端
@@ -82,21 +70,14 @@ curl --fail --noproxy '*' --cacert ROOTS_PEM https://LAN_IPV4:PORT/health
 
 在客户端打开「设置 → 连接」，从「服务器」行导入本次生成的 `server-login.json`，核对 TLS 证书指纹。所有账号与设备导入同一文件。客户端验证共享地址后打开邮箱密码表单，在服务器所在 Mac 上使用管理员邮箱和密码即可进入服务器管理。普通账号可在获准的测试设备上登录并使用聊天插件。管理员可从「用户 → 服务器管理」查看应用服务的 CPU、内存和插件配置。
 
-macOS 从 [acceptance.py](acceptance.py) 启动临时测试服务，默认使用系统选出的 RFC 1918 私网地址。先按本节准备同源服务端、CLI、worker 和聊天插件包，再用 `sqlcipher` 特性准备 Cargo 的 `ekdys-server` `startup` 测试可执行文件及下方命令所用的原生验收探针。探针复用 macOS 客户端的账号桥。运行目录须为新目录，父目录须已存在。`preflight` 使用单独目录执行聊天操作、依次使用与客户端相同的 CLI 入口离线解析并在线验证公开配置，再验证两个登录角色、受监督聊天服务的加密存储与重启及实际 CPU／内存，最后确认进程回收。`serve` 在受监督应用上创建两个已互加好友的合成账号，使用同源安装包验证私聊、群邀请及群聊，登录预验完成后默认计时 30 分钟并自动回收。已有验收窗口需要延长时，新实例可用 `--stop-at` 指定未来一小时内带时区的截止时间。每个实例有独立的临时账号、连接配置和数据。
+macOS 从 [acceptance.py](acceptance.py) 启动临时测试服务，默认使用系统选出的 RFC 1918 私网地址。入口会自动构建同源的 release 服务端、CLI、worker 和聊天插件包，从本次 Cargo 构建结果选出唯一的 `startup`，并在临时目录编译、回收复用 macOS 客户端账号桥的原生探针。运行目录须为新目录，父目录须已存在。`preflight` 使用单独目录执行聊天操作、依次使用与客户端相同的 CLI 入口离线解析并在线验证公开配置，再验证两个登录角色、受监督聊天服务的加密存储与重启及实际 CPU／内存，最后确认进程回收。`serve` 在受监督应用上创建两个已互加好友的合成账号，使用同源安装包验证私聊、群邀请及群聊，登录预验完成后默认计时 30 分钟并自动回收。已有验收窗口需要延长时，新实例可用 `--stop-at` 指定未来一小时内带时区的截止时间。每个实例有独立的临时账号、连接配置和数据。
 
 ```sh
-swiftc -O -D EKDYS_CHAT_ACCEPTANCE -o ACCOUNT_PROBE \
-  apps/ekdys-client/macos/Runner/AccountSession.swift \
-  tests/platform/account/macos_session.swift \
-  plugins/chat-ts/test/integration/macos_acceptance.swift
-
-PYTHONPATH=. python3 plugins/chat-ts/test/integration/acceptance.py preflight NEW_PREFLIGHT_DIR \
-  --bin-dir target/product-storage/debug --startup-test STARTUP_TEST \
-  --account-probe ACCOUNT_PROBE --node NODE_24
-PYTHONPATH=. python3 plugins/chat-ts/test/integration/acceptance.py serve NEW_RUN_DIR \
-  --bin-dir target/product-storage/debug --startup-test STARTUP_TEST \
-  --account-probe ACCOUNT_PROBE --node NODE_24
+PYTHONPATH=. python3 plugins/chat-ts/test/integration/acceptance.py preflight NEW_PREFLIGHT_DIR
+PYTHONPATH=. python3 plugins/chat-ts/test/integration/acceptance.py serve NEW_RUN_DIR
 ```
+
+已有经过核对的同源构建时，可以在两个入口用 `--bin-dir` 指定二进制目录并复用现有聊天包。账号验收须同时传入匹配的 `--startup-test`，另可用 `--account-probe` 复用已构建的探针。`--node` 可指定 Node 24 可执行文件。
 
 | 材料 | 用途 |
 | --- | --- |
@@ -112,7 +93,7 @@ PYTHONPATH=. python3 plugins/chat-ts/test/integration/acceptance.py serve NEW_RU
 
 ## 普通账号长连接回归
 
-用例依赖上一步构建的聊天包、CLI 和 worker。直接账号协议及真实 CLI 两条回归在回环 TLS 中使用两个合成普通账号依次登录，验证好友、私聊、群聊及旧会话拒绝。直接协议回归同时核对跨包调用拒绝。部署参数见[独立应用进程的账号插件监听](../../../../docs/development/local-servers.md#独立应用进程的账号插件监听)，原生桥接可用公开登录配置运行这份已安装的聊天包。[账号会话契约](../../../../docs/contracts/host/accounts.md#同一账号连接中的插件会话)
+用例依赖上一步构建的聊天包、release CLI 和 worker。直接账号协议及真实 CLI 两条回归在回环 TLS 中使用两个合成普通账号依次登录，验证好友、私聊、群聊及旧会话拒绝。直接协议回归同时核对跨包调用拒绝。部署参数见[独立应用进程的账号插件监听](../../../../docs/development/local-servers.md#独立应用进程的账号插件监听)，原生桥接可用公开登录配置运行这份已安装的聊天包。[账号会话契约](../../../../docs/contracts/host/accounts.md#同一账号连接中的插件会话)
 
 ```sh
 python3 - <<'PY'
@@ -121,9 +102,9 @@ import subprocess
 from scripts.ekdys_tools.sqlcipher import storage_environment
 
 env, _ = storage_environment(Path(".cache/storage-native/install"))
-env["EKDYS_TEST_CLI"] = str(Path("target/product-storage/debug/ekdys-cli").resolve(strict=True))
+env["EKDYS_TEST_CLI"] = str(Path("target/product-storage/release/ekdys-cli").resolve(strict=True))
 subprocess.run([env["CARGO"], "test", "--target-dir", "target/product-storage",
-                "--locked", "--offline", "-p", "ekdys-server", "--features", "sqlcipher",
+                "--release", "--locked", "--offline", "-p", "ekdys-server", "--features", "sqlcipher",
                 "--lib", "accounts::users::tests::plugin_application",
                 "--", "--ignored"], env=env, check=True)
 PY

@@ -2,7 +2,7 @@
 """Run the local administrator and two-subject chat acceptance fixtures."""
 import argparse
 import fcntl
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 import ipaddress
 import json
@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
 
 from scripts import ROOT
 from scripts.ekdys_tools.processes import cleanup_process_group
@@ -79,7 +78,7 @@ PUBLIC_ACCOUNT_FIELDS = (
 def valid_sources(local, additional):
     network = next((net for net in RFC1918_NETWORKS if local in net), None)
     if additional is None:
-        return local.is_loopback or network is not None
+        return network is not None
     return network is not None and additional != local and additional in network
 
 
@@ -88,29 +87,28 @@ def publish_connection(destination, account):
     publish(destination, {"formatVersion": 1, "account": public})
 
 
+def service_connection(discovered, name):
+    """Apply just the CLI-selected route, retaining its exact connection binding."""
+    route = discovered["services"][name]
+    permitted = {
+        "registration": {"registration_port", "registration_authority"},
+        "administrator": {"origin", "account_role", "account_authority"},
+    }
+    if set(route["fields"]) != permitted[name]:
+        raise RuntimeError("fixture_service_fields_invalid")
+    profile = {**json.loads(discovered["profile"]), **route["fields"]}
+    return {"profile": json.dumps(profile), "connectionSha256": route["connectionSha256"]}
+
+
 def verify_login(socket_path, destination, cli, native_probe, *, recovery=False, managed=False):
     shared = destination / "server-login.json"
     source = destination / ("chat-login.json" if managed else "account-profile.json")
     account = json.loads(source.read_text(encoding="utf-8"))
     publish_connection(shared, account)
     discovered = check_profile(shared, cli, discover=True)
-    account_profile = json.loads(discovered["profile"])
-    routes = discovered["services"]
-    account_url = urlsplit(account_profile["origin"])
     ordinary_command = b"1" if managed else b"u"
     for mode, command in (("administrator", b"c"), ("ordinary", ordinary_command)):
-        profile = dict(account_profile)
-        if mode == "administrator":
-            route = routes[mode]
-            profile.update(origin=f"https://{account_url.hostname}:{route['port']}",
-                           account_authority=route["authority"], account_role=mode)
-        else:
-            registration = routes["registration"]
-            profile.update(registration_port=str(registration["port"]),
-                           registration_authority=registration["authority"])
-        resolved = destination / f"{mode}-resolved.json"
-        publish(resolved, profile)
-        connection = check_profile(resolved, cli)
+        connection = service_connection(discovered, "administrator" if mode == "administrator" else "registration")
         account = control(socket_path, command)
         request = {**connection, "user": account["mailbox"], "password": account["password"]}
         if mode == "administrator":
@@ -325,12 +323,8 @@ def serve(destination, bins, cli, startup, native_probe, node, *,
                 registration_route = registration_profile["services"]["registration"]
                 if registration_route["approvalRequired"] is not True:
                     raise RuntimeError("registration_approval_policy_not_discovered")
-                public = {**json.loads(registration_profile["profile"]),
-                          "registration_port": str(registration_route["port"]),
-                          "registration_authority": registration_route["authority"]}
-                selected = admin_dir / "registration-journey.json"
-                publish(selected, public)
-                claim = {**check_profile(selected, cli), "mailbox": "approval-journey@example.test",
+                claim = {**service_connection(registration_profile, "registration"),
+                         "mailbox": "approval-journey@example.test",
                          "proof": secrets.token_hex(32), "recover": False}
                 probe(native_probe, cli, "registration", {**claim, "query": False, "apply": True}, "pending-approval")
                 probe(native_probe, cli, "administrator-approve-registration", auth, "administrator-approved-registration")
@@ -491,9 +485,10 @@ def main():
                             help="trusted public SMTP endpoint JSON")
         launch.add_argument("--smtp-roots", type=Path,
                             help="independently trusted SMTP CA PEM")
-        launch.add_argument("--bin-dir", type=Path, required=True)
-        launch.add_argument("--startup-test", type=Path, required=True)
-        launch.add_argument("--account-probe", type=Path, required=True)
+        launch.add_argument("--sqlcipher-prefix", type=Path, help="native SQLCipher installation for local builds")
+        launch.add_argument("--bin-dir", type=Path, help="use a prepared service and matching --startup-test")
+        launch.add_argument("--startup-test", type=Path)
+        launch.add_argument("--account-probe", type=Path, help="use a prepared macOS account probe")
         launch.add_argument("--node", default=shutil.which("node"))
     for action in ("credentials", "chat", "inbox"):
         command = commands.add_parser(action)
@@ -518,18 +513,34 @@ def main():
         parser.error("--smtp-endpoint and --smtp-roots must be supplied together")
     if args.smtp_endpoint is not None:
         smtp = (args.smtp_endpoint.resolve(strict=True), args.smtp_roots.resolve(strict=True))
-    bins = args.bin_dir.resolve(strict=True)
+    if (args.bin_dir is None) != (args.startup_test is None):
+        parser.error("--bin-dir and --startup-test must be supplied together")
+    if args.bin_dir and args.sqlcipher_prefix:
+        parser.error("--sqlcipher-prefix is only used when building the service")
     try:
         local_address = args.local_address or default_lan_address()
     except RuntimeError as error:
         parser.error(str(error))
     if not valid_sources(local_address, args.chat_source):
-        parser.error("select loopback or a private LAN address; an additional client must be distinct and in the same private range")
-    for name in ("ekdys-server", "ekdys-worker"):
-        executable(bins / name)
-    with acceptance_instance() if args.action == "serve" else nullcontext():
-        serve(directory, bins, executable(bins / "ekdys-cli"), executable(args.startup_test),
-              executable(args.account_probe), executable(args.node), preflight=args.action == "preflight",
+        parser.error("select a private LAN address; an additional client must be distinct and in the same private range")
+    from prepare import build_probe, build_service
+
+    node = executable(args.node)
+    with ExitStack() as stack:
+        if args.action == "serve":
+            stack.enter_context(acceptance_instance())
+        if args.bin_dir:
+            bins, startup = args.bin_dir.resolve(strict=True), args.startup_test
+        else:
+            bins, startup = build_service(node, args.sqlcipher_prefix, accounts=True)
+        for name in ("ekdys-server", "ekdys-worker"):
+            executable(bins / name)
+        probe_path = args.account_probe
+        if probe_path is None:
+            temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="ekdys-account-probe-"))
+            probe_path = build_probe(Path(temporary))
+        serve(directory, bins, executable(bins / "ekdys-cli"), executable(startup),
+              executable(probe_path), node, preflight=args.action == "preflight",
               local_address=str(local_address), chat_source=args.chat_source,
               mailbox=args.administrator_mailbox, smtp=smtp, stop_at=stop_at, diagnostics=getattr(args, "diagnostics", False))
 

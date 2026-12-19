@@ -141,7 +141,9 @@ def publish_profile(directory, process, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin-dir", type=Path, default=ROOT / "target" / "product-storage" / "debug")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--bin-dir", type=Path, help="use a matching, already built service and chat package")
+    source.add_argument("--sqlcipher-prefix", type=Path, help="native SQLCipher installation for local builds")
     parser.add_argument("--node", default=shutil.which("node"))
     parser.add_argument("--profile-out", type=Path,
                         help="new path for the public GUI connection configuration")
@@ -152,8 +154,12 @@ def main():
     args = parser.parse_args()
     if args.node is None:
         parser.error("Node 24 is required")
-    server = (args.bin_dir / "ekdys-server").resolve(strict=True)
-    worker = (args.bin_dir / "ekdys-worker").resolve(strict=True)
+    bins = args.bin_dir
+    if bins is None:
+        from prepare import build_service
+        bins, _ = build_service(args.node, args.sqlcipher_prefix, accounts=False)
+    server = (bins / "ekdys-server").resolve(strict=True)
+    worker = (bins / "ekdys-worker").resolve(strict=True)
     package = ROOT / "plugins" / "chat-ts" / "dist" / "server"
     with tempfile.TemporaryDirectory(prefix="ekdys-chat-test-") as path:
         directory = Path(path).resolve()

@@ -43,7 +43,7 @@ extension AccountGuiProbe {
       guard let user = request["user"], let password = request.removeValue(forKey: "password") else { throw AccountSessionError.invalid }
       let management = try AccountSession(cli:cli,publicBinding:binding,operation:.management)
       defer { management.cancel(); _ = management.join() }
-      let saved = try management.management(["profile":profile,"connectionSha256":binding,"user":user,"password":password,"action":"status","remember":token],authority:authority,deployment:deployment)
+      let saved = try management.exchange.management(["profile":profile,"connectionSha256":binding,"user":user,"password":password,"action":"status","remember":token],authority:authority,deployment:deployment)
       guard saved["state"] as? String == "ready", management.join() else { throw AccountSessionError.invalid }
       request["resume"] = token
     }
@@ -59,12 +59,12 @@ extension AccountGuiProbe {
     }
     var identity = ["authority": authority, "deployment": deployment]
     let otherDigest = request.removeValue(forKey: "otherDigest")
-    let login = try session.accountRequest(request, sequence: 0, state: "logged-in", identity: identity)
+    let login = try session.exchange.accountRequest(request, sequence: 0, state: "logged-in", identity: identity)
     identity["id"] = login.id
     var sequence = 0
     func workspace(_ command: [String: Any]) throws -> [String: Any] {
       sequence += 1
-      let reply = try session.accountRequest(["operation": "workspace", "sequence": sequence, "request": command],
+      let reply = try session.exchange.accountRequest(["operation": "workspace", "sequence": sequence, "request": command],
                                               sequence: sequence, state: "workspace", identity: identity)
       guard let value = reply.workspace else { throw AccountSessionError.invalid }
       return value
@@ -135,7 +135,7 @@ extension AccountGuiProbe {
       guard let result = response["view"] as? [String: Any], let rows = result["items"] as? [[String: Any]],
             let details = rows.first?["text"] as? String, let marker = details.range(of: "group:") else { throw AccountSessionError.invalid }
       let id = String(details[marker.upperBound...])
-      guard AccountSession.hex(id, length: 16) != nil else { throw AccountSessionError.invalid }
+      guard AccountChannel.hex(id, length: 16) != nil else { throw AccountSessionError.invalid }
       try action("save-group")
       try action("close-dialog")
       step = "find-group-row"
@@ -220,7 +220,7 @@ extension AccountGuiProbe {
       try searchResultAction("request-friend")
     case "friend-accept":
       sequence += 1
-      let history = try session.accountRequest(
+      let history = try session.exchange.accountRequest(
         ["operation": "announcement", "sequence": sequence, "poll": ["history": ["rule": NSNull()]]],
         sequence: sequence, state: "announcement", identity: identity
       ).announcement?["history"] as? [String: Any]
@@ -228,7 +228,7 @@ extension AccountGuiProbe {
             let rule = notices.first(where: { $0["title"] as? String == "Acceptance" })?["id"] as? String
       else { throw AccountSessionError.invalid }
       sequence += 1
-      let details = try session.accountRequest(
+      let details = try session.exchange.accountRequest(
         ["operation": "announcement", "sequence": sequence, "poll": ["history": ["rule": rule]]],
         sequence: sequence, state: "announcement", identity: identity
       ).announcement?["history"] as? [String: Any]
@@ -524,7 +524,7 @@ extension AccountGuiProbe {
       else { throw AccountSessionError.invalid }
     }
     sequence += 1
-    _ = try session.request(["operation": "logout", "sequence": sequence], sequence: sequence, state: "logged-out", identity: identity)
+    _ = try session.exchange.accountRequest(["operation": "logout", "sequence": sequence], sequence: sequence, state: "logged-out", identity: identity)
     closed = session.join()
     guard closed else { throw AccountSessionError.invalid }
     if let createdGroup { print(createdGroup) }
@@ -578,7 +578,7 @@ extension AccountGuiProbe {
 
     if mode == "administrator-rejected" {
       let session = try AccountSession(cli: cli, publicBinding: digest, operation: .management)
-      guard (try? session.management(request, authority: authority, deployment: deployment)) == nil
+      guard (try? session.exchange.management(request, authority: authority, deployment: deployment)) == nil
       else { exit(3) }
       session.cancel()
       _ = session.join()
@@ -587,7 +587,7 @@ extension AccountGuiProbe {
     }
     if mode == "administrator" {
       let session = try AccountSession(cli: cli, publicBinding: digest, operation: .management)
-      let response = try session.management(request, authority: authority, deployment: deployment)
+      let response = try session.exchange.management(request, authority: authority, deployment: deployment)
       guard response["registrationApprovals"] as? Bool == true,
             response["userDirectory"] as? Bool == true,
             response["state"] as? String == "ready",
@@ -603,6 +603,7 @@ extension AccountGuiProbe {
       return
     }
     var credentials = request
+    var recoveredUser: String?
     if mode == "registration" || mode == "password-reset" {
       var registration = request
       let previousPassword = registration.removeValue(forKey: "previousPassword") as? String
@@ -614,47 +615,46 @@ extension AccountGuiProbe {
         guard let previousPassword, let mailbox = request["mailbox"] as? String else { exit(3) }
         let earlier = try AccountSession(cli: cli, publicBinding: digest)
         earlierSession = earlier
-        earlierIdentity["id"] = try earlier.accountRequest(
+        earlierIdentity["id"] = try earlier.exchange.accountRequest(
           ["user": mailbox, "password": previousPassword, "profile": raw, "connectionSha256": digest],
           sequence: 0, state: "logged-in", identity: earlierIdentity
         ).id
       }
       let session = try AccountSession(cli: cli, publicBinding: digest, operation: .registration)
-      let receipt = try session.register(registration, code: { prompt, _ in
+      defer { session.cancel(); session.join() }
+      let receipt = try session.exchange.register(registration, recovery: mode == "password-reset", code: { prompt, _ in
         print(prompt == .retry ? "verification-retry" : "verification-required")
         fflush(stdout)
-        return readLine()
-      }, newPassword: { chosenPassword }, confirm: { true }, submitted: {})
+        guard let code = readLine() else { return nil }
+        return (code, chosenPassword)
+      }, submitted: {})
       guard let receipt, session.join() else { exit(3) }
-      if let state = receipt["state"] as? String {
-        print(state)
+      if case let .status(status) = receipt {
+        print(status.rawValue)
         return
       }
-      guard let user = receipt["id"] as? String, let mailbox = request["mailbox"] as? String,
-            receipt["role"] as? String == "user" else { exit(3) }
+      guard let mailbox = request["mailbox"] as? String else { exit(3) }
       if mode == "password-reset" {
-        guard let previousPassword, let password = receipt["password"] as? String,
-              password != previousPassword, let earlierSession,
-              earlierIdentity["id"] == user else { exit(3) }
-        let oldSession = try? earlierSession.request(["operation": "whoami", "sequence": 1], sequence: 1,
+        guard let previousPassword, let earlierSession, let user = earlierIdentity["id"] else { exit(3) }
+        recoveredUser = user
+        let oldSession = try? earlierSession.exchange.accountRequest(["operation": "whoami", "sequence": 1], sequence: 1,
           state: "logged-in", identity: earlierIdentity)
         guard oldSession == nil else { exit(3) }
         let rejected = try AccountSession(cli: cli, publicBinding: digest)
         let prior = ["user": user, "password": previousPassword, "profile": raw, "connectionSha256": digest]
-        let accepted = try? rejected.accountRequest(prior, sequence: 0, state: "logged-in",
+        let accepted = try? rejected.exchange.accountRequest(prior, sequence: 0, state: "logged-in",
           identity: ["authority": authority, "deployment": deployment, "id": user])
         rejected.cancel()
         _ = rejected.join()
         guard accepted == nil else { exit(3) }
-      } else {
-        guard receipt.count == 4, receipt["password"] == nil else { exit(3) }
       }
       credentials = ["user": mailbox, "password": chosenPassword,
                      "profile": raw, "connectionSha256": digest]
     }
     guard let user = credentials["user"] as? String else { exit(3) }
     var identity = ["authority": authority, "deployment": deployment]
-    if AccountSession.validSubject(user) { identity["id"] = user }
+    if AccountExchange.validSubject(user) { identity["id"] = user }
+    if let recoveredUser { identity["id"] = recoveredUser }
     let session = try AccountSession(cli: cli, publicBinding: digest)
     var stage = "login"
     var closed = false
@@ -665,13 +665,13 @@ extension AccountGuiProbe {
         _ = session.join()
       }
     }
-    let reply = try session.accountRequest(credentials, sequence: 0, state: "logged-in", identity: identity)
+    let reply = try session.exchange.accountRequest(credentials, sequence: 0, state: "logged-in", identity: identity)
     identity["id"] = reply.id
     stage = "whoami"
-    _ = try session.request(["operation": "whoami", "sequence": 1],
+    _ = try session.exchange.accountRequest(["operation": "whoami", "sequence": 1],
                             sequence: 1, state: "logged-in", identity: identity)
     stage = "logout"
-    _ = try session.request(["operation": "logout", "sequence": 2],
+    _ = try session.exchange.accountRequest(["operation": "logout", "sequence": 2],
                             sequence: 2, state: "logged-out", identity: identity)
     stage = "join"
     closed = session.join()
@@ -698,15 +698,15 @@ extension AccountGuiProbe {
         var fields = fields
         fields["action"] = "status"
         if revoke { fields["revoke"] = true }
-        let response = try session.management(fields, authority: authority, deployment: deployment)
+        let response = try session.exchange.management(fields, authority: authority, deployment: deployment)
         guard response["state"] as? String == "ready", session.join(),
               let subject = restore ? identity["id"] : response["accountId"] as? String,
-              AccountSession.validSubject(subject) else { throw AccountSessionError.invalid }
+              AccountExchange.validSubject(subject) else { throw AccountSessionError.invalid }
         return subject
       }
-      let reply = try session.accountRequest(fields, sequence: 0, state: "logged-in", identity: identity)
+      let reply = try session.exchange.accountRequest(fields, sequence: 0, state: "logged-in", identity: identity)
       if revoke {
-        _ = try session.request(["operation": "logout", "sequence": 1], sequence: 1, state: "logged-out", identity: identity)
+        _ = try session.exchange.accountRequest(["operation": "logout", "sequence": 1], sequence: 1, state: "logged-out", identity: identity)
         guard session.join() else { throw AccountSessionError.transport }
       }
       return reply.id
@@ -747,7 +747,7 @@ extension AccountGuiProbe {
       defer { process.cancel(); _ = process.join() }
       var request = admin
       request["action"] = action
-      let receipt = try process.management(request, authority:authority, deployment:deployment, submitting:confirm ? {} : nil)
+      let receipt = try process.exchange.management(request, authority:authority, deployment:deployment, submitting:confirm ? {} : nil)
       guard process.join() else { throw AccountSessionError.invalid }
       return receipt
     }
@@ -774,15 +774,15 @@ extension AccountGuiProbe {
     let user = try AccountSession(cli:cli,publicBinding:binding)
     defer { user.cancel(); _ = user.join() }
     var identity = ["authority":ordinaryProfile["account_authority"]!,"deployment":ordinaryProfile["account_deployment"]!]
-    let login = try user.accountRequest(ordinary,sequence:0,state:"logged-in",identity:identity)
+    let login = try user.exchange.accountRequest(ordinary,sequence:0,state:"logged-in",identity:identity)
     identity["id"] = login.id
     func poll(_ seq:Int,_ fields:[String:Any]) throws -> [String:Any]? {
-      try user.accountRequest(["operation":"announcement","sequence":seq,"poll":fields],sequence:seq,state:"announcement",identity:identity).announcement
+      try user.exchange.accountRequest(["operation":"announcement","sequence":seq,"poll":fields],sequence:seq,state:"announcement",identity:identity).announcement
     }
     guard let offer=try poll(1,[:])?["notice"] as? [String:Any],
           offer["title"] as? String == "Ready to stop",let shown=offer["id"] as? String,
           try poll(2,["ack":shown,"showing":shown])?["active"] as? Bool == true else {throw AccountSessionError.invalid}
-    _ = try user.request(["operation":"logout","sequence":3],sequence:3,state:"logged-out",identity:identity)
+    _ = try user.exchange.accountRequest(["operation":"logout","sequence":3],sequence:3,state:"logged-out",identity:identity)
     guard user.join() else {throw AccountSessionError.invalid}
     // No further administrator traffic wakes the pending operation.
     Thread.sleep(forTimeInterval:3)
@@ -804,7 +804,7 @@ extension AccountGuiProbe {
       fields["action"] = action
       fields.merge(credentials) { _, new in new }
       var submitted = false
-      let receipt = try session.management(fields, authority: authority, deployment: deployment,
+      let receipt = try session.exchange.management(fields, authority: authority, deployment: deployment,
                                            submitting: approves ? { submitted = true } : nil)
       guard submitted == approves, session.join() else { throw AccountSessionError.invalid }
       return receipt
@@ -817,7 +817,7 @@ extension AccountGuiProbe {
       guard let password = request["password"] else { throw AccountSessionError.invalid }
       let status = try call("status", credentials: ["password": password, "remember": token])
       subject = status["accountId"] as? String ?? subject
-      guard status["state"] as? String == "ready", AccountSession.validSubject(subject)
+      guard status["state"] as? String == "ready", AccountExchange.validSubject(subject)
       else { throw AccountSessionError.invalid }
 
       if mode == "administrator-approve-registration" {

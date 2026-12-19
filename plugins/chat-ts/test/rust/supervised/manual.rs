@@ -1,4 +1,4 @@
-//! Disposable loopback administrator, supervised chat and account registration.
+//! Disposable LAN administrator, supervised chat and account registration.
 use super::chat::{
     authenticate_control, chat_control_files, chat_deployment, chat_service_plan, open_storage,
     plugin_command, registration_fixture::RegistrationFixture, selected_path,
@@ -50,7 +50,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         .ok()
         .map(|address| address.parse::<Ipv4Addr>().expect("exact IPv4"));
     let local = ekdys_server::net::Config::resolve_bind_address(local).expect("valid fixture IPv4");
-    assert!(local.is_loopback() || local.is_private());
+    assert!(local.is_private());
     let additional_source = std::env::var("EKDYS_TEST_ADDITIONAL_CHAT_SOURCE")
         .ok()
         .map(|source| source.parse::<Ipv4Addr>().expect("exact IPv4"));
@@ -262,19 +262,27 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         client::check_public_profile(exe, &profile_json),
         selected_profile
     );
-    let call = |password: &str, action: &Action, expected: bool| {
-        client::public_management(
-            exe,
-            digest,
-            &serde_json::json!({
-                "profile":profile_json,"connectionSha256":digest,"user":admin.id,
-                "password":password,"action":action,
-            }),
-            action,
-            expected,
-        )
+    let request = |mut credentials: Value, action: &Action, expected: bool| {
+        credentials["profile"] = json!(profile_json);
+        credentials["connectionSha256"] = json!(digest);
+        credentials["user"] = json!(admin.id);
+        credentials["action"] = json!(action);
+        client::public_management(exe, digest, &credentials, action, expected)
     };
-    let operator = |action: &Action| call(admin.password, action, true).unwrap();
+    let call = |password: &str, action: &Action, expected: bool| {
+        request(json!({"password":password}), action, expected)
+    };
+    // A single authenticated operator owns the setup. Each action still goes
+    // through the public CLI, including its own confirmation for mutations.
+    let setup = Zeroizing::new(hex(&*random_root()));
+    request(
+        json!({"password":admin.password, "remember":setup.as_str()}),
+        &Action::Status,
+        true,
+    )
+    .unwrap();
+    let operator =
+        |action: &Action| request(json!({"resume":setup.as_str()}), action, true).unwrap();
     let mut supply =
         |channel: &mut BufReader<UnixStream>, event: Value| match event["state"].as_str() {
             Some("current-files") => {
@@ -329,7 +337,8 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             Some(state) => panic!("unexpected deployment prompt: {state}"),
             None => panic!("invalid deployment prompt"),
         };
-    let launch = |restart: bool,
+    let launch = |operator: &Operator<'_>,
+                  restart: bool,
                   channel: &mut BufReader<UnixStream>,
                   deployment: &mut Deployment,
                   supply: &mut dyn FnMut(&mut BufReader<UnixStream>, Value)| {
@@ -346,7 +355,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         };
         let started = controlled(
             channel,
-            &operator,
+            operator,
             if restart {
                 Action::Restart
             } else {
@@ -380,7 +389,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         );
         assert_eq!(started["state"], "ready");
         assert_eq!(
-            controlled(channel, &operator, Action::OpenStorage, open_storage)["state"],
+            controlled(channel, operator, Action::OpenStorage, open_storage)["state"],
             "completed"
         );
         let target = PluginTarget {
@@ -429,7 +438,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         }
         let receipt = controlled(
             channel,
-            &operator,
+            operator,
             Action::ConfigurePlugin(change),
             |channel| {
                 for _ in &selected {
@@ -440,7 +449,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         );
         assert_eq!(receipt["plugins"]["application"]["state"], "enabled");
     };
-    launch(false, &mut channel, &mut deployment, &mut supply);
+    launch(&operator, false, &mut channel, &mut deployment, &mut supply);
     if chat.borrow().is_some() {
         if seconds < 120 {
             use ekdys_peer::admission::{Change, Rules};
@@ -528,24 +537,35 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         assert_eq!(sender["mailbox"], mailbox);
         assert_eq!(sender["configured"], false);
     }
-    if let Some(c) = chat.borrow().as_ref() {
-        let broadcast = operator(&Action::Announcement(Change::Create {
-            title: "Acceptance".into(),
-            text: "Synthetic account announcement".into(),
-            trigger: Trigger::Immediate,
-            style: Style::Toast,
-            recipients: None,
-            at: None,
-        }));
-        assert_eq!(broadcast["state"], "created");
-        c.prepare_conversation(exe, &profile_json, digest, (admin.id, admin.password));
-        assert_eq!(
-            operator(&Action::Announcement(Change::Remove {
-                id: broadcast["id"].as_str().unwrap().into(),
-            }))["state"],
-            "removed"
-        );
-    }
+    // Verify the full management budget while the native clients are active.
+    // Both journeys must finish before the fixture can publish readiness.
+    std::thread::scope(|threads| {
+        if seconds < 120 {
+            threads.spawn(|| {
+                for _ in 0..33 {
+                    assert_eq!(operator(&Action::Status)["state"], "ready");
+                }
+            });
+        }
+        if let Some(c) = chat.borrow().as_ref() {
+            let broadcast = operator(&Action::Announcement(Change::Create {
+                title: "Acceptance".into(),
+                text: "Synthetic account announcement".into(),
+                trigger: Trigger::Immediate,
+                style: Style::Toast,
+                recipients: None,
+                at: None,
+            }));
+            assert_eq!(broadcast["state"], "created");
+            c.prepare_conversation(exe, &profile_json, digest, (admin.id, admin.password));
+            assert_eq!(
+                operator(&Action::Announcement(Change::Remove {
+                    id: broadcast["id"].as_str().unwrap().into(),
+                }))["state"],
+                "removed"
+            );
+        }
+    });
     let renew_interval = Duration::from_secs(840);
     let mut renew_at = Instant::now() + renew_interval;
     let status = call(admin.password, &Action::Status, true).unwrap();
@@ -600,23 +620,9 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     );
     let list_registration = Action::Registration(registration::Change::List { after: None });
     if seconds < 120 {
-        // Exercise the configured management budget beyond the original 32 actions.
-        for _ in 0..33 {
-            assert_eq!(operator(&Action::Status)["state"], "ready");
-        }
         let token = "b".repeat(64);
-        let remembered = |authentication: serde_json::Value, action: &Action, expected: bool| {
-            let mut request = serde_json::json!({
-                "profile":profile_json,"connectionSha256":digest,"user":admin.id,"action":action,
-            });
-            request
-                .as_object_mut()
-                .unwrap()
-                .extend(authentication.as_object().unwrap().clone());
-            client::public_management(exe, digest, &request, action, expected)
-        };
         assert!(
-            remembered(
+            request(
                 serde_json::json!({"password":admin.password,"remember":token}),
                 &Action::Status,
                 true
@@ -626,13 +632,13 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         let participant = hex(&*management::participant_key(&[0xbb; 32]));
         let check_participant = Action::Participant(management::Participant::Check);
         assert_eq!(
-            remembered(json!({"resume":participant}), &check_participant, true).unwrap()["state"],
+            request(json!({"resume":participant}), &check_participant, true).unwrap()["state"],
             "authenticated"
         );
-        assert!(remembered(json!({"resume":participant}), &Action::Status, false).is_none());
-        assert!(remembered(json!({"resume":token}), &check_participant, false).is_none());
+        assert!(request(json!({"resume":participant}), &Action::Status, false).is_none());
+        assert!(request(json!({"resume":token}), &check_participant, false).is_none());
         assert!(
-            remembered(
+            request(
                 serde_json::json!({"resume":token}),
                 &Action::Registration(registration::Change::Require { required: true }),
                 true
@@ -640,15 +646,15 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             .is_some()
         );
         assert!(
-            remembered(
+            request(
                 serde_json::json!({"resume":token,"revoke":true}),
                 &Action::Status,
                 true
             )
             .is_some()
         );
-        assert!(remembered(serde_json::json!({"resume":token}), &Action::Status, false).is_none());
-        assert!(remembered(json!({"resume":participant}), &check_participant, false).is_none());
+        assert!(request(serde_json::json!({"resume":token}), &Action::Status, false).is_none());
+        assert!(request(json!({"resume":participant}), &check_participant, false).is_none());
         assert!(call(&"0".repeat(64), &Action::Status, false).is_none());
         let users = Action::Users(ekdys_peer::account::management::UserPage {
             after: None,
@@ -668,7 +674,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             .map(|id| json!({"id":id,"enabled":true}))
             .collect();
         assert_eq!(
-            call(admin.password, &users, true).unwrap(),
+            operator(&users),
             json!({"state":"listed","next":null,"users":rows})
         );
         for (query, after, matches) in [
@@ -681,7 +687,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
                 after,
                 query: Some(query),
             });
-            let receipt = call(admin.password, &action, true).unwrap();
+            let receipt = operator(&action);
             let expected = if matches {
                 json!([{"id":user_id,"enabled":true}])
             } else {
@@ -692,7 +698,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
                 json!({"state":"listed","next":null,"users":expected})
             );
         }
-        let registration = call(admin.password, &list_registration, true).unwrap();
+        let registration = operator(&list_registration);
         assert_eq!(registration["required"], true);
         assert_eq!(registration["applications"], serde_json::json!([]));
         let get_template = Action::Registration(registration::Change::GetMailTemplate);
@@ -724,12 +730,9 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         assert_eq!(restored["template"], default["template"]);
         assert_eq!(restored["revision"], 2);
         for required in [false, true] {
-            let changed = call(
-                admin.password,
-                &Action::Registration(registration::Change::Require { required }),
-                true,
-            )
-            .unwrap();
+            let changed = operator(&Action::Registration(registration::Change::Require {
+                required,
+            }));
             assert_eq!(changed["required"], required);
         }
         let action = Action::Announcement(Change::Create {
@@ -740,8 +743,8 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             style: Style::Toast,
             text: "Fixture welcome".into(),
         });
-        let created = call(admin.password, &action, true).unwrap();
-        let listed = call(admin.password, &Action::Announcement(Change::List), true).unwrap();
+        let created = operator(&action);
+        let listed = operator(&Action::Announcement(Change::List));
         assert_eq!(created["state"], "created");
         assert_eq!(listed["rules"][0]["id"], created["id"]);
         assert_eq!(listed["rules"][0]["recipientCount"], 1);
@@ -769,6 +772,16 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             "removed"
         );
     }
+
+    request(
+        json!({"resume":setup.as_str(),"revoke":true}),
+        &Action::Status,
+        true,
+    )
+    .unwrap();
+    drop(setup);
+    // Never carry the preparation session into the interactive window.
+    let operator = |action: &Action| call(admin.password, action, true).unwrap();
 
     let registration =
         RegistrationApprovals::open(&registration_path, &deployment_id, registration_key).unwrap();
@@ -816,7 +829,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         if now >= renew_at {
             let state = operator(&Action::Status);
             if state["state"] == "ready" && state["maintenancePending"] != true {
-                launch(true, &mut channel, &mut deployment, &mut supply);
+                launch(&operator, true, &mut channel, &mut deployment, &mut supply);
             }
             renew_at += renew_interval;
         }
@@ -940,7 +953,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
                             let get_sender =
                                 Action::Registration(registration::Change::GetMailSender);
                             let before = mail.as_ref().map(|_| operator(&get_sender));
-                            launch(true, &mut channel, &mut deployment, &mut supply);
+                            launch(&operator, true, &mut channel, &mut deployment, &mut supply);
                             if let Some(before) = before {
                                 assert_eq!(operator(&get_sender), before);
                             }
@@ -1075,9 +1088,11 @@ fn confirm_proposal(
     );
 }
 
+type Operator<'a> = dyn Fn(&Action) -> Value + Sync + 'a;
+
 fn controlled(
     channel: &mut BufReader<UnixStream>,
-    operator: &(impl Fn(&Action) -> serde_json::Value + Sync),
+    operator: &Operator<'_>,
     action: Action,
     supply: impl FnOnce(&mut BufReader<UnixStream>),
 ) -> serde_json::Value {
