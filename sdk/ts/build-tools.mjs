@@ -9,9 +9,8 @@ export async function ensureSdk() {
   if (!existsSync(new URL("../../node_modules/rolldown/", import.meta.url))) {
     throw new Error("Install shared SDK dependencies from the repository root with npm ci --ignore-scripts.");
   }
-  if (!existsSync(`${root}dist/ekdys-sdk.js`) || !existsSync(`${root}dist/ekdys-sdk.d.ts`)) {
-    await import("./build.mjs");
-  }
+  const { buildSdk } = await import("./build.mjs");
+  await buildSdk({ ifNeeded: true });
 }
 
 export function compile(project, extra = []) {
