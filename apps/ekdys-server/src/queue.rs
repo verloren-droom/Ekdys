@@ -338,6 +338,9 @@ impl<T> Sender<T> {
         } else {
             None
         };
+        // Growth can move a large mailbox. Other connections sharing the
+        // aggregate counters need not wait for this allocation.
+        state.values.reserve(1);
         let mut metrics = self.0.metrics.0.lock().expect("queue metrics poisoned");
         state.values.push_back(Timed {
             value,
@@ -347,7 +350,10 @@ impl<T> Sender<T> {
         metrics.peak_depth = metrics.peak_depth.max(metrics.depth);
         metrics.peak_queue_depth = metrics.peak_queue_depth.max(state.values.len());
         metrics.enqueued = metrics.enqueued.saturating_add(1);
-        state.readable_watchers.notify();
+        drop(metrics);
+        if was_empty {
+            state.readable_watchers.notify();
+        }
         // Claim the next advisory signal with the committed value. Sharing the
         // existing writer does not duplicate its FD or retain any queued data.
         #[cfg(unix)]
@@ -358,7 +364,6 @@ impl<T> Sender<T> {
             state.notification_pending = writer.is_some();
             writer
         };
-        drop(metrics);
         drop(state);
         if notify {
             self.0.ready.notify_one();
@@ -516,6 +521,7 @@ impl<T> Receiver<T> {
         metrics.depth -= 1;
         metrics.dequeued = metrics.dequeued.saturating_add(1);
         metrics.wait.record(value.enqueued.elapsed());
+        drop(metrics);
         state.capacity_watchers.notify();
         // A bounded producer may be retaining its original command until the
         // network consumer frees enough space for that command's complete reply.

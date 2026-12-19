@@ -9,6 +9,18 @@ use std::{
 };
 
 #[test]
+fn large_policy_allocates_on_enqueue_not_creation_or_reservation() {
+    let metrics = QueueMetrics::default();
+    let (sender, receiver) = bounded(u32::MAX as usize, metrics.clone());
+    let permit = sender.try_reserve().unwrap();
+    assert_eq!(receiver.0.state.lock().unwrap().values.capacity(), 0);
+    permit.send([42; 128]).unwrap();
+    assert_eq!(metrics.snapshot().depth, 1);
+    assert_eq!(receiver.try_recv(), Ok([42; 128]));
+    assert_eq!(metrics.snapshot().depth, 0);
+}
+
+#[test]
 fn producer_capacity_wait_keeps_reservations_and_wakes_on_consumption_or_disconnect() {
     for disconnect in [false, true] {
         let metrics = QueueMetrics::default();
