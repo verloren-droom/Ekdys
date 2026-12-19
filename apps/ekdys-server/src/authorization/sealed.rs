@@ -33,6 +33,7 @@ impl AuthorizationKey {
         }
     }
 
+    #[cfg(any(unix, test))]
     /// Check key separation without exporting or retaining another key copy.
     pub(crate) fn matches_key(&self, candidate: &[u8; 32]) -> bool {
         self.key.matches_key(candidate)

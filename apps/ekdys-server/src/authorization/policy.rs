@@ -146,7 +146,10 @@ impl AuthorizationPolicy {
         }
         Ok(&policy.capabilities)
     }
+}
 
+#[cfg(unix)]
+impl AuthorizationPolicy {
     /// A cold package publication reviews every selected allowance; hidden
     /// entries cannot pre-authorize an unreviewed later package selection.
     pub(crate) fn require_selected_packages(
@@ -197,7 +200,11 @@ impl AuthorizationPolicy {
             }
         }
     }
+}
 
+// Publication is Unix-only. The restriction checks also run in portable tests.
+#[cfg(any(unix, test))]
+impl AuthorizationPolicy {
     /// Offline publication may remove capabilities or entire package entries.
     /// Rebinding an artifact or restoring an allowance uses the separate cold
     /// package publication, new process and fresh consent, never this update.

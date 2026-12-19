@@ -213,16 +213,6 @@ impl BootstrapConfiguration {
         self.authorization.is_sealed()
     }
 
-    pub(crate) fn verify_authorization_key(
-        &self,
-        key: &AuthorizationKey,
-    ) -> Result<(), &'static str> {
-        if self.requires_authorization_key() {
-            key.open(&self.authorization, &self.authorization_binding)?;
-        }
-        Ok(())
-    }
-
     pub fn unlock_authorization(mut self, key: &AuthorizationKey) -> Result<Self, &'static str> {
         self.authorization = self
             .authorization
@@ -277,6 +267,20 @@ impl BootstrapConfiguration {
         } else {
             Err("credential_administrator_changed")
         }
+    }
+}
+
+// Only the offline publication adapter accepts replacement deployments.
+#[cfg(unix)]
+impl BootstrapConfiguration {
+    pub(crate) fn verify_authorization_key(
+        &self,
+        key: &AuthorizationKey,
+    ) -> Result<(), &'static str> {
+        if self.requires_authorization_key() {
+            key.open(&self.authorization, &self.authorization_binding)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn require_restriction_of(&self, previous: &Self) -> Result<(), &'static str> {
