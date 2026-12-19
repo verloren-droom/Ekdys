@@ -20,8 +20,8 @@
 
 ## 规划中的插件
 
-- 音视频播放的首轮范围、媒体源与客户端解码方案见设计草案。 [音视频播放](media-playback/docs/design.md)
-- 远程控制的会话、平台角色及验收用例见设计草案。 [远程控制](remote-control/docs/design.md)
+- 媒体源、解码和播放的待定范围见路线图。 [音视频播放](../docs/development/roadmap.md#音视频播放)
+- 远程控制的会话、平台角色及验收要求见路线图。 [远程控制](../docs/development/roadmap.md#远程控制)
 
 ## 安装插件
 

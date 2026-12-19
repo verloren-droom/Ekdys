@@ -46,7 +46,6 @@ REQUIRED = (
     "docs/development/m1/events.md",
     "docs/templates/change.md", "docs/templates/contract.md",
     "docs/templates/adr.md", "docs/templates/benchmark.md",
-    "plugins/remote-control/docs/design.md", "plugins/media-playback/docs/design.md",
     ".github/pull_request_template.md",
     ".github/workflows/docs.yml",
     ".github/workflows/ci.yml", ".github/workflows/delivery.yml", ".github/workflows/server-release.yml",
