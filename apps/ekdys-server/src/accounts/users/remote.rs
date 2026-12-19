@@ -1,7 +1,7 @@
 //! Trusted assembly selects one ordinary device. The directory owns its session.
 use super::*;
 use ekdys_peer::{
-    Control, Conversation, Listener, Pairing, PasswordServer,
+    Control, Conversation, Listener, Pairing, PasswordConnection, PasswordServer,
     account::{DeviceSelection, services, session as protocol},
 };
 mod devices;
@@ -38,19 +38,17 @@ pub fn password_workflow_rejected(code: &str) -> bool {
             | "peer_conversation_full"
             | "peer_account_logout_required"
             | "announcement_poll_failed"
-            | "announcement_cleanup_failed"
-            | "announcement_unknown"
-            | "announcement_unknown_cleanup_failed"
             | "user_login_rate_limited"
     )
 }
 
-enum PasswordTransport {
+enum PasswordTransport<'a> {
     MutualTls {
+        listener: &'a Listener,
         pairing: Pairing,
         require_approval: bool,
     },
-    ServerTls(PasswordServer),
+    ServerTls(PasswordConnection),
 }
 
 pub(super) struct PublishedServices {
@@ -134,18 +132,19 @@ impl UserDirectory {
         control: &MailControl<'_>,
         plugins: &PluginSessionPolicy,
     ) -> Result<(), &'static str> {
-        self.serve_password_connection(
-            listener,
-            PasswordTransport::MutualTls {
-                pairing,
-                require_approval: false,
-            },
-            Some(selected),
-            network,
-            control,
-            (plugins, None),
-        )
-        .map(drop)
+        DirectoryAccess::Exclusive(self)
+            .serve_password_connection(
+                PasswordTransport::MutualTls {
+                    listener,
+                    pairing,
+                    require_approval: false,
+                },
+                Some(selected),
+                network,
+                control,
+                (plugins, None),
+            )
+            .map(drop)
     }
 
     pub fn serve_approved_password_connection(
@@ -160,18 +159,19 @@ impl UserDirectory {
         if !network.is_live() || self.active()?.current_authority.is_none() {
             return Err("user_client_approval_invalid");
         }
-        self.serve_password_connection(
-            listener,
-            PasswordTransport::MutualTls {
-                pairing,
-                require_approval: true,
-            },
-            Some(selected),
-            network,
-            control,
-            (plugins, None),
-        )
-        .map(drop)
+        DirectoryAccess::Exclusive(self)
+            .serve_password_connection(
+                PasswordTransport::MutualTls {
+                    listener,
+                    pairing,
+                    require_approval: true,
+                },
+                Some(selected),
+                network,
+                control,
+                (plugins, None),
+            )
+            .map(drop)
     }
 
     pub fn serve_password_without_client_certificate(
@@ -185,9 +185,8 @@ impl UserDirectory {
         if self.active()?.current_authority.is_none() {
             return Err("user_client_approval_invalid");
         }
-        self.serve_password_connection(
-            listener,
-            PasswordTransport::ServerTls(transport),
+        DirectoryAccess::Exclusive(self).serve_password_connection(
+            PasswordTransport::ServerTls(transport.accept(listener, network)?),
             Some(selected),
             network,
             control,
@@ -202,19 +201,24 @@ impl UserDirectory {
         network: &Control<'_>,
         control: &MailControl<'_>,
     ) -> Result<(), &'static str> {
-        DirectoryAccess::Exclusive(self)
-            .serve_directory_password_session(listener, transport, network, control)
+        if !network.is_live() || self.active()?.current_authority.is_none() {
+            return Err("user_client_approval_invalid");
+        }
+        DirectoryAccess::Exclusive(self).serve_directory_password_session(
+            transport.accept(listener, network)?,
+            network,
+            control,
+        )
     }
 
     pub fn serve_shared_password_session(
         directory: &std::sync::Mutex<Self>,
-        listener: &Listener,
-        transport: PasswordServer,
+        connection: PasswordConnection,
         network: &Control<'_>,
         control: &MailControl<'_>,
     ) -> Result<(), &'static str> {
         DirectoryAccess::Shared(directory)
-            .serve_directory_password_session(listener, transport, network, control)
+            .serve_directory_password_session(connection, network, control)
     }
 
     /// Serve the same public password session with a trusted application binding.
@@ -230,42 +234,22 @@ impl UserDirectory {
         if !application.admitted_by(policy) {
             return Err("account_plugin_policy_invalid");
         }
-        self.serve_password_connection(
-            listener,
-            PasswordTransport::ServerTls(transport),
-            None,
-            network,
-            control,
-            (policy, Some(application)),
-        )
-        .map(drop)
-    }
-
-    fn serve_password_connection(
-        &mut self,
-        listener: &Listener,
-        transport: PasswordTransport,
-        selected: Option<&ekdys_peer::account::password::UserSelection>,
-        network: &Control<'_>,
-        control: &MailControl<'_>,
-        (plugins, application): (&PluginSessionPolicy, Option<PluginApplication<'_>>),
-    ) -> Result<bool, &'static str> {
-        DirectoryAccess::Exclusive(self).serve_password_connection(
-            listener,
-            transport,
-            selected,
-            network,
-            control,
-            (plugins, application),
-        )
+        DirectoryAccess::Exclusive(self)
+            .serve_password_connection(
+                PasswordTransport::ServerTls(transport.accept(listener, network)?),
+                None,
+                network,
+                control,
+                (policy, Some(application)),
+            )
+            .map(drop)
     }
 
     /// Concurrent connections share one activated directory. Idle connections
     /// retain only their session, TLS stream and package-scoped leases.
     pub fn serve_shared_application_session(
         directory: &std::sync::Mutex<Self>,
-        listener: &Listener,
-        transport: PasswordServer,
+        connection: PasswordConnection,
         network: &Control<'_>,
         control: &MailControl<'_>,
         policy: &PluginSessionPolicy,
@@ -276,8 +260,7 @@ impl UserDirectory {
         }
         DirectoryAccess::Shared(directory)
             .serve_password_connection(
-                listener,
-                PasswordTransport::ServerTls(transport),
+                PasswordTransport::ServerTls(connection),
                 None,
                 network,
                 control,
@@ -466,8 +449,7 @@ enum DirectoryAccess<'a> {
 impl DirectoryAccess<'_> {
     fn serve_directory_password_session(
         &mut self,
-        listener: &Listener,
-        transport: PasswordServer,
+        connection: PasswordConnection,
         network: &Control<'_>,
         control: &MailControl<'_>,
     ) -> Result<(), &'static str> {
@@ -478,8 +460,7 @@ impl DirectoryAccess<'_> {
             Ok(())
         })?;
         self.serve_password_connection(
-            listener,
-            PasswordTransport::ServerTls(transport),
+            PasswordTransport::ServerTls(connection),
             None,
             network,
             control,
@@ -504,8 +485,7 @@ impl DirectoryAccess<'_> {
     }
     fn serve_password_connection(
         &mut self,
-        listener: &Listener,
-        transport: PasswordTransport,
+        transport: PasswordTransport<'_>,
         selected: Option<&ekdys_peer::account::password::UserSelection>,
         network: &Control<'_>,
         control: &MailControl<'_>,
@@ -532,6 +512,7 @@ impl DirectoryAccess<'_> {
                 PasswordTransport::MutualTls {
                     pairing,
                     require_approval,
+                    ..
                 } => {
                     if !pairing.has_scope(scope) {
                         return Err("peer_scope_mismatch");
@@ -675,17 +656,12 @@ impl DirectoryAccess<'_> {
             )?;
             Ok(false)
         };
+        let network = &network.with_limit(ekdys_peer::account::plugins::MAX_ATTACHMENT_FRAME_BYTES);
         let probed = match transport {
-            PasswordTransport::MutualTls { pairing, .. } => listener.converse(
-                pairing,
-                &network.with_limit(ekdys_peer::account::plugins::MAX_ATTACHMENT_FRAME_BYTES),
-                operation,
-            )?,
-            PasswordTransport::ServerTls(server) => server.converse(
-                listener,
-                &network.with_limit(ekdys_peer::account::plugins::MAX_ATTACHMENT_FRAME_BYTES),
-                operation,
-            )?,
+            PasswordTransport::MutualTls {
+                pairing, listener, ..
+            } => listener.converse(pairing, network, operation)?,
+            PasswordTransport::ServerTls(connection) => connection.converse(network, operation)?,
         };
         self.with(control, |owner| owner.require_current(control))?;
         Ok(probed)

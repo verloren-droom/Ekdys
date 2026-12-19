@@ -16,10 +16,7 @@ use nix::sys::socket::{Shutdown, shutdown};
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
     os::fd::AsRawFd,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
 pub(super) struct MailboxConfig<'a> {
@@ -161,40 +158,6 @@ fn address(bytes: &[u8; 6]) -> SocketAddrV4 {
     )
 }
 
-fn login(
-    directory: &Mutex<UserDirectory>,
-    listener: &Listener,
-    transport: &PasswordServer,
-    control: &MailControl<'_>,
-    stopped: &dyn Fn() -> bool,
-    supervisor: std::os::fd::BorrowedFd<'_>,
-    reserved: &AtomicUsize,
-) -> Result<(), &'static str> {
-    let deadline = control.deadline();
-    while reserved.fetch_add(1, Ordering::Relaxed) < Service::MAX_ACCEPTED {
-        if stopped() || Instant::now() >= deadline {
-            return Ok(());
-        }
-        let lifetime = live::Lifetime::new(Instant::now());
-        lifetime.cap(deadline);
-        lifetime.wait();
-        let network = Control::for_live(&lifetime, stopped).with_idle_wakeup(supervisor);
-        match UserDirectory::serve_shared_password_session(
-            directory,
-            listener,
-            transport.clone(),
-            &network,
-            control,
-        ) {
-            Ok(()) => (),
-            Err(code) if listener_stopped(code, deadline, stopped) => return Ok(()),
-            Err(code) if password_workflow_rejected(code) => (),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
 fn listener_stopped(code: &str, deadline: Instant, stopped: &dyn Fn() -> bool) -> bool {
     match code {
         "peer_deadline_exceeded" | "account_email_expired" => Instant::now() >= deadline,
@@ -231,15 +194,19 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         return Err("account_input_invalid");
     };
     let registration = mode == "--serve-registration";
-    let (budget, with_login, publish_services) = match budget {
-        [_, _, flag] if registration && flag == "--login" => (&budget[..2], true, false),
-        [_, _, login, publish]
-            if registration && login == "--login" && publish == "--publish-services" =>
-        {
-            (&budget[..2], true, true)
+    let (budget, login_limits, publish_services) = match budget {
+        [_, _, flag, options @ ..] if registration && flag == "--login" => {
+            let (limits, options) = listeners::limits(options)?;
+            let publish = match options {
+                [] => false,
+                [flag] if flag == "--publish-services" => true,
+                _ => return Err("account_input_invalid"),
+            };
+            (&budget[..2], Some(limits), publish)
         }
-        budget => (budget, false, false),
+        budget => (budget, None, false),
     };
+    let with_login = login_limits.is_some();
     let (workflows, lifetime) = match budget {
         [] => (1, email::LIFETIME),
         [workflows, seconds] => {
@@ -430,18 +397,32 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             channel.deadline = deadline;
             let directory = &directory;
             let login_thread = login_endpoint
-                .map(|(listener, transport)| {
+                .zip(login_limits)
+                .map(|((listener, transport), limits)| {
                     let supervisor = input.as_fd();
                     let (control, stopped, listeners) = (&control, &stopped, &listeners);
                     std::thread::Builder::new()
                         .name("account-login".into())
                         .spawn_scoped(scope, move || {
-                            let reserved = AtomicUsize::new(0);
-                            listeners.serve_pair(|| {
-                                login(
-                                    directory, &listener, &transport, control, stopped, supervisor,
-                                    &reserved,
-                                )
+                            let login = listeners::Login {
+                                listener: &listener,
+                                transport: &transport,
+                                limits,
+                                deadline,
+                                stopped,
+                                supervisor: Some(supervisor),
+                            };
+                            listeners.serve_logins(login, |connection, network| {
+                                match UserDirectory::serve_shared_password_session(
+                                    directory, connection, network, control,
+                                ) {
+                                    Ok(()) => Ok(()),
+                                    Err(code) if listener_stopped(code, deadline, stopped) => {
+                                        Ok(())
+                                    }
+                                    Err(code) if password_workflow_rejected(code) => Ok(()),
+                                    Err(code) => Err(code),
+                                }
                             })
                         })
                         .map_err(|_| "account_listener_spawn_failed")
@@ -532,10 +513,14 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::net::UnixStream, sync::Barrier, thread};
+    use std::{
+        os::unix::net::UnixStream,
+        sync::{Barrier, atomic::Ordering},
+        thread,
+    };
 
     #[test]
-    fn either_login_lane_panicking_wakes_the_other_before_join() {
+    fn login_worker_or_listener_panicking_wakes_the_other_before_join() {
         for panic_on_owner in [false, true] {
             let (input, _supervisor) = UnixStream::pair().unwrap();
             input
@@ -546,23 +531,31 @@ mod tests {
             let owner = thread::current().id();
             let ready = Barrier::new(2);
             let woke = AtomicBool::new(false);
+            let run = || {
+                ready.wait();
+                if (thread::current().id() == owner) == panic_on_owner {
+                    panic!("login failure");
+                }
+                if matches!((&input).read(&mut [0]), Ok(0)) && listeners.stopped() {
+                    woke.store(true, Ordering::Release);
+                }
+            };
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                listeners.serve_pair(|| {
-                    ready.wait();
-                    if (thread::current().id() == owner) == panic_on_owner {
-                        panic!("login failure");
-                    }
-                    if matches!((&input).read(&mut [0]), Ok(0)) && listeners.stopped() {
-                        woke.store(true, Ordering::Release);
-                    }
-                    Ok(())
-                })
+                ekdys_server::connections::run(
+                    std::num::NonZeroU32::MIN,
+                    |()| run(),
+                    || listeners.stop().unwrap(),
+                    |submit| {
+                        submit(()).unwrap();
+                        run();
+                    },
+                )
             }));
             assert!(woke.load(Ordering::Acquire));
             if panic_on_owner {
                 assert!(outcome.is_err());
             } else {
-                assert_eq!(outcome.unwrap(), Err("account_listener_failed"));
+                assert_eq!(outcome.unwrap(), Err("network_owner_failed"));
             }
         }
     }

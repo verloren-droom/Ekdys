@@ -527,3 +527,16 @@ fn delayed_consumer_disconnect_and_new_queue_preserve_wait_accounting_and_releas
 fn zero_capacity_is_rejected() {
     let _ = bounded::<u8>(0, QueueMetrics::default());
 }
+
+#[test]
+fn large_capacity_allocates_only_for_messages_and_reservations_are_released() {
+    let (sender, receiver) = bounded(u32::MAX as usize, QueueMetrics::default());
+    let reservation = sender.try_reserve().unwrap();
+    assert_eq!(sender.0.state.lock().unwrap().values.capacity(), 0);
+    drop(reservation);
+    sender.try_send(42).unwrap();
+    assert_eq!(receiver.try_recv().unwrap(), 42);
+    let state = sender.0.state.lock().unwrap();
+    assert_eq!(state.reserved, 0);
+    assert!(state.values.capacity() < 1024);
+}

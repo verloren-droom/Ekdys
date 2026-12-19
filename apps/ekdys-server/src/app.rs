@@ -456,6 +456,7 @@ fn run_arguments(
             startup,
             selection.bind,
             selection.network_policy,
+            selection.runtime_limits,
             account_plugins,
             #[cfg(feature = "media")]
             &mut None,
@@ -632,6 +633,7 @@ fn run_command(
         startup,
         std::net::Ipv4Addr::LOCALHOST,
         None,
+        Default::default(),
         account_plugins,
         #[cfg(feature = "media")]
         media,
@@ -642,6 +644,7 @@ fn run_startup(
     startup: startup::Arguments<'_>,
     bind: std::net::Ipv4Addr,
     network_rules: Option<ekdys_peer::admission::Rules>,
+    limits: ekdys_server::net::RuntimeLimits,
     account_plugins: &mut Option<accounts::plugin_application::Endpoint>,
     #[cfg(feature = "media")] media: &mut Option<
         ekdys_server::accounts::users::PluginMediaEndpoint,
@@ -771,7 +774,7 @@ fn run_startup(
     )?;
     let shutdown = Arc::new(AtomicBool::new(false));
     let actor_metrics = QueueMetrics::default();
-    let (bus, input) = bounded(32, actor_metrics.clone());
+    let (bus, input) = bounded(limits.actor_queue.get() as usize, actor_metrics.clone());
     let (control, commands) = actor::control_channel(8, &input);
     let participant_action = account_plugins.as_ref().map(|endpoint| endpoint.action());
     let account_bus = account_plugins.is_some().then(|| bus.clone());
@@ -786,7 +789,7 @@ fn run_startup(
         (Some(_), Some(_)) => return Err("network_policy_ambiguous".into()),
         (None, rules) => ekdys_peer::admission::Admission::fixed(rules.unwrap_or_default())?,
     };
-    let net = Net::bind(config, bus, shutdown.clone(), admission)?;
+    let net = Net::bind(config, bus, shutdown.clone(), admission, limits)?;
     let address = net.local_addr();
     let outbound_metrics = net.outbound_metrics();
     let network_metrics = net.metrics();

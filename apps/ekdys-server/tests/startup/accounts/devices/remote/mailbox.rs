@@ -26,8 +26,13 @@ fn lost_registration_authority_stops_an_idle_login_connection() {
 }
 
 #[test]
-fn deployed_registration_server_lists_devices_on_two_simultaneous_logins() {
+fn deployed_registration_server_lists_devices_on_three_simultaneous_logins() {
     mailbox_process(Mode::Devices);
+}
+
+#[test]
+fn login_listener_accepts_more_than_sixty_four_connections_then_still_authenticates() {
+    mailbox_process(Mode::Churn);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +40,7 @@ enum Mode {
     Mail,
     Combined,
     Devices,
+    Churn,
     AuthorityLoss,
 }
 
@@ -100,7 +106,9 @@ fn mailbox_process(mode: Mode) {
         .arg(&hash)
         .arg(mail.0.join("roots.pem"))
         .arg(approvals.path())
-        .args(if with_login {
+        .args(if mode == Mode::Churn {
+            &["2", "20", "--login", "--connection-limits", "4", "128"][..]
+        } else if with_login {
             &["2", "20", "--login"][..]
         } else {
             &["3", "10"][..]
@@ -109,15 +117,19 @@ fn mailbox_process(mode: Mode) {
     let child = ChildOwner::spawn(command, OutputMode::Capture, OutputMode::Capture).unwrap();
     let mut stream = BufReader::new(stream);
     stream.get_mut().write_all(&[7; 32]).unwrap();
-    // Both independent logins recheck the same authority during each operation.
-    let clients = if mode == Mode::Devices { 2 } else { 1 };
+    // All logins recheck the same authority during each operation.
+    let authority_requests = match mode {
+        Mode::Devices => 3 * ekdys_peer::Service::MAX_ACCEPTED,
+        Mode::Churn => 4 * 65 + ekdys_peer::Service::MAX_ACCEPTED,
+        _ => ekdys_peer::Service::MAX_ACCEPTED,
+    };
     let mut users_current = current::activate_with_budget(
         &mut stream,
         &selected,
         expected_users,
         &pki,
         false,
-        clients * ekdys_peer::Service::MAX_ACCEPTED,
+        authority_requests,
     );
     assert_eq!(
         line(&mut stream)["state"],
@@ -170,7 +182,14 @@ fn mailbox_process(mode: Mode) {
         });
         assert_eq!(result, Err("synthetic_session_abandoned"));
     } else if with_login {
-        if let Err(code) = while_logged_in(&pki, &ready, &selected, mode == Mode::Devices) {
+        let probes = if mode == Mode::Churn {
+            successive_probes(&pki, &ready)
+        } else {
+            Ok(())
+        };
+        if let Err(code) =
+            probes.and_then(|()| while_logged_in(&pki, &ready, &selected, mode == Mode::Devices))
+        {
             stream
                 .get_mut()
                 .shutdown(std::net::Shutdown::Write)
@@ -181,7 +200,7 @@ fn mailbox_process(mode: Mode) {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        // Supervisor EOF also wakes the idle login lanes.
+        // Supervisor EOF also wakes the idle login listener.
         stream
             .get_ref()
             .shutdown(std::net::Shutdown::Write)
@@ -243,6 +262,23 @@ fn registration_exchange(
     })
 }
 
+fn successive_probes(pki: &pki::Pki, ready: &serde_json::Value) -> Result<(), &'static str> {
+    let revocations = Revocations::new(&pki::hash(&pki.crls), &pki.crls)?;
+    let client = PasswordClient::new(&pki.pin(1), &pki.root, revocations, true)?;
+    let instance = decode_hex(ready["instance"].as_str().unwrap())
+        .try_into()
+        .unwrap();
+    let address = ready["loginAddress"].as_str().unwrap().parse().unwrap();
+    for _ in 0..65 {
+        let lifetime = live::Lifetime::new(Instant::now());
+        let network = Control::for_live(&lifetime, &|| false);
+        client.converse(address, "peer.ekdys.test", &network, |wire| {
+            password::probe(wire, &instance, &[0xaa; 32])
+        })?;
+    }
+    Ok(())
+}
+
 fn with_login_session(
     pki: &pki::Pki,
     ready: &serde_json::Value,
@@ -297,6 +333,14 @@ fn while_logged_in(
                 let peers = phone.device_presence(None)?.devices;
                 assert_eq!(peers.len(), 1);
                 assert_eq!(peers[0].platform, Platform::Macos);
+                // Two established clients must not monopolize the accept path.
+                with_login_session(pki, ready, selected, |third| {
+                    third.whoami()?;
+                    session.whoami()?;
+                    phone.whoami()?;
+                    third.logout()
+                })?;
+                phone.whoami()?;
                 phone.logout()
             })?;
         }

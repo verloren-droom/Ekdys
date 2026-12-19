@@ -63,6 +63,14 @@ impl Fixture {
         credentials: BootstrapCredentials,
         admission: ekdys_peer::admission::Admission,
     ) -> Self {
+        Self::with_limits(credentials, admission, Default::default())
+    }
+
+    fn with_limits(
+        credentials: BootstrapCredentials,
+        admission: ekdys_peer::admission::Admission,
+        limits: super::RuntimeLimits,
+    ) -> Self {
         // Generate a synthetic key only in subprocess memory/anonymous stdout.
         let generated = std::process::Command::new("openssl")
             .args([
@@ -122,7 +130,7 @@ impl Fixture {
         let address = listener.local_addr().unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let actor_metrics = QueueMetrics::default();
-        let (bus, commands) = bounded(32, actor_metrics.clone());
+        let (bus, commands) = bounded(limits.actor_queue.get() as usize, actor_metrics.clone());
         let net = Net {
             admission,
             listener: super::listener::Listener::new(listener).unwrap(),
@@ -136,7 +144,8 @@ impl Fixture {
                     credentials,
                     slots: Default::default(),
                 })),
-                login_rate_limit: Mutex::new(RateLimit::new(8)),
+                login_rate_limit: Mutex::new(RateLimit::new(limits.logins_per_second)),
+                limits,
                 bus,
                 metrics: Metrics::default(),
                 outbound_metrics: QueueMetrics::default(),
@@ -436,7 +445,7 @@ fn browser_requests_cannot_replace_revoke_or_claim_native_sessions() {
             .as_ref()
             .unwrap()
             .expires;
-        let login_used = fixture.shared.login_rate_limit.lock().unwrap().used;
+        let login_used = fixture.shared.login_rate_limit.lock().unwrap().used();
         for (method, path) in [
             ("POST", "/session"),
             ("POST", "/logout"),
@@ -456,7 +465,7 @@ fn browser_requests_cannot_replace_revoke_or_claim_native_sessions() {
             assert_eq!(sessions.slots[0].session.as_ref().unwrap().expires, expiry);
             assert!(!close.load(Ordering::Acquire));
             assert_eq!(
-                fixture.shared.login_rate_limit.lock().unwrap().used,
+                fixture.shared.login_rate_limit.lock().unwrap().used(),
                 login_used
             );
         }

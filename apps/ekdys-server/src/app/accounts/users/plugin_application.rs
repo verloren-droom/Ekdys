@@ -2,10 +2,7 @@
 use super::remote_email::{MailboxConfig, RegistrationEndpoint};
 use super::*;
 use ekdys_core::encoding::parse_hex;
-use ekdys_peer::{
-    Control, Listener, PasswordServer,
-    account::{live, services},
-};
+use ekdys_peer::{Control, Listener, PasswordServer, account::services};
 use ekdys_server::{
     Command,
     accounts::{
@@ -16,10 +13,7 @@ use ekdys_server::{
 };
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 
 pub(in crate::app) struct Endpoint {
@@ -28,6 +22,7 @@ pub(in crate::app) struct Endpoint {
     directory: Arc<Mutex<UserDirectory>>,
     listener: Listener,
     password_server: PasswordServer,
+    limits: ekdys_server::connections::Limits,
     package: [u8; 32],
     action: Arc<str>,
     policy: PluginSessionPolicy,
@@ -37,13 +32,15 @@ pub(in crate::app) struct Endpoint {
 type AccountAndApplication<'a> = (&'a [OsString], &'a [OsString]);
 
 struct Options<'a> {
+    limits: ekdys_server::connections::Limits,
     announcements: Option<&'a Path>,
     additional_source: Option<Ipv4Addr>,
     registration: Option<MailboxConfig<'a>>,
     publish_services: bool,
 }
 
-fn options(mut args: &[OsString]) -> Result<Options<'_>, &'static str> {
+fn options(args: &[OsString]) -> Result<Options<'_>, &'static str> {
+    let (limits, mut args) = listeners::limits(args)?;
     let mut announcements = None;
     if let [flag, file, rest @ ..] = args
         && flag == "--announcements"
@@ -79,6 +76,7 @@ fn options(mut args: &[OsString]) -> Result<Options<'_>, &'static str> {
         _ => return Err("account_input_invalid"),
     };
     Ok(Options {
+        limits,
         announcements,
         additional_source,
         registration,
@@ -264,6 +262,7 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
             directory: Arc::new(Mutex::new(directory)),
             listener,
             password_server,
+            limits: options.limits,
             policy,
             package,
             action: action.into(),
@@ -358,49 +357,19 @@ impl Endpoint {
         shutdown: &AtomicBool,
         deadline: Instant,
     ) -> Result<(), &'static str> {
-        // One waiting connection must not exclude a second logged-in participant.
-        // Both lanes share the same writer, total admission budget and shutdown.
         let directory = self.directory.as_ref();
-        let reserved = AtomicUsize::new(0);
         let listeners = listeners::Listeners::default();
         let registration = self.registration.take();
         let registered_accounts = registration.is_some();
         let stopped = || shutdown.load(Ordering::Acquire) || listeners.stopped();
         let control = MailControl::new(deadline, shutdown).with_cancelled(&stopped);
-        let run = || {
-            while !stopped() {
-                if reserved.fetch_add(1, Ordering::Relaxed) >= ekdys_peer::Service::MAX_ACCEPTED {
-                    return Ok(());
-                }
-                let lifetime = live::Lifetime::new(Instant::now());
-                lifetime.cap(deadline);
-                lifetime.wait();
-                let network = Control::for_live(&lifetime, &stopped);
-                let outcome = UserDirectory::serve_shared_application_session(
-                    directory,
-                    &self.listener,
-                    self.password_server.clone(),
-                    &network,
-                    &control,
-                    &self.policy,
-                    PluginApplication::for_actor(bus, self.package, application, &self.action)
-                        .with_registered_accounts(registered_accounts),
-                );
-                if let Err(error) = outcome {
-                    if stopped() && !error.contains("cleanup_failed") {
-                        return Ok(());
-                    }
-                    if error.contains("cleanup_failed")
-                        || Instant::now() >= deadline
-                        || !directory
-                            .lock()
-                            .is_ok_and(|owner| owner.authority_instance().is_ok())
-                    {
-                        return Err(error);
-                    }
-                }
-            }
-            Ok(())
+        let login = listeners::Login {
+            listener: &self.listener,
+            transport: &self.password_server,
+            limits: self.limits,
+            deadline,
+            stopped: &stopped,
+            supervisor: None,
         };
         std::thread::scope(|scope| {
             let registration = registration
@@ -417,18 +386,43 @@ impl Endpoint {
                         .map_err(|_| "account_listener_spawn_failed")
                 })
                 .transpose()?;
-            let accounts = listeners.serve_pair(run);
-            listeners.stop()?;
+            let accounts = listeners.serve_logins(login, |connection, network| {
+                let outcome = UserDirectory::serve_shared_application_session(
+                    directory,
+                    connection,
+                    network,
+                    &control,
+                    &self.policy,
+                    PluginApplication::for_actor(bus, self.package, application, &self.action)
+                        .with_registered_accounts(registered_accounts),
+                );
+                match outcome {
+                    Ok(()) => Ok(()),
+                    // A lost peer reply only ends this connection. A local
+                    // change with unknown outcome needs supervisor reconciliation.
+                    Err(code)
+                        if code.contains("cleanup_failed")
+                            || (code.contains("unknown")
+                                && code != "peer_conversation_unknown") =>
+                    {
+                        Err(code)
+                    }
+                    Err(_) if stopped() => Ok(()),
+                    Err(code) if Instant::now() >= deadline => Err(code),
+                    Err(_)
+                        if directory
+                            .lock()
+                            .is_ok_and(|owner| owner.authority_instance().is_ok()) =>
+                    {
+                        Ok(())
+                    }
+                    Err(code) => Err(code),
+                }
+            });
             let registration = registration.map_or(Ok(()), |thread| {
                 thread.join().unwrap_or(Err("account_listener_failed"))
             });
-            listeners::combine(registration, accounts)?;
-            if !shutdown.load(Ordering::Acquire)
-                && reserved.load(Ordering::Relaxed) >= ekdys_peer::Service::MAX_ACCEPTED
-            {
-                return Err("account_plugin_connection_limit");
-            }
-            Ok(())
+            listeners::combine(registration, accounts)
         })
     }
 }

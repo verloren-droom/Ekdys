@@ -40,7 +40,7 @@ const USAGE: &str = concat!(
     "       ekdys-server --serve-user-devices FILE DEPLOYMENT EXPECTED_HASH USER_ID\n",
     "       ekdys-server --serve-user-password FILE DEPLOYMENT EXPECTED_HASH USER_ID\n",
     "       ekdys-server --serve-user-email USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE [WORKFLOWS SECONDS]\n",
-    "       ekdys-server --serve-registration USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE [WORKFLOWS SECONDS [--login [--publish-services]]]\n",
+    "       ekdys-server --serve-registration USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE [WORKFLOWS SECONDS [--login [--connection-limits WORKERS ACCEPTS_PER_SECOND] [--publish-services]]]\n",
     "       ekdys-server --initialize-users ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE\n",
     "       ekdys-server --finish-users-initialization ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH\n",
     "       ekdys-server --disable-user ADMIN_FILE DEPLOYMENT ADMIN_HASH USER_FILE USER_HASH USER_ID\n",

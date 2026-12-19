@@ -175,12 +175,12 @@ impl<T> Wake<T> {
     }
 }
 
-/// Only positive, bounded mailboxes are needed by the actor (32) and WS (8).
+/// Capacity bounds reservations and messages. Allocate only on actual enqueue.
 pub fn bounded<T>(capacity: usize, metrics: QueueMetrics) -> (Sender<T>, Receiver<T>) {
     assert!(capacity > 0, "mailbox capacity must be positive");
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
-            values: VecDeque::with_capacity(capacity),
+            values: VecDeque::new(),
             reserved: 0,
             read_waiters: 0,
             wake_waiters: 0,

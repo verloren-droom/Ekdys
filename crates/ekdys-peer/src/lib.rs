@@ -15,8 +15,7 @@ pub use file_transfer::{
 mod local_input;
 mod password_transport;
 pub use conversation::Conversation;
-pub use password_transport::PasswordClient;
-pub use password_transport::PasswordServer;
+pub use password_transport::{PasswordClient, PasswordConnection, PasswordServer};
 mod listener;
 mod revocation;
 mod service;

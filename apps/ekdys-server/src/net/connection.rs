@@ -67,10 +67,14 @@ fn logout_session(head: &Head, sessions: &Mutex<Sessions>) -> Result<bool, &'sta
     }
 }
 
-pub(super) fn connection(tcp: TcpStream, shared: Arc<Shared>) -> Result<(), &'static str> {
+pub(super) fn connection(
+    tcp: TcpStream,
+    shared: Arc<Shared>,
+    accepted: Instant,
+) -> Result<(), &'static str> {
     tcp.set_nodelay(true)
         .map_err(|_| "socket_configuration_failed")?;
-    let deadline = Instant::now() + HANDSHAKE_TIME;
+    let deadline = accepted + HANDSHAKE_TIME;
     let socket = Socket::new(tcp, deadline, HANDSHAKE_TIME, shared.shutdown.clone())
         .map_err(|_| "socket_configuration_failed")?;
     let started = Instant::now();

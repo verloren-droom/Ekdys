@@ -3,6 +3,13 @@ use crate::{Control, Pairing, admission, tcp, validate_address, validate_payload
 use rustls::{Connection, ServerConnection};
 use std::net::{SocketAddr, SocketAddrV4};
 use zeroize::Zeroizing;
+
+/// Field order keeps the admission slot occupied until the socket is closed.
+pub(super) struct Accepted {
+    pub socket: tcp::Stream,
+    pub _permit: Option<admission::Permit>,
+    pub started: std::time::Instant,
+}
 #[cfg(unix)]
 #[path = "listener/unix.rs"]
 mod platform;
@@ -90,10 +97,10 @@ impl Listener {
         validate_payload(payload, control)?;
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
+        let accepted = self.accept_filtered(control, |_| true)?;
         drop(self);
         pairing.exchange(
-            stream,
+            accepted.socket,
             Connection::Server(connection),
             false,
             payload,
@@ -112,12 +119,12 @@ impl Listener {
     ) -> Result<(), &'static str> {
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let (stream, _permit) = self.accept_filtered(control, |_| true)?;
+        let accepted = self.accept_filtered(control, |_| true)?;
         let mut response = Some(response);
         let mut once = |request: &[u8]| response.take().ok_or("peer_protocol_rejected")?(request);
         pairing
             .exchange(
-                stream,
+                accepted.socket,
                 Connection::Server(connection),
                 false,
                 &[],

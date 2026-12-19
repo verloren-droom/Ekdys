@@ -21,19 +21,20 @@ use tungstenite::{Message, protocol::WebSocketConfig};
 use zeroize::Zeroizing;
 
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
-const INBOUND_BYTES_PER_SECOND: usize = 256 * 1024;
 const INBOUND_BYTES_PER_TURN: usize = 32 * 1024;
 
 /// Bound parser work even when empty fragments never complete a message.
 struct InboundByteRate {
+    limit: usize,
     start: Instant,
     used: usize,
     exceeded: bool,
     turn_remaining: Option<usize>,
 }
 impl InboundByteRate {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, limit: usize) -> Self {
         Self {
+            limit,
             start: now,
             used: 0,
             exceeded: false,
@@ -49,9 +50,9 @@ impl InboundByteRate {
 
     fn remaining(&self, now: Instant) -> usize {
         if now.duration_since(self.start) >= Duration::from_secs(1) {
-            INBOUND_BYTES_PER_SECOND
+            self.limit
         } else {
-            INBOUND_BYTES_PER_SECOND - self.used
+            self.limit - self.used
         }
     }
 
@@ -63,7 +64,7 @@ impl InboundByteRate {
             self.start = now;
             self.used = 0;
         }
-        if bytes > INBOUND_BYTES_PER_SECOND - self.used {
+        if bytes > self.limit - self.used {
             self.exceeded = true;
             return Err(io::ErrorKind::Other.into());
         }
@@ -90,7 +91,11 @@ impl InboundByteRate {
         // that used its exact allowance. HTTP bytes never consume this budget.
         let length = out
             .len()
-            .min(header_remaining + self.remaining(Instant::now()) + 1)
+            .min(
+                header_remaining
+                    .saturating_add(self.remaining(Instant::now()))
+                    .saturating_add(1),
+            )
             .min(self.turn_remaining.unwrap_or(usize::MAX));
         let received = read(&mut out[..length])?;
         if let Some(remaining) = &mut self.turn_remaining {
@@ -223,7 +228,10 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         header_end,
         prefix: Cursor::new(prefix),
         tls,
-        inbound: InboundByteRate::new(Instant::now()),
+        inbound: InboundByteRate::new(
+            Instant::now(),
+            shared.limits.inbound_bytes_per_second.get() as usize,
+        ),
     };
     // Incoming frames and messages retain their separate 16 KiB budget.
     let config = WebSocketConfig::default()
@@ -257,7 +265,10 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         .get_mut()
         .tls
         .sock
-        .outbound_queue(8, shared.outbound_metrics.clone())
+        .outbound_queue(
+            shared.limits.outbound_queue.get() as usize,
+            shared.outbound_metrics.clone(),
+        )
         .map_err(|_| "outbound_notification_failed")?;
     if let Err(error) = shared.bus.try_send(Command::Connect {
         subject,
@@ -277,7 +288,7 @@ pub(super) fn websocket(mut tls: Tls, head: Head, shared: Arc<Shared>) -> Result
         return Err("actor_busy");
     }
     lease.registered = true;
-    let mut rate_limit = RateLimit::new(32);
+    let mut rate_limit = RateLimit::new(shared.limits.messages_per_second);
     while !shared.shutdown.load(Ordering::Acquire) && !close.load(Ordering::Acquire) {
         let valid = shared
             .sessions

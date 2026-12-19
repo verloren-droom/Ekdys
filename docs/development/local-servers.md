@@ -33,12 +33,37 @@ ekdys-server --serve-config startup.json EXPECTED_SHA256
 
 各插件的部署示例见[插件目录](../../plugins/README.md)。
 
+### 并发、速率和队列
+
+在受信启动配置中按需加入下面的字段。示例适用于同一来源需要多条连接的私网部署，具体数值需结合可用内存、CPU 和实测负载选择。修改后需重新独立核对启动文件的 SHA‑256。
+
+```json
+{
+  "networkPolicy": {"allow": ["192.168.10.0/24"], "deny": [], "maxConnections": 128, "maxPerIp": 32},
+  "runtimeLimits": {
+    "connections": {"workers": 64, "acceptsPerSecond": 32},
+    "loginsPerSecond": 16,
+    "messagesPerSecond": 64,
+    "inboundBytesPerSecond": 524288,
+    "actorQueue": 128,
+    "outboundQueue": 16
+  }
+}
+```
+
+- `networkPolicy` 负责[来源和连接总量](../contracts/host/accounts.md#网络准入与在线用户详情)。独立服务省略时总量与单 IP 默认均为 8。选择无限总量仍执行单 IP 限额和运行预算。
+- `runtimeLimits` 及内部各字段均可省略。各数值为正的 32 位无符号整数，出站队列至少为 2，以便一次预留两个交付位置。未知字段、空值、浮点数及越界值均拒绝启动。队列和执行线程按实际需求增长。
+- 每个监听的 `workers` 默认为可用并行度乘 8，无法取得时按一个逻辑处理器计算。它限制阻塞 I/O 的并发工作数。每秒接入和 HTTP 登录默认分别为 8 和 8。每条 WebSocket 每秒默认允许 32 条消息、262144 字节。业务输入队列默认 32，单连接出站队列默认 8。
+- 账号插件监听可在动作名之后、其他可选参数之前传 `--connection-limits WORKERS ACCEPTS_PER_SECOND`。共享注册目录的登录监听可在 `--login` 之后、`--publish-services` 之前传相同参数。两个数均为无前导零的正十进制整数，仅影响对应的账号登录监听。注册流程、密码验证和授权预算独立执行。
+- 网络准入、线程、速率和队列限制分别生效。线程已满时关闭新连接。每秒窗口按单调时间重置，连接退出归还并发额度。加大这些数值不会改变协议字段、单帧大小、认证期限或应用可用的身份数。
+
+
 ## 独立应用进程的账号插件监听
 
 服务端支持通过以下入口装配账号插件。仅使用临时记录的应用可选择默认构建，持久记录需要 SQLCipher 构建及对应的存储装配。应用沿用受保护启动和权限同意，账号目录单独绑定其已有当前权威。两个入口必须选择同一部署标识。`APP` 选择部署的应用包。客户端包摘要由部署方独立核对，`ACTION` 使用应用的公开动作。
 
 ```text
-ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION [--announcements ABSOLUTE_FILE] [--additional-source IPV4] \
+ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION [--connection-limits WORKERS ACCEPTS_PER_SECOND] [--announcements ABSOLUTE_FILE] [--additional-source IPV4] \
   [--registration MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE] \
   --current-files DEPLOYMENT REVISION MANIFEST_HASH SECONDS \
   --serve [STORAGE_OPTIONS] CERT KEY CONFIG CHECKPOINT ROOT CONFIG_HASH WORKER APP [EXT]
@@ -46,7 +71,7 @@ ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 A
 
 监督方在原匿名同 UID 双向通道内先交付账号目录根。从已验证的匿名输出通道收到账号 `activation-required` 后独立激活该目录，再交付原当前客户端材料。若选择同部署的公告文件，此时输入独立的 32 字节公告根，普通账号可经原账号协议读取适用于本人的公告。随后写入插件会话准入帧、账号监听 IPv4（4 字节回环或内网地址）和端口（`u16be`，0 由系统分配），以及原仅密码监听使用的来源 IPv4 和 TLS 证书／私钥两段长度帧。准入帧必须包含选定的客户端包。仅在私网绑定且使用独立账号目录时，可加 `--additional-source IPV4` 让另一台指定的私网设备连接原账号监听。两台设备继续使用同一个监听、账号授权、TLS 与请求预算。原来源和附加来源须不同。若启用注册，接着交付下面的注册材料。之后按原协议提交应用控制文件清单、独立激活及启动材料。应用控制文件清单只选择属于应用控制域的文件。账号目录和登录额度沿各自权威复核。
 
-`account-plugins-ready` 给出登录地址和账号目录实例。普通账号经 `server connect-public-account` 或受信 CLI 的 `server connect-account` 登录，再通过加密本地通道打开获准插件会话。未启用注册的部署仍由签名启动配置选定应用主体。启用注册的部署允许该目录内的有效普通账号参与选定的应用入口，应用准入和存储权限继续由原宿主核验。账号监听同时服务两个连接，合计最多 64 次连接或探测，寿命受外层启动期限约束，上限 900 秒。[账号会话契约](../contracts/host/accounts.md#同一账号连接中的插件会话)
+`account-plugins-ready` 给出登录地址和账号目录实例。普通账号经 `server connect-public-account` 或受信 CLI 的 `server connect-account` 登录，再通过加密本地通道打开获准插件会话。未启用注册的部署仍由签名启动配置选定应用主体。启用注册的部署允许该目录内的有效普通账号参与选定的应用入口，应用准入和存储权限继续由原宿主核验。账号监听按[网络准入策略](../contracts/host/accounts.md#网络准入与在线用户详情)并行处理长连接和探测，寿命受外层启动期限约束，上限 900 秒。[账号会话契约](../contracts/host/accounts.md#同一账号连接中的插件会话)
 
 
 启用 `--registration` 时，四个参数依次选择邮件密文文件、独立核对的邮件摘要、SMTP 信任根 PEM 和注册审批密文文件。服务端发出 `registration-approval-key-required` 后，接收审批根和邮件根，各 32 字节。随后发出 `activation-required`，其中 `owner` 为 `mail`。监督方独立激活邮件当前状态，再提交当前客户端材料及注册端口 `u16be`（0 由系统分配）。注册使用登录监听的 IPv4、来源限制和证书，并在就绪回执中额外提供 `registrationAddress`。按[共用目录的配置方式](#注册和登录共用目录)填写公开配置中的登录和注册端口。注册最多处理 256 个流程、接收 4096 次连接，并受同一个外层期限约束。
@@ -240,7 +265,7 @@ ekdys-server --serve-registration USER_FILE DEPLOYMENT USER_HASH MAIL_FILE MAIL_
 
 ### 注册和登录共用目录
 
-同时开放普通账号注册和登录时，在 `--serve-registration` 的流程数和秒数后追加 `--login`。监督方在注册 TLS 材料后再写入登录 IPv4 4 字节和端口 2 字节。两端使用同一绑定 IPv4、同一证书和同一允许来源，端口分别配置或填 0。选用此模式时服务寿命上限为 900 秒，注册流程数为 1 至 256，登录依次服务最多 64 次连接或探测，同一时刻服务一个登录长连接。注册达到自己的流程上限后，登录仍可服务到自身上限或监督期限。 登录服务自动发布同一目录的注册监听坐标。部署监督方可追加 `--publish-services`，在登录地址后通过同一私密通道提供一段带 `u32be` 长度的公开 JSON（最多 1024B），可含 `administrator` 的 `{authority,port}`。管理和账号监听使用同一公开主机、IPv4、证书和部署。管理坐标只向同主机来源公布，管理监听器独立验证身份与来源。
+同时开放普通账号注册和登录时，在 `--serve-registration` 的流程数和秒数后追加 `--login`。监督方在注册 TLS 材料后再写入登录 IPv4 4 字节和端口 2 字节。两端使用同一绑定 IPv4、同一证书和同一允许来源，端口分别配置或填 0。选用此模式时服务寿命上限为 900 秒，注册流程数为 1 至 256，登录按[网络准入策略](../contracts/host/accounts.md#网络准入与在线用户详情)并行服务。注册达到自己的流程上限后，登录仍可服务到监督期限。登录服务自动发布同一目录的注册监听坐标。部署监督方可追加 `--publish-services`，在登录地址后通过同一私密通道提供一段带 `u32be` 长度的公开 JSON（最多 1024B），可含 `administrator` 的 `{authority,port}`。管理和账号监听使用同一公开主机、IPv4、证书和部署。管理坐标只向同主机来源公布，管理监听器独立验证身份与来源。
 
 `ready` 中的 `address` 是注册地址，`loginAddress` 是普通登录地址，`instance` 是两端共用的账号目录实例。用登录地址的端口作为公开配置的 `origin` 端口，用注册地址的端口填写 `registration_port`，将同一个实例分别填入 `account_authority` 和 `registration_authority`。监督方沿原匿名通道保留 `prepared` 和 `committed` 回执，并从受控保管方取得重启所需的账号目录摘要。关闭监督通道一并回收两端并释放租约。应用插件服务的独立部署仍见[账号插件监听](#独立应用进程的账号插件监听)。
 

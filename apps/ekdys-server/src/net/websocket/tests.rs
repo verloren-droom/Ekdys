@@ -1,4 +1,5 @@
-use super::{INBOUND_BYTES_PER_SECOND, INBOUND_BYTES_PER_TURN, InboundByteRate};
+use super::{INBOUND_BYTES_PER_TURN, InboundByteRate};
+const INBOUND_BYTES_PER_SECOND: usize = 256 * 1024;
 use std::{
     io::{self, Cursor, Read, Write},
     time::{Duration, Instant},
@@ -39,7 +40,7 @@ fn bounded_read_turn_yields_without_losing_fragments_or_resetting_rate_then_reco
         Transport {
             input: Cursor::new(wire),
             output: Vec::new(),
-            inbound: InboundByteRate::new(Instant::now()),
+            inbound: InboundByteRate::new(Instant::now(), INBOUND_BYTES_PER_SECOND),
         },
         tungstenite::protocol::Role::Server,
         Some(tungstenite::protocol::WebSocketConfig::default().read_buffer_size(16_384)),
@@ -104,7 +105,7 @@ fn bounded_read_turn_yields_without_losing_fragments_or_resetting_rate_then_reco
 
 #[test]
 fn exact_allowance_survives_idle_until_one_actual_extra_byte_arrives() {
-    let mut rate = InboundByteRate::new(Instant::now());
+    let mut rate = InboundByteRate::new(Instant::now(), INBOUND_BYTES_PER_SECOND);
     let mut source = Cursor::new(vec![7_u8; INBOUND_BYTES_PER_SECOND + 32]);
     let mut out = vec![0; INBOUND_BYTES_PER_SECOND];
     assert_eq!(
@@ -150,7 +151,7 @@ fn only_verified_http_prefix_bytes_are_exempt_across_partial_reads() {
     let header = b"HTTPHEAD";
     let frame = [0x01, 0x80, 0, 0, 0, 0];
     let mut source = Cursor::new([header.as_slice(), &frame].concat());
-    let mut rate = InboundByteRate::new(Instant::now());
+    let mut rate = InboundByteRate::new(Instant::now(), INBOUND_BYTES_PER_SECOND);
 
     let mut short = [0_u8; 3];
     assert_eq!(
@@ -184,7 +185,7 @@ fn only_verified_http_prefix_bytes_are_exempt_across_partial_reads() {
 #[test]
 fn combined_http_and_empty_frame_read_cannot_hide_overflow_in_the_prefix() {
     let now = Instant::now();
-    let mut rate = InboundByteRate::new(now);
+    let mut rate = InboundByteRate::new(now, INBOUND_BYTES_PER_SECOND);
     rate.charge(INBOUND_BYTES_PER_SECOND - 1, now).unwrap();
     let header = b"HTTPHEAD";
     let frame = [0x01, 0x80, 0, 0, 0, 0];
@@ -205,7 +206,7 @@ fn combined_http_and_empty_frame_read_cannot_hide_overflow_in_the_prefix() {
 #[test]
 fn empty_buffers_eof_and_io_failures_do_not_consume_or_reset_the_window() {
     let start = Instant::now() - Duration::from_secs(2);
-    let mut rate = InboundByteRate::new(start);
+    let mut rate = InboundByteRate::new(start, INBOUND_BYTES_PER_SECOND);
     rate.charge(17, start).unwrap();
     assert_eq!(
         rate.read(&mut [], 0, |_| panic!("empty read touched transport"))
@@ -234,7 +235,7 @@ fn empty_buffers_eof_and_io_failures_do_not_consume_or_reset_the_window() {
 #[test]
 fn header_only_reads_do_not_reset_an_expired_window() {
     let start = Instant::now() - Duration::from_secs(2);
-    let mut rate = InboundByteRate::new(start);
+    let mut rate = InboundByteRate::new(start, INBOUND_BYTES_PER_SECOND);
     rate.charge(17, start).unwrap();
     let mut source = Cursor::new(b"HTTPHEAD");
     let mut out = [0_u8; 64];
@@ -247,7 +248,7 @@ fn header_only_reads_do_not_reset_an_expired_window() {
 #[test]
 fn bytes_returned_across_the_boundary_belong_to_the_new_window() {
     let start = Instant::now();
-    let mut rate = InboundByteRate::new(start);
+    let mut rate = InboundByteRate::new(start, INBOUND_BYTES_PER_SECOND);
     rate.charge(INBOUND_BYTES_PER_SECOND - 1, start).unwrap();
     let before = start + Duration::from_millis(999);
     let returned_at = start + Duration::from_secs(1);
@@ -269,7 +270,7 @@ fn bytes_returned_across_the_boundary_belong_to_the_new_window() {
 #[test]
 fn normal_fragment_and_control_bytes_share_the_allowance_and_failure_is_terminal() {
     let now = Instant::now();
-    let mut rate = InboundByteRate::new(now);
+    let mut rate = InboundByteRate::new(now, INBOUND_BYTES_PER_SECOND);
     // The limiter counts raw plaintext wire bytes without parsing opcodes:
     // a maximum payload with an extended masked header, then a control frame.
     let mut fragment = Cursor::new(vec![1_u8; 16_384 + 8]);
@@ -279,7 +280,7 @@ fn normal_fragment_and_control_bytes_share_the_allowance_and_failure_is_terminal
     let control_bytes = rate.read(&mut out, 0, |out| ping.read(out)).unwrap();
     assert_eq!(rate.used, fragment_bytes + control_bytes);
 
-    let mut failed = InboundByteRate::new(now);
+    let mut failed = InboundByteRate::new(now, INBOUND_BYTES_PER_SECOND);
     assert!(failed.charge(INBOUND_BYTES_PER_SECOND + 1, now).is_err());
     assert_eq!(
         failed
@@ -298,5 +299,29 @@ fn normal_fragment_and_control_bytes_share_the_allowance_and_failure_is_terminal
             .unwrap_err()
             .kind(),
         io::ErrorKind::Other
+    );
+}
+
+#[test]
+fn configured_byte_budget_excludes_http_and_probes_only_one_extra_byte() {
+    let mut rate = InboundByteRate::new(Instant::now(), 3);
+    let mut out = [0; 16];
+    rate.read(&mut out, 2, |buffer| {
+        assert_eq!(buffer.len(), 6);
+        Ok(5)
+    })
+    .unwrap();
+    assert_eq!(rate.used, 3);
+    assert!(
+        rate.read(&mut out, 0, |buffer| {
+            assert_eq!(buffer.len(), 1);
+            Ok(1)
+        })
+        .is_err()
+    );
+    let mut large = InboundByteRate::new(Instant::now(), u32::MAX as usize);
+    assert_eq!(
+        large.read(&mut out, 2, |buffer| Ok(buffer.len())).unwrap(),
+        16
     );
 }

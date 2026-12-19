@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub const MAX_FINITE_LIMIT: u8 = 8;
+pub const DEFAULT_CONNECTION_LIMIT: u32 = 8;
 const MAX_RANGES: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -64,25 +64,25 @@ pub struct Rules {
     pub allow: Vec<Network>,
     pub deny: Vec<Network>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub max_connections: Option<u8>,
-    pub max_per_ip: u8,
+    pub max_connections: Option<u32>,
+    pub max_per_ip: u32,
 }
 impl Default for Rules {
     fn default() -> Self {
         Self {
             allow: Vec::new(),
             deny: Vec::new(),
-            max_connections: Some(MAX_FINITE_LIMIT),
-            max_per_ip: MAX_FINITE_LIMIT,
+            max_connections: Some(DEFAULT_CONNECTION_LIMIT),
+            max_per_ip: DEFAULT_CONNECTION_LIMIT,
         }
     }
 }
 impl Rules {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self
-            .max_connections
-            .is_some_and(|n| !(1..=MAX_FINITE_LIMIT).contains(&n))
-            || !(1..=self.max_connections.unwrap_or(MAX_FINITE_LIMIT)).contains(&self.max_per_ip)
+        if self.max_per_ip == 0
+            || self
+                .max_connections
+                .is_some_and(|total| total < self.max_per_ip)
             || [&self.allow, &self.deny].iter().any(|rules| {
                 rules.len() > MAX_RANGES
                     || rules
@@ -119,20 +119,25 @@ pub enum Change {
 }
 
 type Source = dyn FnMut() -> Result<Arc<Rules>, &'static str> + Send;
-struct Policy {
+enum Policy {
+    Fixed(Rules),
+    Live(Mutex<LivePolicy>),
+}
+struct LivePolicy {
     source: Box<Source>,
     verified: Option<Arc<Rules>>,
 }
 #[derive(Default)]
 struct Active {
     total: usize,
-    by_ip: HashMap<Ipv4Addr, u8>,
+    by_ip: HashMap<Ipv4Addr, u32>,
 }
 #[derive(Clone)]
 pub struct Admission {
-    policy: Arc<Mutex<Policy>>,
+    policy: Arc<Policy>,
     active: Arc<Mutex<Active>>,
 }
+#[must_use = "the connection owns its permit through socket shutdown"]
 pub struct Permit {
     active: Arc<Mutex<Active>>,
     ip: Ipv4Addr,
@@ -147,22 +152,28 @@ pub enum Rejection {
 impl Admission {
     pub fn fixed(rules: Rules) -> Result<Self, &'static str> {
         rules.validate()?;
-        let rules = Arc::new(rules);
-        Ok(Self::new(move || Ok(rules.clone())))
+        Ok(Self {
+            policy: Arc::new(Policy::Fixed(rules)),
+            active: Arc::default(),
+        })
     }
     pub fn new(source: impl FnMut() -> Result<Arc<Rules>, &'static str> + Send + 'static) -> Self {
         Self {
-            policy: Arc::new(Mutex::new(Policy {
+            policy: Arc::new(Policy::Live(Mutex::new(LivePolicy {
                 source: Box::new(source),
                 verified: None,
-            })),
+            }))),
             active: Arc::default(),
         }
     }
     pub fn acquire(&self, ip: Ipv4Addr) -> Result<Permit, Rejection> {
         // Admissions stay ordered across rule changes. An existing connection
         // can always release its slot independently of a slow policy source.
-        let mut policy = self.policy.lock().map_err(|_| Rejection::Unavailable)?;
+        let source = match self.policy.as_ref() {
+            Policy::Fixed(rules) => return self.reserve(ip, rules),
+            Policy::Live(source) => source,
+        };
+        let mut policy = source.lock().map_err(|_| Rejection::Unavailable)?;
         let rules = (policy.source)().map_err(|_| Rejection::Unavailable)?;
         if policy
             .verified
@@ -172,18 +183,25 @@ impl Admission {
             rules.validate().map_err(|_| Rejection::Unavailable)?;
             policy.verified = Some(rules.clone());
         }
+        self.reserve(ip, &rules)
+    }
+
+    fn reserve(&self, ip: Ipv4Addr, rules: &Rules) -> Result<Permit, Rejection> {
         if !rules.allows(ip) {
             return Err(Rejection::Address);
         }
         let mut state = self.active.lock().map_err(|_| Rejection::Unavailable)?;
         if rules
             .max_connections
-            .is_some_and(|max| state.total >= usize::from(max))
-            || state.by_ip.get(&ip).copied().unwrap_or(0) >= rules.max_per_ip
+            .is_some_and(|max| state.total >= max as usize)
         {
             return Err(Rejection::Capacity);
         }
-        *state.by_ip.entry(ip).or_default() += 1;
+        let count = state.by_ip.entry(ip).or_default();
+        if *count >= rules.max_per_ip {
+            return Err(Rejection::Capacity);
+        }
+        *count += 1;
         state.total += 1;
         Ok(Permit {
             active: self.active.clone(),
@@ -210,83 +228,4 @@ impl Drop for Permit {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn releasing_a_connection_is_independent_of_policy_io() {
-        let gate = Admission::fixed(Rules::default()).unwrap();
-        let permit = gate.acquire(Ipv4Addr::LOCALHOST).unwrap();
-        let policy = gate.policy.lock().unwrap();
-        std::thread::scope(|scope| {
-            let (released, received) = std::sync::mpsc::channel();
-            scope.spawn(move || {
-                drop(permit);
-                released.send(()).unwrap();
-            });
-            let observed = received.recv_timeout(std::time::Duration::from_secs(2));
-            drop(policy);
-            observed.unwrap();
-        });
-        assert_eq!(gate.active.lock().unwrap().total, 0);
-    }
-
-    #[test]
-    fn unlimited_total_allows_distinct_sources_and_preserves_the_per_ip_limit() {
-        let json = r#"{"allow":[],"deny":[],"maxConnections":null,"maxPerIp":1}"#;
-        let rules: Rules = serde_json::from_str(json).unwrap();
-        assert!(serde_json::from_str::<Rules>(r#"{"allow":[],"deny":[],"maxPerIp":1}"#).is_err());
-        let gate = Admission::fixed(rules).unwrap();
-        let held: Vec<_> = (1..=64)
-            .map(|n| gate.acquire(Ipv4Addr::new(192, 0, 2, n)).unwrap())
-            .collect();
-        assert!(matches!(
-            gate.acquire(Ipv4Addr::new(192, 0, 2, 4)),
-            Err(Rejection::Capacity)
-        ));
-        drop(held);
-        assert!(gate.active.lock().unwrap().by_ip.is_empty());
-        assert!(gate.acquire(Ipv4Addr::new(192, 0, 2, 4)).is_ok());
-    }
-
-    #[test]
-    fn ipv4_boundaries_and_shared_capacity_follow_live_permits() {
-        let network = |v: &str| Network::try_from(v.to_owned()).unwrap();
-        for v in ["127.0.0.1/8", "::1", "10.0.0.0/33", "0.0.0.0/00", "abc"] {
-            assert!(Network::try_from(v.to_owned()).is_err());
-        }
-        let a = Ipv4Addr::new(192, 0, 2, 1);
-        let b = Ipv4Addr::new(192, 0, 2, 2);
-        let rules = Rules {
-            allow: vec![network("192.0.2.0/24")],
-            deny: vec![network("192.0.2.3/32")],
-            max_connections: Some(2),
-            max_per_ip: 1,
-        };
-        assert!(network("0.0.0.0/0").contains(a));
-        assert!(!rules.allows(Ipv4Addr::LOCALHOST));
-        assert!(!rules.allows(Ipv4Addr::new(192, 0, 2, 3)));
-        assert!(
-            Rules {
-                allow: vec![network("0.0.0.0/0"); 33],
-                ..rules.clone()
-            }
-            .validate()
-            .is_err()
-        );
-        let current = Arc::new(Mutex::new(Arc::new(rules)));
-        let source = current.clone();
-        let gate = Admission::new(move || Ok(source.lock().unwrap().clone()));
-        let first = gate.acquire(a).unwrap();
-        assert!(matches!(gate.acquire(a), Err(Rejection::Capacity)));
-        let second = gate.clone().acquire(b).unwrap();
-        *current.lock().unwrap() = Arc::new(Rules {
-            max_connections: Some(1),
-            max_per_ip: 1,
-            ..Default::default()
-        });
-        drop(first);
-        assert!(matches!(gate.acquire(a), Err(Rejection::Capacity)));
-        drop(second);
-        assert!(gate.acquire(a).is_ok());
-    }
-}
+mod tests;

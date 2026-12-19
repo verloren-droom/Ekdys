@@ -5,6 +5,7 @@
 
 mod connection;
 mod http;
+mod limits;
 mod listener;
 mod metrics;
 #[cfg(test)]
@@ -12,7 +13,6 @@ mod rules_tests;
 mod session;
 #[cfg(test)]
 mod tests;
-mod threads;
 mod tls;
 #[cfg(test)]
 pub(crate) mod trace;
@@ -21,25 +21,25 @@ mod websocket;
 use crate::{
     Command,
     bootstrap::credentials::BootstrapCredentials,
+    connections::{self, RateLimit, Rejected},
     queue::{QueueMetrics, Sender},
 };
 use rustls::ServerConfig;
 use std::{
     io,
-    net::SocketAddr,
+    net::{SocketAddr, TcpStream},
     path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use zeroize::Zeroizing;
 
 use connection::connection;
+pub use limits::RuntimeLimits;
 use session::Sessions;
-use threads::ConnectionThreads;
 use tls::{secret_file, tls_config};
 
 pub use metrics::{Metrics, Snapshot};
@@ -145,6 +145,7 @@ struct Shared {
     authority: String,
     sessions: Arc<Mutex<Sessions>>,
     login_rate_limit: Mutex<RateLimit>,
+    limits: RuntimeLimits,
     bus: Sender<Command>,
     metrics: Metrics,
     outbound_metrics: QueueMetrics,
@@ -165,31 +166,11 @@ impl Shared {
     }
 }
 
-/// A fixed window deliberately rejects bursts instead of buffering work.
-struct RateLimit {
-    start: Instant,
-    used: u32,
-    limit: u32,
-}
-impl RateLimit {
-    fn new(limit: u32) -> Self {
-        Self {
-            start: Instant::now(),
-            used: 0,
-            limit,
-        }
-    }
-    fn allow(&mut self, now: Instant) -> bool {
-        if now.duration_since(self.start) >= Duration::from_secs(1) {
-            self.start = now;
-            self.used = 0;
-        }
-        if self.used >= self.limit {
-            return false;
-        }
-        self.used += 1;
-        true
-    }
+// Closing first releases the descriptor, then its admission slot.
+struct Accepted {
+    stream: TcpStream,
+    _permit: ekdys_peer::admission::Permit,
+    started: Instant,
 }
 
 impl Net {
@@ -206,6 +187,7 @@ impl Net {
         bus: Sender<Command>,
         shutdown: Arc<AtomicBool>,
         admission: ekdys_peer::admission::Admission,
+        limits: RuntimeLimits,
     ) -> Result<Self, &'static str> {
         let listener = listener::Listener::bind((config.bind, config.port).into(), &shutdown)?;
         let address = listener
@@ -224,7 +206,8 @@ impl Net {
                     credentials: config.credentials,
                     slots: Default::default(),
                 })),
-                login_rate_limit: Mutex::new(RateLimit::new(8)),
+                login_rate_limit: Mutex::new(RateLimit::new(limits.logins_per_second)),
+                limits,
                 bus,
                 metrics: Metrics::default(),
                 outbound_metrics: QueueMetrics::default(),
@@ -249,90 +232,106 @@ impl Net {
         self.shared.metrics.clone()
     }
 
-    pub fn run(mut self) -> Result<(), &'static str> {
-        let mut owners = ConnectionThreads::new(&self.shared.shutdown);
-        let mut accept_rate_limit = RateLimit::new(8);
-        let mut failed = false;
-        while !self.shared.shutdown.load(Ordering::Acquire) {
-            if owners.reap_finished().is_err() {
-                failed = true;
-                break;
-            }
-            let accepted = self.listener.accept(&self.shared.shutdown);
-            match accepted {
-                Ok((stream, address)) => {
-                    self.shared.metrics.update(|m| {
-                        m.tcp_accepted = m.tcp_accepted.saturating_add(1);
+    pub fn run(self) -> Result<(), &'static str> {
+        let Self {
+            mut listener,
+            admission,
+            shared,
+            ..
+        } = self;
+        let limits = shared.limits.connections;
+        let owner = &shared;
+        connections::run(
+            limits.workers,
+            |accepted: Accepted| {
+                if shared.shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                if connection(accepted.stream, shared.clone(), accepted.started).is_err() {
+                    shared.metrics.update(|m| {
+                        m.connection_failed = m.connection_failed.saturating_add(1);
                     });
-                    let SocketAddr::V4(remote) = address else {
-                        continue;
-                    };
-                    let permit = match self.admission.acquire(*remote.ip()) {
-                        Ok(permit) => permit,
-                        Err(reason) => {
-                            self.shared.metrics.update(|m| {
-                                let counter =
-                                    if reason == ekdys_peer::admission::Rejection::Capacity {
-                                        &mut m.connection_limit_rejected
-                                    } else {
-                                        &mut m.network_policy_rejected
-                                    };
-                                *counter = counter.saturating_add(1);
-                            });
+                }
+            },
+            || shared.shutdown.store(true, Ordering::Release),
+            move |submit| {
+                let mut rate = RateLimit::new(limits.accepts_per_second);
+                while !owner.shutdown.load(Ordering::Acquire) {
+                    let (stream, address) = match listener.accept(&owner.shutdown) {
+                        Ok(peer) => peer,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            if let Err(error) = listener.wait()
+                                && error.kind() != io::ErrorKind::Interrupted
+                            {
+                                return Err("network_owner_failed");
+                            }
                             continue;
                         }
+                        Err(e) if ekdys_peer::tcp::retry_accept(e.kind()) => continue,
+                        Err(_) => return Err("network_owner_failed"),
                     };
-                    if !accept_rate_limit.allow(Instant::now()) {
-                        self.shared.metrics.update(|m| {
-                            m.accept_rate_rejected = m.accept_rate_rejected.saturating_add(1);
-                        });
-                        drop(stream);
+                    let Some(job) =
+                        Accepted::admit(stream, address, &admission, &mut rate, &owner.metrics)
+                    else {
                         continue;
-                    }
-                    let shared = self.shared.clone();
-                    if let Ok(owner) = thread::Builder::new()
-                        .name("server-connection".into())
-                        .spawn(move || {
-                            let _permit = permit;
-                            let metrics = shared.metrics.clone();
-                            if connection(stream, shared).is_err() {
-                                metrics.update(|m| {
-                                    m.connection_failed = m.connection_failed.saturating_add(1);
-                                });
-                            }
-                        })
-                    {
-                        owners.push(owner);
-                    } else {
-                        self.shared.metrics.update(|m| {
+                    };
+                    match submit(job) {
+                        Ok(()) => (),
+                        Err(Rejected::Stopped) => break,
+                        Err(Rejected::Full) => owner.metrics.update(|m| {
+                            m.connection_limit_rejected =
+                                m.connection_limit_rejected.saturating_add(1);
+                        }),
+                        Err(Rejected::Spawn) => owner.metrics.update(|m| {
                             m.spawn_failed = m.spawn_failed.saturating_add(1);
-                        });
+                        }),
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if let Err(error) = self.listener.wait()
-                        && error.kind() != io::ErrorKind::Interrupted
-                    {
-                        self.shared.shutdown.store(true, Ordering::Release);
-                        failed = true;
-                        break;
-                    }
-                }
-                Err(e) if ekdys_peer::tcp::retry_accept(e.kind()) => continue,
-                Err(_) => {
-                    self.shared.shutdown.store(true, Ordering::Release);
-                    failed = true;
-                    break;
-                }
+                Ok(())
+            },
+        )?
+    }
+}
+
+impl Accepted {
+    fn admit(
+        stream: TcpStream,
+        address: SocketAddr,
+        admission: &ekdys_peer::admission::Admission,
+        rate: &mut RateLimit,
+        metrics: &Metrics,
+    ) -> Option<Self> {
+        let started = Instant::now();
+        metrics.update(|m| m.tcp_accepted = m.tcp_accepted.saturating_add(1));
+        let SocketAddr::V4(remote) = address else {
+            return None;
+        };
+        let permit = match admission.acquire(*remote.ip()) {
+            Ok(permit) => permit,
+            Err(reason) => {
+                metrics.update(|m| {
+                    let counter = if reason == ekdys_peer::admission::Rejection::Capacity {
+                        &mut m.connection_limit_rejected
+                    } else {
+                        &mut m.network_policy_rejected
+                    };
+                    *counter = counter.saturating_add(1);
+                });
+                return None;
             }
+        };
+        let accepted = Self {
+            stream,
+            _permit: permit,
+            started,
+        };
+        if !rate.allow(started) {
+            metrics.update(|m| {
+                m.accept_rate_rejected = m.accept_rate_rejected.saturating_add(1);
+            });
+            return None;
         }
-        drop(self.listener);
-        failed |= owners.finish().is_err();
-        if failed {
-            Err("network_owner_failed")
-        } else {
-            Ok(())
-        }
+        Some(accepted)
     }
 }
 

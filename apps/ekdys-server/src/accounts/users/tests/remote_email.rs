@@ -1290,8 +1290,9 @@ fn public_signed_in_rotation_runs_on_the_authenticated_connection() {
             });
             UserDirectory::serve_shared_password_session(
                 &directory,
-                &listener,
-                password_transport(&pki),
+                password_transport(&pki)
+                    .accept(&listener, &network)
+                    .unwrap(),
                 &network,
                 &control,
             )
@@ -1382,11 +1383,13 @@ fn same_account_live_devices_confirm_and_clear_connections() {
         std::thread::scope(|scope| {
             let serve = || {
                 let life = live::Lifetime::new(Instant::now());
+                let network = Control::for_live(&life, &|| false);
                 UserDirectory::serve_shared_password_session(
                     &directory,
-                    &listener,
-                    password_transport(&pki),
-                    &Control::for_live(&life, &|| false),
+                    password_transport(&pki)
+                        .accept(&listener, &network)
+                        .unwrap(),
+                    &network,
                     &control,
                 )
                 .unwrap();

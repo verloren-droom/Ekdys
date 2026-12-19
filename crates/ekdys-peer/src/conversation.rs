@@ -244,40 +244,50 @@ impl Listener {
         }
         let connection =
             ServerConnection::new(pairing.server.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let (socket, _permit) = self.accept_conversation(control, |_| true)?;
-        pairing.conversation(socket, Connection::Server(connection), control, operation)
+        let accepted = self.accept_conversation(control, |_| true)?;
+        pairing.conversation(
+            accepted.socket,
+            Connection::Server(connection),
+            control,
+            operation,
+        )
     }
 
     pub(crate) fn accept_conversation(
         &self,
         control: &Control<'_>,
         admits_source: impl Fn(std::net::IpAddr) -> bool,
-    ) -> Result<(tcp::Stream, Option<admission::Permit>), &'static str> {
+    ) -> Result<listener::Accepted, &'static str> {
         if let Some(live) = control.live {
             control.check()?;
             live.wait();
         }
-        let socket = self.accept_filtered(control, admits_source)?;
+        let accepted = self.accept_filtered(control, admits_source)?;
         if let Some(live) = control.live {
-            live.step();
+            live.accepted(accepted.started);
         }
-        Ok(socket)
+        Ok(accepted)
     }
     pub(super) fn accept_filtered(
         &self,
         control: &Control<'_>,
         admits_source: impl Fn(std::net::IpAddr) -> bool,
-    ) -> Result<(tcp::Stream, Option<admission::Permit>), &'static str> {
+    ) -> Result<listener::Accepted, &'static str> {
         loop {
             control.check()?;
             match self.accept(control) {
                 Ok((socket, remote)) => {
+                    let started = Instant::now();
                     if admits_source(remote.ip())
                         && let Ok(permit) = self.permit(remote.ip())
                     {
                         let stream =
                             tcp::from_socket(socket).map_err(|_| "peer_transport_failed")?;
-                        return Ok((stream, permit));
+                        return Ok(listener::Accepted {
+                            socket: stream,
+                            _permit: permit,
+                            started,
+                        });
                     }
                 }
                 Err(error) if tcp::retry_accept(error.kind()) => continue,

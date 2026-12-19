@@ -149,6 +149,15 @@ pub struct PasswordServer {
     additional_source: Option<Ipv4Addr>,
 }
 
+/// One admitted socket. Only the password protocol can consume it.
+#[must_use = "dropping an accepted connection closes it and returns its permit"]
+pub struct PasswordConnection {
+    accepted: listener::Accepted,
+    config: Arc<ServerConfig>,
+    live: bool,
+    deadline: Instant,
+}
+
 impl PasswordServer {
     pub(super) fn new(
         chain: &[u8],
@@ -194,20 +203,56 @@ impl PasswordServer {
                 .is_some_and(|source| remote == source)
     }
 
+    pub fn accept(
+        &self,
+        listener: &Listener,
+        control: &Control<'_>,
+    ) -> Result<PasswordConnection, &'static str> {
+        validate_private(listener.local_addr()?)?;
+        let accepted =
+            listener.accept_conversation(control, |remote| self.admits_source(remote))?;
+        Ok(PasswordConnection {
+            accepted,
+            config: self.config.clone(),
+            live: control.is_live(),
+            deadline: control
+                .live
+                .map_or(control.deadline, |life| life.end().min(control.deadline)),
+        })
+    }
+
     pub fn converse<T>(
         self,
         listener: &Listener,
         control: &Control<'_>,
         operation: impl FnOnce(&mut Conversation<'_, '_>) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
-        validate_private(listener.local_addr()?)?;
-        let connection =
-            ServerConnection::new(self.config.clone()).map_err(|_| "peer_tls_unavailable")?;
-        let preface = scope_preface(scope(control.is_live()))?;
-        let (socket, _permit) =
-            listener.accept_conversation(control, |remote| self.admits_source(remote))?;
+        self.accept(listener, control)?.converse(control, operation)
+    }
+}
+
+impl PasswordConnection {
+    pub fn accepted_at(&self) -> Instant {
+        self.accepted.started
+    }
+
+    pub fn converse<T>(
+        self,
+        control: &Control<'_>,
+        operation: impl FnOnce(&mut Conversation<'_, '_>) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        if self.live != control.is_live() {
+            return Err("peer_scope_mismatch");
+        }
+        let control = &control.with_deadline(self.deadline);
+        if let Some(lifetime) = control.live {
+            lifetime.accepted(self.accepted.started);
+        }
+        control.check()?;
+        let connection = ServerConnection::new(self.config).map_err(|_| "peer_tls_unavailable")?;
+        let preface = scope_preface(scope(self.live))?;
         conversation::run(
-            socket,
+            self.accepted.socket,
             Connection::Server(connection),
             control,
             |stream| {

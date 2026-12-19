@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod actor;
 pub mod authorization;
 pub mod bootstrap;
+pub mod connections;
 #[cfg(unix)]
 pub mod current;
 mod encoding;

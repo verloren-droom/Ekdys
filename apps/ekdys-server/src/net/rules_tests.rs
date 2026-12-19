@@ -3,7 +3,7 @@
 mod credential_updates;
 
 use super::{
-    RateLimit, SessionControl,
+    SessionControl,
     http::{Head, MAX_HEAD, cookie_token, parse_head},
     session::{COOKIE, SESSION_TTL, Sessions},
 };
@@ -825,20 +825,4 @@ fn trusted_session_revocation_during_evaluation_rejects_commit_and_fresh_login_r
     assert!(!fresh_close.load(Ordering::Acquire));
     assert!(!closes[1].load(Ordering::Acquire));
     assert_eq!(engine.shutdown_extension(), Ok(()));
-}
-
-#[test]
-fn fixed_rates_do_not_queue_bursts() {
-    let mut rate_limit = RateLimit::new(2);
-    let now = rate_limit.start;
-    assert!(rate_limit.allow(now));
-    assert!(rate_limit.allow(now));
-    assert!(!rate_limit.allow(now));
-    assert!(!rate_limit.allow(now + Duration::from_secs(1) - Duration::from_nanos(1)));
-    assert!(rate_limit.allow(now + Duration::from_secs(1)));
-    assert!(rate_limit.allow(now + Duration::from_secs(1)));
-    assert!(!rate_limit.allow(now + Duration::from_secs(1)));
-    assert!(rate_limit.allow(now + Duration::from_secs(3)));
-    assert!(rate_limit.allow(now + Duration::from_secs(3)));
-    assert!(!rate_limit.allow(now + Duration::from_secs(3)));
 }

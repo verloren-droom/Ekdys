@@ -49,6 +49,12 @@ impl Lifetime {
     pub fn step(&self) {
         self.command_deadline.set(Some(Instant::now() + STEP));
     }
+
+    /// Policy checks and handoff to the connection owner consume the first step.
+    pub(crate) fn accepted(&self, started: Instant) {
+        self.command_deadline
+            .set(Some(self.deadline().min(started + STEP)));
+    }
 }
 
 #[cfg(all(test, unix))]

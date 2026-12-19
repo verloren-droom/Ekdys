@@ -30,6 +30,8 @@ struct Config {
     storage: Option<Storage>,
     bind_address: Option<Ipv4Addr>,
     network_policy: Option<Rules>,
+    #[serde(default)]
+    runtime_limits: net::RuntimeLimits,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +46,7 @@ pub struct Selection {
     pub trust: BootstrapTrust,
     pub bind: Ipv4Addr,
     pub network_policy: Option<Rules>,
+    pub runtime_limits: net::RuntimeLimits,
 }
 
 pub struct Paths {
@@ -84,6 +87,9 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Selection, &'static str> {
         || value
             .get("bindAddress")
             .is_some_and(|address| !address.is_string())
+        || value.get("runtimeLimits").is_some_and(|limits| {
+            !limits.is_object() || limits.get("connections").is_some_and(|v| !v.is_object())
+        })
         || value
             .get("networkPolicy")
             .is_some_and(|policy| !policy.is_object())
@@ -148,6 +154,7 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Selection, &'static str> {
         trust,
         bind,
         network_policy: config.network_policy,
+        runtime_limits: config.runtime_limits,
     })
 }
 
@@ -209,6 +216,40 @@ mod tests {
         ] {
             let invalid = format!("{{{field},{}", &CONFIG[1..]);
             assert_eq!(resolve(invalid.as_bytes(), &directory).err(), Some(INVALID));
+        }
+    }
+
+    #[test]
+    fn deployment_limits_are_optional_strict_and_independent_of_admission() {
+        let dir = std::env::temp_dir();
+        let parse = |limits: &str| {
+            let text = format!(r#"{{"runtimeLimits":{limits},{}"#, &CONFIG[1..]);
+            resolve(text.as_bytes(), &dir).map(|selection| selection.runtime_limits)
+        };
+        let defaults = resolve(CONFIG.as_bytes(), &dir).unwrap().runtime_limits;
+        assert_eq!(parse("{}").unwrap(), defaults);
+        let limits = parse(r#"{"connections":{"workers":400,"acceptsPerSecond":120},"actorQueue":4294967295,"outboundQueue":2,"messagesPerSecond":128,"inboundBytesPerSecond":524288,"loginsPerSecond":24}"#).unwrap();
+        assert_eq!(limits.actor_queue.get(), u32::MAX);
+        assert_ne!(limits, defaults);
+        for invalid in [
+            "null",
+            "[]",
+            r#"{"connections":[]}"#,
+            r#"{"connections":{"workers":0}}"#,
+            r#"{"connections":{"workers":null}}"#,
+            r#"{"connections":{"acceptsPerSecond":-1}}"#,
+            r#"{"connections":{"workers":1.5}}"#,
+            r#"{"actorQueue":4294967296}"#,
+            r#"{"outboundQueue":1}"#,
+            r#"{"actorQueue":0}"#,
+            r#"{"messagesPerSecond":0}"#,
+            r#"{"inboundBytesPerSecond":"1"}"#,
+            r#"{"loginsPerSecond":null}"#,
+            r#"{"messagesPerSecond":1,"messagesPerSecond":3}"#,
+            r#"{"connections":{"unknown":1}}"#,
+            r#"{"authentication":false}"#,
+        ] {
+            assert_eq!(parse(invalid), Err(INVALID), "{invalid}");
         }
     }
 

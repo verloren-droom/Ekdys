@@ -1,6 +1,6 @@
 use super::*;
 use crate::net::Snapshot;
-use ekdys_peer::admission::MAX_FINITE_LIMIT;
+use ekdys_peer::admission::DEFAULT_CONNECTION_LIMIT;
 
 fn observe(fixture: &Fixture, condition: impl Fn(Snapshot) -> bool, budget: Duration) -> Snapshot {
     let deadline = Instant::now() + budget;
@@ -67,7 +67,7 @@ fn saturated_listener_rejects_all_excess_silent_connections_and_existing_client_
     // part of a latency measurement and never moves a planned business sample.
     thread::sleep(Duration::from_millis(1050));
     let before = fixture.shared.metrics.snapshot();
-    let silent: Vec<_> = (0..MAX_FINITE_LIMIT - 1)
+    let silent: Vec<_> = (0..DEFAULT_CONNECTION_LIMIT - 1)
         .map(|_| TcpStream::connect(fixture.address).unwrap())
         .collect();
     observe(
@@ -178,4 +178,59 @@ fn network_policy_applies_at_accept_before_tls_and_recovers_on_update() {
     assert_eq!(observed.tls_handshake.count, before.tls_handshake.count);
     *rules.lock().unwrap() = Arc::new(Rules::default());
     fixture.exchange_and_close(&saved);
+}
+
+#[test]
+fn worker_capacity_closes_excess_before_tls_and_releases_on_disconnect() {
+    let fixture = Fixture::with_limits(
+        from_tokens([&"1".repeat(64), &"2".repeat(64)]),
+        ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
+        serde_json::from_str(r#"{"connections":{"workers":1}}"#).unwrap(),
+    );
+    let first = TcpStream::connect(fixture.address).unwrap();
+    observe(&fixture, |s| s.tcp_accepted == 1, Duration::from_secs(1));
+    let mut second = TcpStream::connect(fixture.address).unwrap();
+    second
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(second.read(&mut [0]).unwrap(), 0);
+    let metrics = observe(
+        &fixture,
+        |s| s.connection_limit_rejected == 1,
+        Duration::from_secs(1),
+    );
+    assert_eq!(metrics.tls_handshake.count, 0);
+    drop(first);
+    observe(
+        &fixture,
+        |s| s.connection_failed == 1,
+        Duration::from_secs(1),
+    );
+    assert!(
+        fixture
+            .request("GET", "/health", "", "")
+            .starts_with("HTTP/1.1 200")
+    );
+}
+
+#[test]
+fn deployment_login_rate_is_independent_of_tcp_accepts_and_active_sessions() {
+    let fixture = Fixture::with_limits(
+        from_tokens([&"1".repeat(64), &"2".repeat(64)]),
+        ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
+        serde_json::from_str(r#"{"loginsPerSecond":1,"connections":{"acceptsPerSecond":16}}"#)
+            .unwrap(),
+    );
+    let cookie = fixture.login();
+    let output = fixture.request(
+        "POST",
+        "/session",
+        "Content-Type: application/json\r\n",
+        &format!(r#"{{"credential":"{}"}}"#, "2".repeat(64)),
+    );
+    assert!(output.starts_with("HTTP/1.1 429"));
+    fixture.exchange_and_close(&cookie);
+    let snapshot = fixture.shared.metrics.snapshot();
+    assert_eq!(snapshot.login_rate_rejected, 1);
+    assert_eq!(snapshot.accept_rate_rejected, 0);
 }
