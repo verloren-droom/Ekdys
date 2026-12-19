@@ -391,7 +391,6 @@ void main() {
         'plugins': <String, Object?>{},
         'packageSelection': null,
         'resources': null,
-        'history': <Object?>[],
       };
       final missing = Completer<Map<String, Object?>>();
       var reads = 0;
@@ -455,7 +454,6 @@ void main() {
       'plugins': <String, Object?>{},
       'packageSelection': null,
       'resources': null,
-      'history': <Object?>[],
       'registrationApprovals': true,
       'userDirectory': true,
     };
@@ -652,7 +650,6 @@ void main() {
       'plugins': <String, Object?>{},
       'packageSelection': null,
       'resources': null,
-      'history': <Object?>[],
       'nativeUpdate': true,
     };
     final messenger =

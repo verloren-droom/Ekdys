@@ -267,6 +267,9 @@ pub extern "C" fn ekdys_account_manage(
                     | Action::PublishPackages(_)
                     | Action::Maintenance(_)
                     | Action::Registration(_)
+                    | Action::Logs(_)
+                    | Action::ReviewLogCleanup(_)
+                    | Action::ClearLogs(_)
                     | Action::Users(_)
                     | Action::UserDetails { .. }
                     | Action::Announcement(_)

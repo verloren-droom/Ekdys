@@ -330,16 +330,6 @@ void main() {
           'extension': published ? null : extensionPackage,
           'accountPlugin': published ? afterBinding : beforeBinding,
         },
-        'history': [
-          if (restarted)
-            {
-              'at': 1795431167000,
-              'action': 'restart',
-              'generation': generation,
-              'result': 'completed',
-              'code': null,
-            },
-        ],
         'resources': stopped
             ? null
             : {'residentBytes': 32 * 1024 * 1024, 'cpuBasisPoints': 210},
@@ -378,6 +368,38 @@ void main() {
             if (requested == 'status') {
               statusQueries++;
               return status(published && !stopped ? 3 : (restarted ? 2 : 1));
+            }
+            if (requested case {'logs': final Map filters}) {
+              expect(filters, {
+                'before': null,
+                'revision': null,
+                'filter': {
+                  'level': null,
+                  'query': '',
+                  'from': null,
+                  'until': null,
+                },
+              });
+              return {
+                'state': 'logs',
+                'revision': 1,
+                'pollAfterMs': 1000,
+                'more': false,
+                'writeFailed': false,
+                'page': 1,
+                'entries': [
+                  {
+                    'id': '1.1',
+                    'level': 'info',
+                    'source': 'service',
+                    'at': 1795431167000,
+                    'action': 'restart',
+                    'generation': 2,
+                    'result': 'completed',
+                    'code': null,
+                  },
+                ],
+              };
             }
             if (requested == 'restart') {
               restarted = true;
@@ -868,7 +890,10 @@ void main() {
       expect(restarted, isTrue);
       expect(find.text(strings.applicationServiceRestarted), findsOneWidget);
       await openPage(ClientPage.serverLogs);
-      expect(find.text(strings.serverLogResult('completed')), findsOneWidget);
+      expect(
+        find.textContaining(strings.serverLogResult('completed')),
+        findsOneWidget,
+      );
       expect(find.textContaining(strings.logGeneration(2)), findsOneWidget);
       await goBack(ClientPage.serverManagement);
       await openPage(ClientPage.serverUsers);

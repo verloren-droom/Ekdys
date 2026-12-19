@@ -143,6 +143,22 @@ enum AccountManagement {
       return permissions.count <= 8 && Set(permissions).count == permissions.count &&
         permissions.allSatisfy { !$0.isEmpty && $0.utf8.count <= 64 }
     }
+    func logFilter(_ raw: Any?) -> Bool {
+      guard let fields = raw as? [String: Any], fields.count == 4, fields["query"] is String,
+            fields["level"] is NSNull || ["info", "warn", "error"].contains(fields["level"] as? String)
+      else { return false }
+      return ["from", "until"].allSatisfy { fields[$0] is NSNull || fields[$0] is Int }
+    }
+    if let logs = envelope["logs"] {
+      return logs.count == 3 && logFilter(logs["filter"]) &&
+        (logs["revision"] is NSNull || (logs["revision"] as? Int).map { $0 >= 0 } == true) &&
+        (logs["before"] is NSNull || (logs["before"] as? Int).map { $0 > 0 } == true)
+    }
+    if let review = envelope["review-log-cleanup"] { return logFilter(review) }
+    if let clear = envelope["clear-logs"] {
+      guard clear.count == 2, let hash = clear["review"] as? String else { return false }
+      return AccountChannel.hex(hash, length: 32) != nil && logFilter(clear["filter"])
+    }
     if let details = envelope["user-details"] {
       return details.count == 1 && (details["user"] as? String).map(AccountExchange.validSubject) == true
     }

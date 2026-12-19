@@ -24,7 +24,7 @@ pub(super) use users::plugin_application;
 pub(in crate::app) use users::plugin_media;
 
 const USAGE: &str = concat!(
-    "usage: ekdys-server --serve-admin FILE DEPLOYMENT ADMIN_HASH REQUESTS SECONDS [--password-only] [--announcements FILE] [--registration-approvals FILE] [--native-update PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM] [--user-directory FILE INSTANCE | --managed-user-directory]\n",
+    "usage: ekdys-server --serve-admin FILE DEPLOYMENT ADMIN_HASH REQUESTS SECONDS [--password-only [--login-mailbox]] [--log-pages COUNT] [--announcements FILE] [--registration-approvals FILE] [--native-update PREFIX PUBLIC_KEY ROOTS_PEM CRLS_PEM] [--user-directory FILE INSTANCE | --managed-user-directory]\n",
     "       ekdys-server --initialize-announcements FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-registration-approvals FILE DEPLOYMENT\n",
     "       ekdys-server --initialize-admin FILE DEPLOYMENT RECOVERY_PUBLIC_KEY\n",
@@ -134,7 +134,10 @@ pub(super) fn command(arguments: &[OsString]) -> Option<Result<(), &'static str>
     }
     if mode == "--help-accounts" {
         return Some(if arguments.len() == 1 {
-            write_stdout(format_args!("{USAGE}"))
+            write_stdout(format_args!(
+                "{USAGE}--log-pages COUNT  Keep the newest COUNT encrypted log pages (positive integer, default {}). Older pages rotate after a successful write, including at startup.\n",
+                management::DEFAULT_LOG_PAGES
+            ))
         } else {
             Err(USAGE)
         });

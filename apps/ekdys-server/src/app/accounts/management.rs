@@ -18,12 +18,14 @@ use serde_json::{Value, json};
 use std::{
     cell::Cell,
     ffi::OsString,
-    io::{self, Read},
+    io::{self, Read, Write},
+    num::NonZeroU64,
     os::fd::AsFd,
     path::Path,
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+mod logs;
 mod maintenance;
 mod native_update;
 mod plan;
@@ -32,6 +34,9 @@ mod process;
 use native_update::NativeUpdate;
 use plan::{PackageSelection, Plan};
 use process::Process;
+
+pub(super) const DEFAULT_LOG_PAGES: NonZeroU64 = NonZeroU64::new(512).unwrap();
+const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 
 fn read_frame(channel: &mut Channel<'_>) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     read_frame_limited(channel, 65536)
@@ -62,6 +67,16 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     let (mailbox, options) = match options {
         [flag, rest @ ..] if flag == "--login-mailbox" && password_only => (true, rest),
         _ => (false, options),
+    };
+    let (log_pages, options) = match options {
+        [flag, value, rest @ ..] if flag == "--log-pages" => (
+            value
+                .to_str()
+                .and_then(|s| s.parse().ok())
+                .ok_or("management_arguments_invalid")?,
+            rest,
+        ),
+        _ => (DEFAULT_LOG_PAGES, options),
     };
     let (announcement_path, options) = match options {
         [flag, path, rest @ ..] if flag == "--announcements" => (Some(Path::new(path)), rest),
@@ -124,6 +139,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             Err("management_deadline")
         }
     };
+    let log_key = logs::log_key(&root);
     let owner = administrator.open(Path::new(path), AccountKey::new(root)?, &check)?;
     let selected = owner.current_selection();
     users::send(
@@ -132,6 +148,16 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     )?;
     let mut owner = owner.bind_current_authority(users::current::client(&mut channel)?, &check)?;
     let authority = encode_hex(&selected.instance);
+    let journal = logs::Journal::open(
+        Path::new(path),
+        log_key,
+        &selected.deployment,
+        owner.id(),
+        log_pages,
+    );
+    if let Err(code) = &journal {
+        let _ = writeln!(io::stderr().lock(), "{code}");
+    }
     let mut selectors = vec![services::administrator_selector(&authority, owner.id())];
     if mailbox {
         users::send(&mut channel, &json!({"state":"login-mailbox-required"}))?;
@@ -219,7 +245,10 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         pending: None,
         last_maintenance: None,
         expires,
-        history: std::collections::VecDeque::with_capacity(8),
+        journal: journal.ok(),
+        // Leave at least half the configured budget for interactive administration.
+        log_poll_ms: password_only
+            .then(|| (2 * REQUEST_WINDOW.as_millis() as u64).div_ceil(u64::from(requests))),
         announcements,
         registration,
         native_update,
@@ -234,6 +263,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             },
         )),
     };
+    supervisor.record("supervisor-start", "completed", None);
     let result = (|| {
         let mut owner = Some(owner);
         let mut remaining = requests;
@@ -266,14 +296,25 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 |action, current| {
                     channel.deadline = (Instant::now() + Duration::from_secs(15)).min(expires);
                     if matches!(action, Action::Participant(_)) {
-                        return supervisor.execute(action, &mut channel, &reading, current);
+                        let result = supervisor.execute(action, &mut channel, &reading, current);
+                        if let Err(code) = result {
+                            supervisor.record("participant", "failed", Some(code));
+                        }
+                        return result;
                     }
                     if password_only {
-                        if window.elapsed() >= Duration::from_secs(60) {
+                        if window.elapsed() >= REQUEST_WINDOW {
                             remaining = requests;
                             window = Instant::now();
                         }
                         if remaining == 0 {
+                            if matches!(action, Action::Logs(_)) {
+                                let wait = REQUEST_WINDOW.saturating_sub(window.elapsed());
+                                return Ok(
+                                    json!({"state":"rejected","code":"management_rate_limited",
+                                    "retryAfterMs":wait.as_millis() + 1}),
+                                );
+                            }
                             return Ok(
                                 json!({"state":"rejected","code":"management_rate_limited"}),
                             );
@@ -329,20 +370,38 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     let network_closed = service.close();
     // Normal completion, disconnect and faults all retire the directly owned child.
     let closed = supervisor.close();
-    if network_closed.is_err() || closed.is_err() {
+    if let Err(code) = network_closed {
+        supervisor.record("listener-close", "failed", Some(code));
+    }
+    if let Err(code) = closed {
+        supervisor.record("service-close", "failed", Some(code));
+    }
+    match result {
+        Err(code) => supervisor.record("supervisor-stop", "failed", Some(code)),
+        Ok(()) if network_closed.is_ok() && closed.is_ok() => {
+            supervisor.record("supervisor-stop", "completed", None);
+        }
+        Ok(()) => {}
+    }
+    let journal_closed = supervisor
+        .journal
+        .as_ref()
+        .map_or(Ok(()), logs::Journal::close);
+    if network_closed.is_err() || closed.is_err() || journal_closed.is_err() {
         // Only fixed stage codes from these owners are emitted. Preserve
         // the initiating error alongside a separate shutdown failure.
         for (stage, outcome) in [
             ("request", result),
             ("listener", network_closed),
             ("child", closed),
+            ("journal", journal_closed),
         ] {
             if let Err(code) = outcome {
-                eprintln!("management_{stage} {code}");
+                let _ = writeln!(io::stderr().lock(), "management_{stage} {code}");
             }
         }
     }
-    match (result, network_closed, closed) {
+    match (result, network_closed, closed.and(journal_closed)) {
         (result, Ok(()), Ok(())) => result,
         (Err(code), _, _) if code.contains("unknown") => {
             Err("account_management_unknown_cleanup_failed")
@@ -360,7 +419,8 @@ struct Supervisor {
     pending: Option<maintenance::Pending>,
     last_maintenance: Option<Value>,
     expires: Instant,
-    history: std::collections::VecDeque<Value>,
+    journal: Option<logs::Journal>,
+    log_poll_ms: Option<u64>,
     announcements: Option<Announcements>,
     registration: Option<RegistrationApprovals>,
     native_update: Option<NativeUpdate>,
@@ -384,19 +444,35 @@ impl Supervisor {
         reading: &Cell<bool>,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
-        let poll = matches!(
-            action,
-            Action::Status
-                | Action::UserDetails { .. }
-                | Action::NetworkPolicy(ekdys_peer::admission::Change::Read)
-                | Action::ProfileModeration(
-                    ekdys_peer::account::management::ProfileModeration::Preview { .. }
-                        | ekdys_peer::account::management::ProfileModeration::Pending
-                )
-        );
-        let name = (!poll).then(|| action.name());
+        if let Action::Logs(page) = action {
+            check()?;
+            return Ok(match &self.journal {
+                Some(journal) => {
+                    let mut reply = journal.query(page, channel.deadline);
+                    if reply["state"] == "logs" {
+                        reply["pollAfterMs"] = self.log_poll_ms.into();
+                    }
+                    reply
+                }
+                None => json!({"state":"rejected","code":"management_log_unavailable"}),
+            });
+        }
+        if let Action::ReviewLogCleanup(filter) = action {
+            check()?;
+            return Ok(match &mut self.journal {
+                Some(journal) => journal.cleanup(&filter, None, channel.deadline, check),
+                None => json!({"state":"rejected","code":"management_log_unavailable"}),
+            });
+        }
+        let changing = action.changes_state();
+        let name = logs::action_name(&action);
         let result = self.execute(action, channel, reading, check);
-        if !poll || result.is_err() {
+        if changing
+            || result.is_err()
+            || result.as_ref().is_ok_and(|receipt| {
+                receipt["state"] == "rejected" || receipt["status"] == "rejected"
+            })
+        {
             let state = match &result {
                 Err(_) => "failed",
                 Ok(receipt)
@@ -410,45 +486,76 @@ impl Supervisor {
             // Keep plugin values and raw child output outside the diagnostic stream.
             let code = match &result {
                 Err(code) => Some(*code),
-                Ok(receipt) if state == "rejected" => receipt["code"].as_str().filter(|code| {
-                    matches!(
-                        *code,
-                        "management_plugin_changed"
-                            | "management_application_missing"
-                            | "management_service_stopped"
-                            | "management_plan_mismatch"
-                            | "maintenance_changed"
-                            | "announcement_busy"
-                            | "registration_approval_busy"
-                            | "registration_approval_changed"
-                            | "registration_mail_sender_unavailable"
-                            | "registration_mail_sender_changed"
-                            | "registration_mail_sender_invalid"
-                            | "registration_mail_sender_unverified"
-                            | "registration_mail_template_changed"
-                            | "storage_locked"
-                            | "storage_revision_conflict"
-                            | "storage_unavailable"
-                            | "policy_denied"
-                            | "permission_denied"
-                            | "invalid_input"
-                            | "management_plugin_command_invalid"
-                            | "management_plugin_unavailable"
-                    )
-                }),
+                Ok(receipt) if state == "rejected" || state == "partial" => {
+                    receipt["code"].as_str().filter(|code| {
+                        matches!(
+                            *code,
+                            "management_log_changed"
+                                | "management_log_unavailable"
+                                | "management_log_cleanup_unknown"
+                                | "management_plugin_changed"
+                                | "management_application_missing"
+                                | "management_already_running"
+                                | "management_stop_required"
+                                | "management_package_selection_mismatch"
+                                | "management_native_update_unavailable"
+                                | "management_service_stopped"
+                                | "management_plan_mismatch"
+                                | "maintenance_changed"
+                                | "announcement_busy"
+                                | "registration_approval_busy"
+                                | "registration_approval_changed"
+                                | "registration_mail_sender_unavailable"
+                                | "registration_mail_sender_changed"
+                                | "registration_mail_sender_invalid"
+                                | "registration_mail_sender_unverified"
+                                | "registration_mail_template_changed"
+                                | "storage_locked"
+                                | "storage_revision_conflict"
+                                | "storage_unavailable"
+                                | "policy_denied"
+                                | "permission_denied"
+                                | "invalid_input"
+                                | "management_plugin_command_invalid"
+                                | "management_plugin_unavailable"
+                        )
+                    })
+                }
                 _ => None,
             };
-            self.record(name.as_deref().unwrap_or("status"), state, code);
+            self.record(&name, state, code);
         }
         result
     }
 
     fn record(&mut self, action: &str, result: &str, code: Option<&str>) {
-        if self.history.len() == 8 {
-            self.history.pop_front();
+        if let Some(journal) = &mut self.journal {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|t| u64::try_from(t.as_millis()).ok());
+            let level = match result {
+                "completed" => "info",
+                "failed" => "error",
+                _ => "warn",
+            };
+            let source = match action {
+                "supervisor-start" | "supervisor-stop" => "supervisor",
+                "management-transport" | "listener-close" => "transport",
+                "start" | "stop" | "restart" | "status" | "participant" | "service-close" => {
+                    "service"
+                }
+                _ => "management",
+            };
+            let code = code.filter(|code| {
+                code.starts_with(|c: char| c.is_ascii_lowercase())
+                    && code
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            });
+            journal.record(json!({"source":source,"level":level,"code":code,"at":at,
+                "action":action,"generation":self.generation,"result":result}));
         }
-        self.history.push_back(json!({"code":code,"at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .ok().and_then(|t|u64::try_from(t.as_millis()).ok()),"action":action,"generation":self.generation,"result":result}));
     }
 
     fn execute(
@@ -500,6 +607,12 @@ impl Supervisor {
                 )
             }
             Action::Status => self.status(deadline, check),
+            Action::ClearLogs(cleanup) => Ok(match &mut self.journal {
+                Some(journal) => {
+                    journal.cleanup(&cleanup.filter, Some(&cleanup.review), deadline, check)
+                }
+                None => json!({"state":"rejected","code":"management_log_unavailable"}),
+            }),
             Action::CheckNativeUpdate | Action::ApplyNativeUpdate(_) => {
                 let Some(update) = self.native_update.as_ref() else {
                     return Ok(
@@ -943,7 +1056,6 @@ impl Supervisor {
             "plugins": plugins,
             "packageSelection": PackageSelection::read(self.plan.serve.as_deref()).ok(),
             "resources": resources,
-            "history": self.history.iter().rev().collect::<Vec<_>>(),
         });
         if self.announcements.is_some() {
             receipt["announcements"] = true.into();

@@ -58,5 +58,9 @@ cd ekdys-server
 | 查看版本、架构和构建类型 | `./ekdys-server update build-info` |
 | 查看启动选项 | `./ekdys-server --help` |
 | 登录与管理 | 在客户端「用户」导入公开连接配置后登录。[图形登录](../../docs/development/local-servers.md#图形登录) · [服务器管理](../../docs/development/local-servers.md#远程管理与受信部署计划) |
+| 查看与清理日志 | 管理员进入「用户 → 服务器管理 → 运行日志」，默认自动跟随最新记录。翻阅历史时暂停，回到顶部或点击播放按钮继续。可组合日期、级别和关键词筛选，输入 `#2.14` 精确查找事件。清理时核对跨页匹配总数。 |
+| 调整日志用量 | `./ekdys-server --help-accounts` 查看参数。在 `--serve-admin` 的密码、邮箱选项之后和公告等选项之前加入 `--log-pages 1024`，重启管理服务生效。 |
 | 配置账号与邮件 | `./ekdys-server setup --help` · [私密终端设置](../../docs/development/private-setup.md) |
 | 签名安装与更新 | `./ekdys-server update --help` · [更新步骤](../../docs/development/updates.md#使用) |
+
+管理服务在管理员密文文件旁创建同名的 `.logs` 私有目录。默认保留最近 512 个加密分段，写满时文件内容合计约 4 MiB，实际磁盘占用还包括文件系统开销。分段数接受正整数。调小上限后，管理服务写入启动记录时会从最旧的分段开始轮转。已轮转的记录无法恢复。

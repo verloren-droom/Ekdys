@@ -483,7 +483,31 @@ final class ClientStrings {
   String get searchSuggestions => _text('searchSuggestions');
   String get noSuggestions => _text('noSuggestions');
   String get serverLogs => _text('serverLogs');
-  String get serverLogScope => _text('serverLogScope');
+  String get searchServerLogs => _text('searchServerLogs');
+  String get logSearchShort => _text('logSearchShort');
+  String get logCleanupUnknown => _text('logCleanupUnknown');
+  String get logPause => _text('logPause');
+  String get logFollow => _text('logFollow');
+  String get logReconnecting => _text('logReconnecting');
+  String get logRateLimited => _text('logRateLimited');
+  String get logDateRange => _text('logDateRange');
+  String get logCleanup => _text('logCleanup');
+  String get logChanged => _text('logChanged');
+  String get logAllDates => _text('logAllDates');
+  String logCleanupPrompt(int value) =>
+      _text('logCleanupPrompt').replaceAll('{value}', value.toString());
+  String get logLevelAll => _text('logLevelAll');
+  String get logLevelInfo => _text('logLevelInfo');
+  String get logLevelWarn => _text('logLevelWarn');
+  String get logLevelError => _text('logLevelError');
+  String get logNewer => _text('logNewer');
+  String get logOlder => _text('logOlder');
+  String get logEmpty => _text('logEmpty');
+  String get logUnavailable => _text('logUnavailable');
+  String get logExpired => _text('logExpired');
+  String get logWriteFailed => _text('logWriteFailed');
+  String logCount(int value) =>
+      _text('logCount').replaceAll('{value}', value.toString());
   String logGeneration(int value) =>
       _text('logGeneration').replaceAll('{value}', value.toString());
   String serverLogAction(String action) {

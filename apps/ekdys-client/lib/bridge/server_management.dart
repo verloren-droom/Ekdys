@@ -39,7 +39,7 @@ Map<String, Object?> _parseManagementStatus(Map value) {
           (mailbox is! String ||
               !AccountConnection.validAccountMailbox(mailbox))) ||
       value.length !=
-          6 +
+          5 +
               advertised.length +
               (publishing ? 2 : 0) +
               (maintenance ? 1 : 0) +
@@ -54,40 +54,12 @@ Map<String, Object?> _parseManagementStatus(Map value) {
         'plugins',
         'packageSelection',
         'resources',
-        'history',
       }) ||
       !const {'ready', 'stopped'}.contains(value['state']) ||
       value['generation'] is! int ||
       (value['generation'] as int) < 0 ||
       (running ? value['plugins'] is! Map : value['plugins'] != null) ||
-      !validResources ||
-      value['history'] is! List ||
-      (value['history'] as List).length > 8 ||
-      !(value['history'] as List).every(
-        (item) => switch (item) {
-          {
-            'code': final code,
-            'at': final at,
-            'action': final String action,
-            'generation': final int generation,
-            'result': final String result,
-          } =>
-            item.length == 5 &&
-                (code == null ||
-                    code is String &&
-                        RegExp(r'^[a-z][a-z0-9_]{0,79}$').hasMatch(code)) &&
-                (at == null || at is int && at > 0 && at <= 4102444800000) &&
-                generation >= 0 &&
-                RegExp(r'^[a-z][a-z-]{0,47}$').hasMatch(action) &&
-                const {
-                  'completed',
-                  'partial',
-                  'rejected',
-                  'failed',
-                }.contains(result),
-          _ => false,
-        },
-      )) {
+      !validResources) {
     throw const FormatException('account_response_invalid');
   }
   if (value['packageSelection'] != null) {
@@ -121,6 +93,7 @@ final class ServerManagement {
     required bool mayCommit,
     required T Function(Map<String, Object?> receipt) accept,
     Set<String>? rejectionCodes,
+    bool background = false,
   }) async {
     final selection = _connection._selection;
     bool current() =>
@@ -129,6 +102,7 @@ final class ServerManagement {
         _connection.session != null &&
         _connection._selection == selection;
     if (selection == null || !current() || _connection.busy) return null;
+    if (background && _connection._backgroundRead != null) return null;
     return _connection._withNativeChannel(() async {
       if (!current()) return null;
       try {
@@ -168,7 +142,7 @@ final class ServerManagement {
         if (!current()) return null;
         rethrow;
       }
-    });
+    }, background: background);
   }
 }
 

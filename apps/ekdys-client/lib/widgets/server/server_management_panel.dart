@@ -25,6 +25,7 @@ import '../plugins/plugin_progress_indicator.dart';
 import '../search_input.dart';
 import 'announcement_editor.dart';
 import 'announcement_surface.dart';
+import 'server_logs.dart';
 import 'server_maintenance.dart';
 import 'server_file_transfer.dart';
 import 'server_network_policy.dart';
@@ -101,8 +102,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
   void initState() {
     super.initState();
     if (widget.page == ClientPage.serverManagement ||
-        widget.page == ClientPage.serverPlugins ||
-        widget.page == ClientPage.serverLogs) {
+        widget.page == ClientPage.serverPlugins) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _service();
       });
@@ -392,6 +392,13 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         if (!connection.administrator || management == null) {
           return Center(child: Text(s.signedOut));
         }
+        if (widget.page == ClientPage.serverLogs) {
+          return ServerLogs(
+            key: ObjectKey(connection.management),
+            connection: connection,
+            strings: s,
+          );
+        }
         final busy = connection.busy;
         final approvals = management['registrationApprovals'] == true;
         return PageBody(
@@ -486,7 +493,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                     ),
                   ),
                 ],
-                ClientPage.serverLogs => [_logs(context, management, busy)],
                 ClientPage.serverUsers => [
                   if (approvals)
                     Card(
@@ -728,76 +734,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                 ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _logs(BuildContext context, Map<String, Object?> status, bool busy) {
-    final s = widget.strings;
-    final entries = status['history'] as List;
-    final local = MaterialLocalizations.of(context);
-    return PageSection(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  s.serverLogScope,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-              IconButton(
-                tooltip: s.refreshServerStatus,
-                onPressed: busy ? null : () => _service(),
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
-          ),
-          if (entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Text(s.emptyManagementList),
-            ),
-          for (final entry in entries)
-            if (entry case {
-              'action': final String action,
-              'generation': final int generation,
-              'result': final String result,
-              'at': final at,
-              'code': final code,
-            })
-              Builder(
-                builder: (context) {
-                  final time = at is int
-                      ? DateTime.fromMillisecondsSinceEpoch(at).toLocal()
-                      : null;
-                  final success = result == 'completed';
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      success
-                          ? Icons.check_circle_outline
-                          : Icons.error_outline,
-                      color: success
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.error,
-                    ),
-                    title: Text(s.serverLogAction(action)),
-                    subtitle: Text(
-                      [
-                        if (time != null)
-                          '${local.formatShortDate(time)} ${local.formatTimeOfDay(TimeOfDay.fromDateTime(time))}',
-                        s.logGeneration(generation),
-                        if (code is String) code,
-                      ].join(' · '),
-                    ),
-                    trailing: Text(s.serverLogResult(result)),
-                  );
-                },
-              ),
         ],
       ),
     );

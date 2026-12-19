@@ -1748,7 +1748,6 @@ void main() {
               'plugins': null,
               'packageSelection': null,
               'resources': null,
-              'history': [],
               'registrationApprovals': true,
               'userDirectory': true,
               'maintenancePending': true,
@@ -2206,7 +2205,6 @@ void main() {
         'plugins': null,
         'resources': null,
         'packageSelection': null,
-        'history': [],
       };
       messenger.setMockMethodCallHandler(account, (call) async {
         if (call.method == 'announcement') return null;

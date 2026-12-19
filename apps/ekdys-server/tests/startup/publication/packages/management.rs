@@ -357,8 +357,10 @@ fn exercise_management(cli: Option<&Path>) {
             administrator.path().to_str().unwrap(),
             &"a".repeat(64),
             admin["recordHash"].as_str().unwrap(),
-            "23",
+            "28",
             "60",
+            "--log-pages",
+            "2",
         ])
         .stdin(Stdio::from(OwnedFd::from(input)));
     let child = ChildOwner::spawn(command, OutputMode::Capture, OutputMode::Capture).unwrap();
@@ -406,6 +408,13 @@ fn exercise_management(cli: Option<&Path>) {
     let mut current: Option<Current> = None;
     let mut generation = 0;
     let mut publication = [0; 32];
+    let mut log_revision = None;
+    let mut review = String::new();
+    let rejected_start = management::LogFilter {
+        level: Some(management::LogLevel::Warn),
+        query: "management_application_missing".into(),
+        ..Default::default()
+    };
     for (step, mut action) in [
         Action::Start,
         Action::Status,
@@ -429,6 +438,14 @@ fn exercise_management(cli: Option<&Path>) {
         Action::Status,
         Action::Start,
         Action::SelectPlan([0; 32]),
+        Action::Logs(Default::default()),
+        Action::Logs(Default::default()),
+        Action::ReviewLogCleanup(rejected_start.clone()),
+        Action::ClearLogs(management::LogCleanup {
+            filter: rejected_start,
+            review: String::new(),
+        }),
+        Action::Logs(Default::default()),
         Action::Start,
     ]
     .into_iter()
@@ -505,7 +522,12 @@ fn exercise_management(cli: Option<&Path>) {
         } else if matches!(step, 8 | 18) {
             action = Action::PublishPackages(publication);
         }
-        let rollback = step == 22;
+        match &mut action {
+            Action::Logs(request) => request.revision = log_revision,
+            Action::ClearLogs(cleanup) => cleanup.review = std::mem::take(&mut review),
+            _ => {}
+        }
+        let rollback = step == 27;
         if rollback {
             deployment
                 .fixture
@@ -713,6 +735,42 @@ fn exercise_management(cli: Option<&Path>) {
                     serde_json::json!({"application":null,"extension":null})
                 );
                 assert!(value.get("packageTarget").is_none());
+            }
+            if step == 22 {
+                assert_eq!(value["state"], "logs");
+                assert_eq!(value["pollAfterMs"], serde_json::Value::Null);
+                log_revision = Some(value["revision"].as_u64().unwrap());
+                let rows = value["entries"].as_array().unwrap();
+                assert!(rows.len() > 8);
+                assert!(
+                    rows.iter()
+                        .any(|row| row["code"] == "management_application_missing")
+                );
+                assert!(rows.iter().all(|row| row["action"] != "status"));
+            }
+            if step == 23 {
+                assert_eq!(value, serde_json::json!({"state":"logs-current"}));
+            }
+            if step == 24 {
+                assert_eq!(value["state"], "log-cleanup-review");
+                assert_eq!(value["count"], 1);
+                review = value["review"].as_str().unwrap().into();
+            }
+            if step == 25 {
+                assert_eq!(
+                    value,
+                    serde_json::json!({"state":"logs-cleared","removed":1})
+                );
+            }
+            if step == 26 {
+                assert_eq!(value["state"], "logs");
+                let rows = value["entries"].as_array().unwrap();
+                assert_eq!(rows[0]["action"], "clear-logs");
+                assert!(
+                    rows.iter()
+                        .all(|row| row["code"] != "management_application_missing")
+                );
+                assert_ne!(value["revision"].as_u64(), log_revision);
             }
             if step == 20 {
                 assert_eq!(

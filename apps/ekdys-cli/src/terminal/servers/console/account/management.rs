@@ -11,7 +11,7 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
     let deployment = terminal.line("Independently selected deployment (64 hex): ", 64)?;
     let user = terminal.line("Administrator ID (user: plus 32 hex): ", 37)?;
     let selected = UserSelection::new(&instance, &deployment, &user)?;
-    let action=terminal.line("Management action (status/start/stop/restart, check-native-update/apply-native-update, select-plan, publish-packages/configuration, start/stop-application/extension, approve/revoke-application/storage-read/storage-write/extension-subscribe/extension-read/extension-invoke, lock/unlock-authorization, open-storage, plugin, announcement, users, user-details, network-policy, file-transfer-policy, profile-moderation, registration): ",32)?;
+    let action=terminal.line("Management action (status/logs/start/stop/restart, check-native-update/apply-native-update, select-plan, publish-packages/configuration, start/stop-application/extension, approve/revoke-application/storage-read/storage-write/extension-subscribe/extension-read/extension-invoke, lock/unlock-authorization, open-storage, plugin, announcement, users, user-details, network-policy, file-transfer-policy, profile-moderation, registration): ",32)?;
     let action = match action.as_str() {
         "check-native-update" => Action::CheckNativeUpdate,
         "apply-native-update" => Action::ApplyNativeUpdate(NativeUpdateSelection {
@@ -129,6 +129,18 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
             let ekdys_core::JsonObject(action) =
                 serde_json::from_str(&input).map_err(|_| "profile_moderation_invalid")?;
             Action::ProfileModeration(action)
+        }
+        "logs" => {
+            let page = terminal.line("Before page (empty for latest): ", 20)?;
+            let before = if page.is_empty() {
+                None
+            } else {
+                Some(page.parse().map_err(|_| "server_request_invalid")?)
+            };
+            Action::Logs(ekdys_peer::account::management::LogPage {
+                before,
+                ..Default::default()
+            })
         }
         "user-details" => Action::UserDetails {
             user: terminal.line("User ID: ", 37)?.to_string(),

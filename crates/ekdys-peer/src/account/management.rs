@@ -24,6 +24,9 @@ pub const MAX_BYTES: usize = 4096;
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
     Status,
+    Logs(LogPage),
+    ReviewLogCleanup(LogFilter),
+    ClearLogs(LogCleanup),
     CheckNativeUpdate,
     ApplyNativeUpdate(NativeUpdateSelection),
     Start,
@@ -188,6 +191,43 @@ pub enum Maintenance {
         notice: announcement::Change,
     },
 }
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPage {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub before: Option<std::num::NonZeroU64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub revision: Option<u64>,
+    pub filter: LogFilter,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogFilter {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub level: Option<LogLevel>,
+    pub query: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub from: Option<u64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub until: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogCleanup {
+    pub filter: LogFilter,
+    pub review: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
 pub const USER_PAGE_SIZE: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,6 +364,8 @@ impl Action {
         !matches!(
             self,
             Self::Status
+                | Self::Logs(_)
+                | Self::ReviewLogCleanup(_)
                 | Self::CheckNativeUpdate
                 | Self::PluginLogo(_)
                 | Self::ReviewPlugin(_)
@@ -361,19 +403,39 @@ impl Action {
                 )
         )
     }
-    /// Use the protocol's action spelling without including selected plan bytes.
+    /// Read payload-bearing tags directly so diagnostics never serialize request contents.
     pub fn name(&self) -> String {
-        match self {
-            Self::ProfileModeration(_) => return "profile-moderation".to_owned(),
-            Self::Announcement(_) => return "announcement".to_owned(),
-            Self::Registration(_) => return "registration".to_owned(),
-            _ => (),
-        }
-        match serde_json::to_value(self).expect("action serialization") {
-            serde_json::Value::String(name) => name,
-            serde_json::Value::Object(fields) => fields.into_iter().next().expect("action tag").0,
-            _ => unreachable!("action is a unit or newtype variant"),
-        }
+        let name = match self {
+            Self::Status => "status",
+            Self::Logs(_) => "logs",
+            Self::ReviewLogCleanup(_) => "review-log-cleanup",
+            Self::ClearLogs(_) => "clear-logs",
+            Self::ApplyNativeUpdate(_) => "apply-native-update",
+            Self::SelectPlan(_) => "select-plan",
+            Self::PublishPackages(_) => "publish-packages",
+            Self::PublishConfiguration(_) => "publish-configuration",
+            Self::ProfileModeration(_) => "profile-moderation",
+            Self::Announcement(_) => "announcement",
+            Self::Registration(_) => "registration",
+            Self::Maintenance(_) => "maintenance",
+            Self::Participant(_) => "participant",
+            Self::Users(_) => "users",
+            Self::UserDetails { .. } => "user-details",
+            Self::NetworkPolicy(_) => "network-policy",
+            Self::FileTransferPolicy(_) => "file-transfer-policy",
+            Self::Plugin(_) => "plugin",
+            Self::PluginLogo(_) => "plugin-logo",
+            Self::ReviewPlugin(_) => "review-plugin",
+            Self::ConfigurePlugin(_) => "configure-plugin",
+            Self::PluginStorage(_) => "plugin-storage",
+            _ => {
+                return match serde_json::to_value(self).expect("unit action") {
+                    serde_json::Value::String(name) => name,
+                    _ => unreachable!("expected a unit action"),
+                };
+            }
+        };
+        name.to_owned()
     }
     pub fn command(&self) -> Option<&'static str> {
         match self {
@@ -402,6 +464,9 @@ impl Action {
             Self::LockAuthorization => Some("lock authorization"),
             Self::UnlockAuthorization => Some("unlock authorization"),
             Self::Status
+            | Self::Logs(_)
+            | Self::ReviewLogCleanup(_)
+            | Self::ClearLogs(_)
             | Self::CheckNativeUpdate
             | Self::ApplyNativeUpdate(_)
             | Self::Start
@@ -431,6 +496,21 @@ impl Action {
 
 fn validate_action(action: &Action) -> Result<(), &'static str> {
     let target = match action {
+        Action::ClearLogs(LogCleanup { review, .. }) if parse_hex::<32>(review).is_none() => {
+            return Err("management_log_review_invalid");
+        }
+        Action::ClearLogs(LogCleanup { filter, .. })
+        | Action::ReviewLogCleanup(filter)
+        | Action::Logs(LogPage { filter, .. }) => {
+            if filter
+                .from
+                .zip(filter.until)
+                .is_some_and(|(start, end)| start >= end)
+            {
+                return Err("management_log_range_invalid");
+            }
+            None
+        }
         Action::ReviewPlugin(target) | Action::PluginLogo(target) => Some(target),
         Action::PluginStorage(storage) => {
             let valid_revision = storage.revision.as_deref().is_some_and(|revision| {

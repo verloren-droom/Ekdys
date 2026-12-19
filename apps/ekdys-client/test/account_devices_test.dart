@@ -77,7 +77,6 @@ void main() {
               'plugins': <String, Object?>{},
               'packageSelection': null,
               'resources': null,
-              'history': <Object?>[],
             },
           };
         }

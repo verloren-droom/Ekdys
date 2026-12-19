@@ -168,6 +168,10 @@ fn administer_chat(with_registration: bool) {
                 }),
             ],
         );
+    } else {
+        // The registration scenario already consumes its full management request budget.
+        let status = actions.iter().position(|a| *a == Action::Status).unwrap();
+        actions.insert(status + 1, Action::Logs(Default::default()));
     }
     let (stream, input) = UnixStream::pair().unwrap();
     stream
@@ -430,25 +434,25 @@ fn administer_chat(with_registration: bool) {
             Action::Status => {
                 assert_eq!(result["announcements"], true);
                 assert!(result["plugins"]["execution"]["count"].is_u64());
-                let history = result["history"].as_array().unwrap();
-                assert!(!history.is_empty() && history.len() <= 8);
-                for entry in history {
-                    assert_eq!(entry.as_object().unwrap().len(), 5);
-                    assert!(entry["at"].is_u64() && entry["generation"].is_u64());
-                    assert_ne!(entry["action"], "status");
-                }
-                assert!(
-                    !history
-                        .iter()
-                        .any(|entry| entry.to_string().contains("Fixture maintenance"))
-                );
-
+                assert!(result.get("history").is_none());
                 assert_eq!(
                     result["plugins"]["application"],
                     json!({
                         "id":manifest.name, "state":"enabled", "call_error":null, "administration":true
                     })
                 );
+            }
+            Action::Logs(_) => {
+                assert_eq!(result["state"], "logs");
+                let entries = result["entries"].as_array().unwrap();
+                assert!(entries.len() > 8);
+                for entry in entries {
+                    assert_eq!(entry.as_object().unwrap().len(), 8);
+                    assert!(entry["at"].is_u64() && entry["generation"].is_u64());
+                    assert_ne!(entry["action"], "status");
+                    assert_ne!(entry["action"], "announcement.list");
+                    assert!(!entry.to_string().contains("Fixture maintenance"));
+                }
             }
             Action::Announcement(operation) => {
                 let reopened =

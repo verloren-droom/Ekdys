@@ -21,6 +21,7 @@ import 'server_plugin_selection.dart';
 part 'account_devices.dart';
 part 'account_history.dart';
 part 'account_upgrade.dart';
+part 'server_logs.dart';
 part 'server_management.dart';
 part 'server_network.dart';
 part 'server_plugin_management.dart';
@@ -173,6 +174,7 @@ final class AccountConnection extends ChangeNotifier {
   late final _history = _LoginHistory(() => _preferences);
   String? _submittedLoginName;
   bool _nativeBusy = false;
+  Completer<void>? _backgroundRead;
   Completer<void>? _channelChange;
   SessionStorageIssue? _sessionStorageIssue;
   SessionStorageIssue? get sessionStorageIssue => _sessionStorageIssue;
@@ -596,6 +598,10 @@ final class AccountConnection extends ChangeNotifier {
     }
     final task = Future<bool>.microtask(() async {
       try {
+        if (_backgroundRead case final read?) {
+          await read.future;
+          if (_disposed) return false;
+        }
         await operation();
         return true;
       } on CliOperationError catch (error) {
@@ -730,6 +736,7 @@ final class AccountConnection extends ChangeNotifier {
       final initialAccount =
           switchTarget?._prefill ??
           await _history.prefill(selection.reference.digest);
+      if (_backgroundRead case final read?) await read.future;
       if (_disposed || _attempt != attempt || session != previous) return false;
       final response = await _platform.invokeMethod<Object>(method, {
         ...fields,
@@ -831,12 +838,26 @@ final class AccountConnection extends ChangeNotifier {
     }
   }
 
-  // Closing a session takes ownership of the channel until cancellation ends.
-  Future<T> _withNativeChannel<T>(Future<T> Function() work) async {
+  // Background reads reserve the same channel without toggling every account
+  // control. A foreground operation claims priority before waiting for the read.
+  Future<T> _withNativeChannel<T>(
+    Future<T> Function() work, {
+    bool background = false,
+  }) async {
+    if (background) {
+      final read = _backgroundRead = Completer<void>();
+      try {
+        return await work();
+      } finally {
+        _backgroundRead = null;
+        read.complete();
+      }
+    }
     final attempt = _attempt;
     _nativeBusy = true;
     _changed();
     try {
+      if (_backgroundRead case final read?) await read.future;
       return await work();
     } finally {
       if (_attempt == attempt) {
@@ -852,6 +873,7 @@ final class AccountConnection extends ChangeNotifier {
     final selection = _selection;
     if (administrator && selection != null) {
       return _withNativeChannel(() async {
+        if (session != owner) return;
         await _platform.invokeMethod<void>('signOut', {
           'connectionSha256': selection.reference.digest,
           'publicProfile': selection.profile,
@@ -951,6 +973,9 @@ final class AccountConnection extends ChangeNotifier {
       throw const CliOperationError('account_workspace_unavailable');
     }
     return _withNativeChannel(() async {
+      if (session != owner) {
+        throw const CliOperationError('account_workspace_unavailable');
+      }
       try {
         final raw = await _platform
             .invokeMethod<String>('workspace', {

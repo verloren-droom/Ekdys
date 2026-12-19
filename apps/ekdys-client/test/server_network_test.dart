@@ -75,7 +75,6 @@ void main() {
           },
         },
         'packageSelection': null,
-        'history': [],
         'resources': null,
         'userDirectory': true,
       };
