@@ -6,43 +6,26 @@
 
 **支持自托管的开源插件平台**
 
-提供 Flutter 客户端、命令行工具和 TypeScript SDK。
+插件可在本机运行，也可部署到自己的服务器。
 
 [![License · MIT](https://img.shields.io/badge/license-MIT-385F55?style=flat-square)](LICENSE)&nbsp;[![Core · Rust](https://img.shields.io/badge/core-Rust-975B47?style=flat-square)](docs/architecture/overview.md)&nbsp;[![Client · Flutter](https://img.shields.io/badge/client-Flutter-326E8C?style=flat-square)](apps/ekdys-client/README.md)&nbsp;[![Plugin SDK · TypeScript](https://img.shields.io/badge/plugin_SDK-TypeScript-315F89?style=flat-square)](sdk/ts/README.md)
 
-[快速开始](#快速开始) · [插件目录](plugins/README.md) · [开发文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
+[下载客户端](https://github.com/verloren-droom/Ekdys/releases/latest) · [插件目录](plugins/README.md) · [文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
 ![](docs/assets/readme-divider.svg)
 
 </div>
 
-## 插件运行方式
-
-```mermaid
-flowchart LR
-    accTitle: Ekdys 插件的执行位置
-    accDescr: 客户端界面经 CLI 使用本地插件，或连接运行服务端插件的自托管服务器。
-    ui["客户端界面"] --> cli["CLI"]
-    cli -->|"核验授权"| local["本地 worker 执行插件"]
-    cli <-->|"认证加密连接"| server["自托管服务器"]
-    server -->|"核验授权"| remote["服务端 worker 执行插件"]
-    classDef host fill:#e0f0eb,stroke:#438778,color:#173e35
-    classDef plugin fill:#e9edf8,stroke:#7886b5,color:#2d3658
-    class cli,server host
-    class local,remote plugin
-```
-
-[宿主与权限](docs/contracts/host/plugin-host.md) · [架构总览](docs/architecture/overview.md)
-
 ## 快速开始
 
-**使用客户端**　下载或构建 macOS、Android 客户端，在「插件 → 添加插件」中安装并按提示启用。 [下载客户端](https://github.com/verloren-droom/Ekdys/releases/latest) · [客户端构建](apps/ekdys-client/README.md#构建与检查) · [插件安装](plugins/README.md#安装插件) · [平台支持](docs/clients/platforms.md#客户端目标矩阵)
+- [使用客户端](apps/ekdys-client/README.md)　打开「插件 → 添加插件」，选择[安装来源](plugins/README.md#安装插件)并确认权限。
+- [自定义主题](apps/ekdys-client/themes/README.md)　在「设置 → 外观」导入或编辑主题。
+- [自建服务器](apps/ekdys-server/README.md#快速部署)　配置 TLS 和插件，启动 `ekdys-server`。
+- [开发插件](sdk/ts/README.md)　使用 TypeScript 或 JavaScript [创建和打包插件](plugins/README.md#开发插件)。
 
-**自建服务器**　配置 TLS 和插件后启动 `ekdys-server`。 [服务端快速部署](apps/ekdys-server/README.md#快速部署)
+## 运行本地示例
 
-### 运行本地插件示例
-
-在仓库根目录运行计数器示例。 [Rust 环境准备](docs/development/m1/local-host.md#环境与重现)
+在仓库根目录运行[计数器](tests/fixtures/plugins/widget-js/plugin.js)。[环境准备](docs/development/m1/local-host.md#环境与重现)
 
 ```sh
 RUSTC="$(rustup which --toolchain 1.99.1 rustc)" \
@@ -50,12 +33,8 @@ RUSTC="$(rustup which --toolchain 1.99.1 rustc)" \
 target/debug/ekdys-cli widget-fixture tests/fixtures/plugins/widget-js
 ```
 
-成功输出包含 `state/view/action round trip completed`。 [示例源码](tests/fixtures/plugins/widget-js/plugin.js)
-
-## 编写插件
-
-用 TypeScript 或 JavaScript 编写处理程序，并在 `plugin.json` 声明目标、入口和权限。 [SDK 入门](sdk/ts/README.md) · [控件参考](docs/contracts/host/widgets.md) · [打包与安装](plugins/README.md#开发插件)
+成功后可看到 `state/view/action round trip completed`。
 
 ---
 
-[更新日志](CHANGELOG.md) · [工程与测试](scripts/README.md) · [安全模型](docs/security/overview.md) · [路线图](docs/development/roadmap.md)
+[更新日志](CHANGELOG.md) · [平台支持](docs/clients/platforms.md#客户端目标矩阵) · [架构](docs/architecture/overview.md) · [安全](docs/security/overview.md) · [路线图](docs/development/roadmap.md)

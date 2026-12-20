@@ -299,6 +299,15 @@ macOS 本机验收使用 `--serve-admin … --password-only`，绑定回环或�
 
 需要加密存储的插件使用 SQLCipher 构建。先按[存储装配](m2/storage.md)初始化应用数据库，再将精确存储引用列入控制文件清单和 `--serve` 参数。启动后通过管理员 CLI 执行 `open-storage`，本机监督通道收到 `storage-key-required` 后按[管理契约](../contracts/host/accounts.md#远程管理员与服务监督)供钥。分别执行 `approve-application`、`approve-storage-read`、`approve-storage-write` 和 `start-application`。重启后重新打开数据库并确认本次运行的权限。
 
+### 运行日志与服务恢复
+
+管理员在「用户 → 服务器管理 → 运行日志」按日期、级别或关键词筛选，用 `#2.14` 精确查找事件。翻阅历史时暂停跟随，回到顶部或点击播放按钮继续。清理前核对跨页匹配总数。
+
+- **保留量**　管理服务默认保留 512 个加密分段，写满时约 4 MiB。调整时将 `--log-pages 1024` 放在 `--serve-admin` 的密码、邮箱选项之后和公告等选项之前，重启管理服务生效。调小上限会轮转最旧的分段，无法恢复。
+- **异常停止**　按 `service-exit` 查找对应记录。核对配置和账号目录后，点击「启动应用服务」。出现 `account_directory_selection_unknown` 时，先由部署者核实目录修订及摘要，重新选定启动计划。原有待执行维护计划失效。
+
+[管理服务与日志契约](../contracts/host/accounts.md#远程管理员与服务监督)
+
 ### 装配管理页用户列表
 
 在 `--serve-admin` 的公告与注册审批参数之后添加 `--user-directory FILE INSTANCE`。`FILE` 为已启用的普通账号加密目录绝对路径，`INSTANCE` 为部署方独立选择的当前目录实例。收到 `user-directory-key-required` 后，经私密监督通道写入目录根 32 字节，再写入该目录当前权威的原认证客户端材料，最后继续原管理计划。目录列表每页最多 16 个账号，仅返回 ID 和启用状态。文件、预算或独立当前状态未通过核对时，该请求返回目录不可用。

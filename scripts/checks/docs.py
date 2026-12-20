@@ -12,7 +12,7 @@ from scripts import ROOT
 
 REQUIRED = (
     "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs/README.md",
-    "apps/ekdys-client/README.md", "apps/ekdys-client/themes/README.md",
+    "apps/ekdys-client/README.md", "apps/ekdys-client/themes/README.md", "apps/ekdys-client/themes/FORMAT.md",
     "apps/ekdys-server/README.md",
     "plugins/README.md", "assets/logos/README.md", "tests/README.md", "tests/fixtures/plugins/README.md",
     "scripts/README.md", "docs/development/m1/README.md", "docs/development/m2/README.md",

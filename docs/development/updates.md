@@ -32,8 +32,8 @@ Release 构建在签名和记录摘要前精简产物。Flutter 编译入口并�
 
 | 对象 | 发布方准备 | 正式流程接入点 |
 | --- | --- | --- |
-| macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对最终 DMG 内的 App。 [macOS 签名归档](../../apps/ekdys-client/README.md#macos-签名归档) |
-| Android | 直接分发使用发行密钥库和预期证书 SHA-256。Google Play 使用 Play App Signing 和上传密钥 | `python3 -m scripts.build.android_signed` 构建 ARM64 Release APK、对齐、签名并校验最终产物。 [Android 签名](../../apps/ekdys-client/README.md#android-签名) |
+| macOS | Developer ID Application 身份、与 App ID 和证书匹配的 Developer ID 描述文件及钥匙串公证凭据 | `python3 -m scripts.build.macos_signed distribution` 构建、签名、提交公证、装订票据并核对最终 DMG 内的 App。 [macOS 签名归档](#macos-签名归档) |
+| Android | 直接分发使用发行密钥库和预期证书 SHA-256。Google Play 使用 Play App Signing 和上传密钥 | `python3 -m scripts.build.android_signed` 构建 ARM64 Release APK、对齐、签名并校验最终产物。 [Android 签名](#android-签名) |
 | iOS | Apple Distribution 身份、与 Bundle ID 和 entitlement 对应的描述文件，以及目标渠道的发布权限 | 构建任务生成未签名 IPA，移除内嵌框架的临时签名并核对应用版本、设备平台和可执行权限。正式签名机执行 Xcode Archive／Export，按 TestFlight、App Store 或约定设备渠道分别验收 |
 | Windows | 支持 Authenticode 的签名服务或证书，以及 RFC 3161 时间戳服务 | 在最终 EXE／安装程序上签名并用 `signtool verify /pa` 检查发布者、签名及时间戳。Windows 运行时适配另验 |
 | Linux | 由发布方独立固定的发行公钥与对应私钥，或目标发行渠道的包签名身份 | 在最终归档计算 `SHA256SUMS`，对清单做分离签名，发行方独立交付可核对的公钥指纹 |
@@ -54,6 +54,49 @@ Linux 和 Windows 共用 Flutter 资源、CLI、worker 和构建信息的装配�
 平台完成原生功能、安装及更新验收后，正式产物去掉文件名中的 `preview` 后缀。构建产物、发布附件、更新清单及客户端的识别规则同步切换。预发行标签继续使用上文定义的 `preview.N`。
 
 同一工作流自动暂存 Linux x64 预览归档和 Windows 预览安装器。运行 `ekdys-<版本>-windows-x64-preview-setup.exe` 即可按当前用户安装。Windows 随包提供 Visual C++ 运行库、CLI 和 worker。「插件」页可检查 `.tar.gz`、`.tgz` 或插件目录，显示包内容摘要和适用的归档摘要。worker 在隔离可用前拒绝执行。CI 使用带空格及中文的路径复核安装、归档检查、覆盖安装和卸载。在 `main` 手动运行归档工作流时勾选 `windows_only`，可补发同标签的 Windows EXE。 [安装器脚本](../../apps/ekdys-client/windows/installer.iss) · [构建工作流](../../.github/workflows/client.yml)
+
+### macOS 签名归档
+
+在仓库根目录运行。选择与 `com.benfach.ekdys.client` 及描述文件匹配的证书指纹，交互输入公证密码。`--output` 指向新目录。
+
+```sh
+security find-identity -v -p codesigning
+xcrun notarytool store-credentials Ekdys-Notary \
+  --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
+
+python3 -m scripts.build.macos_signed distribution \
+  --flutter /path/to/flutter/bin/flutter \
+  --identity DEVELOPER_ID_SHA1 \
+  --profile /path/to/Ekdys-DeveloperID.provisionprofile \
+  --notary-profile Ekdys-Notary \
+  --output .cache/ekdys-distribution
+```
+
+脚本签名应用、CLI 和 worker，提交公证、装订票据并核验 DMG。依赖可用 `--pub-cache DIR --offline`，时间戳和公证需要网络。[签名机配置](#macos-正式构建自动化) · [Apple 公证](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+本机验证用 `development` 和 Apple Development 证书。验证跨重启登录时提供匹配的 `--profile`。直接从 Xcode 构建时，在本地 `macos/Runner/Configs/LocalSigning.xcconfig` 设置 `DEVELOPMENT_TEAM` 和 `CODE_SIGN_IDENTITY[sdk=macosx*] = Apple Development`。
+
+### Android 签名
+
+首次直接发行 APK 时，在仓库外创建并备份密钥库，核对并记录证书 SHA-256。更新时沿用原密钥和可信记录中的证书指纹，跳过生成步骤。密码通过终端交互输入，自动化使用 `--password-stdin` 私密管道。
+
+```sh
+keytool -genkeypair -storetype PKCS12 -keystore /private/path/ekdys-release.p12 \
+  -alias ekdys-release -keyalg RSA -keysize 3072 -validity 10000
+keytool -list -v -storetype PKCS12 -keystore /private/path/ekdys-release.p12 \
+  -alias ekdys-release
+
+python3 -m scripts.build.android_signed \
+  --flutter /path/to/flutter/bin/flutter \
+  --ndk "$ANDROID_HOME/ndk/28.2.13676358" \
+  --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+  --keystore /private/path/ekdys-release.p12 \
+  --alias ekdys-release \
+  --certificate-sha256 EXPECTED_CERT_SHA256 \
+  --output .cache/ekdys-android-release
+```
+
+脚本校验 ARM64 APK 的签名、版本、架构、页对齐和内置运行时，生成 `SHA256SUMS` 与 `package.json`。正式 APK 无法直接覆盖使用其他签名的调试包。Google Play 使用单独的 AAB 分发流程。[签名机配置](#android-正式构建自动化)
 
 ### Windows 签名归档
 

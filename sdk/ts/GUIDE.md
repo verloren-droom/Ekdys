@@ -1,34 +1,58 @@
 # TypeScript 插件与数据 SDK
 
-SDK 提供插件清单、同步处理器、声明式控件、事件与记录协议的类型和校验函数，以及受控传输辅助接口。宿主独立核验输入、当前权限及结果，并负责插件准入、启停和执行。支持的入口、预算和验证范围以各接口的宿主契约为准。 [契约索引](../../docs/contracts/README.md)
+[创建第一个插件](README.md#在插件项目中使用) · [多语言](#多语言) · [宿主契约](../../docs/contracts/README.md)
 
-标识符、记录修订和静态错误码共用严格全字符串校验，尾随换行不视为规范值。P2P字节转换在运行时提供标准Uint8Array十六进制方法时使用捕获的内置方法，较早的ES2022环境保留有界回退；两者执行相同格式校验，不调用输入对象自行覆写的方法。
-
-`utf8Bytes` 计算 UTF-8 字节数，无需生成编码副本。需要拒绝不成对代理码元时先调用 `validUnicode`。单独计数时，不成对代理码元按 UTF-8 替换字符的三字节长度计入。
-
-SDK无第三方运行时依赖。Node.js 24.22.2、TypeScript 7、Rolldown 1.3.1 和 rolldown-plugin-dts 0.30.1 仅用于开发／构建／验证；嵌入式插件不获得Node.js、DOM、文件、网络、数据库或进程API。`downloadRecord`、`uploadRecord`和`createPeerClient`在受信客户端环境使用AbortController、单调计时和计时器，并由调用方提供已认证传输；`createWorkerPeerClient`只消费隔离交互worker显式传入的单次原生桥，支持同一VM的async handle／await／继续，不提供Node、计时器或直接网络权限。`createEventClient`在构造时固定server或peer的一份受信绑定，严格验证原input与memory_accepted回执，失败不自动换路或重放。
+SDK 提供类型、校验函数和受控传输接口。插件通过 `globalThis.handle` 接收调用，权限由宿主核准。隔离执行环境不提供 Node.js、DOM、文件系统、网络或进程 API。
 
 ## 在仓库中构建与测试
 
-在仓库根目录执行：
+使用 Node.js 24.22.2，在仓库根目录运行以下命令。
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm --prefix sdk/ts test
 npm --prefix sdk/ts run package -- --output .cache/plugin-sdk
+python3 -m scripts.checks.plugin_sdk .cache/plugin-sdk/*.tgz
 ```
 
-仓库根目录的 `npm ci` 安装 npm 工作区依赖，`npm test` 执行 SDK 测试，`npm run build` 批量构建第一方插件。各插件从 `@ekdys/plugin-sdk` 导入类型和函数。
+`test` 构建 SDK 并验证[插件夹具](../../tests/fixtures/plugins/README.md)。`package` 生成含 ESM、类型声明和命令行工具的安装包。最后一步在临时项目中验证安装、双端构建和预览。
 
-SDK 目录的 `build` 生成 SDK 制品。包根入口 `@ekdys/plugin-sdk` 由 `dist/ekdys-sdk.js`（ESM）和 `dist/ekdys-sdk.d.ts` 提供函数和类型。`package` 构建并生成可安装的 `.tgz`。`dist/ekdys-plugin.mjs` 集成初始化、预览、构建和归档命令。SDK 和插件构建都使用 Node.js。运行 `python3 -m scripts.checks.plugin_sdk .cache/plugin-sdk/*.tgz` 可在仓库外的临时项目中单独验收。 [开箱构建与导出](README.md#构建并导出插件)
+## 开发与发布
 
-`build:fixtures` 先构建 SDK，再用公开类型声明构建合成测试夹具。使用 SDK 运行时函数的夹具将依赖打成单文件，只向 worker 暴露 `globalThis.handle`。`typecheck` 构建 SDK 并检查夹具类型，省略夹具 JS 生成。 [测试夹具](../../tests/fixtures/plugins/README.md)
+### 预览数据
 
-`test` 通过 `build:fixtures` 准备产物，随后由 `test:built` 在这批产物上运行 SDK 接口测试及夹具处理器回归。SDK 接口测试覆盖公开打包入口、共享清单／JSON／控件／事件视图样例、拒绝路径、UTF-8 限额、安全整数和嵌套深度。 [夹具回归](../../tests/fixtures/plugins/README.md)
+`npm run dev` 自动查找桌面客户端。便携版可将 `EKDYS_CLIENT` 设为应用目录或可执行文件的绝对路径。客户端清单需声明 `ui.navigation`，服务端管理界面需声明 `ui.administration`。
 
-公开 JSDoc 随 `ekdys-sdk.d.ts` 分发，说明适用入口、状态来源及授权边界，供编辑器显示。运行 JS 在打包时移除这些注释。
+首次绘制时 `state` 和 `event` 都为 `null`。重新加载会带回现有状态，`event` 为 `null`。如果状态结构发生变化，可在预览窗口重置。
 
-源码按职责维护：`index.ts`显式汇总公开接口与同步处理器类型，`manifest.ts`负责声明、依赖与权限范围校验，`json.ts`负责有界JSON文本解析和`ValidationError`，`validation.ts`集中UTF-8、Unicode、纯文本、精确字段与短标识校验。`widget.ts`、`event.ts`和`data.ts`单向复用基础校验，分别维护声明式控件、事件／持久发布和记录选择器协议；`media.ts`维护精确媒体记录选择，字节与授权始终由原Rust入口持有；`contribution.ts`负责有界订阅声明及同步处理器组合；`clipboard.ts`负责客户端文字剪贴板的请求构造与严格结果校验；`peer.ts`负责客户端单次P2P请求及原对端／用途绑定的结果校验；`record-download.ts`组合严格范围回执与顺序下载，`record-upload.ts`维护上传封套、严格回执与顺序上传，两者分别管理客户端取消／总期限。单一公开入口不合并这些源码职责，内部校验辅助函数不额外导出。
+预览默认使用正式入口。若要展示联网后的界面，可在 `preview.ts` 中为处理器提供示例数据。假设 `workspace.ts` 导出了 `handle`，状态包含 `items`。
+
+```ts
+import type { WidgetHandler } from "@ekdys/plugin-sdk";
+import { handle } from "./workspace.js";
+
+const preview: WidgetHandler = input =>
+  handle({ ...input, state: input.state ?? { items: ["示例"] } });
+Object.assign(globalThis, { handle: preview });
+```
+
+预览入口不会打包。请通过安装插件验证真实授权和系统交互。
+
+### 资源与处理器
+
+- 共享文件放在 `resources/`，各端专用文件放在 `src/<目标>/resources/`，文件名不能重复。只在这些目录放可对外交付的文件。
+- 使用 `resources.readText("labels.json")` 或 `resources.readBytes("icon.png")` 时，构建器会识别固定名称。动态名称、反射、传递读取器、动态导入或转导出可能需要保留全部资源。
+- 从正式入口导入有注册副作用的模块，确保 npm 的 `sideEffects` 声明与实际行为一致。按名称查找函数时使用[显式映射](README.md#按需打包与动态调用)。打包后的脚本和依赖合计不超过 1 MiB。
+
+### 导出与发布
+
+`npm run build` 使用初始化生成的 `ekdys-plugin build --replace`，成功后替换上次输出。直接调用 `ekdys-plugin build` 默认要求新目录，可用 `--output DIRECTORY` 指定位置。已有安装清单和 `plugin.js` 时可用 `npx --no-install ekdys-plugin pack SOURCE OUTPUT` 归档。
+
+在 `package.json` 中填写 GitHub 仓库的 HTTPS 地址。发布标识默认为插件名称的最后一段，可在地址末尾加 `#release=标识` 覆盖。将 `release/` 中各端的 `.tar.gz` 和 `checksums.json` 上传至 `plugin-<标识>-v<版本>` 对应的 Release。向用户提供该版本的标签页链接。
+
+## 清单与校验
+
+`utf8Bytes` 按 UTF-8 计算字节数，未配对的代理码元按替换字符计入 3 字节。需要拒绝它们时先调用 `validUnicode`。
 
 公开入口包括 `PluginManifest`、`PluginDependency`、`PermissionRequest`、`PluginHandler`、`PluginAction`、`JsonValue`、`parseManifest(text)` 和 `parseJsonValue(text)`。JSON 校验从有字节上限的文本开始，拒绝重复对象键（包括转义后相同的键）、非有限数、超出 JavaScript 安全整数范围的整数、深度大于 32 或无效 Unicode 标量；manifest 另拒绝未知字段与重复能力。原始 JSON 文本样例在 `tests/fixtures/json-text.json` 与 Rust 共用，避免测试重序列化时掩盖重复键或改变数值字面量。
 

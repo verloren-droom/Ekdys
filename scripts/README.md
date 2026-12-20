@@ -32,8 +32,8 @@
 | 任务 | 命令 |
 | --- | --- |
 | 在 CI 构建客户端 | `python3 -m scripts.build.client_ci --help` · [构建与发布](../docs/development/updates.md#flutter-客户端构建与发布) |
-| 构建 macOS 签名归档 | `python3 -m scripts.build.macos_signed --help` · [macOS 签名归档](../apps/ekdys-client/README.md#macos-签名归档) |
-| 构建 Android 正式签名 APK | `python3 -m scripts.build.android_signed --help` · [Android 签名](../apps/ekdys-client/README.md#android-签名) |
+| 构建 macOS 签名归档 | `python3 -m scripts.build.macos_signed --help` · [macOS 签名归档](../docs/development/updates.md#macos-签名归档) |
+| 构建 Android 正式签名 APK | `python3 -m scripts.build.android_signed --help` · [Android 签名](../docs/development/updates.md#android-签名) |
 | 核对客户端预览产物 | `python3 -m scripts.release.stage_client_preview --help` |
 | 准备原生发行候选 | `python3 -m scripts.build.native_release --help` · [原生更新与发行](../docs/development/updates.md) |
 | 打包插件开发 SDK | `npm --prefix sdk/ts run package -- --output .cache/plugin-sdk` |
