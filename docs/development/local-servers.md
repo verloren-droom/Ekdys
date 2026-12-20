@@ -173,7 +173,7 @@ ekdys-cli server terminal probe ABSOLUTE_RECORD PROFILE CURRENT_SHA256
 
 结构化入口为`ekdys-cli server preview-media RECORD PROFILE CURRENT_SHA256`，供受信本地控制方通过原匿名同UID加密通道使用，尚无人工TTY前端。服务端须由可信装配显式启用media构建，选择同一账号目录、本人Store、Host及独立已核对的Linux媒体后端；默认构建和安装行为不变。
 
-密文请求为account和preview两个严格对象。account包含package、instance、authority、deployment、user、password、chain、key；preview使用kind=record和record／revision／profile选择精确记录，或kind=plugin和request选择原data封套文本。账号及TLS材料复用原密码认证选择。完整结果经本地tag2认证密文交付，失败返回结构化错误及非零退出码；不在stdout输出像素或秘密，不保存明文文件，不自动重试或切换记录。字段、格式、预算及拒绝语义统一见[媒体契约](../contracts/host/media.md#本人账号的受限远端预览)。本人路由只允许本人命名空间；部署选择的共享对象路由沿同一协议复核精确授权，见[共享预览](../contracts/host/media.md#共享媒体对象的受限远端预览)。[插件选择器与原Engine受信Rust入口](../contracts/host/media.md#插件选择与原engine预览)通过`UserDirectory::serve_plugin_media_preview`及`PluginMediaAccess`接入独立认证用途，必须绑定独立当前权威且Store命名空间等于已认证用户；客户端复用上述命令，传输与结果格式见[插件交付](../contracts/host/media.md#插件预览的认证交付)。播放器及其他OS隔离仍待交付。
+密文请求为account和preview两个严格对象。account包含package、instance、authority、deployment、user、password、chain、key；preview使用kind=record和record／revision／profile选择精确记录，或kind=plugin和request选择原data封套文本。账号及TLS材料复用原密码认证选择。完整结果经本地tag2认证密文交付，失败返回结构化错误及非零退出码；不在stdout输出像素或秘密，不保存明文文件，不自动重试或切换记录。字段、格式、预算及拒绝语义统一见[媒体契约](../contracts/host/media.md#本人账号的受限远端预览)。本人路由只允许本人命名空间；部署选择的共享对象路由沿同一协议复核精确授权，见[共享预览](../contracts/host/media.md#共享媒体对象的受限远端预览)。[插件选择器与原Engine受信Rust入口](../contracts/host/media.md#插件选择与原engine预览)通过`UserDirectory::serve_plugin_media_preview`及`PluginMediaAccess`接入独立认证用途，必须绑定独立当前权威且Store命名空间等于已认证用户；客户端复用上述命令，传输与结果格式见[插件交付](../contracts/host/media.md#插件预览的认证交付)。客户端[内置附件播放](../contracts/host/media.md#界面呈现与服务端预览)独立于本预览入口。远端预览组件在其他系统上的隔离仍待验收。
 
 ## 图形登录
 
