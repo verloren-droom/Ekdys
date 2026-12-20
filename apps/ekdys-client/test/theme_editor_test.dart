@@ -98,11 +98,13 @@ Future<GlobalKey> open(
     find.descendant(of: gear, matching: find.byIcon(Icons.settings_outlined)),
     findsOneWidget,
   );
-  expect(
-    tester.getRect(gear).right,
-    lessThan(tester.getRect(key('select')).left),
-  );
-  expect(tester.getCenter(gear).dy, tester.getCenter(key('select')).dy);
+  final label = find.text(ClientStrings.resolve(locale).customThemes);
+  final button = tester.getRect(gear);
+  final title = tester.getRect(label);
+  expect(button.left, closeTo(title.right, 1));
+  expect(button.center.dy, closeTo(title.center.dy, 1));
+  expect(button.right, lessThanOrEqualTo(size.width));
+  expect(button.width, greaterThanOrEqualTo(44));
   expect(
     find.byTooltip(ClientStrings.resolve(locale).themeCustomize),
     findsOneWidget,

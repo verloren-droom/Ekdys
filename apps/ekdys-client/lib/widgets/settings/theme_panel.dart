@@ -245,7 +245,18 @@ class _ThemePanelState extends State<ThemePanel> {
         });
         return SettingsRow(
           icon: Icons.palette_outlined,
-          label: Text(s.customThemes),
+          label: Row(
+            children: [
+              Flexible(child: Text(s.customThemes)),
+              IconButton(
+                key: const ValueKey('theme-customize'),
+                icon: const Icon(Icons.settings_outlined, size: 20),
+                tooltip: s.themeCustomize,
+                style: IconButton.styleFrom(minimumSize: const Size.square(44)),
+                onPressed: busy ? null : _customize,
+              ),
+            ],
+          ),
           wideControl: true,
           control: LayoutBuilder(
             builder: (context, bounds) {
@@ -259,7 +270,7 @@ class _ThemePanelState extends State<ThemePanel> {
               final scaler = MediaQuery.textScalerOf(context);
               final fileWidth = canExport ? 104.0 : 48.0;
               final stackFiles =
-                  bounds.maxWidth < fileWidth + 56 + scaler.scale(144);
+                  bounds.maxWidth < fileWidth + 8 + scaler.scale(144);
               final compact =
                   !stackFiles &&
                   bounds.maxWidth < fileWidth + scaler.scale(360);
@@ -291,25 +302,12 @@ class _ThemePanelState extends State<ThemePanel> {
                 tooltip: s.themeExport,
                 onPressed: busy ? null : _export,
               );
-              final edit = IconButton(
-                key: const ValueKey('theme-customize'),
-                icon: const Icon(Icons.settings_outlined, size: 20),
-                tooltip: s.themeCustomize,
-                onPressed: busy ? null : _customize,
-              );
-              final selection = Row(
-                spacing: 6,
-                children: [
-                  edit,
-                  Expanded(child: selector),
-                ],
-              );
               if (stackFiles) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 6,
                   children: [
-                    selection,
+                    selector,
                     Wrap(
                       alignment: WrapAlignment.end,
                       spacing: 8,
@@ -325,7 +323,7 @@ class _ThemePanelState extends State<ThemePanel> {
                 children: [
                   if (compact) importButton else Flexible(child: importButton),
                   if (canExport) exportButton,
-                  Expanded(flex: 2, child: selection),
+                  Expanded(flex: 2, child: selector),
                 ],
               );
             },
