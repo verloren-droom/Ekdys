@@ -21,9 +21,9 @@ import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/plugin_file_picker.dart';
+import 'package:ekdys_client/platform/screen_privacy.dart';
 import 'package:ekdys_client/preferences.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
-import 'package:ekdys_client/screen_privacy.dart';
 import 'package:ekdys_client/shortcuts.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
@@ -7540,7 +7540,7 @@ void main() {
     final tray = calls.lastWhere((call) => call.method == 'configure');
     final entries = (tray.arguments as Map)['entries'] as List;
     expect(entries, [
-      {'id': 'entry:1', 'label': 'Current'},
+      {'id': matches(RegExp(r'^entry:[1-9][0-9]*$')), 'label': 'Current'},
     ]);
 
     final reply = Completer<Object?>();

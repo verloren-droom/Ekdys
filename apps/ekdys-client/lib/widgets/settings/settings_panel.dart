@@ -4,8 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../build_info.dart';
+import '../../platform/screen_privacy.dart';
 import '../../presentation_preferences.dart';
-import '../../screen_privacy.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_library.dart';

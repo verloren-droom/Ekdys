@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/update_files.dart';
 import 'release_asset.dart';
 import 'release_download.dart';
-import 'update_files.dart';
 
 enum UpdateTransferStage {
   idle,

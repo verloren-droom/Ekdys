@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'host_channel.dart';
+
 enum ClientNotification { announcement, registration, avatarReview }
 
 /// System delivery for client-owned events. Plugins use the device bridge.
 final class SystemNotifications {
-  static const _channel = MethodChannel('app.ekdys/client');
-
   bool _requested = false;
   Future<bool>? _permissionRequest;
 
@@ -48,7 +48,7 @@ final class SystemNotifications {
 
   Future<T?> _invoke<T>(String method, Object arguments) async {
     try {
-      return await _channel.invokeMethod<T>(method, arguments);
+      return await clientChannel.invokeMethod<T>(method, arguments);
     } on PlatformException {
       return null;
     } on MissingPluginException {

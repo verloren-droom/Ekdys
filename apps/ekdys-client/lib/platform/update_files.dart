@@ -1,12 +1,10 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'release_asset.dart';
-
-const _client = MethodChannel('app.ekdys/client');
+import '../updates/release_asset.dart';
+import 'host_channel.dart';
 
 enum UpdateInstallResult { installed, cancelled, permissionRequired, deferred }
 
@@ -21,7 +19,7 @@ Future<bool> openUpdatePackage(File file) async {
 }
 
 Future<UpdateInstallResult> installUpdateFile(File file) async {
-  final result = await _client.invokeMethod<String>('installUpdate', {
+  final result = await clientChannel.invokeMethod<String>('installUpdate', {
     'path': file.path,
   });
   return switch (result) {
@@ -36,7 +34,9 @@ Future<UpdateInstallResult> installUpdateFile(File file) async {
 /// System-mediated export of a fully downloaded and verified public package.
 Future<String?> saveUpdateFile(File file) async {
   if (Platform.isAndroid) {
-    return _client.invokeMethod<String>('saveUpdate', {'path': file.path});
+    return clientChannel.invokeMethod<String>('saveUpdate', {
+      'path': file.path,
+    });
   }
   if (Platform.isIOS) throw UnsupportedError('client_update_platform');
   final name = file.uri.pathSegments.last;

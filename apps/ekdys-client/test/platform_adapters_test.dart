@@ -1,11 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:ekdys_client/bridge/network_policy.dart';
+import 'package:ekdys_client/desktop_tray.dart';
 import 'package:ekdys_client/media_playback.dart';
+import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/file_drop.dart';
 import 'package:ekdys_client/platform/media_player.dart';
+import 'package:ekdys_client/platform/plugin_file_picker.dart';
+import 'package:ekdys_client/platform/reviewed_file.dart';
+import 'package:ekdys_client/platform/server_profile_platform.dart';
 import 'package:ekdys_client/platform/sidebar_titlebar.dart';
+import 'package:ekdys_client/platform/workspace_window.dart';
+import 'package:ekdys_client/strings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,6 +34,161 @@ void main() {
       channel.codec.encodeMethodCall(MethodCall(action, args)),
       null,
     );
+  }
+
+  test(
+    'optional capabilities ignore unrelated values and platform failures',
+    () async {
+      const client = MethodChannel('app.ekdys/client');
+      const server = MethodChannel('app.ekdys/server-profile');
+      const window = MethodChannel('app.ekdys/workspace-window');
+      final windows = WorkspaceWindow((_) {});
+      addTearDown(windows.dispose);
+      for (final channel in [client, server, window]) {
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      for (final failRead in [false, true]) {
+        for (final channel in [client, server, window]) {
+          messenger.setMockMethodCallHandler(channel, (_) async {
+            if (failRead) throw PlatformException(code: 'unavailable');
+            return ['unexpected'];
+          });
+        }
+        expect(await windows.available(), isFalse);
+        expect(await ServerProfilePlatform.available(), isFalse);
+        expect(await ReviewAccess.detect(), isNull);
+        expect(await pluginDirectorySelection(), isNull);
+        expect(await AttachmentClipboard.detect(), isNull);
+      }
+    },
+  );
+
+  test(
+    'a late window is released without displacing the new window owner',
+    () async {
+      const channel = MethodChannel('app.ekdys/workspace-window');
+      final opened = Completer<int>();
+      final closed = <int>[];
+      final events = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'open':
+            return opened.future;
+          case 'close':
+            closed.add(call.arguments as int);
+            return null;
+          default:
+            fail('expired window sent ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final old = WorkspaceWindow((_) => fail('old window received event'));
+      final pending = old.open('First');
+      final current = WorkspaceWindow(events.add);
+      addTearDown(current.dispose);
+      old.dispose();
+      opened.complete(17);
+      expect(await pending, isNull);
+      expect(closed, [17]);
+      expect(await old.open('Expired'), isNull);
+      await old.focus(17);
+      await old.focusMain();
+      await send(channel, 'closed', 21);
+      expect(events, [21]);
+    },
+  );
+
+  test(
+    'closing a busy tray cannot remove a new tray or reuse its entry',
+    () async {
+      const channel = MethodChannel('app.ekdys/desktop');
+      final pending = Completer<bool>();
+      final tokens = <String>[];
+      final actions = <String>[];
+      final pages = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'configure') {
+          final entries = (call.arguments as Map)['entries'] as List;
+          tokens.add(entries.single['id'] as String);
+          return tokens.length == 1 ? pending.future : true;
+        }
+        actions.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      void publish(DesktopTray tray, int id) => tray.update(
+        ClientStrings.resolve(const Locale('en')),
+        entryLabel: 'Label',
+        entryGeneration: id,
+        keyboardPresent: false,
+      );
+      final old = DesktopTray(
+        beforeQuit: () async {},
+        onOpen: (_) => fail('stale action'),
+      );
+      publish(old, 1);
+      publish(old, 2);
+      final closing = old.close();
+      final current = DesktopTray(beforeQuit: () async {}, onOpen: pages.add);
+      publish(current, 1);
+      pending.complete(true);
+      await closing;
+      expect(old.available, isFalse);
+      expect(current.available, isTrue);
+      expect(tokens, hasLength(2));
+      expect(tokens.first, isNot(tokens.last));
+      await send(channel, 'action', tokens.first);
+      expect(actions, isEmpty);
+      await send(channel, 'action', tokens.last);
+      expect(pages, ['plugin']);
+      await current.close();
+      expect(actions, ['show', 'dispose']);
+    },
+  );
+
+  for (final action in ['quit', 'settings']) {
+    test('tray rechecks ownership after waiting for $action', () async {
+      const channel = MethodChannel('app.ekdys/desktop');
+      final started = Completer<void>();
+      final delayed = Completer<void>();
+      Future<void> wait() {
+        started.complete();
+        return delayed.future;
+      }
+
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'configure':
+            return true;
+          case 'show':
+            await wait();
+            return null;
+          case 'dispose':
+            return null;
+          default:
+            fail('stale operation ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      DesktopTray create() =>
+          DesktopTray(
+            beforeQuit: wait,
+            onOpen: (_) => fail('opened after replacement'),
+          )..update(
+            ClientStrings.resolve(const Locale('en')),
+            keyboardPresent: false,
+          );
+      final old = create();
+      await Future<void>.delayed(Duration.zero);
+      final pending = send(channel, 'action', action);
+      await started.future;
+      final current = create();
+      delayed.complete();
+      await pending;
+      await old.close();
+      expect(current.available, isTrue);
+      await current.close();
+    });
   }
 
   test('dotted IPv4 forms are canonical and do not require a socket API', () {

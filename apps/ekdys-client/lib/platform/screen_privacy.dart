@@ -1,25 +1,20 @@
 import 'package:flutter/services.dart';
 
+import 'host_channel.dart';
+
 enum ScreenPrivacyCoverage { window, scene }
 
 /// Tracks the last setting acknowledged by the native window owner.
 final class ScreenPrivacy {
   ScreenPrivacy._(this.coverage);
 
-  static const _channel = MethodChannel('app.ekdys/client');
   final ScreenPrivacyCoverage coverage;
   bool? _active;
   bool? get active => _active;
 
   static Future<ScreenPrivacy?> restore(bool enabled) async {
-    final Object? mode;
-    try {
-      mode = await _channel.invokeMethod<Object>('screenPrivacyCoverage');
-    } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
-    }
+    final mode = await clientChannel.probe<String>('screenPrivacyCoverage');
+
     final coverage = switch (mode) {
       'window' => ScreenPrivacyCoverage.window,
       'scene' => ScreenPrivacyCoverage.scene,
@@ -38,7 +33,7 @@ final class ScreenPrivacy {
   }
 
   Future<void> apply(bool enabled) async {
-    await _channel.invokeMethod<void>('setScreenPrivacy', enabled);
+    await clientChannel.invokeMethod<void>('setScreenPrivacy', enabled);
     _active = enabled;
   }
 }

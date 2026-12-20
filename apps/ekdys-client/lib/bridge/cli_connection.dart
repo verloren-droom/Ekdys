@@ -6,12 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../bounded_json.dart';
+import '../platform/server_profile_platform.dart';
 import 'bundled_cli_command.dart';
 import 'bundled_cli_process.dart';
 import 'frames.dart';
 import 'plugin_inspection.dart';
 import 'plugin_progress.dart';
-import 'server_profile_platform.dart';
 
 enum RuntimeStatus { disconnected, connecting, ready, unavailable, failed }
 

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FlutterView;
 
-import 'package:ekdys_client/workspace_window.dart';
+import 'package:ekdys_client/platform/workspace_window.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 

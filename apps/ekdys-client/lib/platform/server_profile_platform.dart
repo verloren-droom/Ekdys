@@ -1,18 +1,13 @@
 import 'package:flutter/services.dart';
 
+import 'host_channel.dart';
+
 /// Public server profiles backed by the installed in-process adapter.
 abstract final class ServerProfilePlatform {
   static const _channel = MethodChannel('app.ekdys/server-profile');
 
-  static Future<bool> available() async {
-    try {
-      return await _channel.invokeMethod<bool>('available') ?? false;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
+  static Future<bool> available() async =>
+      await _channel.probe<bool>('available') == true;
 
   static Future<String?> inspect(
     Uint8List profile,

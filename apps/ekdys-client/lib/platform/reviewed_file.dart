@@ -1,7 +1,7 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-const _platform = MethodChannel('app.ekdys/client');
+import 'host_channel.dart';
 
 enum ReviewAccess {
   inPlace,
@@ -9,7 +9,7 @@ enum ReviewAccess {
   copy;
 
   static Future<ReviewAccess?> detect() async {
-    final mode = await _platform.invokeMethod<String>('reviewedDocumentMode');
+    final mode = await clientChannel.probe<String>('reviewedDocumentMode');
     return values.where((value) => value.name == mode).firstOrNull;
   }
 
@@ -17,7 +17,7 @@ enum ReviewAccess {
     if (this == local) {
       final file = await openFile();
       if (file == null || !current()) return null;
-      final response = await _platform.invokeListMethod<Object?>(
+      final response = await clientChannel.invokeListMethod<Object?>(
         'openReviewedDocument',
         [file.path],
       );
@@ -31,7 +31,7 @@ enum ReviewAccess {
       }
       throw PlatformException(code: 'document_unavailable');
     }
-    final response = await _platform.invokeMapMethod<String, Object?>(
+    final response = await clientChannel.invokeMapMethod<String, Object?>(
       'chooseReviewedDocument',
     );
     if (response == null) return null;
@@ -60,7 +60,7 @@ enum ReviewAccess {
 }
 
 Future<void> _release(String token) =>
-    _platform.invokeMethod<void>('releaseReviewedDocument', token);
+    clientChannel.invokeMethod<void>('releaseReviewedDocument', token);
 
 /// Only the trusted host retains the picker result. The snapshot is consumed
 /// once, independently of the longer-lived revision used for edits.
@@ -92,7 +92,7 @@ final class ReviewedFile {
   Future<void> save(Uint8List bytes) async {
     final revision = _revision;
     if (revision == null) throw StateError('document_unavailable');
-    final updated = await _platform.invokeMethod<String>(
+    final updated = await clientChannel.invokeMethod<String>(
       'saveReviewedDocument',
       _path != null
           ? [_path, revision, bytes]

@@ -4,8 +4,8 @@ import 'package:flutter/services.dart';
 import '../bridge/plugin_attachments.dart';
 import '../local_attachment.dart';
 import '../local_image.dart' show LocalImageFormat;
+import 'host_channel.dart';
 
-const _channel = MethodChannel('app.ekdys/client');
 const _imageTypes = {
   LocalImageFormat.png: ('image/png', 'public.png'),
   LocalImageFormat.jpeg: ('image/jpeg', 'public.jpeg'),
@@ -21,7 +21,7 @@ const _fileTypes = {
 
 Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
   while (current()) {
-    final bytes = await _channel.invokeMethod<Uint8List>(
+    final bytes = await clientChannel.invokeMethod<Uint8List>(
       'readAttachmentSource',
       [source, AttachmentContent.blockBytes],
     );
@@ -90,7 +90,10 @@ Future<List<LocalAttachment>> readAttachmentSources(
       }
     } finally {
       if (tokens.isNotEmpty) {
-        await _channel.invokeMethod<void>('releaseAttachmentSources', tokens);
+        await clientChannel.invokeMethod<void>(
+          'releaseAttachmentSources',
+          tokens,
+        );
       }
     }
     return files;
@@ -111,19 +114,8 @@ final class AttachmentClipboard {
   final int _limit;
 
   static Future<AttachmentClipboard?> detect() async {
-    try {
-      final limit = await _channel.invokeMethod<Object>(
-        'attachmentClipboardLimit',
-      );
-      if (limit is int && limit > 0) {
-        return AttachmentClipboard._(limit);
-      }
-    } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
-    }
-    return null;
+    final limit = await clientChannel.probe<int>('attachmentClipboardLimit');
+    return limit != null && limit > 0 ? AttachmentClipboard._(limit) : null;
   }
 
   bool canCopy(int bytes) => bytes > 0 && bytes <= _limit;
@@ -131,7 +123,7 @@ final class AttachmentClipboard {
   Future<bool> copy(String? name, Uint8List bytes) async {
     if (name != null) checkedAttachmentName(name);
     if (!canCopy(bytes.length)) return false;
-    return await _channel.invokeMethod<bool>('copyLocalAttachment', {
+    return await clientChannel.invokeMethod<bool>('copyLocalAttachment', {
           'name': name,
           'bytes': bytes,
         }) ==
@@ -142,7 +134,9 @@ final class AttachmentClipboard {
     PluginAttachments policy,
     bool Function() current,
   ) async {
-    final result = await _channel.invokeMethod<Object>('pasteLocalAttachment');
+    final result = await clientChannel.invokeMethod<Object>(
+      'pasteLocalAttachment',
+    );
     return readAttachmentSources(
       [?result],
       maxBytes: policy.maxBytes,
@@ -241,10 +235,10 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   List<Object>? results;
   var native = true;
   try {
-    results = await _channel.invokeListMethod<Object>('selectAttachmentFiles', {
-      'types': mimeTypes,
-      'maxCount': maxCount,
-    });
+    results = await clientChannel.invokeListMethod<Object>(
+      'selectAttachmentFiles',
+      {'types': mimeTypes, 'maxCount': maxCount},
+    );
   } on MissingPluginException {
     native = false;
   }

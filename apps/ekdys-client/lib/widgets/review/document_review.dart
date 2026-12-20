@@ -1,12 +1,12 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../display_text.dart';
 import '../../platform/file_export.dart';
-import '../../reviewed_file.dart';
+import '../../platform/reviewed_file.dart';
 import 'text_patch.dart';
 
 /// Owned by the host workspace. The plugin cannot invoke these methods or see the file.
@@ -27,17 +27,10 @@ class DocumentReview extends ChangeNotifier {
   bool copySaved = false;
 
   Future<void> _checkEditing() async {
-    try {
-      final mode = await ReviewAccess.detect();
-      if (!_closed) {
-        _mode = mode;
-        notifyListeners();
-      }
-    } on MissingPluginException {
-      // Patch review is still available without a revision-checked writer.
-    } on PlatformException {
-      // A temporarily unavailable writer cannot accept a document.
-    }
+    final mode = await ReviewAccess.detect();
+    if (_closed || mode == null) return;
+    _mode = mode;
+    notifyListeners();
   }
 
   final applied = <int>{}, skipped = <int>{};

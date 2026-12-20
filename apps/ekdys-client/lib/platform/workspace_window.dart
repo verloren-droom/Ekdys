@@ -4,43 +4,48 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'host_channel.dart';
+
 /// Presentation-only access to the native window on the existing engine.
 final class WorkspaceWindow {
   WorkspaceWindow(this.onClosed) {
-    _channel.setMethodCallHandler(_handle);
+    _callbacks.bind(this, _handle);
   }
 
   static const _channel = MethodChannel('app.ekdys/workspace-window');
+  static final _callbacks = HostCallbacks<WorkspaceWindow>(_channel);
   final ValueChanged<int> onClosed;
+  bool get _current => _callbacks.owns(this);
 
-  Future<bool> available() async {
-    try {
-      return await _channel.invokeMethod<bool>('supported') == true;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
+  Future<bool> available() async =>
+      _current && await _channel.probe<bool>('supported') == true && _current;
 
   Future<FlutterView?> open(String title) async {
+    if (!_current) return null;
     final id = await _channel.invokeMethod<int>('open', title);
     if (id == null) return null;
+
     FlutterView? find() => PlatformDispatcher.instance.views
         .where((view) => view.viewId == id)
         .firstOrNull;
     var view = find();
-    if (view == null) {
+    if (_current && view == null) {
       await WidgetsBinding.instance.endOfFrame;
       view = find();
     }
-    if (view == null) await close(id);
-    return view;
+    if (_current && view != null) return view;
+    // The runner created a view but it was never handed off to a workspace.
+    await close(id);
+    return null;
   }
 
-  Future<void> focus(int id) => _channel.invokeMethod<void>('focus', id);
+  Future<void> focus(int id) async {
+    if (_current) await _channel.invokeMethod<void>('focus', id);
+  }
 
-  Future<void> focusMain() => _channel.invokeMethod<void>('focusMain');
+  Future<void> focusMain() async {
+    if (_current) await _channel.invokeMethod<void>('focusMain');
+  }
 
   Future<void> close(int id) => _channel.invokeMethod<void>('close', id);
 
@@ -75,6 +80,6 @@ final class WorkspaceWindow {
   }
 
   void dispose() {
-    _channel.setMethodCallHandler(null);
+    _callbacks.release(this);
   }
 }

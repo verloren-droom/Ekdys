@@ -4,24 +4,15 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import '../bridge/plugin_progress.dart';
-
-const _platform = MethodChannel('app.ekdys/client');
+import 'host_channel.dart';
 
 enum PluginDirectorySelection { path, scoped, folder }
 
 Future<PluginDirectorySelection?> pluginDirectorySelection() async {
-  try {
-    final mode = await _platform.invokeMethod<String>(
-      'pluginDirectorySelection',
-    );
-    return PluginDirectorySelection.values
-        .where((entry) => entry.name == mode)
-        .firstOrNull;
-  } on MissingPluginException {
-    return null;
-  } on PlatformException {
-    return null;
-  }
+  final mode = await clientChannel.probe<String>('pluginDirectorySelection');
+  return PluginDirectorySelection.values
+      .where((entry) => entry.name == mode)
+      .firstOrNull;
 }
 
 typedef LocalPluginSelection = ({
@@ -97,7 +88,7 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
 Future<LocalPluginSelection?> pickLocalPlugin({bool folder = false}) async {
   try {
     final method = folder ? 'selectLocalPluginFolder' : 'selectLocalPlugin';
-    final selected = await _platform.invokeMethod<Object>(method);
+    final selected = await clientChannel.invokeMethod<Object>(method);
     if (selected == null) return null;
     if (selected case {'name': final String name, 'files': final Object files}
         when selected.length == 2 && name.isNotEmpty) {

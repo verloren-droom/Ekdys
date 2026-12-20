@@ -2,10 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException;
+import 'package:flutter/services.dart' show MissingPluginException;
 
-const _channel = MethodChannel('app.ekdys/client');
+import 'host_channel.dart';
 
 /// Writes an explicit user export to the destination selected by the system.
 Future<bool> saveSelectedFile(
@@ -21,7 +20,10 @@ Future<bool> saveSelectedFile(
       if (token != null) {
         await writeExportBlock(token, bytes, last: true);
       } else if (createOnly) {
-        await _channel.invokeMethod<void>('writeDocumentCopy', [path!, bytes]);
+        await clientChannel.invokeMethod<void>('writeDocumentCopy', [
+          path!,
+          bytes,
+        ]);
       } else {
         return writeSelectedBlocks(File(path!), Stream.value(bytes), current);
       }
@@ -38,7 +40,7 @@ Future<bool> withExportDestination(
   if (!current()) return false;
   final int? token;
   try {
-    token = await _channel.invokeMethod<int>(
+    token = await clientChannel.invokeMethod<int>(
       'chooseAttachmentDestination',
       name,
     );
@@ -52,7 +54,10 @@ Future<bool> withExportDestination(
     if (!current()) return false;
     return await export(null, token);
   } finally {
-    await _channel.invokeMethod<void>('releaseAttachmentDestination', token);
+    await clientChannel.invokeMethod<void>(
+      'releaseAttachmentDestination',
+      token,
+    );
   }
 }
 
@@ -60,7 +65,7 @@ Future<void> writeExportBlock(
   int token,
   Uint8List bytes, {
   required bool last,
-}) => _channel.invokeMethod<void>('writeAttachment', {
+}) => clientChannel.invokeMethod<void>('writeAttachment', {
   'token': token,
   'bytes': bytes,
   if (!last) 'more': true,

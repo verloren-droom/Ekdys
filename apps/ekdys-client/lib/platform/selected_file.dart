@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import '../local_image.dart' show maxLocalImageBytes;
+import 'host_channel.dart';
 
 Future<Uint8List?> selectAccountAvatar() =>
     selectLocalImage(allowAnimation: true);
@@ -55,8 +56,10 @@ Future<Uint8List?> pickSelectedFile({
 }) async {
   if (nativeMethod != null) {
     try {
-      final bytes = await const MethodChannel('app.ekdys/client')
-          .invokeMethod<Uint8List>(nativeMethod, arguments);
+      final bytes = await clientChannel.invokeMethod<Uint8List>(
+        nativeMethod,
+        arguments,
+      );
       if (bytes != null && (bytes.isEmpty || bytes.length > limit)) {
         bytes.fillRange(0, bytes.length, 0);
         throw FormatException(error);

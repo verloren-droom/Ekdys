@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../bridge/server_announcement.dart';
+import '../../platform/system_notifications.dart';
 import '../../strings.dart';
-import '../../system_notifications.dart';
 import 'announcement_surface.dart';
 
 class ServerAnnouncements extends StatefulWidget {

@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'host_channel.dart';
+
 enum LaunchAtLoginStatus {
   disabled,
   enabled,
@@ -17,11 +19,9 @@ enum LaunchAtLoginStatus {
 /// The host owns the login item. A failed write is followed by a read only.
 final class LaunchAtLogin {
   const LaunchAtLogin();
-  static const _channel = MethodChannel('app.ekdys/client');
-
   Future<LaunchAtLoginStatus?> _request(String method, [bool? enabled]) async {
     try {
-      final value = await _channel.invokeMethod<Object>(method, enabled);
+      final value = await clientChannel.invokeMethod<Object>(method, enabled);
       return LaunchAtLoginStatus.values
           .where((s) => s.name == value)
           .firstOrNull;

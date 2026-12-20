@@ -12,18 +12,19 @@ import 'bridge/client_bridge.dart';
 import 'bridge/plugin_library.dart';
 import 'build_info.dart';
 import 'desktop_tray.dart';
-import 'keyboard_presence.dart';
 import 'navigation/client_page.dart';
 import 'navigation/navigation_badge.dart';
 import 'navigation/navigation_folder.dart';
+import 'platform/keyboard_presence.dart';
+import 'platform/screen_privacy.dart';
 import 'platform/selected_file.dart';
+import 'platform/system_notifications.dart';
 import 'platform/system_preferences.dart';
+import 'platform/workspace_window.dart';
 import 'preferences.dart';
 import 'presentation_preferences.dart';
-import 'screen_privacy.dart';
 import 'shortcuts.dart';
 import 'strings.dart';
-import 'system_notifications.dart';
 import 'theme/client_material_app.dart';
 import 'theme/theme.dart';
 import 'theme/theme_assets.dart';
@@ -56,7 +57,6 @@ import 'widgets/settings/settings_panel.dart';
 import 'widgets/workspace/plugin_action_icon.dart';
 import 'widgets/workspace/plugin_workspace.dart';
 import 'workspace_sync.dart';
-import 'workspace_window.dart';
 
 class EkdysClient extends StatefulWidget {
   const EkdysClient({

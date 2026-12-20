@@ -1,44 +1,44 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, VoidCallback, defaultTargetPlatform, mapEquals;
-import 'package:flutter/services.dart';
+    show TargetPlatform, VoidCallback, mapEquals;
 
-import 'strings.dart';
 import 'account/account_action.dart';
+import 'platform/desktop_platform.dart';
 import 'shortcuts.dart';
+import 'strings.dart';
 
 /// Owns the desktop tray and routes window actions through GUI cleanup.
 final class DesktopTray {
   DesktopTray({
     required this.beforeQuit,
     required this.onOpen,
-    this.prepareForTray,
-    this.suspensionCancelled,
-    this.onRestoreAction,
-    this.onHidden,
-  });
+    Future<Object> Function()? prepareForTray,
+    VoidCallback? suspensionCancelled,
+    Future<void> Function(String action, (String, String)? account)?
+    onRestoreAction,
+    VoidCallback? onHidden,
+  }) {
+    _platform = DesktopPlatform(
+      onAction: _action,
+      prepareForTray: prepareForTray,
+      suspensionCancelled: suspensionCancelled,
+      onRestoreAction: onRestoreAction,
+      onHidden: onHidden,
+    );
+  }
 
   final Future<void> Function() beforeQuit;
   final void Function(String page) onOpen;
-  final Future<Object> Function()? prepareForTray;
-  final VoidCallback? suspensionCancelled;
-  final Future<void> Function(String action, (String, String)? account)?
-  onRestoreAction;
-  final VoidCallback? onHidden;
-  static const _channel = MethodChannel('app.ekdys/desktop');
-  Future<void>? _configuration;
-  Map<String, Object?>? _pendingMenu;
-  Future<void>? _closing;
+  late final DesktopPlatform _platform;
+
   ClientLanguage? _language;
   ClientKeymap? _keymap;
   bool? _keyboardPresent;
   int? _entryGeneration;
   String? _entryLabel;
   String? _entryToken;
-  int _entrySerial = 0;
-  bool _available = false;
-  bool get available => _available;
+  // An action from a retired window must never match its replacement.
+  static int _entrySerial = 0;
+  bool get available => _platform.available;
   bool _busy = false;
   AccountAction? _accountAction;
   int? _accountSession;
@@ -53,7 +53,7 @@ final class DesktopTray {
     ClientKeymap keymap = const ClientKeymap(),
     required bool keyboardPresent,
   }) {
-    if (_closing != null) return;
+    if (_language != null && !_platform.current) return;
     _accountSession = accountSession;
     final language = strings.selectedLanguage;
     final sameLanguage = identical(language, _language);
@@ -69,7 +69,7 @@ final class DesktopTray {
     }
     _keymap = keymap;
     _keyboardPresent = keyboardPresent;
-    final platform = defaultTargetPlatform;
+    final platform = _platform.platform;
     final commands = {
       'plugins': ClientCommand.plugins,
       'settings': ClientCommand.settings,
@@ -99,11 +99,10 @@ final class DesktopTray {
           ? 'entry:${++_entrySerial}'
           : null;
     }
-    if (_language == null) _channel.setMethodCallHandler(_handle);
     _language = language;
     _accountAction = accountAction;
     _shortcutHints = hints;
-    _pendingMenu = {
+    _platform.configure({
       'plugins': strings.plugins,
       'settings': strings.settings,
       'account': strings.user,
@@ -119,27 +118,7 @@ final class DesktopTray {
       'entries': [
         if (_entryToken != null) {'id': _entryToken!, 'label': _entryLabel!},
       ],
-    };
-    _configuration ??= _configure();
-  }
-
-  Future<void> _configure() async {
-    try {
-      while (_pendingMenu != null) {
-        final menu = _pendingMenu;
-        _pendingMenu = null;
-        try {
-          _available =
-              await _channel.invokeMethod<bool>('configure', menu) == true;
-        } on MissingPluginException {
-          _available = false;
-        } on PlatformException {
-          _available = false;
-        }
-      }
-    } finally {
-      _configuration = null;
-    }
+    });
   }
 
   // The platform renders the key column. Flags come from the same resolved
@@ -157,122 +136,46 @@ final class DesktopTray {
     return (key.trigger.keyLabel, modifiers, chord.label(platform));
   }
 
-  Future<Object?> _handle(MethodCall call) async {
-    switch (call) {
-      case MethodCall(method: 'prepareForTray', arguments: null):
-        return await prepareForTray?.call() ?? false;
-      case MethodCall(method: 'traySuspensionCancelled', arguments: null):
-        suspensionCancelled?.call();
-        return null;
-      case MethodCall(method: 'trayWindowHidden', arguments: null):
-        onHidden?.call();
-        return null;
-      case MethodCall(
-        method: 'restoreAction',
-        arguments: [final String action, final owner],
-      ):
-        if (const {
-          'plugins',
-          'settings',
-          'signIn',
-          'signOut',
-          'switchAccount',
-        }.contains(action)) {
-          final account = switch (owner) {
-            [final String user, final String digest] => (user, digest),
-            _ => null,
-          };
-          await onRestoreAction?.call(action, account);
-        }
-        return null;
+  Future<void> _action(String token) async {
+    if (!available || _busy) return;
+    final accountAction = token == _accountAction?.name;
+    final switchesAccount = token == 'switchAccount';
+    final pluginEntry = token == _entryToken;
+    if (switchesAccount && _accountAction != AccountAction.signOut) return;
+    if (!accountAction &&
+        !pluginEntry &&
+        !switchesAccount &&
+        !const {'show', 'plugins', 'settings', 'quit'}.contains(token)) {
+      return;
     }
-    final accountAction = call.arguments == _accountAction?.name;
-    final switchesAccount = call.arguments == 'switchAccount';
-    if (call.method == 'action' &&
-        ((AccountAction.values.any((value) => value.name == call.arguments) &&
-                !accountAction) ||
-            (switchesAccount && _accountAction != AccountAction.signOut))) {
-      return null;
-    }
-    final pluginEntry = call.arguments == _entryToken && _entryToken != null;
-    if (call.method == 'action' &&
-        call.arguments is String &&
-        (call.arguments as String).startsWith('entry:') &&
-        !pluginEntry) {
-      return null;
-    }
-    if (call.method != 'action' ||
-        (!pluginEntry &&
-            !accountAction &&
-            !switchesAccount &&
-            !const [
-              'plugins',
-              'settings',
-              'show',
-              'quit',
-            ].contains(call.arguments))) {
-      throw MissingPluginException();
-    }
-    if (!_available || _busy || _closing != null) return null;
     _busy = true;
     try {
-      if (call.arguments == 'quit') await beforeQuit();
-      if (_closing == null) {
-        final token = call.arguments;
-        final accountSession = _accountSession;
-        final action = pluginEntry
+      if (token == 'quit') {
+        await beforeQuit();
+        if (_platform.current) await _platform.quit();
+        return;
+      }
+      final session = _accountSession;
+      await _platform.show();
+      if (!_platform.current || token == 'show') return;
+      if ((accountAction || switchesAccount) && session != _accountSession) {
+        return;
+      }
+      if (accountAction && token != _accountAction?.name) return;
+      if (switchesAccount && _accountAction != AccountAction.signOut) return;
+      if (pluginEntry && token != _entryToken) return;
+      onOpen(
+        pluginEntry
             ? 'plugin'
             : accountAction
             ? 'account'
-            : call.arguments as String;
-        final opensPage = const [
-          'plugin',
-          'plugins',
-          'settings',
-          'account',
-          'switchAccount',
-        ].contains(action);
-        await _channel.invokeMethod<void>(opensPage ? 'show' : action);
-        if (opensPage &&
-            _closing == null &&
-            (!(accountAction || switchesAccount) ||
-                accountSession == _accountSession) &&
-            (!accountAction || token == _accountAction?.name) &&
-            (!switchesAccount || _accountAction == AccountAction.signOut) &&
-            (!pluginEntry || token == _entryToken)) {
-          onOpen(action);
-        }
-      }
+            : token,
+      );
     } finally {
       _busy = false;
     }
-    return null;
   }
 
-  Future<void> close() => _closing ??= _close();
-
-  Future<void> suspendHidden() async {
-    if (!_available || _closing != null) return;
-    try {
-      await _channel.invokeMethod<void>('suspendHidden');
-    } on PlatformException {
-      // The window can reopen before the native handoff starts.
-    } on MissingPluginException {
-      // The native tray can be disposed during exit.
-    }
-  }
-
-  Future<void> _close() async {
-    _channel.setMethodCallHandler(null);
-    _pendingMenu = null;
-    await _configuration;
-    try {
-      await _channel.invokeMethod<void>('dispose');
-    } on MissingPluginException {
-      // Widget tests and platforms without a tray have no native owner.
-    } on PlatformException {
-      // Native window teardown also removes the tray synchronously.
-    }
-    _available = false;
-  }
+  Future<void> close() => _platform.close();
+  Future<void> suspendHidden() => _platform.suspendHidden();
 }

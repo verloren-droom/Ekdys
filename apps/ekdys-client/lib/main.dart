@@ -8,12 +8,12 @@ import 'bridge/account_platform.dart';
 import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
-import 'bridge/server_profile_platform.dart';
+import 'platform/screen_privacy.dart';
+import 'platform/server_profile_platform.dart';
 import 'platform/system_preferences.dart';
 import 'platform/theme_asset_store.dart';
 import 'presentation_preferences.dart';
 import 'preview.dart';
-import 'screen_privacy.dart';
 import 'theme/theme_preferences.dart';
 
 Future<void> main(List<String> arguments) async {
