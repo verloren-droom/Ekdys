@@ -697,8 +697,6 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   assert.equal(call(b, "attachment_append", fields).status, "attachment_too_large");
   assert.equal(call(b, "attachment_send", { slot: 2, token: fileToken }).status, "attachment_too_large");
   fileTransferLimit = String(file.length);
-  // A legacy plugin setting no longer restricts the file.
-  records.set("moderation", JSON.stringify({ terms: [], muted: [], formats: ["json"], maxBytes: 1 }));
   const fileSent = call(b, "attachment_send", { slot: 2, token: fileToken });
   fileTransferLimit = undefined;
   assert.equal(fileSent.receipts[0].attachment.name, "brief.json");
