@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build development Flutter artifacts; never publish or install a release."""
 import argparse
+from functools import partial
 import json
 import os
 import platform
@@ -13,6 +14,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from scripts import ROOT
+from scripts.checks.flutter_tests import run_flutter_tests
 from scripts.ekdys_tools.client_artifacts import (
     prepare_release_bundle,
     CLIENT_CHECKS_DIRECTORY, FLUTTER_REVISION, MACOS_BUILD_INFO, PREVIEW_ASSETS, WINDOWS_BUILD_INFO, WINDOWS_TARGET,
@@ -145,12 +147,11 @@ def main():
         if sys.platform == 'linux':
             analyze = [sys.executable, Path(__file__).with_name('linux_analyzer.py'), *analyze]
         run(analyze, APP)
-        run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
-             'test/bundled_cli_process_test.dart'], APP)
+        run_flutter_tests(flutter, 'test/bundled_cli_process_test.dart', 'test/platform_adapters_test.dart',
+                          'test/control_theme_test.dart', 'test/theme_variants_test.dart', execute=partial(run, cwd=APP))
     if args.platform in ('linux', 'windows'):
-        run([flutter, '--suppress-analytics', 'test', '--no-pub', '--concurrency=1',
-             '--name', 'attachment reads start|a dropped attachment path',
-             'test/selected_file_test.dart', 'test/client_test.dart'], APP)
+        run_flutter_tests(flutter, '--name', 'attachment reads start|a dropped attachment path',
+                          'test/selected_file_test.dart', 'test/client_test.dart', execute=partial(run, cwd=APP))
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'

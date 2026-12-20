@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from scripts import ROOT
+from scripts.checks.flutter_tests import flutter_test_command, verify_completion
 from scripts.ekdys_tools.apple_account import account_probe_command
 from scripts.ekdys_tools.checksums import file_sha256
 from scripts.ekdys_tools.client_artifacts import CLIENT_CHECKS_DIRECTORY, MACOS_BUILD_INFO, prepare_release_bundle
@@ -104,7 +105,7 @@ def main():
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     env['XDG_CONFIG_HOME'] = str(EVIDENCE / 'flutter-config')
 
-    def run(label, command, cwd=ROOT, timeout=300, selected=env, *, gradle_retry=None):
+    def run(label, command, cwd=ROOT, timeout=300, selected=env, *, gradle_retry=None, test_report=None):
         stamp = f'{label}-{time.time_ns()}'
         log = EVIDENCE / (stamp + '.log')
         record = {'command': [str(arg) for arg in command], 'cwd': str(cwd), 'log': log.name}
@@ -114,6 +115,8 @@ def main():
                 _, code, outlived = run_process_group(record['command'], lambda child: child.wait(timeout=timeout),
                     cwd=cwd, env=selected, stdout=output, stderr=subprocess.STDOUT)
             record.update(exit_code=code, descendants_outlived_owner=outlived)
+            if test_report is not None and not code and not outlived:
+                record['completed_tests'] = verify_completion(test_report)
         except BaseException as error:
             record['error'] = type(error).__name__
             raise
@@ -196,11 +199,17 @@ def main():
             'lib', 'test', CHAT_TESTS/'native_journey.dart', CHAT_TESTS/'installed_client_test.dart'], APP)
         run('flutter-analyze', [flutter.parent / 'cache/dart-sdk/bin/dart', '--suppress-analytics',
                                'analyze', '--fatal-infos'], APP)
-        run('flutter-tests', [*flutter_command, 'test', '--no-pub', '--concurrency=1',
-            '--dart-define=EKDYS_TEST_CLI=' + str(target_root/'debug/ekdys-cli'),
-            '--dart-define=EKDYS_TEST_PACKAGE=' + str(ROOT/'tests/fixtures/plugins/widget-js'),
-            *(['--dart-define=EKDYS_TEST_CHAT_PACKAGE=' + str(args.chat_package.resolve(strict=True))]
-              if args.chat_package else [])], APP)
+        with tempfile.TemporaryDirectory(prefix='flutter-', dir=EVIDENCE) as directory:
+            report = Path(directory) / 'events.jsonl'
+            tests = flutter_test_command(
+                flutter,
+                '--dart-define=EKDYS_TEST_CLI=' + str(target_root/'debug/ekdys-cli'),
+                '--dart-define=EKDYS_TEST_PACKAGE=' + str(ROOT/'tests/fixtures/plugins/widget-js'),
+                *(['--dart-define=EKDYS_TEST_CHAT_PACKAGE=' + str(args.chat_package.resolve(strict=True))]
+                  if args.chat_package else []),
+                report=report,
+            )
+            run('flutter-tests', tests, APP, test_report=report)
         run('docs', [sys.executable, '-m', 'scripts.checks.docs'])
         return
     if sys.platform != 'darwin':

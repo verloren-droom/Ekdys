@@ -276,10 +276,10 @@ jobs:
           cp assets/build-info.json "$receipt"
           trap 'mv "$receipt" assets/build-info.json' EXIT
           cp "$linux_build/bundle/data/flutter_assets/assets/build-info.json" assets/build-info.json
-          "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
+          python3 "$GITHUB_WORKSPACE/scripts/checks/flutter_tests.py" "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" \
             --plain-name 'public CLI' test/runtime_panel_test.dart
-          "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics test --no-pub \
-            --concurrency=1 "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
+          python3 "$GITHUB_WORKSPACE/scripts/checks/flutter_tests.py" "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" \
+            "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
             test/bridge_process_test.dart
       - name: Exercise independent Linux workspaces on the same engine
         if: matrix.platform == 'linux'
