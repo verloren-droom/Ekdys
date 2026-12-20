@@ -9,8 +9,8 @@ import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'bridge/server_profile_platform.dart';
-import 'theme/theme_assets.dart';
-import 'theme/theme_library.dart';
+import 'platform/theme_asset_store.dart';
+import 'platform/theme_preferences.dart';
 import 'presentation_preferences.dart';
 import 'preview.dart';
 import 'screen_privacy.dart';
@@ -32,10 +32,14 @@ Future<void> main(List<String> arguments) async {
   }
   final support = _applicationSupport();
   final themes = support.then(
-    (directory) => ThemeLibrary.load(
+    (directory) => loadThemeLibrary(
       assets: directory == null
           ? null
-          : ThemeAssetStore(Directory('${directory.path}/appearance/images')),
+          : ThemeAssetStore(
+              Directory.fromUri(
+                directory.uri.resolve('appearance/catalog/assets/'),
+              ),
+            ),
     ),
   );
   final preferences = PresentationPreferences.load();

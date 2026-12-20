@@ -8,7 +8,6 @@ import 'package:ekdys_client/build_info.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/updates/client_updates.dart';
@@ -21,6 +20,7 @@ import 'package:ekdys_client/widgets/settings/version_panel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
 import 'support/keyboard.dart';
 import 'support/update_release.dart';
 import 'support/widget_screenshots.dart';
@@ -161,9 +161,10 @@ void main() {
       addTearDown(preferences.dispose);
       final strings = ClientStrings.resolve(const Locale('zh'));
       final screenshot = GlobalKey();
-      final config = ClientThemeConfig(
-        fontFamily: screenshotDirectory.isNotEmpty ? 'Preview' : null,
-      );
+      final config = ThemeDocument.read({
+        'name': 'Preview',
+        'fontFamily': screenshotDirectory.isNotEmpty ? 'Preview' : null,
+      });
       final info = Future.value(
         const ClientBuildInfo(
           version: '0.1.1',

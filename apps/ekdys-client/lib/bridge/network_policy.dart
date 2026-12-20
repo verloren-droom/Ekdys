@@ -1,27 +1,31 @@
-import 'dart:io' show InternetAddress, InternetAddressType;
-
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../sha256.dart';
+
+/// Parse decimal dotted quads consistently without platform DNS or socket APIs.
+List<int>? parseServerIPv4(String text) {
+  try {
+    final octets = Uri.parseIPv4Address(text);
+    return octets.join('.') == text ? octets : null;
+  } on FormatException {
+    return null;
+  }
+}
 
 /// The server returns canonical IPv4 networks. Keep invalid edits in the form.
 String? canonicalServerNetwork(String value) {
   final parts = value.split('/');
   if (parts.length > 2) return null;
-  final ip = InternetAddress.tryParse(parts.first);
-  if (ip == null ||
-      ip.type != InternetAddressType.IPv4 ||
-      ip.address != parts.first) {
-    return null;
-  }
-  if (parts.length == 1) return ip.address;
+  final ip = parseServerIPv4(parts.first);
+  if (ip == null) return null;
+  if (parts.length == 1) return value;
   final prefix = int.tryParse(parts.last);
   if (prefix == null || prefix < 0 || prefix > 32 || '$prefix' != parts.last) {
     return null;
   }
-  final address = ip.rawAddress.fold(0, (n, b) => (n << 8) | b);
+  final address = ip.fold(0, (n, b) => (n << 8) | b);
   if (address & ((1 << (32 - prefix)) - 1) != 0) return null;
-  return prefix == 32 ? ip.address : value;
+  return prefix == 32 ? parts.first : value;
 }
 
 const maxServerConnectionLimit = 0xffffffff;

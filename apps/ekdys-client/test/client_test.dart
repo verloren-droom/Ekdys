@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
@@ -21,8 +20,8 @@ import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/bridge/plugin_attachments.dart';
 import 'package:ekdys_client/local_image.dart';
-import 'package:ekdys_client/local_attachment.dart';
-import 'package:ekdys_client/plugin_file_picker.dart';
+import 'package:ekdys_client/platform/attachment_picker.dart';
+import 'package:ekdys_client/platform/plugin_file_picker.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
@@ -49,6 +48,7 @@ import 'package:image/image.dart' as image_codec;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/client_theme.dart';
 import 'support/keyboard.dart';
 import 'support/widget_screenshots.dart';
 import 'support/drag.dart';
@@ -248,11 +248,14 @@ class _WorkspaceBridge extends ClientBridge {
   }
 }
 
-ThemeLibrary? _chatScreenshotTheme() => screenshotDirectory.isEmpty
-    ? null
-    : ThemeLibrary.restore(
-        '{"active":1,"themes":[{"id":1,"theme":{"name":"Preview","fontFamily":"Preview"}}]}',
-      );
+Future<ThemeLibrary?> _chatScreenshotTheme() async {
+  if (screenshotDirectory.isEmpty) return null;
+  final themes = await loadTestThemes(
+    '{"active":1,"themes":[{"id":1,"theme":{"name":"Preview","fontFamily":"Preview"}}]}',
+  );
+  addTearDown(themes.dispose);
+  return themes;
+}
 
 class _DroppedFile extends Fake implements File {
   _DroppedFile(this.path, this.bytes);
@@ -829,7 +832,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+          child: EkdysClient(
+            bridge: bridge,
+            themes: await _chatScreenshotTheme(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -1380,7 +1386,7 @@ void main() {
                 AccountCapability.sessionUpgrade,
               },
               accountStorage: storage,
-              themes: _chatScreenshotTheme(),
+              themes: await _chatScreenshotTheme(),
             ),
           ),
         );
@@ -2481,7 +2487,10 @@ void main() {
           MaterialApp(
             theme: clientTheme(
               Brightness.light,
-              ClientThemeConfig(fontFamily: capturing ? 'Preview' : null),
+              ThemeDocument.read({
+                'name': 'Preview',
+                'fontFamily': capturing ? 'Preview' : null,
+              }),
             ),
             builder: (context, child) =>
                 RepaintBoundary(key: frame, child: child!),
@@ -3264,6 +3273,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test(
+    'locale selection round trips by tag and can return to system settings',
+    () async {
+      final store = _PreferenceStore();
+      Future<PresentationPreferences> load() async {
+        final preferences = await PresentationPreferences.load(storage: store);
+        addTearDown(preferences.dispose);
+        return preferences;
+      }
+
+      final settings = await load();
+      expect(settings.language, isNull);
+      final language = ClientStrings.resolve(const Locale('zh'))
+          .selectedLanguage;
+      await settings.selectLanguage(language);
+      expect(store.values, {'appearance.locale-tag': language.tag});
+      final restored = await load();
+      expect(restored.language, language);
+      await restored.selectLanguage(null);
+      expect((await load()).language, isNull);
+    },
+  );
+
   testWidgets('plugin folders, pins and visibility share saved preferences', (
     tester,
   ) async {
@@ -3522,7 +3554,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+          child: EkdysClient(
+            bridge: bridge,
+            themes: await _chatScreenshotTheme(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -4919,7 +4954,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+          child: EkdysClient(
+            bridge: bridge,
+            themes: await _chatScreenshotTheme(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -5148,7 +5186,10 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: root,
-        child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+        child: EkdysClient(
+          bridge: bridge,
+          themes: await _chatScreenshotTheme(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -5272,7 +5313,10 @@ void main() {
           theme: capture
               ? clientTheme(
                   Brightness.dark,
-                  const ClientThemeConfig(fontFamily: 'Preview'),
+                  ThemeDocument.read({
+                    'name': 'Preview',
+                    'fontFamily': 'Preview',
+                  }),
                 )
               : null,
           builder: (context, child) =>
@@ -5781,7 +5825,10 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: root,
-        child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+        child: EkdysClient(
+          bridge: bridge,
+          themes: await _chatScreenshotTheme(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -5988,7 +6035,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+          child: EkdysClient(
+            bridge: bridge,
+            themes: await _chatScreenshotTheme(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -6200,7 +6250,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+          child: EkdysClient(
+            bridge: bridge,
+            themes: await _chatScreenshotTheme(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -6536,7 +6589,10 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: root,
-        child: EkdysClient(bridge: bridge, themes: _chatScreenshotTheme()),
+        child: EkdysClient(
+          bridge: bridge,
+          themes: await _chatScreenshotTheme(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

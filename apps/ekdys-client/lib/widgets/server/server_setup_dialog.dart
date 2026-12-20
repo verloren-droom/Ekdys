@@ -1,21 +1,19 @@
-import '../brand_logo.dart';
-import '../../navigation/navigation_badge.dart';
-import '../navigation/navigation_badge.dart';
-
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show InternetAddress, InternetAddressType;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
-import '../../selected_file.dart';
-import '../../file_export.dart';
+import '../../bridge/network_policy.dart';
+import '../../platform/file_export.dart';
+import '../../navigation/navigation_badge.dart';
+import '../../platform/selected_file.dart';
 import '../../strings.dart';
+import '../brand_logo.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';
+import '../navigation/navigation_badge.dart';
 import '../settings/settings_action_button.dart';
 
 Future<Uint8List?> _selectProfile() async {
@@ -138,8 +136,9 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
   Future<void> _import(Future<Uint8List?> Function() select) async {
     if (_selecting || !_canImport) return;
     setState(() => _selecting = true);
+    Uint8List? bytes;
     try {
-      final bytes = await select();
+      bytes = await select();
       if (bytes == null ||
           !mounted ||
           ModalRoute.of(context)?.isCurrent == false) {
@@ -183,6 +182,7 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
         title: s.serverImport,
       );
     } finally {
+      bytes?.fillRange(0, bytes.length, 0);
       if (mounted) setState(() => _selecting = false);
     }
   }
@@ -268,8 +268,8 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
           if (directory) {
             throw const FormatException('server_profile_drop_invalid');
           }
-          return readSelectedFile(
-            XFile(path),
+          return readSelectedPath(
+            path,
             limit: AccountConnection.maxProfileBytes,
             error: 'server_profile_size',
           );
@@ -732,7 +732,7 @@ class _ServerProfileFieldsState extends State<_ServerProfileFields> {
     final host = Uri.tryParse(_inputs['origin']!.text.trim())?.host ?? '';
     return host.isNotEmpty &&
         host != 'localhost' &&
-        InternetAddress.tryParse(host)?.type != InternetAddressType.IPv4;
+        parseServerIPv4(host) == null;
   }
 
   @override

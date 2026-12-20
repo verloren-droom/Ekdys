@@ -4,15 +4,17 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import 'attachment_content.dart';
-import 'local_media.dart';
+import '../attachment_content.dart';
+import '../local_media.dart';
+import '../media_playback.dart';
+import 'media_player.dart';
 
 /// Flutter retains a queue for each incoming channel. Keep a single listener
 /// and revoke each borrow independently, including reads still in flight.
 class _MediaSources {
   _MediaSources() {
     ServicesBinding.instance.defaultBinaryMessenger.setMessageHandler(
-      'app.ekdys/media/source',
+      '$mediaChannelName/source',
       _handle,
     );
   }
@@ -68,7 +70,7 @@ class MediaSurface extends StatefulWidget {
   });
 
   final LocalMedia media;
-  final ValueChanged<MethodChannel?> onConnected;
+  final ValueChanged<MediaPlayback?> onConnected;
   final VoidCallback? onSuspended;
 
   @override
@@ -77,11 +79,10 @@ class MediaSurface extends StatefulWidget {
 
 class _MediaSurfaceState extends State<MediaSurface>
     with WidgetsBindingObserver {
-  static const _type = 'app.ekdys/media';
   static final _sources = _MediaSources();
   static final _desktop = Platform.isLinux || Platform.isWindows;
   int? _id;
-  MethodChannel? _player;
+  NativeMediaPlayer? _player;
   int? _texture;
   bool _hidden = false;
 
@@ -130,23 +131,24 @@ class _MediaSurfaceState extends State<MediaSurface>
 
   Future<void> _openDesktopPlayer(int id, LocalMedia media) async {
     final video = media.aspectRatio != null;
-    final player = MethodChannel('$_type/$id');
+    final player = NativeMediaPlayer(id);
     int? texture;
     try {
-      texture = await const MethodChannel(_type).invokeMethod<int>('create', {
-        'id': id,
-        'size': media.content.size,
-        'blockBytes': AttachmentContent.blockBytes,
-        'audio': media.hasAudio,
-        'video': video,
-      });
+      texture = await const MethodChannel(mediaChannelName)
+          .invokeMethod<int>('create', {
+            'id': id,
+            'size': media.content.size,
+            'blockBytes': AttachmentContent.blockBytes,
+            'audio': media.hasAudio,
+            'video': video,
+          });
     } on MissingPluginException {
       // Built without the system playback backend.
     } on PlatformException {
       // The host could not start this decoder.
     }
     if (_id != id) {
-      if (texture != null) await _close(player);
+      if (texture != null) await player.close();
       return;
     }
     if (texture == null) {
@@ -159,26 +161,13 @@ class _MediaSurfaceState extends State<MediaSurface>
     widget.onConnected(player);
   }
 
-  static Future<void> _close(MethodChannel player) async {
-    try {
-      await player.invokeMethod<void>('dispose');
-    } on MissingPluginException {
-      // The platform view or the engine already removed its handler.
-    } on PlatformException {
-      // The source is already revoked. Do not log native diagnostics or names.
-      FlutterError.reportError(
-        FlutterErrorDetails(exception: StateError('media_cleanup_failed')),
-      );
-    }
-  }
-
   void _retire() {
     if (_id case final id?) _sources.detach(id);
     _id = null;
     _texture = null;
     final player = _player;
     _player = null;
-    if (player != null) unawaited(_close(player));
+    if (player != null) unawaited(player.close());
   }
 
   @override
@@ -200,7 +189,7 @@ class _MediaSurfaceState extends State<MediaSurface>
     }
     void connected(int viewId) {
       if (id != _id) return;
-      final player = MethodChannel('$_type/$viewId');
+      final player = NativeMediaPlayer(viewId);
       _player = player;
       widget.onConnected(player);
     }
@@ -215,7 +204,7 @@ class _MediaSurfaceState extends State<MediaSurface>
     if (Platform.isIOS) {
       return UiKitView(
         key: key,
-        viewType: _type,
+        viewType: mediaChannelName,
         creationParams: params,
         creationParamsCodec: codec,
         onPlatformViewCreated: connected,
@@ -224,7 +213,7 @@ class _MediaSurfaceState extends State<MediaSurface>
     if (Platform.isMacOS) {
       return AppKitView(
         key: key,
-        viewType: _type,
+        viewType: mediaChannelName,
         creationParams: params,
         creationParamsCodec: codec,
         onPlatformViewCreated: connected,
@@ -233,7 +222,7 @@ class _MediaSurfaceState extends State<MediaSurface>
     if (Platform.isAndroid) {
       return AndroidView(
         key: key,
-        viewType: _type,
+        viewType: mediaChannelName,
         creationParams: params,
         creationParamsCodec: codec,
         onPlatformViewCreated: connected,

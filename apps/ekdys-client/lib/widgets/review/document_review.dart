@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import '../../display_text.dart';
-import '../../file_export.dart';
+import '../../platform/file_export.dart';
 import '../../reviewed_file.dart';
 import 'text_patch.dart';
 

@@ -7,6 +7,7 @@ import '../../build_info.dart';
 import '../../presentation_preferences.dart';
 import '../../screen_privacy.dart';
 import '../../strings.dart';
+import '../../theme/theme.dart';
 import '../../theme/theme_library.dart';
 import '../../updates/client_updates.dart';
 import '../client_notice.dart';
@@ -80,7 +81,7 @@ class SettingsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const gap = 16.0;
+    final gap = ClientAppearance.of(context).layout.sectionGap;
     return PageBody(
       key: const ValueKey('settings-scroll'),
       maxWidth: 1120,
@@ -284,7 +285,13 @@ class _SettingsSection extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: ClientAppearance.of(context).layout
+              .insets(MediaQuery.sizeOf(context).width)
+              .section
+              .left,
+          vertical: 12,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -295,7 +302,9 @@ class _SettingsSection extends StatelessWidget {
                 child: Text(
                   title,
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight:
+                        ClientAppearance.of(context).typography.titleWeight ??
+                        FontWeight.w700,
                   ),
                 ),
               ),

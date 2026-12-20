@@ -31,7 +31,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
           name.hasSuffix(".tar.gz") || name.hasSuffix(".tgz")
       case .theme:
         return !url.hasDirectoryPath &&
-          (url.lastPathComponent == "theme.json" || url.pathExtension.lowercased() == "zip")
+          ["json", "zip"].contains(url.pathExtension.lowercased())
       case .serverProfile:
         return !url.hasDirectoryPath && url.pathExtension.lowercased() == "json"
       case .attachment:
@@ -664,12 +664,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   private static func readDroppedImport(_ url: URL, kind: DropKind) -> [String: Data]? {
-    let name = url.lastPathComponent
     switch kind {
     case .plugin, .attachment:
       return nil
     case .theme:
-      if name == "theme.json" {
+      if url.pathExtension.lowercased() == "json" {
         return readFile(url, limit: 16 * 1024).map { ["file": $0] }
       }
       return readFile(url, limit: 4 * 1024 * 1024).map { ["file": $0] }

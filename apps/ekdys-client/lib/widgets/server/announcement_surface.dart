@@ -43,7 +43,7 @@ class AnnouncementSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final controls = ClientAppearance.of(context).controlsFor(theme.brightness);
+    final controls = ClientAppearance.of(context).controls;
     if (style == AnnouncementStyle.toast) {
       final snackbar = theme.snackBarTheme;
       final custom = controls['announcementToast'];

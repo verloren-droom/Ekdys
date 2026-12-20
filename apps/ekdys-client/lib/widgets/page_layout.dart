@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../navigation/client_page.dart';
 import '../strings.dart';
+import '../theme/theme.dart';
 
 class PageHeader extends StatelessWidget {
   const PageHeader({
@@ -25,7 +26,10 @@ class PageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final style = theme.textTheme.titleLarge;
+    final header = ClientAppearance.of(context).controls['header'];
+    final style = theme.textTheme.titleLarge?.copyWith(
+      fontSize: header.number('titleSize'),
+    );
     final heading = Semantics(
       header: true,
       child: Text(
@@ -34,18 +38,34 @@ class PageHeader extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: style?.copyWith(
-          color: colors.onSurface,
-          fontWeight: FontWeight.w600,
+          color:
+              contrastForeground(
+                header.color('foreground'),
+                header.color('background'),
+              ) ??
+              colors.onSurface,
+          fontWeight:
+              ClientAppearance.of(context).typography.titleWeight ??
+              FontWeight.w600,
         ),
       ),
     );
     final scrollBehavior = ScrollConfiguration.of(context);
     return Container(
       width: double.infinity,
-      padding: padding,
+      padding: EdgeInsets.symmetric(
+        horizontal:
+            header.number('paddingHorizontal') ?? padding.horizontal / 2,
+        vertical: header.number('paddingVertical') ?? padding.vertical / 2,
+      ),
       decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+        color: header.color('background') ?? colors.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: header.color('border') ?? colors.outlineVariant,
+            width: header.number('borderWidth') ?? 1,
+          ),
+        ),
       ),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
@@ -114,7 +134,9 @@ class PageBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final inset = MediaQuery.sizeOf(context).width < 760 ? 16.0 : 24.0;
+    final inset = ClientAppearance.of(context).layout
+        .insets(MediaQuery.sizeOf(context).width)
+        .page;
     Widget centered(Widget content) => Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -122,17 +144,14 @@ class PageBody extends StatelessWidget {
         child: content,
       ),
     );
-    final body = SingleChildScrollView(
-      padding: EdgeInsets.all(inset),
-      child: centered(child),
-    );
+    final body = SingleChildScrollView(padding: inset, child: centered(child));
     final footer = this.footer;
     if (footer == null) return body;
     return Column(
       children: [
         Expanded(child: body),
         Padding(
-          padding: EdgeInsets.fromLTRB(inset, 0, inset, inset),
+          padding: inset.copyWith(top: 0),
           child: centered(SizedBox(width: double.infinity, child: footer)),
         ),
       ],
@@ -148,6 +167,11 @@ class PageSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
     margin: EdgeInsets.zero,
-    child: Padding(padding: const EdgeInsets.all(20), child: child),
+    child: Padding(
+      padding: ClientAppearance.of(context).layout
+          .insets(MediaQuery.sizeOf(context).width)
+          .section,
+      child: child,
+    ),
   );
 }

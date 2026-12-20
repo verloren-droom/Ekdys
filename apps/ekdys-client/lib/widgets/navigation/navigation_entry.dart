@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
+import '../../theme/theme_controls.dart';
 import '../../theme/theme_assets.dart';
 import '../../display_text.dart';
 import '../../navigation/navigation_badge.dart';
@@ -183,6 +184,19 @@ class NavigationEntry extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final appearance = ClientAppearance.of(context);
     final navigation = appearance.navigation;
+    final style = appearance.controls['navigation'];
+    final fill =
+        (selected == true ? style.color('selectedBackground') : null) ??
+        style.color('background');
+    final foreground =
+        contrastForeground(
+          style.color(selected == true ? 'selectedForeground' : 'foreground'),
+          fill,
+        ) ??
+        (selected == true
+            ? appearance.highlight(Theme.of(context))
+            : colors.onSurfaceVariant);
+    final background = fill ?? Colors.transparent;
     final indicator = badge;
     final hasBadge = appearance.badges.visible && indicator?.visible == true;
     final hint = hasBadge
@@ -222,28 +236,34 @@ class NavigationEntry extends StatelessWidget {
     );
     final button = TextButton(
       onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: Size(
-          48,
-          heightFor(context, compact: compact, stacked: stacked),
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: stacked ? 4 : (compact ? 8 : 12),
-          vertical: 8,
-        ),
-        foregroundColor: selected == true
-            ? appearance.highlight(Theme.of(context))
-            : colors.onSurfaceVariant,
-        backgroundColor: Colors.transparent,
-        textStyle: _labelStyle(
-          context,
-          stacked: stacked,
-          selected: selected == true,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(navigation.radius),
-        ),
-      ),
+      style:
+          TextButton.styleFrom(
+            minimumSize: Size(
+              48,
+              heightFor(context, compact: compact, stacked: stacked),
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: stacked ? 4 : (compact ? 8 : 12),
+              vertical: 8,
+            ),
+            foregroundColor: foreground,
+            backgroundColor: background,
+            textStyle: _labelStyle(
+              context,
+              stacked: stacked,
+              selected: selected == true,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(navigation.radius),
+            ),
+          ).copyWith(
+            foregroundColor: interactionColor(
+              style,
+              'Foreground',
+              idle: foreground,
+            ),
+            overlayColor: interactionColor(style, 'Background'),
+          ),
       child: iconOnly
           ? icon
           : stacked

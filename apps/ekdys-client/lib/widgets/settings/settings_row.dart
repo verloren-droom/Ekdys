@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../theme/theme.dart';
+
 /// Aligns settings icons, titles and controls across cards. Compound controls
 /// get their own line when the available width or text scale calls for it.
 class SettingsRow extends StatelessWidget {
@@ -57,7 +59,9 @@ class SettingsRow extends StatelessWidget {
       ],
     );
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      constraints: BoxConstraints(
+        minHeight: ClientAppearance.of(context).layout.rowHeight,
+      ),
       child: wideControl && stackOnNarrow
           ? LayoutBuilder(
               builder: (context, bounds) {

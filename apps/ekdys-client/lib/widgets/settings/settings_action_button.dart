@@ -29,32 +29,45 @@ class SettingsActionButton extends StatelessWidget {
     final iconOnly = compact;
     if (iconOnly != null) return _button(iconOnly);
     return LayoutBuilder(
-      builder: (context, bounds) =>
-          _button(bounds.maxWidth < _labelledWidth(context)),
+      builder: (context, bounds) => _button(
+        bounds.maxWidth <
+            labelledWidth(
+              context,
+              label: label,
+              style: OutlinedButtonTheme.of(context).style,
+              enabled: onPressed != null,
+            ),
+      ),
     );
   }
 
-  double _labelledWidth(BuildContext context) {
-    final style = OutlinedButtonTheme.of(context).style;
-    final states = {if (onPressed == null) WidgetState.disabled};
+  /// Measure the actual translation, font and padding before choosing between
+  /// an icon with a label and a tooltip-only icon.
+  static double labelledWidth(
+    BuildContext context, {
+    required String label,
+    required ButtonStyle? style,
+    required bool enabled,
+    double defaultPadding = 48,
+  }) {
+    final states = {if (!enabled) WidgetState.disabled};
     var textStyle =
         style?.textStyle?.resolve(states) ??
         Theme.of(context).textTheme.labelLarge;
     if (MediaQuery.boldTextOf(context)) {
       textStyle = textStyle?.copyWith(fontWeight: FontWeight.bold);
     }
-    final text = TextPainter(
+    final width = TextPainter.computeWidth(
       text: TextSpan(text: label, style: textStyle),
       textScaler: MediaQuery.textScalerOf(context),
       textDirection: Directionality.of(context),
       locale: Localizations.maybeLocaleOf(context),
       maxLines: 1,
-    )..layout();
-    final padding = style?.padding?.resolve(states)?.horizontal ?? 48;
+    );
+    final padding =
+        style?.padding?.resolve(states)?.horizontal ?? defaultPadding;
     // Allow 18 for the icon and 8 for the label gap.
-    final width = text.width.ceilToDouble() + padding + 26;
-    text.dispose();
-    return width;
+    return width.ceilToDouble() + padding + 26;
   }
 
   Widget _button(bool iconOnly) {

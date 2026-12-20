@@ -293,8 +293,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final s = strings;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final style = ClientAppearance.of(context)
-        .controlsFor(theme.brightness)['pluginList'];
+    final style = ClientAppearance.of(context).controls['pluginList'];
     final foreground = style.color('foreground');
     final bridge = widget.ownerFor?.call(plugin) ?? this.bridge;
     final stage = bridge.startupStageFor(plugin);

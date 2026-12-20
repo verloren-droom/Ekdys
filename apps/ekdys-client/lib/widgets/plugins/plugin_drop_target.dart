@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_library.dart';
-import '../../plugin_file_picker.dart';
+import '../../platform/plugin_file_picker.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';

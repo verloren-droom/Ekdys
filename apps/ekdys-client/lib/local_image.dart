@@ -3,32 +3,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-
-import 'selected_file.dart';
 
 const maxLocalImageBytes = 2 * 1024 * 1024;
 const _maxImagePixels = 4 * 1024 * 1024;
 const _maxSourceImageSide = 4096;
-
-Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) =>
-    pickSelectedFile(
-      limit: maxLocalImageBytes,
-      error: 'local_image_size',
-      nativeMethod: 'selectLocalImage',
-      arguments: allowAnimation,
-      type: XTypeGroup(
-        label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
-        extensions: ['png', 'jpg', 'jpeg', if (allowAnimation) 'gif'],
-        mimeTypes: ['image/png', 'image/jpeg', if (allowAnimation) 'image/gif'],
-        uniformTypeIdentifiers: [
-          'public.png',
-          'public.jpeg',
-          if (allowAnimation) 'com.compuserve.gif',
-        ],
-      ),
-    );
 
 enum LocalImageFormat {
   png([137, 80, 78, 71, 13, 10, 26, 10]),
@@ -74,17 +53,20 @@ Future<T> withLocalImageCodec<T>(
         pixels > _maxImagePixels) {
       throw const FormatException('local_image_pixels');
     }
-    final wide = descriptor.width >= descriptor.height;
+    // Some decoders round the implicit short edge to zero for panoramas.
+    // Bound both axes even for a single-pixel validation decode.
+    final longest = math.max(descriptor.width, descriptor.height);
+    final scale = side.clamp(1, longest) / longest;
     codec = await descriptor.instantiateCodec(
-      targetWidth: wide ? side.clamp(1, descriptor.width) : null,
-      targetHeight: wide ? null : side.clamp(1, descriptor.height),
+      targetWidth: math.max(1, (descriptor.width * scale).round()),
+      targetHeight: math.max(1, (descriptor.height * scale).round()),
     );
     if (codec.frameCount < 1 ||
         codec.frameCount > (format.animated ? maxAnimatedFrames : 1) ||
         codec.frameCount * pixels > 8 * _maxImagePixels) {
       throw const FormatException('local_image_animation');
     }
-    return await use(codec, math.max(descriptor.width, descriptor.height));
+    return await use(codec, longest);
   } finally {
     codec?.dispose();
     descriptor?.dispose();

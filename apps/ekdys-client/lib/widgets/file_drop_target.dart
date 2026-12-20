@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-enum FileDropKind { plugin, theme, serverProfile, attachment }
+import '../platform/file_drop.dart';
+
+export '../platform/file_drop.dart' show FileDropKind;
 
 /// Registers the visible portion of a Flutter target with the native window.
 class FileDropTarget extends StatefulWidget {
@@ -20,8 +20,8 @@ class FileDropTarget extends StatefulWidget {
 
   final FileDropKind kind;
   final bool enabled;
-  final FutureOr<void> Function(Object?, String?) onDropped;
-  final FutureOr<void> Function(String path, bool directory)? onPathDropped;
+  final FileDropData onDropped;
+  final FileDropPath? onPathDropped;
   final Widget child;
   final Widget? highlight;
 
@@ -30,155 +30,76 @@ class FileDropTarget extends StatefulWidget {
 }
 
 class _FileDropTargetState extends State<FileDropTarget> {
-  static const _platform = MethodChannel('app.ekdys/file-drop');
-  static final _targets = <int, _FileDropTargetState>{};
-  static int _nextId = 0;
-
-  int? _id;
+  late final FileDropRegistration _registration;
   ModalRoute<dynamic>? _route;
   ScrollableState? _scrollable;
-  ({int view, FileDropKind kind, Rect rect})? _region;
   bool _highlighted = false;
-  bool _usesPaths = false;
 
   bool get _accepting =>
       widget.enabled &&
       (_route?.isCurrent ?? true) &&
-      (!_usesPaths || widget.onPathDropped != null);
+      (!_registration.paths || widget.onPathDropped != null);
 
   @override
   void initState() {
     super.initState();
+    _registration = FileDropRegistration(
+      region: _region,
+      highlight: (value) {
+        if (mounted && _highlighted != value) {
+          setState(() => _highlighted = value);
+        }
+      },
+      onData: (files, name) => widget.onDropped(files, name),
+      onPath: (path, directory) => widget.onPathDropped?.call(path, directory),
+    );
     unawaited(_connect());
   }
 
   Future<void> _connect() async {
-    final String? payload;
-    try {
-      payload = await _platform.invokeMethod<String>('payload');
-    } on MissingPluginException {
-      return;
-    } on PlatformException {
+    if (!await _registration.ready || !mounted) {
+      _registration.dispose();
       return;
     }
-    if (!mounted || (payload != 'path' && payload != 'files')) return;
-    _usesPaths = payload == 'path';
-    if (_nextId == 0) {
-      _platform.setMethodCallHandler(_handle);
-      WidgetsBinding.instance.addPersistentFrameCallback((_) {
-        for (final target in _targets.values) {
-          target._updateRegion();
-        }
-      });
-    }
-    setState(() {
-      final id = _id = ++_nextId;
-      _targets[id] = this;
-    });
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback(_afterFrame);
+  }
+
+  // Observe frames that are already needed for scrolling or animations.
+  // No permanent frame callback and no idle frames are requested.
+  void _afterFrame(Duration _) {
+    if (!mounted) return;
+    _registration.update();
+    WidgetsBinding.instance.addPostFrameCallback(_afterFrame);
   }
 
   @override
   void dispose() {
-    if (_id case final id?) {
-      _targets.remove(id);
-      _register(null);
-    }
+    _registration.dispose();
     super.dispose();
   }
 
-  static Future<void> _handle(MethodCall call) async {
-    final arguments = call.arguments;
-    if (call.method == 'highlights' && arguments is List) {
-      final ids = arguments.whereType<int>().toSet();
-      for (final target in _targets.values) {
-        final highlighted =
-            target._accepting &&
-            target._region != null &&
-            ids.contains(target._id);
-        if (target._highlighted != highlighted) {
-          target.setState(() => target._highlighted = highlighted);
-        }
-      }
-      return;
-    }
-    if (arguments is! Map) return;
-    final target = _targets[arguments['id']];
-    if (target == null) return;
-
-    switch (call.method) {
-      case 'drop':
-        if (target._accepting && target._region != null) {
-          if (target._usesPaths) {
-            if (arguments
-                case {
-                  'path': final String path,
-                  'directory': final bool directory,
-                }
-                when arguments.length == 3 &&
-                    path.isNotEmpty &&
-                    path.length < 32768 &&
-                    File(path).isAbsolute) {
-              await target.widget.onPathDropped?.call(path, directory);
-            }
-            return;
-          }
-          final name = arguments['name'];
-          await target.widget.onDropped(
-            arguments['files'],
-            name is String ? name : null,
-          );
-        }
-      default:
-        throw MissingPluginException();
-    }
-  }
-
-  void _updateRegion() {
-    Rect? visible;
-    if (context.findRenderObject() case final RenderBox box
-        when _accepting && box.hasSize) {
-      final viewport = _scrollable?.context.findRenderObject();
-      final region = box.localToGlobal(Offset.zero) & box.size;
-      visible = viewport is RenderBox && viewport.hasSize
-          ? region.intersect(
-              viewport.localToGlobal(Offset.zero) & viewport.size,
-            )
-          : region;
-      final view = View.of(context);
-      visible = visible.intersect(
-        Offset.zero & (view.physicalSize / view.devicePixelRatio),
-      );
-      if (visible.isEmpty) visible = null;
-    }
-    _register(visible);
-  }
-
-  void _register(Rect? rect) {
-    final region = rect == null
-        ? null
-        : (view: View.of(context).viewId, kind: widget.kind, rect: rect);
-    if (_region == region) return;
-    _region = region;
-    unawaited(
-      _platform
-          .invokeMethod<void>('region', [
-            _id,
-            if (region != null) ...[
-              region.kind.name,
-              region.view,
-              region.rect.left,
-              region.rect.top,
-              region.rect.width,
-              region.rect.height,
-            ],
-          ])
-          .onError<MissingPluginException>((_, _) {}),
+  FileDropRegion? _region() {
+    if (!mounted || !_accepting) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final view = View.of(context);
+    var rect = (box.localToGlobal(Offset.zero) & box.size).intersect(
+      Offset.zero & (view.physicalSize / view.devicePixelRatio),
     );
+    final viewport = _scrollable?.context.findRenderObject();
+    if (viewport is RenderBox && viewport.hasSize) {
+      rect = rect.intersect(
+        viewport.localToGlobal(Offset.zero) & viewport.size,
+      );
+    }
+    if (rect.isEmpty || !rect.isFinite) return null;
+    return (view: view.viewId, kind: widget.kind, rect: rect);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_id == null) return widget.child;
+    if (!_registration.connected) return widget.child;
     _route = ModalRoute.of(context);
     _scrollable = Scrollable.maybeOf(context);
     return Stack(

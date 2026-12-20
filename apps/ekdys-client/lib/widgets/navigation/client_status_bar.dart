@@ -7,6 +7,7 @@ import '../../bridge/plugin_view.dart';
 import '../../layout_order.dart';
 import '../../navigation/navigation_badge.dart';
 import '../../strings.dart';
+import '../../theme/theme.dart';
 import '../ordered_control.dart';
 
 enum _StatusMenuAction { moveFirst, moveLast, collapse }
@@ -272,14 +273,20 @@ class _ClientStatusBarState extends State<ClientStatusBar> {
           );
     final labels = view?.localized(strings.localeTag)?.labels;
     final colors = Theme.of(context).colorScheme;
+    final style = ClientAppearance.of(context).controls['statusBar'];
     return DecoratedBox(
       key: const ValueKey('client-status-bar'),
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.outlineVariant)),
+        border: Border(
+          top: BorderSide(
+            color: style.color('border') ?? colors.outlineVariant,
+            width: style.number('borderWidth') ?? 1,
+          ),
+        ),
       ),
       child: Material(
-        color: colors.surfaceContainerLow,
+        color: style.color('background') ?? colors.surfaceContainerLow,
         child: SafeArea(
           top: false,
           child: ConstrainedBox(
@@ -287,8 +294,15 @@ class _ClientStatusBarState extends State<ClientStatusBar> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: DefaultTextStyle(
-                style: Theme.of(context).textTheme.labelSmall!
-                    .copyWith(color: colors.onSurfaceVariant),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  color:
+                      contrastForeground(
+                        style.color('foreground'),
+                        style.color('background'),
+                      ) ??
+                      colors.onSurfaceVariant,
+                  fontSize: style.number('fontSize'),
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 child: LayoutBuilder(

@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 
 import '../../../../plugins/chat-ts/test/native_journey.dart';
+import '../support/client_theme.dart';
 import '../support/server_connection.dart' show TestServerPreferences;
 
 import 'package:ekdys_client/app.dart';
@@ -16,7 +17,7 @@ import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
-import 'package:ekdys_client/theme/theme_assets.dart';
+import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:archive/archive.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
@@ -595,11 +596,13 @@ Future<void> main() async {
     await frames();
     await tap('theme-select');
     await tap('theme-option-1');
-    final savedThemes = await preferences.getString(themeKey);
-    if (themes.canRemove(0) ||
-        themes.canRemove(1) ||
-        savedThemes == null ||
-        ThemeLibrary.restore(savedThemes).activeId != 1) {
+    final reopened = await loadTestThemes(
+      await preferences.getString(themeKey),
+      assets: themes.assets,
+    );
+    final restored = !reopened.loadFailed && reopened.activeId == 1;
+    reopened.dispose();
+    if (themes.canRemove(0) || themes.canRemove(1) || !restored) {
       throw StateError('theme_persistence_mismatch');
     }
     Element? settingsContext;

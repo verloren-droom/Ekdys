@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/display_text.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
@@ -14,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
@@ -21,7 +22,7 @@ void main() {
     (_) async {
       final theme = clientTheme(
         Brightness.light,
-        const ClientThemeConfig(fontFamily: 'Custom UI'),
+        ThemeDocument.read({'name': 'Preview', 'fontFamily': 'Custom UI'}),
       ).textTheme;
       for (final style in [
         theme.titleMedium!,
@@ -61,7 +62,7 @@ void main() {
     },
   );
   test('theme input accepts appearance values and rejects behavior and unsafe sizes', () {
-    final config = ClientThemeConfig.read(
+    final document = ThemeDocument.read(
       decodeThemeObject('''{
       "name":"Forest", "seedColor":"#087f5b", "fontScale":1.1,
       "light":{"highlight":"#086a43"}, "dark":{"highlight":"#6ee7b7"},
@@ -69,26 +70,27 @@ void main() {
       "builtInIcons":{"plugins":null,"settings":"palette"}
     }'''),
     );
+    final config = document.resolve(Brightness.light);
     expect(config.icon('plugins'), Icons.widgets_outlined);
     expect(config.icon('settings'), Icons.palette_outlined);
     expect(config.navigation.edgeHighlight, const Color(0xff086a43));
     expect(config.navigation.edgeHighlightWidth, 3);
-    expect(ClientThemeConfig.read(config.toJson()).toJson(), config.toJson());
-    final defaults = ClientThemeConfig.read({
+    expect(ThemeDocument.read(document.toJson()).toJson(), document.toJson());
+    final defaults = ThemeDocument.read({
       'name': 'Minimal',
       'seedColor': '',
       'fontScale': null,
       'navigation': {},
       'builtInIcons': {'plugins': null},
       'images': {'background': ''},
-    });
-    expect(defaults.seedColor, const ClientThemeConfig().seedColor);
+    }).resolve(Brightness.light);
+    expect(defaults.seedColor, const ThemeAppearance().seedColor);
     expect(defaults.fontScale, 1);
     expect(defaults.icon('plugins'), Icons.widgets_outlined);
     expect(defaults.icon('settings'), Icons.settings_outlined);
     expect(defaults.images, isEmpty);
-    expect(ClientThemeConfig.read({'name': '  我的主题  '}).name, '我的主题');
-    expect(ClientThemeConfig.read({'name': '🌿' * 60}).name, '🌿' * 60);
+    expect(ThemeDocument.read({'name': '  我的主题  '}).name, '我的主题');
+    expect(ThemeDocument.read({'name': '🌿' * 60}).name, '🌿' * 60);
     for (final source in [
       '{"onPressed":"delete"}',
       '{"permissions":[]}',
@@ -116,7 +118,7 @@ void main() {
       '{"light":${'[' * 10}0${']' * 10}}',
     ]) {
       expect(
-        () => ClientThemeConfig.read(decodeThemeObject(source)),
+        () => ThemeDocument.read(decodeThemeObject(source)),
         throwsFormatException,
         reason: source.substring(0, source.length.clamp(0, 100)),
       );
@@ -142,7 +144,7 @@ void main() {
     expect(library.canRemove(1), isFalse);
     await expectLater(library.remove(0), throwsStateError);
     await expectLater(library.remove(1), throwsStateError);
-    final restored = ThemeLibrary.restore(saved);
+    final restored = await loadTestThemes(saved);
     addTearDown(restored.dispose);
     expect(restored.active.name, 'Forest');
     expect(restored.themes.length, 3);
@@ -168,7 +170,9 @@ void main() {
     await library.apply(0);
     await library.remove(1);
     expect(library.themes.map((theme) => theme.id), [0, 2]);
-    expect(ThemeLibrary.restore(saved).activeId, 0);
+    final reopened = await loadTestThemes(saved);
+    addTearDown(reopened.dispose);
+    expect(reopened.activeId, 0);
   });
 
   testWidgets(
@@ -209,7 +213,7 @@ void main() {
       final files = {'file': utf8.encode('{"name":"Ocean"}')};
       final rejected = tester
           .widget<FileDropTarget>(drop)
-          .onDropped(files, 'other.json');
+          .onDropped(files, 'other.txt');
       await tester.pumpAndSettle();
       expect(library.themes.length, 3);
       await tester.tap(find.widgetWithText(TextButton, 'Close'));
@@ -281,13 +285,13 @@ void main() {
       expect(library.themes.map((theme) => theme.id), [0, 1]);
 
       await library.importPackages([
-        for (var index = 1; index < ThemeLibrary.maxThemes; index++)
+        for (var index = 1; index < library.limits.count; index++)
           ThemePackage.json('{"name":"Theme $index"}'),
       ]);
       await tester.pumpAndSettle();
       await tester.tap(selector);
       await tester.pumpAndSettle();
-      final lastTheme = find.text('Theme ${ThemeLibrary.maxThemes - 1}');
+      final lastTheme = find.text('Theme ${library.limits.count - 1}');
       expect(tester.getSize(menuSurface).height, closeTo(300, 1));
       expect(lastTheme, findsOneWidget);
       expect(lastTheme.hitTestable(), findsNothing);
@@ -309,7 +313,7 @@ void main() {
       tester.view.physicalSize = const Size(390, 600);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final config = ClientThemeConfig.read(
+      final config = ThemeDocument.read(
         jsonDecode('''{"name":"Navigation","light":{"highlight":"#087f5b"},
       "navigation":{"itemWidth":72,"iconSize":24}}''') as Map<String, dynamic>,
       );
@@ -375,17 +379,17 @@ void main() {
           final theme = Theme.of(tester.element(label));
           expect(
             IconTheme.of(tester.element(icon)).color,
-            config.highlight(theme),
+            config.resolve(theme.brightness).highlight(theme),
           );
           expect(
             DefaultTextStyle.of(tester.element(label)).style.color,
-            config.highlight(theme),
+            config.resolve(theme.brightness).highlight(theme),
           );
           await tester.tap(textEntry);
           await tester.pumpAndSettle();
           expect(
             DefaultTextStyle.of(tester.element(fallback)).style.color,
-            config.highlight(theme),
+            config.resolve(theme.brightness).highlight(theme),
           );
           final circle =
               tester
@@ -401,7 +405,10 @@ void main() {
                   as BoxDecoration;
           expect(circle.shape, BoxShape.circle);
           expect(circle.color, isNull);
-          expect((circle.border! as Border).top.color, config.highlight(theme));
+          expect(
+            (circle.border! as Border).top.color,
+            config.resolve(theme.brightness).highlight(theme),
+          );
           expect(tester.takeException(), isNull);
         }
       }
@@ -418,7 +425,7 @@ void main() {
           throwsFormatException,
         );
         expect(
-          () => ClientThemeConfig.read({'name': 'Theme${hidden}name'}),
+          () => ThemeDocument.read({'name': 'Theme${hidden}name'}),
           throwsFormatException,
         );
       }

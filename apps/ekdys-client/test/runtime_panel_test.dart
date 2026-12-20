@@ -578,7 +578,8 @@ void main() {
         'crls': 'synthetic CRL PEM\n',
       };
       final configuration = jsonEncode(original);
-      var file = utf8.encode(configuration);
+      var file = configuration;
+      late Uint8List selection;
       var requireAccount = false;
       tester.view.physicalSize = const Size(480, 740);
       tester.view.devicePixelRatio = 1;
@@ -594,7 +595,7 @@ void main() {
                     key: const ValueKey('test-import'),
                     connection: account,
                     strings: ClientStrings.resolve(const Locale('en')),
-                    selectProfile: () async => file,
+                    selectProfile: () async => selection = utf8.encode(file),
                     requireAccount: requireAccount,
                   ),
                   TextButton(
@@ -624,16 +625,18 @@ void main() {
       expect(find.text(runtime.origin), findsOneWidget);
       expect(storage.profile, isNull);
       await tap(find.text('Cancel'));
+      expect(selection, everyElement(0));
       expect(storage.profile, isNull);
       expect(saved, findsNothing);
       await tap(importer);
       await tap(confirmation);
+      expect(selection, everyElement(0));
       expect(storage.profile, configuration);
       expect(runtime.checks, [null, null]);
       expect(saved, findsOneWidget);
       await tester.pumpAndSettle(const Duration(seconds: 4));
 
-      file = utf8.encode('{}');
+      file = '{}';
       runtime.errorCode = 'server_request_invalid';
       await tap(importer);
       expect(
@@ -643,6 +646,7 @@ void main() {
       expect(confirmation, findsNothing);
       expect(storage.profile, configuration);
       await tap(find.text('Close'));
+      expect(selection, everyElement(0));
       runtime.errorCode = null;
 
       requireAccount = true;

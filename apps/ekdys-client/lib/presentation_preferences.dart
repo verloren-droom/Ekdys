@@ -15,7 +15,7 @@ class PresentationPreferences extends ChangeNotifier {
   static const _hiddenNavigationKey = 'appearance.hidden-navigation';
   static const _pluginStatusKey = 'appearance.hidden-plugin-status';
   static const _badgesKey = 'appearance.hidden-badges';
-  static const _languageKey = 'appearance.language';
+  static const _languageKey = 'appearance.locale-tag';
   static const _modeKey = 'appearance.theme-mode';
   static const _sidebarHiddenKey = 'appearance.sidebar-hidden';
   static const _sidebarKey = 'appearance.sidebar-width';

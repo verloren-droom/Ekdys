@@ -1,19 +1,8 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../platform/launch_at_login.dart';
 import '../../strings.dart';
 import 'settings_row.dart';
-
-enum _LaunchAtLoginStatus {
-  disabled,
-  enabled,
-  approvalRequired,
-  conflict,
-  unsupported,
-  unavailable,
-  notFound,
-  temporaryLocation,
-}
 
 class LaunchAtLoginRow extends StatefulWidget {
   const LaunchAtLoginRow({super.key, required this.strings});
@@ -25,12 +14,13 @@ class LaunchAtLoginRow extends StatefulWidget {
 }
 
 class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
-  static const _channel = MethodChannel('app.ekdys/client');
+  static const _login = LaunchAtLogin();
 
   late final AppLifecycleListener _lifecycle;
-  _LaunchAtLoginStatus? _status;
+  LaunchAtLoginStatus? _status;
   bool _busy = false;
   bool _saveFailed = false;
+  bool _refreshPending = false;
 
   @override
   void initState() {
@@ -45,52 +35,29 @@ class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
     super.dispose();
   }
 
-  Future<_LaunchAtLoginStatus?> _request(String method, [bool? enabled]) async {
-    try {
-      final value = await _channel.invokeMethod<Object>(method, enabled);
-      return _LaunchAtLoginStatus.values
-          .where((status) => status.name == value)
-          .firstOrNull;
-    } on MissingPluginException {
-      return _LaunchAtLoginStatus.unsupported;
-    } on PlatformException {
-      return null;
+  void _refresh() {
+    if (_busy) {
+      _refreshPending = true;
+      return;
     }
+    _update();
   }
 
-  Future<_LaunchAtLoginStatus> _read() async =>
-      await _request('getLaunchAtLogin') ?? _LaunchAtLoginStatus.unavailable;
-
-  Future<void> _refresh() async {
+  Future<void> _update([bool? enabled]) async {
     if (_busy) return;
     setState(() => _busy = true);
-    final status = await _read();
+    var result = enabled == null
+        ? (status: await _login.read(), failed: false)
+        : await _login.setEnabled(enabled);
+    while (mounted && _refreshPending) {
+      _refreshPending = false;
+      result = (status: await _login.read(), failed: false);
+    }
     if (!mounted) return;
     setState(() {
-      _status = status;
+      _status = result.status;
+      _saveFailed = result.failed;
       _busy = false;
-      _saveFailed = false;
-    });
-  }
-
-  Future<void> _setEnabled(bool enabled) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _saveFailed = false;
-    });
-    final result = await _request('setLaunchAtLogin', enabled);
-    final status = result ?? await _read();
-    if (!mounted) return;
-    setState(() {
-      _status = status;
-      _busy = false;
-      _saveFailed =
-          result == null ||
-          (enabled
-              ? status != _LaunchAtLoginStatus.enabled &&
-                    status != _LaunchAtLoginStatus.approvalRequired
-              : status != _LaunchAtLoginStatus.disabled);
     });
   }
 
@@ -98,24 +65,17 @@ class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
   Widget build(BuildContext context) {
     final strings = widget.strings;
     final status = _status;
-    if (status == null || status == _LaunchAtLoginStatus.unsupported) {
+    if (status == null || status == LaunchAtLoginStatus.unsupported) {
       return const SizedBox.shrink();
     }
-    final enabled =
-        status == _LaunchAtLoginStatus.enabled ||
-        status == _LaunchAtLoginStatus.approvalRequired;
-    final editable =
-        enabled ||
-        status == _LaunchAtLoginStatus.disabled ||
-        status == _LaunchAtLoginStatus.notFound;
     final detail = switch (status) {
-      _LaunchAtLoginStatus.conflict => strings.launchAtLoginConflict,
-      _LaunchAtLoginStatus.temporaryLocation =>
+      LaunchAtLoginStatus.conflict => strings.launchAtLoginConflict,
+      LaunchAtLoginStatus.temporaryLocation =>
         strings.launchAtLoginTemporaryLocation,
-      _LaunchAtLoginStatus.unavailable => strings.launchAtLoginUnavailable,
+      LaunchAtLoginStatus.unavailable => strings.launchAtLoginUnavailable,
       _ when _saveFailed => strings.launchAtLoginSaveFailed,
-      _LaunchAtLoginStatus.notFound => strings.launchAtLoginNotFound,
-      _LaunchAtLoginStatus.approvalRequired => strings.launchAtLoginApproval,
+      LaunchAtLoginStatus.notFound => strings.launchAtLoginNotFound,
+      LaunchAtLoginStatus.approvalRequired => strings.launchAtLoginApproval,
       _ => null,
     };
     return SettingsSwitchRow(
@@ -126,9 +86,9 @@ class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
       helpDetail: detail,
       helpNeedsAttention:
           detail != null &&
-          (status != _LaunchAtLoginStatus.notFound || _saveFailed),
-      value: enabled,
-      onChanged: editable && !_busy ? _setEnabled : null,
+          (status != LaunchAtLoginStatus.notFound || _saveFailed),
+      value: status.active,
+      onChanged: status.editable && !_busy ? _update : null,
     );
   }
 }

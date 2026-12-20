@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../attachment_export.dart';
+import '../../platform/attachment_export.dart';
 import '../../attachment_content.dart';
 import '../../local_attachment.dart';
 import '../../local_image.dart';

@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
-import 'package:ekdys_client/attachment_export.dart';
-import 'package:ekdys_client/file_export.dart';
+import 'package:ekdys_client/platform/attachment_export.dart';
+import 'package:ekdys_client/platform/file_export.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

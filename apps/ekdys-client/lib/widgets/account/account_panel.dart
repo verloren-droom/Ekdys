@@ -7,6 +7,7 @@ import '../../account/account_avatar.dart';
 import '../../bridge/account_connection.dart';
 import '../../display_text.dart';
 import '../../navigation/navigation_badge.dart';
+import '../../platform/selected_file.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
 import '../brand_logo.dart';
@@ -266,15 +267,27 @@ class _AccountPanelState extends State<AccountPanel>
     });
     try {
       final image = await widget.selectAvatar();
-      if (image == null || !mounted || !_sameSession(address, session)) return;
-      final crop = await showDialog<AvatarCrop>(
-        context: context,
-        builder: (_) => AvatarCropDialog(bytes: image, strings: widget.strings),
-      );
-      if (crop == null || !_sameSession(address, session)) return;
-      final pixels = await renderAccountAvatar(image, crop);
-      if (!_sameSession(address, session)) return;
-      final submission = await widget.connection.setAvatar(pixels);
+      if (image == null) return;
+      final Uint8List pixels;
+      try {
+        if (!mounted || !_sameSession(address, session)) return;
+        final crop = await showDialog<AvatarCrop>(
+          context: context,
+          builder: (_) =>
+              AvatarCropDialog(bytes: image, strings: widget.strings),
+        );
+        if (crop == null || !_sameSession(address, session)) return;
+        pixels = await renderAccountAvatar(image, crop);
+      } finally {
+        image.fillRange(0, image.length, 0);
+      }
+      final AvatarSubmission? submission;
+      try {
+        if (!_sameSession(address, session)) return;
+        submission = await widget.connection.setAvatar(pixels);
+      } finally {
+        pixels.fillRange(0, pixels.length, 0);
+      }
       if (!mounted || !_sameSession(address, session)) return;
       final s = widget.strings;
       if (submission == null) {
@@ -413,8 +426,7 @@ class _AccountPanelState extends State<AccountPanel>
       final address = widget.connection.origin;
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
-      final style = ClientAppearance.of(context)
-          .controlsFor(theme.brightness)['accountProfile'];
+      final style = ClientAppearance.of(context).controls['accountProfile'];
       final profileBackground = style.color('background');
       if (!current) return Center(child: Text(s.signedOut));
       final administrator = widget.connection.administrator;

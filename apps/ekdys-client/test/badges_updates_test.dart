@@ -11,7 +11,6 @@ import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
@@ -24,6 +23,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
 import 'support/keyboard.dart';
 import 'support/update_release.dart';
 import 'support/widget_screenshots.dart';
@@ -179,7 +179,7 @@ void main() {
   });
 
   test('badge themes allow bounded display changes only', () {
-    final config = ClientThemeConfig.read({
+    final config = ThemeDocument.read({
       'name': 'Badges',
       'badges': {
         'visible': false,
@@ -193,11 +193,12 @@ void main() {
         'size': 20,
       },
     });
-    expect(config.badges.visible, isFalse);
-    expect(config.badges.countFormat, BadgeCountFormat.compact);
-    expect(config.badges.maxWidth, 30);
-    expect(config.badges.dotSize, 8);
-    expect(ClientThemeConfig.read(config.toJson()).toJson(), config.toJson());
+    final appearance = config.resolve(Brightness.light);
+    expect(appearance.badges.visible, isFalse);
+    expect(appearance.badges.countFormat, BadgeCountFormat.compact);
+    expect(appearance.badges.maxWidth, 30);
+    expect(appearance.badges.dotSize, 8);
+    expect(ThemeDocument.read(config.toJson()).toJson(), config.toJson());
     for (final invalid in [
       {'visible': 'false'},
       {'count': 10},
@@ -213,7 +214,7 @@ void main() {
       {'iconSize': 40},
     ]) {
       expect(
-        () => ClientThemeConfig.read({'name': 'Bad', 'badges': invalid}),
+        () => ThemeDocument.read({'name': 'Bad', 'badges': invalid}),
         throwsFormatException,
       );
     }
@@ -348,7 +349,7 @@ void main() {
           MaterialApp(
             theme: clientTheme(
               Brightness.light,
-              ClientThemeConfig.read({'name': 'Badge style', 'badges': fields}),
+              ThemeDocument.read({'name': 'Badge style', 'badges': fields}),
             ),
             home: Scaffold(
               body: Center(child: NavigationBadgeLabel(badge: badge)),
@@ -675,9 +676,10 @@ void main() {
     final strings = ClientStrings.resolve(const Locale('zh'));
     final screenshot = GlobalKey();
     final buildInfo = Future.value(info);
-    final config = ClientThemeConfig(
-      fontFamily: screenshotDirectory.isNotEmpty ? 'Preview' : null,
-    );
+    final config = ThemeDocument.read({
+      'name': 'Preview',
+      'fontFamily': screenshotDirectory.isNotEmpty ? 'Preview' : null,
+    });
     await loadScreenshotFonts(tester);
     await tester.pumpWidget(
       MaterialApp(

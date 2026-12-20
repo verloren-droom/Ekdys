@@ -2,18 +2,18 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
 
-import '../../attachment_export.dart';
+import '../../platform/attachment_export.dart';
 import '../../bridge/client_bridge.dart';
 import '../../bridge/https_request.dart';
 import '../../bridge/plugin_view.dart';
 import '../../bridge/plugin_attachments.dart';
 import '../../presentation_preferences.dart';
 import '../../local_attachment.dart';
+import '../../platform/attachment_picker.dart';
 import '../../local_media.dart';
 import '../../local_image.dart';
 import '../../strings.dart';
@@ -1867,8 +1867,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           final conversation = view.conversation && showEntries;
           final theme = Theme.of(context);
           final colors = theme.colorScheme;
-          final style = ClientAppearance.of(context)
-              .controlsFor(theme.brightness)['conversation'];
+          final appearance = ClientAppearance.of(context);
           late final itemIds = view.items.map((item) => item.id).toSet();
           Widget message(int index) {
             final item = view.items[index];
@@ -2106,7 +2105,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           );
           final surface = conversation
               ? ColoredBox(
-                  color: style.color('background') ?? colors.surface,
+                  color: appearance.conversationBackground(colors),
                   child: content,
                 )
               : content;
@@ -2147,20 +2146,15 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                 _attachmentError();
               }
             },
-            onPathDropped: (path, directory) =>
-                _offerAttachments(view, (current) async {
-                  if (directory) {
-                    throw const FormatException('attachment_selection_invalid');
-                  }
-                  return [
-                    await readAttachmentFile(
-                      XFile(path),
-                      current: current,
-                      maxBytes: attachments.maxBytes,
-                      formats: attachments.formats,
-                    ),
-                  ];
-                }),
+            onPathDropped: (path, directory) => _offerAttachments(
+              view,
+              (current) => readDroppedAttachment(
+                path,
+                directory: directory,
+                current: current,
+                policy: attachments,
+              ),
+            ),
             child: surface,
           );
         },

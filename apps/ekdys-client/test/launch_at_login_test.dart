@@ -147,6 +147,38 @@ void main() {
     expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
   });
 
+  testWidgets(
+    'resumes during a pending login change trigger one final status read',
+    (tester) async {
+      final write = Completer<String>();
+      var reads = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getLaunchAtLogin') {
+          reads++;
+          return 'disabled';
+        }
+        return write.future;
+      });
+      await openSettings(tester);
+      await tester.tap(control);
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+      expect(reads, 1);
+      write.complete('approvalRequired');
+      await tester.pumpAndSettle();
+      expect(reads, 2);
+      expect(tester.widget<Switch>(control).value, isFalse);
+      expect(tester.widget<Switch>(control).onChanged, isNotNull);
+    },
+  );
+
   testWidgets('unsupported platforms hide the control and conflicts block it', (
     tester,
   ) async {

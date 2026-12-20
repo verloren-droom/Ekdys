@@ -1,0 +1,297 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+
+import '../bridge/plugin_attachments.dart';
+import '../local_attachment.dart';
+import '../local_image.dart' show LocalImageFormat;
+
+const _channel = MethodChannel('app.ekdys/client');
+const _imageTypes = {
+  LocalImageFormat.png: ('image/png', 'public.png'),
+  LocalImageFormat.jpeg: ('image/jpeg', 'public.jpeg'),
+};
+const _fileTypes = {
+  'txt': ('text/plain', 'public.plain-text'),
+  'csv': ('text/csv', 'public.comma-separated-values-text'),
+  'json': ('application/json', 'public.json'),
+  'pdf': ('application/pdf', 'com.adobe.pdf'),
+  'm4a': ('audio/mp4', 'com.apple.m4a-audio'),
+  'mp4': ('video/mp4', 'public.mpeg-4'),
+};
+
+Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
+  while (current()) {
+    final bytes = await _channel.invokeMethod<Uint8List>(
+      'readAttachmentSource',
+      [source, AttachmentContent.blockBytes],
+    );
+    if (bytes == null) return;
+    if (bytes.isEmpty) throw const FormatException('attachment_file_invalid');
+    try {
+      yield bytes;
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+}
+
+Future<List<LocalAttachment>> readAttachmentSources(
+  List<Object> results, {
+  required int? maxBytes,
+  required int maxCount,
+  required List<String> formats,
+  required bool Function() current,
+}) async {
+  final files = <LocalAttachment>[];
+  final tokens = <int>[
+    for (final result in results)
+      if (result case {'source': final int token}) token,
+  ];
+  try {
+    try {
+      if (results.length > maxCount) {
+        throw const FormatException('attachment_count_exceeded');
+      }
+      for (final result in results) {
+        if (!current()) throw const FormatException('attachment_expired');
+        if (result case {'bytes': final Uint8List bytes}) {
+          files.add(
+            LocalAttachment.fromBytes(
+              bytes,
+              (result as Map)['name'] as String?,
+            ),
+          );
+        } else if (result case {
+          'name': final String name,
+          'source': final int token,
+        }) {
+          final size = (result as Map)['size'] as int?;
+          try {
+            files.add(
+              await _captureSelection(
+                checkedAttachmentName(name),
+                size,
+                () => _sourceBlocks(token, current),
+                maxBytes: maxBytes,
+                formats: formats,
+                current: current,
+              ),
+            );
+          } on PlatformException catch (error) {
+            if (error.code != 'attachment_read_failed') rethrow;
+            files.add(LocalAttachment.metadata(name, size ?? 0));
+          } on FormatException catch (error) {
+            if (error.message != 'attachment_file_size') rethrow;
+            files.add(LocalAttachment.metadata(name, size ?? 0));
+          }
+        } else {
+          throw const FormatException('attachment_selection_invalid');
+        }
+      }
+    } finally {
+      if (tokens.isNotEmpty) {
+        await _channel.invokeMethod<void>('releaseAttachmentSources', tokens);
+      }
+    }
+    return files;
+  } catch (_) {
+    // Inline payloads can still be waiting behind an expired native source.
+    for (final result in results.skip(files.length)) {
+      if (result case {'bytes': final Uint8List bytes}) {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    }
+    await Future.wait(files.map((file) => file.clear()));
+    rethrow;
+  }
+}
+
+final class AttachmentClipboard {
+  const AttachmentClipboard._(this._limit);
+  final int _limit;
+
+  static Future<AttachmentClipboard?> detect() async {
+    try {
+      final limit = await _channel.invokeMethod<Object>(
+        'attachmentClipboardLimit',
+      );
+      if (limit is int && limit > 0) {
+        return AttachmentClipboard._(limit);
+      }
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+    return null;
+  }
+
+  bool canCopy(int bytes) => bytes > 0 && bytes <= _limit;
+
+  Future<bool> copy(String? name, Uint8List bytes) async {
+    if (name != null) checkedAttachmentName(name);
+    if (!canCopy(bytes.length)) return false;
+    return await _channel.invokeMethod<bool>('copyLocalAttachment', {
+          'name': name,
+          'bytes': bytes,
+        }) ==
+        true;
+  }
+
+  Future<List<LocalAttachment>> paste(
+    PluginAttachments policy,
+    bool Function() current,
+  ) async {
+    final result = await _channel.invokeMethod<Object>('pasteLocalAttachment');
+    return readAttachmentSources(
+      [?result],
+      maxBytes: policy.maxBytes,
+      maxCount: 1,
+      formats: policy.formats,
+      current: current,
+    );
+  }
+}
+
+bool _active() => true;
+
+Future<List<LocalAttachment>> readDroppedAttachment(
+  String path, {
+  required bool directory,
+  required PluginAttachments policy,
+  required bool Function() current,
+}) async {
+  if (directory) throw const FormatException('attachment_selection_invalid');
+  return [
+    await readAttachmentFile(
+      XFile(path),
+      current: current,
+      maxBytes: policy.maxBytes,
+      formats: policy.formats,
+    ),
+  ];
+}
+
+Future<LocalAttachment> readAttachmentFile(
+  XFile file, {
+  required int? maxBytes,
+  required List<String> formats,
+  bool imagesOnly = false,
+  bool Function() current = _active,
+}) async {
+  if (!current()) throw const FormatException('attachment_expired');
+  final name = checkedAttachmentName(file.name);
+  final length = await file.length();
+  return _captureSelection(
+    name,
+    length,
+    file.openRead,
+    maxBytes: maxBytes,
+    formats: formats,
+    current: current,
+    imagesOnly: imagesOnly,
+  );
+}
+
+Future<LocalAttachment> _captureSelection(
+  String name,
+  int? length,
+  Stream<Uint8List> Function() chunks, {
+  required int? maxBytes,
+  required List<String> formats,
+  required bool Function() current,
+  bool imagesOnly = false,
+}) async {
+  if (!current()) throw const FormatException('attachment_expired');
+  final extension = attachmentExtension(name);
+  final image = attachmentImageFormats[extension];
+  if (!name.contains('.') ||
+      (image == null && (imagesOnly || !_fileTypes.containsKey(extension))) ||
+      !formats.contains(image?.name ?? extension) ||
+      (length != null &&
+          (!validAttachmentLength(length) ||
+              (maxBytes != null && length > maxBytes)))) {
+    return LocalAttachment.metadata(name, length ?? 0);
+  }
+  final content = await AttachmentContent.capture(
+    chunks(),
+    length: length,
+    limit: maxBytes,
+    current: current,
+  );
+  return LocalAttachment.content(content, name);
+}
+
+Future<List<LocalAttachment>> selectAttachmentFiles({
+  required int? maxBytes,
+  required int maxCount,
+  required List<String> formats,
+  bool imagesOnly = false,
+  bool Function() current = _active,
+}) async {
+  final supported = {
+    for (final MapEntry(:key, :value) in attachmentImageFormats.entries)
+      if (formats.contains(value.name)) key: _imageTypes[value]!,
+    if (!imagesOnly)
+      for (final entry in _fileTypes.entries)
+        if (formats.contains(entry.key)) entry.key: entry.value,
+  };
+  if (supported.isEmpty) return [];
+  final mimeTypes = supported.values.map((type) => type.$1).toSet().toList();
+  List<Object>? results;
+  var native = true;
+  try {
+    results = await _channel.invokeListMethod<Object>('selectAttachmentFiles', {
+      'types': mimeTypes,
+      'maxCount': maxCount,
+    });
+  } on MissingPluginException {
+    native = false;
+  }
+  if (native) {
+    return readAttachmentSources(
+      results ?? const [],
+      maxBytes: maxBytes,
+      maxCount: maxCount,
+      formats: imagesOnly
+          ? formats.where((f) => f == 'png' || f == 'jpeg').toList()
+          : formats,
+      current: current,
+    );
+  }
+  final groups = [
+    XTypeGroup(
+      label: supported.keys.map((format) => format.toUpperCase()).join(' / '),
+      extensions: supported.keys.toList(),
+      mimeTypes: mimeTypes,
+      uniformTypeIdentifiers: supported.values
+          .map((type) => type.$2)
+          .toSet()
+          .toList(),
+    ),
+  ];
+  final selected = maxCount == 1
+      ? <XFile>[?await openFile(acceptedTypeGroups: groups)]
+      : await openFiles(acceptedTypeGroups: groups);
+  if (selected.length > maxCount) {
+    throw const FormatException('attachment_count_exceeded');
+  }
+  final files = <LocalAttachment>[];
+  try {
+    for (final file in selected) {
+      files.add(
+        await readAttachmentFile(
+          file,
+          formats: formats,
+          maxBytes: maxBytes,
+          imagesOnly: imagesOnly,
+          current: current,
+        ),
+      );
+    }
+    return files;
+  } catch (_) {
+    await Future.wait(files.map((file) => file.clear()));
+    rethrow;
+  }
+}

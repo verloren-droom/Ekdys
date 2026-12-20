@@ -466,17 +466,12 @@ class ConversationMessage extends StatelessWidget {
     final startsGroup = index == 0 || !_grouped(items[index - 1], item);
     final endsGroup =
         index == items.length - 1 || !_grouped(item, items[index + 1]);
-    final style = ClientAppearance.of(context)
-        .controlsFor(theme.brightness)['conversation'];
-    final (background, foreground) = outgoing
-        ? (
-            style.color('outgoingBackground') ?? colors.primaryContainer,
-            style.color('outgoingForeground') ?? colors.onPrimaryContainer,
-          )
-        : (
-            style.color('incomingBackground') ?? colors.surfaceContainerHigh,
-            style.color('incomingForeground') ?? colors.onSurface,
-          );
+    final style = ClientAppearance.of(context).controls['conversation'];
+    final (background, foreground) = messageColors(
+      style,
+      colors,
+      outgoing: outgoing,
+    );
     final radius = Radius.circular(
       style.number('radius') ?? (item.attachmentBytes == null ? 18 : 12),
     );
@@ -833,12 +828,13 @@ class QuotePreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final style = ClientAppearance.of(context)
-        .controlsFor(theme.brightness)['conversation'];
+    final style = ClientAppearance.of(context).controls['conversation'];
     final accent = style.color('quoteAccent') ?? colors.primary;
-    final foreground = style.color('quoteForeground') ?? colors.onSurface;
-    final background =
-        style.color('quoteBackground') ?? colors.surfaceContainerLow;
+    final fill = style.color('quoteBackground');
+    final foreground =
+        contrastForeground(style.color('quoteForeground'), fill) ??
+        colors.onSurface;
+    final background = fill ?? colors.surfaceContainerLow;
     final radius = BorderRadius.circular(8);
     final labels = Column(
       mainAxisSize: MainAxisSize.min,

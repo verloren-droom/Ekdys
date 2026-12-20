@@ -3,6 +3,29 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
+import '../local_image.dart' show maxLocalImageBytes;
+
+Future<Uint8List?> selectAccountAvatar() =>
+    selectLocalImage(allowAnimation: true);
+
+Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) =>
+    pickSelectedFile(
+      limit: maxLocalImageBytes,
+      error: 'local_image_size',
+      nativeMethod: 'selectLocalImage',
+      arguments: allowAnimation,
+      type: XTypeGroup(
+        label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
+        extensions: ['png', 'jpg', 'jpeg', if (allowAnimation) 'gif'],
+        mimeTypes: ['image/png', 'image/jpeg', if (allowAnimation) 'image/gif'],
+        uniformTypeIdentifiers: [
+          'public.png',
+          'public.jpeg',
+          if (allowAnimation) 'com.compuserve.gif',
+        ],
+      ),
+    );
+
 const _json = XTypeGroup(
   label: 'JSON',
   extensions: ['json'],
@@ -46,6 +69,27 @@ Future<Uint8List?> pickSelectedFile({
   final file = await openFile(acceptedTypeGroups: [type]);
   if (file == null) return null;
   return readSelectedFile(file, limit: limit, error: error);
+}
+
+Future<Uint8List> readSelectedPath(
+  String path, {
+  required int limit,
+  required String error,
+}) => readSelectedFile(XFile(path), limit: limit, error: error);
+
+Future<({String name, Uint8List bytes})?> pickDocument({
+  required int limit,
+  required String error,
+  required bool Function() current,
+}) async {
+  final file = await openFile();
+  if (file == null || !current()) return null;
+  final bytes = await readSelectedFile(file, limit: limit, error: error);
+  if (!current()) {
+    bytes.fillRange(0, bytes.length, 0);
+    return null;
+  }
+  return (name: file.name, bytes: bytes);
 }
 
 Future<Uint8List> readSelectedFile(

@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../platform/sidebar_titlebar.dart';
 import '../../presentation_preferences.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
@@ -38,13 +37,10 @@ class SidebarLayout extends StatefulWidget {
 class SidebarLayoutState extends State<SidebarLayout> {
   static const _edgeWidth = 12.0;
   static const _buttonExtent = 48.0;
-  static const _titlebar = MethodChannel('app.ekdys/sidebar');
-  bool _native = const {
-    TargetPlatform.macOS,
-    TargetPlatform.windows,
-    TargetPlatform.linux,
-  }.contains(defaultTargetPlatform);
-  (String, bool, bool)? _titlebarState;
+  late final _titlebar = SidebarTitlebar(_handleTitlebar, (available) {
+    if (mounted && _native != available) setState(() => _native = available);
+  });
+  bool _native = false;
   Timer? _leaveTitlebar;
   bool _hovered = false;
   double? _dragWidth;
@@ -55,12 +51,6 @@ class SidebarLayoutState extends State<SidebarLayout> {
       widget.preferences.sidebarWidth ?? widget.defaultWidth;
   bool get _enabled =>
       widget.wide && !widget.preferences.busy && _dragWidth == null;
-
-  @override
-  void initState() {
-    super.initState();
-    if (_native) _titlebar.setMethodCallHandler(_handleTitlebar);
-  }
 
   @override
   void didUpdateWidget(SidebarLayout oldWidget) {
@@ -75,47 +65,24 @@ class SidebarLayoutState extends State<SidebarLayout> {
   @override
   void dispose() {
     _leaveTitlebar?.cancel();
-    if (_native) {
-      _titlebar.setMethodCallHandler(null);
-      if (_titlebarState != null) {
-        _titlebar.invokeMethod<void>('update').ignore();
-      }
-    }
+    _titlebar.dispose();
     super.dispose();
   }
 
-  Future<void> _handleTitlebar(MethodCall call) async {
+  void _handleTitlebar(SidebarAction action) {
     if (!_enabled || ModalRoute.of(context)?.isCurrent != true) return;
-    switch (call.method) {
-      case 'toggle':
+    switch (action) {
+      case SidebarAction.toggle:
         toggle();
-      case 'enter':
+      case SidebarAction.enter:
         _hover(true);
-      case 'exit':
+      case SidebarAction.exit:
         // The title bar and the Flutter content receive separate pointer events.
         _leaveTitlebar?.cancel();
         _leaveTitlebar = Timer(
           const Duration(milliseconds: 150),
           () => _hover(false),
         );
-    }
-  }
-
-  Future<void> _updateTitlebar(String label, bool enabled) async {
-    final next = widget.wide ? (label, _hidden, enabled) : null;
-    if (next == _titlebarState) return;
-    _titlebarState = next;
-    try {
-      await _titlebar.invokeMethod<void>(
-        'update',
-        next == null
-            ? null
-            : {'label': label, 'hidden': _hidden, 'enabled': enabled},
-      );
-    } on MissingPluginException {
-      if (!mounted) return;
-      _titlebar.setMethodCallHandler(null);
-      setState(() => _native = false);
     }
   }
 
@@ -184,14 +151,12 @@ class SidebarLayoutState extends State<SidebarLayout> {
     final label = _hidden
         ? widget.strings.showSidebar
         : widget.strings.hideSidebar;
-    if (_native) {
-      unawaited(
-        _updateTitlebar(
-          label,
-          _enabled && ModalRoute.isCurrentOf(context) == true,
-        ),
-      );
-    }
+    _titlebar.update(
+      wide: widget.wide,
+      label: label,
+      hidden: _hidden,
+      enabled: _enabled && ModalRoute.isCurrentOf(context) == true,
+    );
     final button = widget.wide && !_native;
     final top = button ? _buttonExtent : 0.0;
     final overlay =

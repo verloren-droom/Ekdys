@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
 import 'package:ekdys_client/local_media.dart';
-import 'package:ekdys_client/media_surface.dart';
+import 'package:ekdys_client/media_playback.dart';
+import 'package:ekdys_client/platform/media_surface.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/workspace/plugin_attachment_dialog.dart';
 import 'package:ekdys_client/widgets/workspace/plugin_media_preview.dart';
@@ -102,7 +103,7 @@ class _Host {
   int get latest => players.keys.last;
 }
 
-Widget _surface(LocalMedia media, List<MethodChannel?> connected) =>
+Widget _surface(LocalMedia media, List<MediaPlayback?> connected) =>
     Directionality(
       textDirection: TextDirection.ltr,
       child: MediaSurface(media: media, onConnected: connected.add),
@@ -126,7 +127,7 @@ void main() {
     final host = _Host(tester.binding.defaultBinaryMessenger);
     final first = await _audio();
     final second = await _audio();
-    final connected = <MethodChannel?>[];
+    final connected = <MediaPlayback?>[];
     await tester.pumpWidget(_surface(first, connected));
     await tester.pumpAndSettle();
     final original = host.latest;
@@ -138,9 +139,11 @@ void main() {
     await tester.pumpAndSettle();
     final next = host.latest;
     expect(next, isNot(original));
-    expect(
-      connected.map((player) => player?.name),
-      host.players.values.map((player) => player.name),
+    expect(connected, hasLength(2));
+    expect(connected.first, isNot(same(connected.last)));
+    await expectLater(
+      connected.first!.request(PlaybackCommand.play),
+      throwsA(isA<PlaybackFailure>()),
     );
     expect(host.commands, [(original, 'dispose')]);
     expect(await host.read(original), isNull);
@@ -161,7 +164,7 @@ void main() {
     final binding = tester.binding;
     final host = _Host(binding.defaultBinaryMessenger);
     final clip = await _audio();
-    final connected = <MethodChannel?>[];
+    final connected = <MediaPlayback?>[];
     await tester.pumpWidget(_surface(clip, connected));
     await tester.pumpAndSettle();
     final first = host.latest;
@@ -188,7 +191,7 @@ void main() {
   ) async {
     final host = _Host(tester.binding.defaultBinaryMessenger);
     final clip = await _audio();
-    final connected = <MethodChannel?>[];
+    final connected = <MediaPlayback?>[];
     host.creating = Completer<void>();
     await tester.pumpWidget(_surface(clip, connected));
     await tester.pump();

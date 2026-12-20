@@ -1,7 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
-
-import 'package:flutter/services.dart';
 
 import '../local_image.dart';
 
@@ -9,9 +8,6 @@ const _avatarSide = 64;
 const _pixelBytes = _avatarSide * _avatarSide * 4;
 const _frameBytes = 2 + _pixelBytes;
 const _maxAvatarFrames = 7;
-
-Future<Uint8List?> selectAccountAvatar() =>
-    selectLocalImage(allowAnimation: true);
 
 Future<T> _withAvatarCodec<T>(
   Uint8List bytes,

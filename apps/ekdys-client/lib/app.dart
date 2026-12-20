@@ -2,7 +2,6 @@ import 'widgets/client_notice.dart';
 import 'widgets/client_menu_item.dart';
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show AppExitResponse, FlutterView;
 
 import 'package:flutter/services.dart';
@@ -15,7 +14,7 @@ import 'bridge/account_platform.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/plugin_library.dart';
 import 'account/account_action.dart';
-import 'account/account_avatar.dart';
+import 'platform/selected_file.dart';
 import 'system_notifications.dart';
 import 'desktop_tray.dart';
 import 'shortcuts.dart';
@@ -53,6 +52,7 @@ import 'widgets/server/server_announcements.dart';
 import 'widgets/server/server_management_panel.dart';
 import 'widgets/navigation/navigation_entry.dart';
 import 'theme/theme.dart';
+import 'theme/client_material_app.dart';
 import 'widgets/page_entrance.dart';
 import 'theme/theme_library.dart';
 import 'theme/theme_config.dart';
@@ -86,15 +86,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   late final DesktopTray _tray;
   late final AccountConnection _accountConnection;
   late final ThemeLibrary _themes;
-  late ClientThemeConfig _appearance;
-  late ThemeData _lightTheme;
-  late ThemeData _darkTheme;
-
-  void _loadTheme() {
-    _appearance = _themes.active;
-    _lightTheme = clientTheme(Brightness.light, _appearance);
-    _darkTheme = clientTheme(Brightness.dark, _appearance);
-  }
+  late ThemeDocument _appearance;
 
   late final PresentationPreferences _preferences;
   late final Future<ClientBuildInfo> _buildInfo = ClientBuildInfo.load();
@@ -804,9 +796,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
         storageHint:
             installed != null &&
                 !canRemember &&
-                Platform.isMacOS &&
-                bridge.runtime.systemCustody &&
-                !bridge.runtime.capabilities.contains('plugin.approvals')
+                bridge.runtime.requiresKeychainSigning
             ? _strings.pluginKeychainSigningRequired
             : null,
         strings: _strings,
@@ -949,7 +939,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _themes = widget.themes ?? ThemeLibrary();
-    _loadTheme();
+    _appearance = _themes.active;
     _themes.addListener(_themeChanged);
     _preferences = widget.preferences ?? PresentationPreferences();
     _preferences.addListener(_preferencesChanged);
@@ -1208,7 +1198,11 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       }
     }
 
-    await Future.wait([_preferences.flush(), closeConnections()]);
+    await Future.wait([
+      _preferences.flush(),
+      _themes.flush(),
+      closeConnections(),
+    ]);
   }
 
   Future<Object> _prepareForTray() async {
@@ -1339,7 +1333,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   void _themeChanged() {
     _scheduleTraySuspension();
     if (_appearance == _themes.active) return;
-    setState(_loadTheme);
+    setState(() => _appearance = _themes.active);
   }
 
   @override
@@ -1710,7 +1704,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _updateTray();
     return ThemeAssets(
       store: _themes.assets,
-      child: MaterialApp(
+      child: ClientMaterialApp(
         navigatorKey: _navigator,
         builder: (context, child) => ServerAnnouncements(
           connection: _accountConnection,
@@ -1732,26 +1726,21 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
             child: TickerMode(enabled: !_windowHidden, child: child!),
           ),
         ),
-        title: 'Ekdys',
-        debugShowCheckedModeBanner: false,
         locale: s.selectedLanguage.locale,
-        supportedLocales: ClientStrings.supportedLocales,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: _lightTheme,
-        darkTheme: _darkTheme,
-        themeMode: _preferences.themeMode,
+        document: _appearance,
+        mode: _preferences.themeMode,
         home: Builder(
           builder: (context) => ListenableBuilder(
             listenable: Listenable.merge([..._owners, bridge.library]),
             builder: (context, _) => LayoutBuilder(
               builder: (context, bounds) {
-                final wide = bounds.maxWidth >= 760;
+                final appearance = ClientAppearance.of(context);
+                final wide = bounds.maxWidth >= wideViewWidth;
                 final short = bounds.maxHeight < 480;
-                final navigationAppearance = _appearance.navigation;
+                final navigationAppearance = appearance.navigation;
                 final defaultWidth = bounds.maxWidth < 1040 || short
                     ? navigationAppearance.compactSidebarWidth
                     : navigationAppearance.sidebarWidth;
-                final colors = Theme.of(context).colorScheme;
                 final pending =
                     (_accountConnection.management?.pendingRegistrationCount ??
                     0);
@@ -1766,14 +1755,14 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
                 final builtInEntries = [
                   NavigationItem(
                     id: 'plugins',
-                    icon: _themes.active.icon('plugins'),
+                    icon: appearance.icon('plugins'),
                     label: s.plugins,
                     selected: _page == ClientPage.plugins,
                     onPressed: () => _selectPage(ClientPage.plugins),
                   ),
                   NavigationItem(
                     id: 'settings',
-                    icon: _themes.active.icon('settings'),
+                    icon: appearance.icon('settings'),
                     label: s.settings,
                     selected: _page == ClientPage.settings,
                     badge: NavigationBadge.combine([
@@ -2225,17 +2214,10 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  if (_themes.active.images['background']
-                                      case final path?)
-                                    IgnorePointer(
-                                      child: ThemeImage(
-                                        path: path,
-                                        background: true,
-                                      ),
-                                    ),
+                                  const WorkspaceBackdrop(),
                                   PageEntrance(
                                     page: _page,
-                                    motion: _appearance.pageMotion,
+                                    motion: appearance.pageMotion,
                                     child: switch (_page) {
                                       ClientPage.plugins => pluginManager(),
                                       ClientPage.account =>
@@ -2422,22 +2404,25 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
                               View(
                                 key: ValueKey(entry.value.view.viewId),
                                 view: entry.value.view,
-                                child: MaterialApp(
-                                  debugShowCheckedModeBanner: false,
-                                  theme: Theme.of(context),
+                                child: ClientMaterialApp(
                                   locale: s.selectedLanguage.locale,
-                                  supportedLocales:
-                                      ClientStrings.supportedLocales,
-                                  localizationsDelegates:
-                                      GlobalMaterialLocalizations.delegates,
+                                  document: _appearance,
+                                  mode: _preferences.themeMode,
                                   home: Scaffold(
-                                    backgroundColor: colors.surface,
                                     body: SafeArea(
-                                      child: workspace(
-                                        entry.value.owner,
-                                        entry: bridge.library.items
-                                            .where((p) => p.name == entry.key)
-                                            .firstOrNull,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          const WorkspaceBackdrop(),
+                                          workspace(
+                                            entry.value.owner,
+                                            entry: bridge.library.items
+                                                .where(
+                                                  (p) => p.name == entry.key,
+                                                )
+                                                .firstOrNull,
+                                          ),
+                                        ],
                                       ),
                                     ),
                                     bottomNavigationBar:

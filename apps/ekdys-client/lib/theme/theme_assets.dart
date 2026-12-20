@@ -1,125 +1,94 @@
-import 'dart:io';
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:ui' as ui;
 
-import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import 'theme_config.dart';
 import '../local_image.dart';
+import 'theme.dart';
 import 'theme_package.dart';
 
-/// Public appearance files only, separate from preferences and business storage.
-final class ThemeAssetStore {
-  const ThemeAssetStore(this.directory);
-  final Directory directory;
-  static const maxStoredBytes = 32 * 1024 * 1024;
+final storedThemeImage = RegExp(r'^assets/[a-f0-9]{64}\.(png|jpg|jpeg)$');
 
-  File file(String name) {
-    if (!RegExp(r'^assets/[a-f0-9]{64}\.(png|jpg|jpeg)$').hasMatch(name)) {
-      throw const FormatException('theme_stored_image_path');
-    }
-    return File('${directory.path}/${name.substring(7)}');
+abstract class ThemeImageStore {
+  const ThemeImageStore();
+
+  Future<void> install(
+    Map<String, Uint8List> pictures, {
+    required int limit,
+    required Set<String> created,
+  });
+  Future<Uint8List> read(String name);
+  Future<void> remove(String name);
+
+  Future<int> verify(String name) async {
+    final bytes = await read(name);
+    await validateThemeImage(name, bytes);
+    return bytes.length;
   }
 
-  ResizeImage image(
+  ImageProvider image(
     String name,
     double physicalSide, {
     required bool background,
   }) {
-    // Resize events in the same band reuse a background. The fit policy also
-    // bounds the long edge of portrait images without distorting their shape.
     final pixels = background
         ? (physicalSide / 512).ceil().clamp(1, 4) * 512
         : physicalSide.ceil().clamp(1, 128);
-    return ResizeImage(
-      FileImage(file(name)),
-      width: pixels,
-      height: pixels,
-      policy: ResizeImagePolicy.fit,
+    return _ThemeImageProvider((this, name, pixels));
+  }
+}
+
+// Check the bytes actually used for display, even if a file changed since
+// selection. The cache key holds only the store, digest and decode size.
+typedef _ImageKey = (ThemeImageStore, String, int);
+
+final class _ThemeImageProvider extends ImageProvider<_ImageKey> {
+  const _ThemeImageProvider(this.key);
+  final _ImageKey key;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ThemeImageProvider && key == other.key;
+
+  @override
+  int get hashCode => key.hashCode;
+
+  @override
+  Future<_ImageKey> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(key);
+
+  @override
+  ImageStreamCompleter loadImage(_ImageKey key, ImageDecoderCallback decode) {
+    final stream = OneFrameImageStreamCompleter(_read(key));
+    // Share a display size across visible windows, then release its pixels.
+    // Failed reads must also drop the pending cache entry to allow recovery.
+    final cache = PaintingBinding.instance.imageCache;
+    stream.addOnLastListenerRemovedCallback(
+      () => cache.evict(key, includeLive: false),
     );
+    stream.addEphemeralErrorListener((_, _) => cache.evict(key));
+    return stream;
   }
 
-  Future<ClientThemeConfig> install(ThemePackage package) async {
-    if (package.images.isEmpty) return package.config;
-    await directory.create(recursive: true);
-    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-        FileSystemEntityType.directory) {
-      throw const FileSystemException('theme_asset_directory');
-    }
-    var stored = 0;
-    await for (final entry in directory.list(followLinks: false)) {
-      if (entry is File) stored += await entry.length();
-    }
-    final paths = <String, String>{};
-    for (final entry in package.images.entries) {
-      final digest = sha256.convert(entry.value).toString();
-      final name = 'assets/$digest.${entry.key.split('.').last}';
-      final target = file(name);
-      if (await FileSystemEntity.type(target.path, followLinks: false) !=
-          FileSystemEntityType.notFound) {
-        await verify(name);
-      } else {
-        stored += entry.value.length;
-        if (stored > maxStoredBytes) {
-          throw const FormatException('theme_assets_storage_limit');
-        }
-        await target.writeAsBytes(entry.value, flush: true);
-      }
-      paths[entry.key] = name;
-    }
-    return ClientThemeConfig.read({
-      ...package.config.toJson(),
-      'images': {
-        for (final entry in package.config.images.entries)
-          entry.key: paths[entry.value],
-      },
-    });
-  }
-
-  Future<void> verify(String name) async {
-    final target = file(name);
-    if (await FileSystemEntity.type(target.path, followLinks: false) !=
-        FileSystemEntityType.file) {
-      throw const FormatException('theme_stored_image');
-    }
-    final input = await target.open();
-    late final Uint8List bytes;
-    try {
-      final length = await input.length();
-      if (length < 1 || length > maxLocalImageBytes) {
-        throw const FormatException('theme_stored_image');
-      }
-      bytes = await input.read(length);
-      if (bytes.length != length || await input.readByte() != -1) {
-        throw const FormatException('theme_stored_image');
-      }
-    } finally {
-      await input.close();
-    }
-    if (!name.startsWith('assets/${sha256.convert(bytes)}.')) {
-      throw const FormatException('theme_stored_image_digest');
-    }
-    await validateThemeImage(name, bytes);
-  }
-
-  Future<void> removeUnused(Set<String> retained) async {
-    if (!await directory.exists()) return;
-    await for (final entry in directory.list(followLinks: false)) {
-      final name = 'assets/${entry.uri.pathSegments.last}';
-      if (entry is File &&
-          RegExp(r'^assets/[a-f0-9]{64}\.(png|jpg|jpeg)$').hasMatch(name) &&
-          !retained.contains(name)) {
-        await entry.delete();
-      }
-    }
+  static Future<ImageInfo> _read(_ImageKey key) async {
+    final (store, name, side) = key;
+    final bytes = await store.read(name);
+    return ImageInfo(
+      image: await decodeAttachmentImage(
+        bytes,
+        themeImageFormat(name),
+        side: side,
+      ),
+    );
   }
 }
 
 class ThemeAssets extends InheritedWidget {
   const ThemeAssets({super.key, required this.store, required super.child});
-  final ThemeAssetStore? store;
+  final ThemeImageStore? store;
 
-  static ThemeAssetStore? of(BuildContext context) =>
+  static ThemeImageStore? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ThemeAssets>()?.store;
 
   @override
@@ -145,6 +114,7 @@ class ThemeImage extends StatelessWidget {
     final store = ThemeAssets.of(context);
     if (store == null) return fallback;
     final logicalSide = size ?? MediaQuery.sizeOf(context).longestSide;
+    final backdrop = background ? ClientAppearance.of(context).backdrop : null;
     return ExcludeSemantics(
       child: Image(
         image: store.image(
@@ -154,11 +124,98 @@ class ThemeImage extends StatelessWidget {
         ),
         width: size,
         height: size,
-        fit: background ? BoxFit.cover : BoxFit.contain,
-        opacity: background ? const AlwaysStoppedAnimation(0.16) : null,
+        fit: backdrop?.imageFit ?? BoxFit.contain,
+        alignment: backdrop?.alignment ?? Alignment.center,
+        opacity: backdrop == null
+            ? null
+            : AlwaysStoppedAnimation(backdrop.imageOpacity),
         gaplessPlayback: false,
         errorBuilder: (_, _, _) => fallback,
       ),
+    );
+  }
+}
+
+/// A passive background shared by the workspace and the editor preview.
+class WorkspaceBackdrop extends StatelessWidget {
+  const WorkspaceBackdrop({super.key, this.preview});
+  final ThemePicture? preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final appearance = ClientAppearance.of(context);
+    final backdrop = appearance.backdrop;
+    final gradient = backdrop.gradient;
+    final showImage = appearance.showsBackground;
+    if (gradient == null && !showImage) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: gradient),
+        child: !showImage
+            ? null
+            : preview == null
+            ? ThemeImage(
+                path: appearance.images['background']!,
+                background: true,
+              )
+            : _DraftBackdrop(preview!),
+      ),
+    );
+  }
+}
+
+/// Unsaved pictures never enter the shared image cache. Replacing a picture
+/// changes its key, so a late decode belongs only to the retired preview.
+class _DraftBackdrop extends StatefulWidget {
+  _DraftBackdrop(this.picture) : super(key: ObjectKey(picture));
+  final ThemePicture picture;
+
+  @override
+  State<_DraftBackdrop> createState() => _DraftBackdropState();
+}
+
+class _DraftBackdropState extends State<_DraftBackdrop> {
+  ui.Image? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_decode(widget.picture));
+  }
+
+  Future<void> _decode(ThemePicture picture) async {
+    final ui.Image image;
+    try {
+      image = await decodeAttachmentImage(
+        picture.bytes,
+        themeImageFormat(picture.name),
+        side: 512,
+      );
+    } catch (_) {
+      // A background is optional. The gradient remains visible.
+      return;
+    }
+    if (!mounted) {
+      image.dispose();
+      return;
+    }
+    setState(() => _image = image);
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final backdrop = ClientAppearance.of(context).backdrop;
+    return RawImage(
+      image: _image,
+      fit: backdrop.imageFit,
+      alignment: backdrop.alignment,
+      opacity: AlwaysStoppedAnimation(backdrop.imageOpacity),
     );
   }
 }

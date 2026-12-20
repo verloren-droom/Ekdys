@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ekdys_client/local_attachment.dart';
-import 'package:ekdys_client/selected_file.dart';
+import 'package:ekdys_client/platform/attachment_picker.dart';
+import 'package:ekdys_client/platform/selected_file.dart';
+import 'package:ekdys_client/platform/theme_picker.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +12,14 @@ class _SelectedFile extends XFile {
   _SelectedFile(this.stream, {String name = 'selected.json'}) : super(name);
   final Stream<Uint8List> stream;
   int reads = 0;
+  int lengthChecks = 0;
 
   @override
-  Future<int> length() async => 2;
+  Future<int> length() async {
+    lengthChecks++;
+    return 2;
+  }
+
   @override
   Stream<Uint8List> openRead([int? start, int? end]) {
     reads++;
@@ -102,6 +108,29 @@ void main() {
     },
   );
 
+  test('attachment reads start only while the selection still belongs to the active view', () async {
+    for (final expiredBeforeLength in [true, false]) {
+      final file = _SelectedFile(const Stream.empty(), name: 'note.txt');
+      await expectLater(
+        readAttachmentFile(
+          file,
+          current: () => !expiredBeforeLength && file.lengthChecks == 0,
+          maxBytes: 2,
+          formats: ['txt'],
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            'attachment_expired',
+          ),
+        ),
+      );
+      expect(file.lengthChecks, expiredBeforeLength ? 0 : 1);
+      expect(file.reads, 0);
+    }
+  });
+
   test('attachment reads start only after checking format and size', () async {
     final file = _SelectedFile(
       Stream.value(Uint8List.fromList([1, 2])),
@@ -149,10 +178,29 @@ void main() {
       );
       expect(selected.name, 'notes.TXT');
       expect(selected.bytes, 'Fixture'.codeUnits);
-      selected.clear();
+      await selected.clear();
     } finally {
       await directory.delete(recursive: true);
     }
+  });
+
+  test('a retired editor never decodes a late background selection', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var current = true;
+    var selections = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'selectLocalImage');
+      selections++;
+      current = false;
+      // Decoding these bytes would fail if ownership were not rechecked.
+      return Uint8List.fromList([1, 2]);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(await selectThemeBackground(current: () => current), isNull);
+    expect(await selectThemeBackground(current: () => current), isNull);
+    expect(selections, 1);
   });
 
   test('native profile selection preserves cancellation, rejection and the byte budget', () async {

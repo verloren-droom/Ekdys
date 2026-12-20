@@ -43,6 +43,11 @@ class CliConnection extends ChangeNotifier {
   final PluginRuntimeCustody custody;
   final bool preview;
   bool get systemCustody => custody != PluginRuntimeCustody.none;
+
+  bool get requiresKeychainSigning =>
+      Platform.isMacOS &&
+      systemCustody &&
+      !capabilities.contains('plugin.approvals');
   final bool verifyInstalledExecutable;
   final String? pluginDirectory;
   final String? executable;

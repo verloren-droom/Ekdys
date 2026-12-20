@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../local_attachment.dart';
+import '../platform/attachment_picker.dart';
 
 const readTextFileOperation = 'client.file.read';
 const notificationOperation = 'client.notification.show';

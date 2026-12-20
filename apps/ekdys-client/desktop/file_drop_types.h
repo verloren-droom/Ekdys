@@ -45,9 +45,7 @@ bool Accepts(Kind kind, const std::basic_string<Char>& path, bool directory,
               std::equal(manifest, manifest + name_length, chars + length - name_length));
     }
     case Kind::theme:
-      return EndsWith(chars, length, ".zip") ||
-             (length > 10 && path[length - 11] == separator &&
-              EndsWith(chars, length, "theme.json"));
+      return EndsWith(chars, length, ".zip") || EndsWith(chars, length, ".json");
     case Kind::server_profile:
       return EndsWith(chars, length, ".json");
     case Kind::attachment:

@@ -1,4 +1,3 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,8 +6,8 @@ import '../../bridge/cli_connection.dart';
 import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
-import '../../plugin_file_picker.dart';
-import '../../selected_file.dart';
+import '../../platform/plugin_file_picker.dart';
+import '../../platform/selected_file.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -112,8 +111,8 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     if (selection.archive) {
       final bytes =
           files?['archive'] ??
-          await readSelectedFile(
-            XFile(selection.path!),
+          await readSelectedPath(
+            selection.path!,
             limit: maxPluginArchiveBytes,
             error: 'package_unreadable',
           );

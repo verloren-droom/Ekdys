@@ -1,0 +1,69 @@
+{
+  "name": "潮汐 · Tidal",
+  "tokens": {
+    "sea": "#006C72",
+    "foam": "#C5F3EF",
+    "ink": "#123738",
+    "radius": 14,
+    "corner.card": 22
+  },
+  "styles": {
+    "soft": {"radius": "{radius}"},
+    "accent": {"background": "{sea}", "foreground": "#FFFFFF"}
+  },
+  "seedColor": "{sea}",
+  "typography": {
+    "title": {"weight": 600, "scale": 1.05},
+    "body": {"height": 1.45},
+    "label": {"letterSpacing": 0.2}
+  },
+  "layout": {"sectionInset": 20, "sectionGap": 18},
+  "navigation": {"radius": "{radius}", "edgeHighlight": "{sea}"},
+  "controls": {
+    "buttons": {"use": "soft"},
+    "filledButtons": {"use": "accent", "hoverBackground": "#00585E", "pressedBackground": "#00484E"},
+    "outlinedButtons": {"border": "{sea}"},
+    "inputs": {"use": "soft", "focusedBorder": "{sea}", "cursorColor": "{sea}"},
+    "cards": {"radius": "{corner.card}"},
+    "navigation": {"selectedBackground": "{foam}", "selectedForeground": "{ink}"},
+    "conversation": {"outgoingBackground": "{foam}", "outgoingForeground": "{ink}", "radius": 18}
+  },
+  "light": {
+    "primary": "{sea}",
+    "navigation": "#F0F9F8",
+    "background": "#F2F8FA",
+    "surface": "#FFFFFF",
+    "text": "#142F31",
+    "mutedText": "#446264",
+    "border": "#CEDFDF",
+    "backdrop": {"gradient": ["#E5F6F1", "#F3F8FD", "#F8F5EF"], "angle": 35}
+  },
+  "dark": {
+    "tokens": {"sea": "#7BDAD9", "foam": "#17474C", "ink": "#D0F8F6"},
+    "primary": "{sea}",
+    "navigation": "#0B1E23",
+    "background": "#0B1A20",
+    "surface": "#152930",
+    "text": "#E3F3F4",
+    "mutedText": "#AEC9CC",
+    "border": "#314B52",
+    "controls": {
+      "filledButtons": {"foreground": "#042F34", "hoverBackground": "#9DE6E5", "pressedBackground": "#65C4C5"}
+    },
+    "backdrop": {"gradient": ["#102E33", "#111C29", "#19202B"], "angle": 35}
+  },
+  "compact": {
+    "tokens": {"corner.card": 16, "radius": 12},
+    "layout": {"pageInset": 12, "sectionInset": 14, "sectionGap": 12}
+  },
+  "highContrast": {
+    "backdrop": {"gradient": false},
+    "controls": {
+      "inputs": {"borderWidth": 2, "border": "{sea}"},
+      "outlinedButtons": {"borderWidth": 2},
+      "cards": {"borderWidth": 2, "border": "{sea}"}
+    },
+    "light": {"tokens": {"sea": "#004F55", "ink": "#001F21"}, "background": "#FFFFFF", "text": "#000000"},
+    "dark": {"tokens": {"sea": "#A8FFFD", "ink": "#FFFFFF"}, "background": "#000000", "text": "#FFFFFF"}
+  }
+}

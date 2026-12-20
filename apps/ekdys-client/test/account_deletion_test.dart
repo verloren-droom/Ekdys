@@ -1,7 +1,6 @@
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/widgets/account/account_panel.dart';
 import 'package:ekdys_client/widgets/page_layout.dart';
@@ -9,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
 import 'support/server_connection.dart';
 import 'support/widget_screenshots.dart';
 
@@ -62,8 +62,11 @@ void main() {
             theme: clientTheme(
               Brightness.light,
               screenshotDirectory.isEmpty
-                  ? const ClientThemeConfig()
-                  : const ClientThemeConfig(fontFamily: 'Preview'),
+                  ? ThemeDocument.standard
+                  : ThemeDocument.read({
+                      'name': 'Preview',
+                      'fontFamily': 'Preview',
+                    }),
             ),
             home: Scaffold(
               body: Column(

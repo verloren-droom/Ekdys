@@ -13,7 +13,6 @@ import 'package:ekdys_client/widgets/page_layout.dart';
 import 'package:ekdys_client/widgets/server/server_management_panel.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/system_notifications.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/shortcuts.dart';
 import 'package:ekdys_client/widgets/account/account_entry.dart';
@@ -24,6 +23,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
 import 'support/server_connection.dart';
 import 'support/widget_screenshots.dart';
 
@@ -154,7 +154,7 @@ void main() {
     tester.view.physicalSize = const Size(360, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final customTheme = ClientThemeConfig.read({
+    final customTheme = ThemeDocument.read({
       'name': 'Profile',
       'controls': {
         'buttons': {'foreground': '#087F5B', 'fontSize': 15},

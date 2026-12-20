@@ -7,7 +7,6 @@ import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/theme/theme.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/updates/client_updates.dart';
@@ -20,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
 import 'support/server_connection.dart';
 import 'support/widget_screenshots.dart';
 
@@ -199,11 +199,12 @@ void main() {
           MaterialApp(
             theme: clientTheme(
               captureSettings ? Brightness.dark : Brightness.light,
-              ClientThemeConfig(
-                fontFamily: capture.isNotEmpty || captureSettings
+              ThemeDocument.read({
+                'name': 'Preview',
+                'fontFamily': capture.isNotEmpty || captureSettings
                     ? 'Preview'
                     : null,
-              ),
+              }),
             ),
             builder: captureSettings
                 ? (context, child) =>

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-import 'bridge/plugin_progress.dart';
+import '../bridge/plugin_progress.dart';
 
 const _platform = MethodChannel('app.ekdys/client');
 

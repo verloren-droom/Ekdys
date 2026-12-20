@@ -18,6 +18,7 @@ Future<void> loadScreenshotFonts(WidgetTester tester) async {
     await tester.runAsync(() async {
       for (final (family, path) in [
         ('Preview', const String.fromEnvironment('EKDYS_TEST_FONT')),
+        ('Roboto', const String.fromEnvironment('EKDYS_TEST_UI_FONT')),
         ('MaterialIcons', const String.fromEnvironment('EKDYS_TEST_ICONS')),
         ('monospace', const String.fromEnvironment('EKDYS_TEST_MONO_FONT')),
       ]) {

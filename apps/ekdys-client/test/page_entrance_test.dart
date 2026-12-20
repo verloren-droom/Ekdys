@@ -8,6 +8,8 @@ import 'package:ekdys_client/widgets/page_entrance.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/client_theme.dart';
+
 void main() {
   test('Forest imports and restores composed styles and page motion', () async {
     var saved = '';
@@ -21,11 +23,11 @@ void main() {
       ThemePackage.json(await File('themes/forest/theme.json').readAsString()),
     ]);
     await library.apply(1);
-    final restored = ThemeLibrary.restore(saved);
+    final restored = await loadTestThemes(saved);
     addTearDown(restored.dispose);
-    final theme = restored.active;
-    expect(theme.name, 'Forest');
-    expect(theme.seedColor, theme.light.highlight);
+    final theme = restored.active.resolve(Brightness.light);
+    expect(restored.active.name, 'Forest');
+    expect(theme.seedColor, theme.palette['highlight']);
     expect(theme.controls['buttons'].number('radius'), 12);
     expect(theme.controls['menus'].number('radius'), 12);
     expect(theme.pageMotion.durationMs, 180);
@@ -35,7 +37,7 @@ void main() {
   });
 
   test('tokens and control styles resolve in declared order with local and mode overrides', () {
-    final config = ClientThemeConfig.read({
+    final config = ThemeDocument.read({
       'name': 'Example',
       'tokens': {'round': '{corner}', 'corner': 11, 'ink': '#789abc'},
       'styles': {
@@ -55,13 +57,17 @@ void main() {
         },
       },
     });
-    expect(config.controls['buttons'].number('radius'), 18);
+    final light = config.resolve(Brightness.light);
+    expect(light.controls['buttons'].number('radius'), 18);
     expect(
-      config.controls['buttons'].color('foreground'),
+      light.controls['buttons'].color('foreground'),
       const Color(0xff112233),
     );
-    expect(config.controls['menus'].number('radius'), 11);
-    expect(config.controlsFor(Brightness.dark)['buttons'].number('radius'), 9);
+    expect(light.controls['menus'].number('radius'), 11);
+    expect(
+      config.resolve(Brightness.dark).controls['buttons'].number('radius'),
+      9,
+    );
   });
 
   test('invalid references, incompatible fields and excessive motion are rejected at import', () {
@@ -123,7 +129,7 @@ void main() {
       },
     ]) {
       expect(
-        () => ClientThemeConfig.read({'name': 'Bad', ...fields}),
+        () => ThemeDocument.read({'name': 'Bad', ...fields}),
         throwsFormatException,
       );
     }

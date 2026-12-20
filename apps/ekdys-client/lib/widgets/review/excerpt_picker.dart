@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/https_request.dart';
 import '../../display_text.dart';
-import '../../selected_file.dart';
+import '../../platform/selected_file.dart';
 import '../../strings.dart';
 import '../overflow_label.dart';
 
@@ -19,14 +18,18 @@ Future<LocalExcerpt?> chooseExcerpt(
   Listenable owner,
   bool Function() current,
 ) async {
-  final file = await openFile();
-  if (file == null || !context.mounted || !current()) return null;
-  final bytes = await readSelectedFile(
-    file,
+  final file = await pickDocument(
     limit: 1024 * 1024,
     error: 'document_format',
+    current: () => context.mounted && current(),
   );
-  final text = utf8.decode(bytes).replaceAll('\r\n', '\n');
+  if (file == null) return null;
+  final String text;
+  try {
+    text = utf8.decode(file.bytes).replaceAll('\r\n', '\n');
+  } finally {
+    file.bytes.fillRange(0, file.bytes.length, 0);
+  }
   if (text.contains(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'))) {
     throw const FormatException('document_format');
   }

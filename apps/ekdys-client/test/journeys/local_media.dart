@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
 import 'package:ekdys_client/local_media.dart';
-import 'package:ekdys_client/media_surface.dart';
+import 'package:ekdys_client/media_playback.dart';
+import 'package:ekdys_client/platform/media_player.dart';
+import 'package:ekdys_client/platform/media_surface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -47,7 +49,7 @@ Future<void> main() async {
         format == LocalMediaFormat.audio && _noWindowsAudioOutput();
     try {
       final media = await openLocalMedia(content, format);
-      final connected = Completer<MethodChannel?>();
+      final connected = Completer<MediaPlayback?>();
       surface.value = MediaSurface(
         media: media,
         onConnected: (channel) {
@@ -60,13 +62,18 @@ Future<void> main() async {
       Future<void> disconnect() async {
         surface.value = const SizedBox.expand();
         await binding.endOfFrame;
+        // Probe the actual host independently of the Dart player's closed flag.
+        final channel = MethodChannel(
+          (player as NativeMediaPlayer).channelName,
+        );
         try {
-          await player.invokeMethod<void>('state');
+          await channel.invokeMethod<Object>('state');
           throw StateError('The $suffix player survived disposal');
         } on MissingPluginException {
-          if (bytes.every((value) => value == 0)) {
-            throw StateError('The player released the borrowed attachment');
-          }
+          // The host removed its handler.
+        }
+        if (bytes.every((value) => value == 0)) {
+          throw StateError('The player released the borrowed attachment');
         }
       }
 
@@ -75,54 +82,45 @@ Future<void> main() async {
         return;
       }
 
-      Future<Map<String, Object?>> command(String name, [int? target]) async {
-        final state = await player.invokeMapMethod<String, Object?>(
-          name,
-          target,
-        );
-        if (state == null || state['status'] == 'failed') {
-          final code = state?['code'] as int?;
-          // MF_E_CANNOT_CREATE_SINK is expected only before playback on an
-          // endpoint-free Windows host. CI also decodes AAC to PCM separately.
-          if (noOutput &&
-              name == 'state' &&
-              code?.toUnsigned(32) == 0xc00d36fa) {
-            return {'status': 'noAudioOutput'};
-          }
-          final reason = code == null
-              ? ''
-              : ' 0x${code.toUnsigned(32).toRadixString(16)}';
-          throw StateError('$suffix player failed on $name$reason');
+      Future<PlaybackState> command(
+        PlaybackCommand action, [
+        int? target,
+      ]) async {
+        var state = await player.request(action, target);
+        while (state == null) {
+          await binding.endOfFrame;
+          state = await player.request(PlaybackCommand.state);
         }
         return state;
       }
 
-      var state = await command('state');
-      while (state['status'] == 'loading') {
-        await binding.endOfFrame;
-        state = await command('state');
-      }
-      if (state['status'] == 'noAudioOutput') {
+      PlaybackState state;
+      try {
+        state = await command(PlaybackCommand.state);
+      } on PlaybackFailure catch (error) {
+        // MF_E_CANNOT_CREATE_SINK is expected before playback only on an
+        // endpoint-free Windows host. CI also decodes AAC to PCM separately.
+        if (!noOutput || error.code?.toUnsigned(32) != 0xc00d36fa) rethrow;
         await disconnect();
         stdout.writeln(
           'Verified missing Windows audio endpoint and disposal. Audio output untested.',
         );
         return;
       }
-      final duration = state['duration'] as int;
-      if (duration <= 0 || state['playing'] != false) {
+      if (state.duration <= 0 || state.playing) {
         throw StateError('Invalid initial $suffix state');
       }
-      final midpoint = duration ~/ 2;
-      if ((await command('seek', midpoint))['position'] != midpoint ||
-          (await command('play'))['playing'] != true) {
+      final midpoint = state.duration ~/ 2;
+      if ((await command(PlaybackCommand.seek, midpoint)).position !=
+              midpoint ||
+          !(await command(PlaybackCommand.play)).playing) {
         throw StateError('$suffix seek or play failed');
       }
       do {
         await binding.endOfFrame;
-        state = await command('state');
-      } while ((state['position'] as int) <= midpoint);
-      if ((await command('pause'))['playing'] != false) {
+        state = await command(PlaybackCommand.state);
+      } while (state.position <= midpoint);
+      if ((await command(PlaybackCommand.pause)).playing) {
         throw StateError('$suffix pause failed');
       }
       await disconnect();

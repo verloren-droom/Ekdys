@@ -1,204 +1,269 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 
-import 'theme_config.dart';
 import 'theme_assets.dart';
+import 'theme_catalog.dart';
+import 'theme_config.dart';
 import 'theme_package.dart';
 
-class SavedTheme {
-  const SavedTheme(this.id, this.config);
-  final int id;
-  final ClientThemeConfig config;
+export 'theme_catalog.dart' show SavedTheme, ThemeLimits, ThemeSelection;
+
+class ThemeWriteUnconfirmed implements Exception {
+  const ThemeWriteUnconfirmed();
 }
 
-/// Only non-secret appearance values are stored here, never business data.
-class ThemeLibrary extends ChangeNotifier {
-  ThemeLibrary({this.persist, this.assets});
+/// Only the library changes the active choice and owns image lifetimes.
+/// Writes are exclusive, including asset preparation and final cleanup.
+final class ThemeLibrary extends ChangeNotifier {
+  ThemeLibrary({
+    this.persist,
+    ThemeImageStore? assets,
+    this.limits = const ThemeLimits(),
+  }) : _store = assets;
 
-  factory ThemeLibrary.restore(
-    String source, {
-    Future<void> Function(String)? persist,
-    ThemeAssetStore? assets,
-  }) {
-    final library = ThemeLibrary(persist: persist, assets: assets);
-    library._restore(source);
-    return library;
+  final Future<void> Function(String)? persist;
+  final ThemeImageStore? _store;
+  final ThemeLimits limits;
+  // Disabling images still permits explicit removal of previously saved files.
+  ThemeImageStore? get assets => limits.allowsImages ? _store : null;
+
+  ThemeCatalog _catalog = ThemeCatalog.empty();
+  Future<String?> Function()? _read;
+  Completer<void>? _pending;
+  bool _disposed = false;
+  bool _reloadRequired = false;
+  bool _loadFailed = false;
+  final _unused = <String>{};
+
+  List<SavedTheme> get themes => _catalog.items;
+  ThemeSelection get selected => _catalog.selection;
+  ThemeDocument get active => selected.config;
+  int get activeId => selected.id;
+  bool get busy => _pending != null;
+  bool get loadFailed => _loadFailed;
+  bool get reloadRequired => _reloadRequired;
+  bool get cleanupFailed => !_reloadRequired && _unused.isNotEmpty;
+  bool get canAdd => themes.length <= limits.count;
+  bool canRemove(int id) =>
+      id != 0 && id != activeId && !busy && !_reloadRequired;
+
+  /// New themes and unchanged copies can be saved without a naming prompt.
+  String availableName(String name) {
+    final used = {for (final item in themes) item.name};
+    if (!used.contains(name)) return name;
+    final stem = name.replaceFirst(RegExp(r' \([0-9]+\)$'), '');
+    for (var index = 2; ; index++) {
+      final suffix = ' ($index)';
+      final title = stem.characters.take(
+        maxThemeNameCharacters - suffix.length,
+      );
+      final candidate = '${title.toString().trimRight()}$suffix';
+      if (!used.contains(candidate)) return candidate;
+    }
   }
 
-  static const maxThemes = 20;
-  static const _storageKey = 'appearance.themes';
-  final Future<void> Function(String)? persist;
-  final ThemeAssetStore? assets;
-  List<SavedTheme> _themes = const [SavedTheme(0, ClientThemeConfig())];
-  int _active = 0;
-  bool _busy = false;
-  bool _importing = false;
-  bool loadFailed = false;
-  bool cleanupFailed = false;
+  bool canExport(ThemeSelection original) =>
+      !busy && !_disposed && !_reloadRequired && original == selected;
 
-  List<SavedTheme> get themes => _themes;
-  int get activeId => _active;
-  bool get busy => _busy || _importing;
-  ClientThemeConfig get active =>
-      _themes.firstWhere((theme) => theme.id == _active).config;
-  bool canRemove(int id) => id != 0 && id != _active && !busy;
+  Future<void> _verifyImages(ThemeDocument theme, {bool edited = false}) async {
+    if (theme.images.isEmpty) return;
+    final store = assets;
+    if (store == null) throw const FormatException('theme_asset_storage');
+    var bytes = 0;
+    for (final name in theme.images.values.toSet()) {
+      bytes += await store.verify(name);
+    }
+    // Imports were already checked for round-trip size. Only an edit can
+    // change the manifest or the set of pictures in an existing package.
+    if (edited) await verifyThemeSize(theme, bytes, store.read);
+  }
 
   static Future<ThemeLibrary> load({
-    required ThemeAssetStore? assets,
-    SharedPreferencesAsync? storage,
+    required Future<String?> Function() read,
+    required Future<void> Function(String) persist,
+    required ThemeImageStore? assets,
+    ThemeLimits limits = const ThemeLimits(),
   }) async {
-    final preferences = storage ?? SharedPreferencesAsync();
     final library = ThemeLibrary(
-      persist: (value) => preferences.setString(_storageKey, value),
+      persist: persist,
       assets: assets,
-    );
+      limits: limits,
+    ).._read = read;
     try {
-      final source = await preferences.getString(_storageKey);
-      if (source != null) library._restore(source);
+      await library._readCatalog();
     } catch (_) {
-      library.loadFailed = true;
-      return library;
-    }
-    try {
-      await library._verifyImages(library.active);
-    } catch (_) {
-      library._active = 0;
-      library.loadFailed = true;
+      library._reloadRequired = true;
+      library._loadFailed = true;
     }
     return library;
   }
 
-  Future<void> _verifyImages(ClientThemeConfig theme) async {
-    final store = assets;
-    if (theme.images.isEmpty) return;
-    if (store == null) throw const FormatException('theme_asset_storage');
-    for (final name in theme.images.values.toSet()) {
-      await store.verify(name);
+  Future<void> _readCatalog() async {
+    final source = await _read!();
+    var next = source == null
+        ? ThemeCatalog.empty()
+        : ThemeCatalog.decode(source, limits);
+    try {
+      await _verifyImages(next.selection.config);
+      _loadFailed = false;
+    } catch (_) {
+      // Keep the indexed entries so a damaged theme can be removed or repaired.
+      next = next.select(0);
+      _loadFailed = true;
     }
+    if (!_reloadRequired || _catalog.encode() != next.encode()) {
+      _catalog = next;
+    }
+    _reloadRequired = false;
   }
 
-  void _restore(String source) {
-    final value = decodeThemeObject(
-      source,
-      maxBytes: maxThemes * maxThemeBytes,
-    );
-    if (value.length != 2 ||
-        value['active'] is! int ||
-        value['themes'] is! List) {
-      throw const FormatException('theme_library');
-    }
-    final saved = value['themes'] as List;
-    if (saved.length > maxThemes) throw const FormatException('theme_library');
-    final ids = {0};
-    final themes = [const SavedTheme(0, ClientThemeConfig())];
-    for (final entry in saved) {
-      if (entry is! Map<String, dynamic> ||
-          entry.length != 2 ||
-          entry['id'] is! int ||
-          entry['id'] <= 0 ||
-          entry['id'] > 9007199254740991 ||
-          !ids.add(entry['id'] as int) ||
-          entry['theme'] is! Map<String, dynamic>) {
-        throw const FormatException('theme_library');
-      }
-      themes.add(
-        SavedTheme(
-          entry['id'] as int,
-          ClientThemeConfig.read(entry['theme'] as Map<String, dynamic>),
-        ),
-      );
-    }
-    if (!ids.contains(value['active'])) {
-      throw const FormatException('theme_library');
-    }
-    _themes = List.unmodifiable(themes);
-    _active = value['active'] as int;
+  /// Read back the actual catalog without repeating a possibly committed write.
+  Future<void> reload() async {
+    if (!_reloadRequired) return;
+    if (_read == null) throw const ThemeWriteUnconfirmed();
+    await _exclusive(_readCatalog);
+  }
+
+  void _requireWritable() {
+    if (_disposed || busy) throw StateError('theme_busy');
+    if (_reloadRequired) throw const ThemeWriteUnconfirmed();
   }
 
   Future<void> importPackages(List<ThemePackage> sources) async {
+    _requireWritable();
     if (sources.isEmpty) return;
-    if (sources.length > maxThemes) throw const FormatException('theme_limit');
-    if (busy) throw StateError('theme_busy');
-    _importing = true;
-    notifyListeners();
-    try {
-      final themes = [..._themes];
-      final existing = themes
-          .map((theme) => jsonEncode(theme.config.toJson()))
-          .toSet();
-      var nextId =
-          themes.map((theme) => theme.id).reduce((a, b) => a > b ? a : b) + 1;
-      for (final source in sources) {
-        if (source.images.isNotEmpty && assets == null) {
-          throw StateError('theme_asset_storage');
-        }
-        final config = source.images.isEmpty
-            ? source.config
-            : await assets!.install(source);
-        if (!existing.add(jsonEncode(config.toJson()))) continue;
-        if (themes.length > maxThemes || nextId > 9007199254740991) {
-          throw const FormatException('theme_limit');
-        }
-        themes.add(SavedTheme(nextId++, config));
-      }
-      await _commit(themes, _active);
-    } finally {
-      _importing = false;
-      notifyListeners();
+    if (sources.length > limits.count) {
+      throw const FormatException('theme_limit');
     }
+    final existing = themes.map((theme) => theme.encoding).toSet();
+    final added = <SavedTheme>[];
+    final pictures = <String, Uint8List>{};
+    for (final package in sources) {
+      if (!existing.add(jsonEncode(package.config))) continue;
+      if (!package.config.images.values.every(package.images.containsKey)) {
+        throw const FormatException('theme_image_references');
+      }
+      pictures.addAll(package.images);
+      added.add(
+        SavedTheme(
+          _catalog.nextId(limits, added: added.length),
+          package.config,
+        ),
+      );
+    }
+    if (added.isEmpty) return;
+    await _commit(_catalog.withImports(added), pictures: pictures);
+  }
+
+  Future<void> save(
+    ThemeSelection original,
+    ThemePackage draft, {
+    bool asCopy = false,
+  }) async {
+    _requireWritable();
+    if (selected != original) throw StateError('theme_changed');
+    final config = draft.config;
+    final permitted = {...original.config.images.values, ...draft.images.keys};
+    if (!config.images.values.every(permitted.contains)) {
+      throw const FormatException('theme_image_references');
+    }
+    final next = _catalog.edited(config, limits, asCopy: asCopy);
+    if (next == _catalog) return;
+    await _commit(next, pictures: draft.images, edited: true);
   }
 
   Future<void> apply(int id) async {
-    if (busy) throw StateError('theme_busy');
-    if (id == _active) return;
-    final selected = _themes.where((theme) => theme.id == id).firstOrNull;
-    if (selected == null) throw StateError('theme_missing');
-    await _commit(_themes, id, checkTheme: selected.config);
+    _requireWritable();
+    if (id != activeId) await _commit(_catalog.select(id));
   }
 
   Future<void> remove(int id) async {
+    _requireWritable();
     if (!canRemove(id)) throw StateError('theme_in_use');
-    await _commit(_themes.where((theme) => theme.id != id).toList(), _active);
+    await _commit(_catalog.without(id));
+  }
+
+  Future<Uint8List> export(ThemeSelection original) async {
+    if (!canExport(original)) throw StateError('theme_changed');
+    final bytes = await encodeThemePackage(original.config, (name) async {
+      final store = assets;
+      if (store == null) throw const FormatException('theme_asset_storage');
+      return store.read(name);
+    });
+    if (!canExport(original)) throw StateError('theme_changed');
+    return bytes;
   }
 
   Future<void> _commit(
-    List<SavedTheme> themes,
-    int active, {
-    ClientThemeConfig? checkTheme,
-  }) async {
-    if (_busy) throw StateError('theme_busy');
-    _busy = true;
+    ThemeCatalog next, {
+    Map<String, Uint8List> pictures = const {},
+    bool edited = false,
+  }) => _exclusive(() async {
+    final created = <String>{};
+    try {
+      if (pictures.isNotEmpty) {
+        final store = assets;
+        if (store == null) throw const FormatException('theme_asset_storage');
+        await store.install(
+          pictures,
+          limit: limits.imageBytes,
+          created: created,
+        );
+      }
+      if (selected != next.selection) {
+        await _verifyImages(next.selection.config, edited: edited);
+      }
+      await persist?.call(next.encode());
+      _unused.addAll(_catalog.references.difference(next.references));
+      _catalog = next;
+      _loadFailed = false;
+    } on ThemeWriteUnconfirmed {
+      // Until a fresh read succeeds, both catalogs might own these files.
+      _unused.addAll(created);
+      _unused.addAll(_catalog.references.difference(next.references));
+      _reloadRequired = true;
+      rethrow;
+    } catch (_) {
+      _unused.addAll(created);
+      rethrow;
+    }
+  });
+
+  Future<void> _exclusive(Future<void> Function() operation) async {
+    if (_disposed || busy) throw StateError('theme_busy');
+    final done = _pending = Completer<void>();
     notifyListeners();
     try {
-      final changedThemes = !identical(themes, _themes);
-      if (checkTheme != null) await _verifyImages(checkTheme);
-      final source = jsonEncode({
-        'active': active,
-        'themes': [
-          for (final theme in themes.where((theme) => theme.id != 0))
-            {'id': theme.id, 'theme': theme.config.toJson()},
-        ],
-      });
-      await persist?.call(source);
-      if (changedThemes) _themes = List.unmodifiable(themes);
-      _active = active;
-      loadFailed = false;
-      if (!changedThemes && !cleanupFailed) return;
-      try {
-        await assets?.removeUnused(_imageReferences(themes));
-        cleanupFailed = false;
-      } catch (_) {
-        cleanupFailed = true;
-      }
+      await operation();
     } finally {
-      _busy = false;
-      notifyListeners();
+      if (!_reloadRequired && _unused.isNotEmpty) await _cleanup();
+      _pending = null;
+      done.complete();
+      if (!_disposed) notifyListeners();
     }
   }
 
-  Set<String> _imageReferences(List<SavedTheme> themes) => {
-    for (final theme in themes) ...theme.config.images.values,
-  };
+  Future<void> _cleanup() async {
+    _unused.removeAll(_catalog.references);
+    if (_store == null) return;
+    for (final name in _unused.toList()) {
+      try {
+        await _store.remove(name);
+        _unused.remove(name);
+      } catch (_) {
+        // Retry only files owned by this library after the next operation.
+      }
+    }
+  }
+
+  Future<void> flush() async => _pending?.future;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }

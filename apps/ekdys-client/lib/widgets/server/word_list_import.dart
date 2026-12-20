@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import '../../bounded_json.dart';
-import '../../selected_file.dart';
+import '../../platform/selected_file.dart';
 
 const _maxWordListBytes = 8192;
 

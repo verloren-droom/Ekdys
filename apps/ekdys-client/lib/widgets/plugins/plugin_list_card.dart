@@ -26,8 +26,7 @@ class PluginListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final style = ClientAppearance.of(context)
-        .controlsFor(theme.brightness)['pluginList'];
+    final style = ClientAppearance.of(context).controls['pluginList'];
     final background = style.color('background') ?? colors.surfaceContainerLow;
     return Padding(
       padding: EdgeInsets.only(bottom: style.number('spacing') ?? 10),

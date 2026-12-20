@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../local_media.dart';
-import '../../media_surface.dart';
+import '../../media_playback.dart';
+import '../../platform/media_surface.dart';
 import '../../strings.dart';
 
-typedef _Playback = ({int duration, int position, bool playing});
-typedef _PlaybackRequest = ({String command, int? position});
+typedef _PlaybackRequest = ({PlaybackCommand command, int? position});
 
 class PluginMediaPreview extends StatefulWidget {
   const PluginMediaPreview({
@@ -32,11 +31,11 @@ class PluginMediaPreview extends StatefulWidget {
 }
 
 class _PluginMediaPreviewState extends State<PluginMediaPreview> {
-  MethodChannel? _player;
+  MediaPlayback? _player;
   Timer? _poll;
   double _trackWidth = 0;
   Duration _retry = Duration.zero;
-  _Playback? _playback;
+  PlaybackState? _playback;
   double? _scrub;
   _PlaybackRequest? _pending;
   final _queued = <_PlaybackRequest>[];
@@ -46,13 +45,14 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   // Only the most recent intent of each kind is relevant.
   bool get _playing {
     for (final request in _queued.reversed) {
-      if (request.command == 'play' || request.command == 'pause') {
-        return request.command == 'play';
+      if (request.command == PlaybackCommand.play ||
+          request.command == PlaybackCommand.pause) {
+        return request.command == PlaybackCommand.play;
       }
     }
     return switch (_pending?.command) {
-      'play' => true,
-      'pause' => false,
+      PlaybackCommand.play => true,
+      PlaybackCommand.pause => false,
       _ => _playback?.playing == true,
     };
   }
@@ -79,16 +79,16 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     }
   }
 
-  void _connected(MethodChannel? channel) {
+  void _connected(MediaPlayback? channel) {
     if (channel == null) {
       setState(() => _failed = true);
       return;
     }
     _player = channel;
-    unawaited(_request('state'));
+    unawaited(_request(PlaybackCommand.state));
   }
 
-  Duration _nextUpdate(_Playback? state) {
+  Duration _nextUpdate(PlaybackState? state) {
     const second = Duration.millisecondsPerSecond;
     final rate = View.of(context).display.refreshRate;
     final frame = rate > 0 ? (second / rate).ceil() : second;
@@ -118,15 +118,17 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     );
   }
 
-  Future<void> _request(String command, [int? position]) async {
+  Future<void> _request(PlaybackCommand command, [int? position]) async {
     final player = _player;
     if (player == null) return;
     final request = (command: command, position: position);
     if (_pending != null) {
-      if (command == 'state') return;
+      if (command == PlaybackCommand.state) return;
       setState(() {
         _queued.removeWhere(
-          (item) => (item.command == 'seek') == (command == 'seek'),
+          (item) =>
+              (item.command == PlaybackCommand.seek) ==
+              (command == PlaybackCommand.seek),
         );
         _queued.add(request);
       });
@@ -134,46 +136,24 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     }
     _poll?.cancel();
     _pending = request;
-    if (command == 'play' || command == 'pause') setState(() {});
-    _Playback? next;
-    var failed = false;
-    try {
-      final status = await player
-          .invokeMapMethod<String, Object?>(command, position)
-          .timeout(const Duration(seconds: 2));
-      if (!mounted || !identical(player, _player)) return;
-      switch (status) {
-        case {
-              'status': 'ready',
-              'duration': final int duration,
-              'position': final int position,
-              'playing': final bool playing,
-            }
-            when duration > 0 && position >= 0 && position <= duration:
-          next = (duration: duration, position: position, playing: playing);
-        case {'status': 'loading'}:
-          break;
-        default:
-          failed = true;
-      }
-    } on PlatformException {
-      failed = true;
-    } on MissingPluginException {
-      failed = true;
-    } on TimeoutException {
-      failed = true;
+    if (command == PlaybackCommand.play || command == PlaybackCommand.pause) {
+      setState(() {});
     }
-    if (!mounted || !identical(player, _player)) return;
-    _pending = null;
-    if (failed) {
+    PlaybackState? next;
+    try {
+      next = await player.request(command, position);
+    } on PlaybackFailure {
+      if (!mounted || !identical(player, _player)) return;
       setState(() {
         _resetPlayer();
         _failed = true;
       });
       return;
     }
+    if (!mounted || !identical(player, _player)) return;
+    _pending = null;
     final delay = _nextUpdate(next);
-    if (next != _playback || command != 'state') {
+    if (next != _playback || command != PlaybackCommand.state) {
       setState(() {
         _playback = next;
         if (next == null) _scrub = null;
@@ -183,7 +163,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
       final queued = _queued.removeAt(0);
       unawaited(_request(queued.command, queued.position));
     } else if (next == null || next.playing) {
-      _poll = Timer(delay, () => unawaited(_request('state')));
+      _poll = Timer(delay, () => unawaited(_request(PlaybackCommand.state)));
     }
   }
 
@@ -293,7 +273,11 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                           : () {
                               if (identical(player, _player)) {
                                 unawaited(
-                                  _request(_playing ? 'pause' : 'play'),
+                                  _request(
+                                    _playing
+                                        ? PlaybackCommand.pause
+                                        : PlaybackCommand.play,
+                                  ),
                                 );
                               }
                             },
@@ -326,7 +310,9 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
                             onChangeEnd: (value) {
                               if (!identical(player, _player)) return;
                               setState(() => _scrub = null);
-                              unawaited(_request('seek', value.round()));
+                              unawaited(
+                                _request(PlaybackCommand.seek, value.round()),
+                              );
                             },
                           );
                         },

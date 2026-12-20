@@ -522,10 +522,7 @@ class _PluginInputFieldState extends State<PluginInputField> {
     final canResize =
         wide && widget.onResizeEditor != null && expansionLimit > 0;
     final radius = BorderRadius.circular(
-      ClientAppearance.of(context)
-              .controlsFor(theme.brightness)['inputs']
-              .number('radius') ??
-          12,
+      ClientAppearance.of(context).controls['inputs'].number('radius') ?? 12,
     );
     final compactConversation = conversation && !wide;
     final compactActionStyle = compactConversation

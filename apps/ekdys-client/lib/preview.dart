@@ -9,7 +9,7 @@ import 'bridge/client_bridge.dart';
 import 'bridge/frames.dart';
 import 'bridge/plugin_progress.dart';
 import 'strings.dart';
-import 'theme/theme.dart';
+import 'theme/client_material_app.dart';
 import 'widgets/server/server_plugin_administration.dart';
 import 'widgets/workspace/plugin_workspace.dart';
 
@@ -146,13 +146,8 @@ class _PluginPreviewState extends State<PluginPreview>
     final strings = ClientStrings.system();
     final bridge = widget.bridge;
     final builds = widget.builds;
-    return MaterialApp(
+    return ClientMaterialApp(
       locale: strings.selectedLanguage.locale,
-      debugShowCheckedModeBanner: false,
-      supportedLocales: ClientStrings.supportedLocales,
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: clientTheme(Brightness.light),
-      darkTheme: clientTheme(Brightness.dark),
       home: ListenableBuilder(
         listenable: Listenable.merge([bridge, builds]),
         builder: (context, child) {

@@ -9,16 +9,16 @@ import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/theme/theme.dart';
-import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
-import 'package:ekdys_client/theme/theme_assets.dart';
+import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../support/client_theme.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,9 +28,8 @@ Future<void> main(List<String> arguments) async {
   final inputs = <Map<String, Object>>[];
   final memory = <Map<String, Object>>[];
   final support = await getApplicationSupportDirectory();
-  final themes = ThemeLibrary.restore(
-    await SharedPreferencesAsync().getString('appearance.performance-empty') ??
-        '{"active":0,"themes":[]}',
+  final themes = await loadTestThemes(
+    await SharedPreferencesAsync().getString('appearance.performance-empty'),
     assets: ThemeAssetStore(
       Directory('${support.path}/appearance/performance'),
     ),
