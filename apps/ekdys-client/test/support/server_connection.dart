@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:ekdys_client/preferences.dart';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 const testAccountCapabilities = {
   AccountCapability.ordinarySignIn,
@@ -59,7 +59,7 @@ class TestServerRuntime extends CliConnection {
   }
 }
 
-class TestServerPreferences implements SharedPreferencesAsync {
+class TestServerPreferences implements AccountPreferences {
   TestServerPreferences({this.beforeWrite});
 
   final _values = <String, Object>{};
@@ -96,9 +96,6 @@ class TestServerPreferences implements SharedPreferencesAsync {
 
   @override
   Future<void> remove(String key) async => _values.remove(key);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class TestServerBundleRuntime extends TestServerRuntime {

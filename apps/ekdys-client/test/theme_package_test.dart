@@ -5,17 +5,17 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
+import 'package:ekdys_client/local_image.dart';
 import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/platform/theme_picker.dart';
-import 'package:ekdys_client/platform/theme_preferences.dart';
-import 'package:ekdys_client/theme/theme_library.dart';
-import 'package:ekdys_client/local_image.dart';
-import 'package:ekdys_client/theme/theme_package.dart';
+import 'package:ekdys_client/preferences.dart';
 import 'package:ekdys_client/theme/theme_files.dart';
+import 'package:ekdys_client/theme/theme_library.dart';
+import 'package:ekdys_client/theme/theme_package.dart';
+import 'package:ekdys_client/theme/theme_preferences.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/client_theme.dart';
 
@@ -26,7 +26,7 @@ class _PreferenceIO {
   bool failReply = false;
 }
 
-class _ThemePreferences implements SharedPreferencesAsync {
+class _ThemePreferences implements TextPreferences {
   final _values = <String, String>{};
   final io = _PreferenceIO();
   String? get source => _values[themeCatalogKey];
@@ -44,9 +44,6 @@ class _ThemePreferences implements SharedPreferencesAsync {
     _values[key] = value;
     if (io.failReply) throw StateError('reply_lost');
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Uint8List bundle(String manifest, Map<String, List<int>> files) {

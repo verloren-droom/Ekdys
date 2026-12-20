@@ -1,62 +1,62 @@
-import 'widgets/client_notice.dart';
-import 'widgets/client_menu_item.dart';
-
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FlutterView;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'bridge/client_bridge.dart';
+import 'account/account_action.dart';
 import 'bridge/account_connection.dart';
 import 'bridge/account_platform.dart';
 import 'bridge/cli_connection.dart';
+import 'bridge/client_bridge.dart';
 import 'bridge/plugin_library.dart';
-import 'account/account_action.dart';
-import 'platform/selected_file.dart';
-import 'system_notifications.dart';
+import 'build_info.dart';
 import 'desktop_tray.dart';
-import 'shortcuts.dart';
+import 'keyboard_presence.dart';
+import 'navigation/client_page.dart';
+import 'navigation/navigation_badge.dart';
+import 'navigation/navigation_folder.dart';
+import 'platform/selected_file.dart';
+import 'platform/system_preferences.dart';
+import 'preferences.dart';
 import 'presentation_preferences.dart';
 import 'screen_privacy.dart';
-import 'build_info.dart';
-import 'navigation/client_page.dart';
-import 'updates/client_updates.dart';
-import 'keyboard_presence.dart';
-import 'navigation/navigation_badge.dart';
-import 'workspace_window.dart';
-import 'workspace_sync.dart';
+import 'shortcuts.dart';
 import 'strings.dart';
+import 'system_notifications.dart';
+import 'theme/client_material_app.dart';
+import 'theme/theme.dart';
+import 'theme/theme_assets.dart';
+import 'theme/theme_config.dart';
+import 'theme/theme_library.dart';
+import 'updates/client_updates.dart';
+import 'widgets/account/account_announcements_panel.dart';
 import 'widgets/account/account_panel.dart';
 import 'widgets/account/account_switcher.dart';
 import 'widgets/account/account_upgrade_dialog.dart';
-import 'widgets/account/account_announcements_panel.dart';
+import 'widgets/client_menu_item.dart';
+import 'widgets/client_notice.dart';
+import 'widgets/navigation/client_navigation.dart';
+import 'widgets/navigation/client_status_bar.dart';
+import 'widgets/navigation/navigation_entry.dart';
+import 'widgets/navigation/navigation_folder_menu.dart';
+import 'widgets/navigation/sidebar_layout.dart';
+import 'widgets/page_entrance.dart';
+import 'widgets/page_layout.dart';
 import 'widgets/plugins/add_plugin_dialog.dart';
 import 'widgets/plugins/disabled_plugin_workspace.dart';
 import 'widgets/plugins/https_credential_dialog.dart';
-import 'widgets/plugins/plugin_drop_target.dart';
 import 'widgets/plugins/plugin_consent_dialog.dart';
+import 'widgets/plugins/plugin_drop_target.dart';
 import 'widgets/plugins/plugin_manager_panel.dart';
-import 'widgets/page_layout.dart';
-import 'widgets/workspace/plugin_workspace.dart';
-import 'widgets/workspace/plugin_action_icon.dart';
-import 'widgets/navigation/client_navigation.dart';
-import 'widgets/navigation/sidebar_layout.dart';
-import 'widgets/navigation/navigation_folder_menu.dart';
-import 'navigation/navigation_folder.dart';
-import 'widgets/navigation/client_status_bar.dart';
-import 'widgets/settings/settings_panel.dart';
-import 'widgets/server/server_setup_dialog.dart';
 import 'widgets/server/server_announcements.dart';
 import 'widgets/server/server_management_panel.dart';
-import 'widgets/navigation/navigation_entry.dart';
-import 'theme/theme.dart';
-import 'theme/client_material_app.dart';
-import 'widgets/page_entrance.dart';
-import 'theme/theme_library.dart';
-import 'theme/theme_config.dart';
-import 'theme/theme_assets.dart';
+import 'widgets/server/server_setup_dialog.dart';
+import 'widgets/settings/settings_panel.dart';
+import 'widgets/workspace/plugin_action_icon.dart';
+import 'widgets/workspace/plugin_workspace.dart';
+import 'workspace_sync.dart';
+import 'workspace_window.dart';
 
 class EkdysClient extends StatefulWidget {
   const EkdysClient({
@@ -72,7 +72,7 @@ class EkdysClient extends StatefulWidget {
   final ClientBridge bridge;
   final ThemeLibrary? themes;
   final PresentationPreferences? preferences;
-  final SharedPreferencesAsync? accountStorage;
+  final AccountPreferences? accountStorage;
   final bool startRuntime;
   final Set<AccountCapability> accountCapabilities;
   final ScreenPrivacy? screenPrivacy;
@@ -954,7 +954,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _accountConnection = AccountConnection(
       capabilities: widget.accountCapabilities,
       runtime: bridge.runtime,
-      storage: widget.accountStorage,
+      storage: widget.accountStorage ?? SystemPreferences(),
     )..addListener(_accountChanged);
     bridge.account = _accountConnection;
     bridge.notificationLabels = () {

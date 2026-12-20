@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart' show ChangeNotifier, ThemeMode;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'l10n/messages.g.dart' show ClientLanguage, clientLanguagesByTag;
 import 'navigation/navigation_folder.dart';
+import 'preferences.dart';
 import 'shortcuts.dart';
 import 'theme/theme_config.dart';
 
@@ -63,37 +63,26 @@ class PresentationPreferences extends ChangeNotifier {
   bool _disposed = false;
 
   static Future<PresentationPreferences> load({
-    SharedPreferencesAsync? storage,
+    required DisplayPreferences storage,
   }) async {
-    final store = storage ?? SharedPreferencesAsync();
-    final preferences = PresentationPreferences(
-      persist: (key, value) => switch (value) {
-        final List<String> ids => store.setStringList(key, ids),
-        final String text => store.setString(key, text),
-        final bool enabled => store.setBool(key, enabled),
-        final double width => store.setDouble(key, width),
-        _ => throw ArgumentError.value(key),
-      },
-    );
+    final preferences = PresentationPreferences(persist: storage.write);
     try {
-      final values = await store.getAll(
-        allowList: {
-          _badgesKey,
-          _pluginStatusKey,
-          _hiddenNavigationKey,
-          _languageKey,
-          _modeKey,
-          _screenPrivacyKey,
-          _sidebarKey,
-          _sidebarHiddenKey,
-          _conversationsKey,
-          _editorKey,
-          _orderKey,
-          _foldersKey,
-          _pinnedKey,
-          _keymapKey,
-        },
-      );
+      final values = await storage.read({
+        _badgesKey,
+        _pluginStatusKey,
+        _hiddenNavigationKey,
+        _languageKey,
+        _modeKey,
+        _screenPrivacyKey,
+        _sidebarKey,
+        _sidebarHiddenKey,
+        _conversationsKey,
+        _editorKey,
+        _orderKey,
+        _foldersKey,
+        _pinnedKey,
+        _keymapKey,
+      });
       preferences._hiddenPluginStatus = _hiddenIds(values[_pluginStatusKey]);
       preferences._hiddenBadges = _hiddenIds(values[_badgesKey]);
       preferences._hiddenNavigation = _hiddenIds(values[_hiddenNavigationKey]);

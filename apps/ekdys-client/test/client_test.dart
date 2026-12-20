@@ -3,42 +3,43 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:ekdys_client/bridge/plugin_progress.dart';
-import 'package:ekdys_client/theme/theme_config.dart';
-import 'package:ekdys_client/theme/theme_package.dart';
-import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/bundled_cli_command.dart';
-import 'package:ekdys_client/bridge/plugin_library.dart';
-import 'package:ekdys_client/bridge/plugin_inspection.dart';
-import 'package:ekdys_client/bridge/plugin_metadata.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
-import 'package:ekdys_client/bridge/cli_connection.dart';
-import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/bridge/plugin_attachments.dart';
+import 'package:ekdys_client/bridge/plugin_inspection.dart';
+import 'package:ekdys_client/bridge/plugin_library.dart';
+import 'package:ekdys_client/bridge/plugin_metadata.dart';
+import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/local_image.dart';
-import 'package:ekdys_client/platform/attachment_picker.dart';
-import 'package:ekdys_client/platform/plugin_file_picker.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
+import 'package:ekdys_client/platform/attachment_picker.dart';
+import 'package:ekdys_client/platform/plugin_file_picker.dart';
+import 'package:ekdys_client/preferences.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/screen_privacy.dart';
 import 'package:ekdys_client/shortcuts.dart';
+import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/theme/theme_config.dart';
+import 'package:ekdys_client/theme/theme_library.dart';
+import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:ekdys_client/widgets/account/account_entry.dart';
+import 'package:ekdys_client/widgets/file_drop_target.dart';
+import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
+import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:ekdys_client/widgets/plugins/add_plugin_dialog.dart';
 import 'package:ekdys_client/widgets/plugins/plugin_drop_target.dart';
-import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
-import 'package:ekdys_client/widgets/file_drop_target.dart';
-import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:ekdys_client/widgets/plugins/plugin_list_card.dart';
 import 'package:ekdys_client/widgets/plugins/plugin_manager_panel.dart';
-import 'package:ekdys_client/widgets/workspace/plugin_workspace.dart';
-import 'package:ekdys_client/widgets/workspace/plugin_input_field.dart';
 import 'package:ekdys_client/widgets/workspace/plugin_attachment_panel.dart';
+import 'package:ekdys_client/widgets/workspace/plugin_input_field.dart';
+import 'package:ekdys_client/widgets/workspace/plugin_workspace.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
@@ -46,39 +47,28 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image_codec;
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/client_theme.dart';
-import 'support/keyboard.dart';
-import 'support/widget_screenshots.dart';
 import 'support/drag.dart';
+import 'support/keyboard.dart';
 import 'support/server_connection.dart';
+import 'support/widget_screenshots.dart';
 
-class _PreferenceStore implements SharedPreferencesAsync {
+class _PreferenceStore implements DisplayPreferences {
   final values = <String, Object>{};
+  Set<String>? requested;
 
   @override
-  Future<Map<String, Object?>> getAll({Set<String>? allowList}) async => {
-    for (final entry in values.entries)
-      if (allowList == null || allowList.contains(entry.key))
-        entry.key: entry.value,
-  };
+  Future<Map<String, Object?>> read(Set<String> keys) async {
+    requested = keys;
+    return {
+      for (final entry in values.entries)
+        if (keys.contains(entry.key)) entry.key: entry.value,
+    };
+  }
 
   @override
-  Future<void> setString(String key, String value) async => values[key] = value;
-
-  @override
-  Future<void> setStringList(String key, List<String> value) async =>
-      values[key] = value;
-
-  @override
-  Future<void> setBool(String key, bool value) async => values[key] = value;
-
-  @override
-  Future<void> setDouble(String key, double value) async => values[key] = value;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Future<void> write(String key, Object value) async => values[key] = value;
 }
 
 class _WorkspaceBridge extends ClientBridge {
@@ -3284,6 +3274,10 @@ void main() {
       }
 
       final settings = await load();
+      expect(store.requested, contains('appearance.locale-tag'));
+      expect(store.requested, isNot(contains('appearance.theme-catalog')));
+      expect(store.requested, isNot(contains('account.recent-logins')));
+      expect(store.requested, isNot(contains('server.public-profile')));
       expect(settings.language, isNull);
       final language = ClientStrings.resolve(const Locale('zh'))
           .selectedLanguage;

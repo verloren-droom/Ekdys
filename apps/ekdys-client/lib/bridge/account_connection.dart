@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_avatar.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../preferences.dart';
 import '../sha256.dart';
 import 'account_platform.dart';
 import 'cli_connection.dart';
@@ -123,9 +123,8 @@ final class AccountConnection extends ChangeNotifier {
   AccountConnection({
     required this.runtime,
     required this.capabilities,
-    SharedPreferencesAsync? storage,
-  }) {
-    _storage = storage;
+    required AccountPreferences storage,
+  }) : _preferences = storage {
     if (supported) _platform.setMethodCallHandler(_handle);
   }
 
@@ -159,9 +158,7 @@ final class AccountConnection extends ChangeNotifier {
   final CliConnection runtime;
   late final _profiles = _ServerProfiles(runtime);
   late final devices = AccountDevices(this);
-  SharedPreferencesAsync? _storage;
-  SharedPreferencesAsync get _preferences =>
-      _storage ??= SharedPreferencesAsync();
+  final AccountPreferences _preferences;
   bool get serverAvailable => runtime.serverProfileAvailable;
   bool get canCheck => !_disposed && serverAvailable && !runtime.busy && !busy;
   bool get canConnect => canCheck && id == null;
@@ -172,7 +169,7 @@ final class AccountConnection extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _closing;
   Future<bool>? _profileTask;
-  late final _history = _LoginHistory(() => _preferences);
+  late final _history = _LoginHistory(_preferences);
   String? _submittedLoginName;
   bool _nativeBusy = false;
   Completer<void>? _backgroundRead;

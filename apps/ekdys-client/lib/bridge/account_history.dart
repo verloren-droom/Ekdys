@@ -12,10 +12,9 @@ typedef RecentLogin = ({
 
 /// Stores public hints only. Adapter capabilities filter the picker, never a write.
 final class _LoginHistory {
-  _LoginHistory(this._storage);
+  _LoginHistory(this._preferences);
 
-  final SharedPreferencesAsync Function() _storage;
-  SharedPreferencesAsync get _preferences => _storage();
+  final AccountPreferences _preferences;
   static const _recentAccountKey = 'account.recent-id';
   static const _recentLoginsKey = 'account.recent-logins';
   static const _recentLoginLimit = 8;
