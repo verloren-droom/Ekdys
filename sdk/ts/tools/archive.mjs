@@ -50,7 +50,12 @@ export async function writeArchive(path, files, executable) {
     const hash = createHash("sha256");
     const output = createWriteStream(path, { flags });
     await pipeline(chunks, createGzip({ strategy }), async function* (stream) {
+      // RFC 1952 byte 9 records the build host. Mark it unknown before hashing
+      // so the same archive has the same digest on every supported system.
+      let osByte = 9;
       for await (const chunk of stream) {
+        if (osByte >= 0 && osByte < chunk.length) chunk[osByte] = 255;
+        osByte -= chunk.length;
         hash.update(chunk);
         yield chunk;
       }

@@ -55,7 +55,9 @@ test("the bundled CLI initializes, builds and packs an npm project without exter
     plugin: project.name, version: project.version,
     packages: [{ target: "client", asset, packageSha256: receipt.sha256, archiveSha256: receipt.archiveSha256 }],
   });
-  assert.deepEqual(await readFile(join(release, asset)), await readFile(join(cwd, "first/ekdys-plugin.tar.gz")));
+  const archive = await readFile(join(release, asset));
+  assert.equal(archive[9], 255, "gzip must not identify the build host");
+  assert.deepEqual(archive, await readFile(join(cwd, "first/ekdys-plugin.tar.gz")));
   run("build", "--replace");
   assert.deepEqual(JSON.parse(run("pack", target, "second")), receipt);
   assert.deepEqual(await readFile(join(cwd, "first/ekdys-plugin.tar.gz")),
@@ -103,6 +105,7 @@ test("pack compresses repetitive resources within the host expansion budget", as
   }));
   const receipt = JSON.parse(execFileSync(process.execPath, [tool, "pack", "client", "out"], { cwd }));
   const archive = await readFile(join(cwd, "out/ekdys-plugin.tar.gz"));
+  assert.equal(archive[9], 255, "the fallback compressor must also omit the build host");
   assert.equal(createHash("sha256").update(archive).digest("hex"), receipt.archiveSha256);
   assert.ok(gunzipSync(archive).length <= archive.length * 128);
   assert.ok(archive.length < mask.length);

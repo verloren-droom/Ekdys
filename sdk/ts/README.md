@@ -44,7 +44,7 @@ npm 将本地包的相对路径写入 `package.json` 和 `package-lock.json`，�
 - `init` 自动填写两个协议版本。最小源码清单为 `{"formatVersion":1,"apiVersion":1,"permissions":[]}`。预览和构建均校验声明的版本，缺失或不支持时会提示错误。SDK 分别从 `src/client` 和 `src/server` 读取 `plugin.ts` 或 `plugin.js`，每端只选一个。构建后自动写入 `target`、`main: "plugin.js"` 及资源表。`package.json` 的 `main` 供 npm 模块使用，插件无需填写。
 - `resources/` 由两个目标共用，与目标目录下的资源文件名应当互异。各端把译文放进 `i18n/<语言标识>/<分组>.json`，例如 `i18n/zh/workspace.json`。开发预览和构建自动检查译文、生成类型和导航标题。入口用 `import { i18n } from "./i18n/messages.js"` 访问 `i18n.base`、`i18n.select(tag)` 和 `i18n.overrides(render)`。
 
-运行 `npm run build` 生成可直接安装的 `dist/<包名>-v<版本>/<目标>/`，并在同级 `release/` 中生成各目标的 `.tar.gz` 和 `checksums.json`，其中包括包和归档各自的 SHA-256。本地项目可省略 `repository`。可通过 `--output DIRECTORY` 指定路径。初始化生成的 `npm run build` 使用 `--replace`，重复构建成功后替换上次的输出。直接运行 `ekdys-plugin build` 默认要求新目录。已有完整安装清单和 `plugin.js` 时，运行 `npx --no-install ekdys-plugin pack SOURCE OUTPUT` 生成本地目录、`ekdys-plugin.tar.gz` 和两项 SHA-256 摘要。
+运行 `npm run build` 生成可直接安装的 `dist/<包名>-v<版本>/<目标>/`，并在同级 `release/` 中生成各目标的 `.tar.gz` 和 `checksums.json`，其中包括包和归档各自的 SHA-256。SDK 和插件归档统一文件顺序、时间戳及 gzip 系统标识，避免构建主机信息改变摘要。本地项目可省略 `repository`。可通过 `--output DIRECTORY` 指定路径。初始化生成的 `npm run build` 使用 `--replace`，重复构建成功后替换上次的输出。直接运行 `ekdys-plugin build` 默认要求新目录。已有完整安装清单和 `plugin.js` 时，运行 `npx --no-install ekdys-plugin pack SOURCE OUTPUT` 生成本地目录、`ekdys-plugin.tar.gz` 和两项 SHA-256 摘要。
 
 填写 GitHub 仓库 HTTPS 地址后，SDK 默认使用名称最后一段作为发布标识。需要自定义发布标识时，在地址末尾加上 `#release=自定义标识`，标识使用小写英文、数字和连字符。也可在初始化时传入 `--repository https://github.com/OWNER/REPO`。示例会生成 `dist/hello-v0.1.0/release/`。将其中的归档和 `checksums.json` 上传到 `plugin-hello-v0.1.0` Release，向用户提供标签页链接。
 
