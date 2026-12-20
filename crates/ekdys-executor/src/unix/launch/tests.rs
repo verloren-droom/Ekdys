@@ -10,13 +10,15 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
     time::Duration,
 };
+
+#[path = "../../../../../tests/support/fault_worker.rs"]
+mod fault_worker;
 
 const WAIT: Duration = Duration::from_secs(5);
 const SOURCE: &str = "globalThis.handle = input => input;";
@@ -62,21 +64,8 @@ impl Directory {
     }
 
     fn command(&self, mode: &str, name: &str) -> WorkerCommand {
-        static PYTHON: OnceLock<PathBuf> = OnceLock::new();
-        let python = PYTHON.get_or_init(|| {
-            let output = Command::new("python3")
-                .args(["-c", "import sys; print(sys.executable)"])
-                .output()
-                .unwrap();
-            assert!(output.status.success());
-            PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
-        });
-        assert!(python.is_absolute());
-        let mut command = WorkerCommand::new(python);
-        command
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/worker.py"))
-            .arg(mode)
-            .arg(self.0.join(name));
+        let mut command = fault_worker::fixture(mode);
+        command.arg(self.0.join(name));
         command
     }
 }

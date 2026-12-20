@@ -10,13 +10,16 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
+
+#[path = "../../../tests/support/fault_worker.rs"]
+mod fault_worker;
+use fault_worker::fixture;
 
 const SOURCE: &str = "globalThis.handle = input => input;";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -256,29 +259,6 @@ fn interactive_final_cancellation_preserves_private_host_failure_without_logging
     let encoded = serde_json::to_string(&failure).unwrap();
     assert!(!encoded.contains("private") && !encoded.contains("callback detail"));
     assert!(encoded.len() < 1024 && report.cleanup_finished_us.is_some());
-}
-
-fn python() -> &'static Path {
-    static PYTHON: OnceLock<PathBuf> = OnceLock::new();
-    PYTHON
-        .get_or_init(|| {
-            let output = Command::new("python3")
-                .args(["-c", "import sys; print(sys.executable)"])
-                .output()
-                .expect("Python 3 is required for the local executor fault fixtures");
-            assert!(output.status.success());
-            let executable = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-            assert!(executable.is_absolute());
-            executable
-        })
-        .as_path()
-}
-
-fn fixture(mode: &str) -> WorkerCommand {
-    let mut command = WorkerCommand::new(python());
-    command.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/worker.py"));
-    command.arg(mode);
-    command
 }
 
 fn run(mode: &str) -> Result<String, ExecutorError> {

@@ -1,8 +1,6 @@
 """Synthetic worker faults for the executor's local protocol/lifecycle tests."""
 
-import json
 import os
-import struct
 import sys
 import time
 
@@ -18,12 +16,22 @@ WORKER_REPORT = {
 }
 mode = sys.argv[1]
 if len(sys.argv) > 2:
-    # Test-owned metadata only; this is not application/plugin persistence.
-    from pathlib import Path
-    pid_path = Path(sys.argv[2])
-    temporary = pid_path.with_suffix(".new")
-    temporary.write_text(str(os.getpid()), encoding="ascii")
-    temporary.replace(pid_path)
+    # Record the process before loading the protocol helpers. The parent
+    # must never see a partial PID when it checks cancellation and reaping.
+    pid_path = sys.argv[2]
+    temporary = pid_path + ".new"
+    with open(temporary, "w", encoding="ascii") as output:
+        output.write(str(os.getpid()))
+    os.replace(temporary, pid_path)
+
+if mode == "no-read":
+    time.sleep(30)
+    sys.exit(0)
+if mode == "exit":
+    sys.exit(7)
+
+import json
+import struct
 
 
 def finish_output():
@@ -44,11 +52,6 @@ def emit(kind="ok", data="null", **extra):
     emit_bytes(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 
-if mode == "no-read":
-    time.sleep(30)
-    sys.exit(0)
-if mode == "exit":
-    sys.exit(7)
 if mode == "early-oversized-header":
     emit_bytes(b"", declared=MAX_FRAME + 1)
     # Keep the peer alive so this tests frame rejection during request
@@ -262,8 +265,9 @@ elif mode == "read-then-hang":
 elif mode == "response-eof-then-exit":
     emit(data=request["input"], worker=WORKER_REPORT)
     finish_output()
-    ready = pid_path.with_suffix(".ready")
-    release = pid_path.with_suffix(".release")
+    from pathlib import Path
+    ready = Path(pid_path).with_suffix(".ready")
+    release = Path(pid_path).with_suffix(".release")
     ready.write_text("response EOF", encoding="ascii")
     deadline = time.monotonic() + 5
     while not release.exists():
@@ -275,7 +279,8 @@ elif mode in ("response-then-hang", "response-eof-then-hang"):
     if mode == "response-eof-then-hang":
         finish_output()
     if len(sys.argv) > 3:
-        Path(sys.argv[3]).write_text("response flushed", encoding="ascii")
+        with open(sys.argv[3], "w", encoding="ascii") as marker:
+            marker.write("response flushed")
     time.sleep(30)
 elif mode == "response-then-fail":
     emit()

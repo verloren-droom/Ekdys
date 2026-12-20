@@ -3,11 +3,13 @@
 use ekdys_cli::host::widget::{WidgetSession, WidgetSnapshot};
 use ekdys_cli::host::{CallError, execute_authorized};
 use ekdys_core::{Capability, Consent, Host, Manifest};
-use ekdys_executor::{Cancellation, DeadlineStage, ExecutorError};
+use ekdys_executor::{Cancellation, DeadlineStage, ExecutorError, WorkerCommand};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
+#[path = "../../../tests/support/fault_worker.rs"]
+mod fault_worker;
 #[path = "support/worker.rs"]
 mod worker_artifact;
 const TTL: Duration = Duration::from_secs(30);
@@ -49,7 +51,7 @@ fn enabled() -> (Host, String) {
 fn evaluate(host: &Host, id: &str, source: &str, input: &str) -> Result<String, CallError> {
     let payload = execute_authorized(host, id, Capability::Echo, || {
         ekdys_executor::execute(
-            ekdys_executor::WorkerCommand::new(worker_artifact::executable()),
+            WorkerCommand::new(worker_artifact::executable()),
             source,
             input,
             Duration::from_secs(1),
@@ -318,22 +320,12 @@ fn counter_session_recovers_from_timeout_then_requires_a_new_session_after_revoc
     assert_eq!(vm_error.deadline_report(), None);
     assert_counter(&host, &session, 1, 2);
 
-    let python = Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .expect("Python 3 is required for the local worker deadline fixture");
-    assert!(python.status.success());
-    let python = PathBuf::from(String::from_utf8(python.stdout).unwrap().trim());
-    assert!(python.is_absolute());
+    let command = fault_worker::fixture("response-eof-then-hang");
     let pending = session.action(&host, 2, "increment").unwrap();
     let mut observed = None;
     let deadline_error = session
         .dispatch(&host, pending, |input| {
             let payload = execute_authorized(&host, &id, Capability::Echo, || {
-                let mut command = ekdys_executor::WorkerCommand::new(&python);
-                command
-                    .arg(root().join("crates/ekdys-executor/tests/fixtures/worker.py"))
-                    .arg("response-eof-then-hang");
                 ekdys_executor::execute(
                     command,
                     &good,
