@@ -207,7 +207,14 @@ final class AccountConnection extends ChangeNotifier {
   String? get id => _id;
   ServerManagement? _management;
   ServerManagement? get management => _management;
-  bool get administrator => id != null && _management != null;
+
+  void _replaceManagement(ServerManagement? next) {
+    final previous = _management;
+    _management = next;
+    previous?._logos.clear();
+  }
+
+  bool get administrator => id != null && management != null;
   bool get administratorProfile => _selection?.reference.administrator == true;
   bool get canSignIn =>
       supported &&
@@ -245,7 +252,7 @@ final class AccountConnection extends ChangeNotifier {
     }
     _active = null;
     _id = null;
-    _management = null;
+    _replaceManagement(null);
     _clearProfile();
   }
 
@@ -703,7 +710,7 @@ final class AccountConnection extends ChangeNotifier {
         when response.length == 2 && _accountId.hasMatch(value)) {
       _validateTraffic(sample);
       _clearProfile();
-      _management = null;
+      _replaceManagement(null);
       _id = value;
     } else {
       throw const FormatException('account_response_invalid');
@@ -830,9 +837,9 @@ final class AccountConnection extends ChangeNotifier {
           'status': final Map status,
         }
         when response.length == 3 && _accountId.hasMatch(user)) {
-      _management = ServerManagement._(this, status);
+      _replaceManagement(ServerManagement._(this, status));
       _clearProfile();
-      _mailboxAddress = _management!.status['accountMailbox'] as String?;
+      _mailboxAddress = management!.status['accountMailbox'] as String?;
       _id = user;
     } else {
       throw const FormatException('account_response_invalid');

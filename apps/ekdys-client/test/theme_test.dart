@@ -49,7 +49,7 @@ void main() {
             id: 'example.notes',
             label: 'Notes',
             size: 24,
-            logo: bytes,
+            logo: bytes == null ? null : ValueNotifier<Uint8List?>(bytes),
           ),
         ),
       );

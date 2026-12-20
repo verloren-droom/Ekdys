@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
@@ -28,7 +29,7 @@ class NavigationItem {
 
   final String id;
   final IconData? icon;
-  final Uint8List? logo;
+  final ValueListenable<Uint8List?>? logo;
   final String label;
   final VoidCallback onPressed;
   final bool selected;
@@ -58,7 +59,7 @@ class NavigationGraphic extends StatelessWidget {
   final String id;
   final String label;
   final IconData? icon;
-  final Uint8List? logo;
+  final ValueListenable<Uint8List?>? logo;
   final double size;
 
   @override
@@ -93,15 +94,20 @@ class NavigationGraphic extends StatelessWidget {
               ),
             ),
           );
-    final bytes = logo;
-    final defaultGraphic = bytes == null
+    final source = logo;
+    final defaultGraphic = source == null
         ? fallback
-        : Image.memory(
-            bytes,
-            width: size,
-            height: size,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => fallback,
+        : ValueListenableBuilder<Uint8List?>(
+            valueListenable: source,
+            builder: (_, bytes, _) => bytes == null
+                ? fallback
+                : Image.memory(
+                    bytes,
+                    width: size,
+                    height: size,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => fallback,
+                  ),
           );
     final path = ClientAppearance.of(context).images[id];
     return path == null

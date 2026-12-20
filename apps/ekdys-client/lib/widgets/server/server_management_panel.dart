@@ -95,8 +95,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
   bool _editing = false;
   String _publicationDigest = '';
   String _pluginQuery = '';
-  final _logos = <String, Uint8List?>{};
-  int? _logoSession;
 
   @override
   void initState() {
@@ -106,46 +104,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _service();
       });
-    }
-  }
-
-  Future<void> _loadLogos(AccountConnection connection, Map status) async {
-    final session = connection.session;
-    if (_logoSession != session) _logos.clear();
-    _logoSession = session;
-    final generation = status['generation'];
-    if (generation is! int || generation <= 0) return;
-    final selected = <String, (ServerPluginRole, ServerPluginPackage)>{};
-    for (final raw in [status['packageSelection'], status['packageTarget']]) {
-      if (raw == null) continue;
-      final packages = ServerPluginSelection.parse(raw);
-      for (final role in ServerPluginRole.values) {
-        final package = packages[role];
-        if (package != null && package.hasLogo) {
-          selected[package.sha256] = (role, package);
-        }
-      }
-    }
-    _logos.removeWhere((key, _) => !selected.containsKey(key));
-    for (final (role, package) in selected.values) {
-      if (!mounted ||
-          widget.page != ClientPage.serverPlugins ||
-          connection.session != session ||
-          connection.management?.status['generation'] != generation) {
-        return;
-      }
-      if (_logos.containsKey(package.sha256)) continue;
-      final bytes = await connection.management?.pluginLogo(
-        role,
-        package,
-        generation,
-      );
-      if (!mounted ||
-          connection.session != session ||
-          connection.management?.status['generation'] != generation) {
-        return;
-      }
-      setState(() => _logos[package.sha256] = bytes);
     }
   }
 
@@ -320,9 +278,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         ServerManagementAction.stop => s.applicationServiceStopped,
       };
     });
-    if (widget.page == ClientPage.serverPlugins) {
-      await _loadLogos(widget.connection, result);
-    }
   }, refresh: action == ServerManagementAction.status);
 
   Future<void> _publish({
@@ -357,9 +312,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       _notice = s.serverPluginPublished;
       _publicationDigest = '';
     });
-    if (widget.page == ClientPage.serverPlugins) {
-      await _loadLogos(widget.connection, result);
-    }
   });
 
   Widget _administration(AdministrationTarget target) {
@@ -992,6 +944,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     final s = widget.strings;
     final theme = Theme.of(context);
     final iconLabel = widget.pluginLabel?.call(package.name) ?? package.name;
+    final logo = widget.connection.management?.pluginLogo(role, package);
     final phase = _pluginPermissionTarget == (role, package.sha256)
         ? _pluginPermissionStage
         : null;
@@ -1012,9 +965,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
             child: NavigationGraphic(
               id: package.name,
               label: iconLabel,
-              logo: _logoSession == widget.connection.session
-                  ? _logos[package.sha256]
-                  : null,
+              logo: logo,
               size: 24,
             ),
           ),
@@ -1154,9 +1105,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                     strings: s,
                     name: package.name,
                     iconLabel: iconLabel,
-                    logo: _logoSession == widget.connection.session
-                        ? _logos[package.sha256]
-                        : null,
+                    logo: logo,
                     version: package.version,
                     details: Future.value((
                       author: package.author,

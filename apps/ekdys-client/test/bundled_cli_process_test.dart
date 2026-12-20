@@ -120,6 +120,9 @@ void main() {
       List<Object?>? parked;
       var sequence = 0;
       var reads = 0;
+      final operations = <String>[];
+      final firstLogo = Completer<void>();
+      final releaseLogo = Completer<void>();
       var watches = 0;
       var stops = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -140,6 +143,12 @@ void main() {
             await reader.close();
             expect(request['session'], hello['session']);
             expect(request['sequence'], ++sequence);
+            operations.add(request['operation'] as String);
+            if (request['operation'] == 'plugin_logo' &&
+                !firstLogo.isCompleted) {
+              firstLogo.complete();
+              await releaseLogo.future;
+            }
             frames.add(encodeFrame({'sequence': sequence, 'status': 'ready'}));
             return null;
           case 'watchExit':
@@ -176,23 +185,40 @@ void main() {
 
       final first = connection();
       await first.connect(first.executable);
-      expect((await first.request('plugin_list', {}))['sequence'], 1);
-      expect(await first.parkForTray(), isTrue);
+      final loading = first.readPluginLogo('a' * 64, () => true);
+      await firstLogo.future;
+      expect(first.busy, isFalse);
+      var wanted = true;
+      final stale = first.readPluginLogo('b' * 64, () => wanted);
+      final queued = first.readPluginLogo('c' * 64, () => true);
+      final foreground = first.request('plugin_list', {});
+      expect(first.busy, isTrue);
+      wanted = false;
+      releaseLogo.complete();
+      expect((await loading)?['sequence'], 1);
+      expect((await foreground)['sequence'], 2);
+      expect(await stale, isNull);
+      expect((await queued)?['sequence'], 3);
+      expect(operations, ['plugin_logo', 'plugin_list', 'plugin_logo']);
+      final last = first.readPluginLogo('d' * 64, () => true);
+      final parking = first.parkForTray();
+      expect((await last)?['sequence'], 4);
+      expect(await parking, isTrue);
       await first.close();
       expect(stops, 0);
       expect(watches, 1);
-      expect(reads, 2);
+      expect(reads, 5);
 
       final next = connection();
       await next.connect(next.executable);
       expect(next.processId, 42);
       expect(next.status, RuntimeStatus.ready);
-      expect(reads, 2);
-      expect((await next.request('plugin_list', {}))['sequence'], 2);
+      expect(reads, 5);
+      expect((await next.request('plugin_list', {}))['sequence'], 5);
       await next.close();
       expect(stops, 1);
       expect(watches, 2);
-      expect(reads, 3);
+      expect(reads, 6);
     },
   );
 

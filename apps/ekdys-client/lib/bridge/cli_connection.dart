@@ -78,6 +78,7 @@ class CliConnection extends ChangeNotifier {
   bool _disposed = false;
   bool _cleanupFailed = false;
   Completer<void>? _waitingForIdle;
+  Completer<void>? _backgroundRead;
   bool busy = false;
   RuntimeStatus status = RuntimeStatus.disconnected;
   BundledCliCommand? _bundledCommands;
@@ -426,12 +427,64 @@ class CliConnection extends ChangeNotifier {
     List<Uint8List> body = const [],
     void Function(PluginProgress)? onProgress,
   }) async {
+    // Optional image reads use the same framed pipe. Reserve the next
+    // foreground turn before waiting so another image cannot overtake it.
+    if (busy || status != RuntimeStatus.ready) {
+      throw StateError('gui_runtime_unavailable');
+    }
+    final generation = _generation;
+    busy = true;
+    try {
+      _changed();
+      if (_backgroundRead case final read?) await read.future;
+      if (generation != _generation) throw StateError('gui_request_cancelled');
+      return await _exchange(operation, fields, body, onProgress);
+    } finally {
+      if (generation == _generation) busy = false;
+      _changed();
+    }
+  }
+
+  Future<Map<String, dynamic>?> readPluginLogo(
+    String sha256,
+    bool Function() wanted,
+  ) async {
+    final generation = _generation;
+    while (wanted() &&
+        generation == _generation &&
+        !_disposed &&
+        status == RuntimeStatus.ready) {
+      if (busy) {
+        await (_waitingForIdle ??= Completer<void>()).future;
+      } else if (_backgroundRead case final read?) {
+        await read.future;
+      } else {
+        final pending = _backgroundRead = Completer<void>();
+        try {
+          return await _exchange(
+            'plugin_logo',
+            {'sha256': sha256},
+            const [],
+            null,
+          );
+        } finally {
+          if (identical(_backgroundRead, pending)) _backgroundRead = null;
+          pending.complete();
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _exchange(
+    String operation,
+    Map<String, dynamic> fields,
+    List<Uint8List> body,
+    void Function(PluginProgress)? onProgress,
+  ) async {
     final child = _process;
     final reader = _reader;
-    if (status != RuntimeStatus.ready ||
-        busy ||
-        child == null ||
-        reader == null) {
+    if (status != RuntimeStatus.ready || child == null || reader == null) {
       throw StateError('gui_runtime_unavailable');
     }
     if (_sequence == _maxSequence ||
@@ -442,7 +495,6 @@ class CliConnection extends ChangeNotifier {
       await close(preserveFailure: true);
       throw StateError('gui_request_invalid');
     }
-    busy = true;
     final generation = _generation;
     final sequence = ++_sequence;
     final initial = onProgress == null ? null : PluginStage.initial(operation);
@@ -452,7 +504,6 @@ class CliConnection extends ChangeNotifier {
         progress = (stage: initial, received: null, total: null);
         onProgress!(progress);
       }
-      _changed();
       if (generation != _generation) throw StateError('gui_request_cancelled');
       final response =
           await (() async {
@@ -513,9 +564,6 @@ class CliConnection extends ChangeNotifier {
         await close(preserveFailure: true);
       }
       rethrow;
-    } finally {
-      if (generation == _generation) busy = false;
-      _changed();
     }
   }
 
@@ -554,25 +602,28 @@ class CliConnection extends ChangeNotifier {
     if (custody != PluginRuntimeCustody.resumable || busy || _opening) {
       return false;
     }
-    final child = _process;
-    if (child == null) {
-      await _cleanup;
-      return !_cleanupFailed && _process == null && !_opening;
-    }
-    final reader = _reader;
-    final session = _session;
-    final cliVersion = version;
-    if (child is! BundledCliProcess ||
-        status != RuntimeStatus.ready ||
-        reader == null ||
-        !reader.atFrameBoundary ||
-        session == null ||
-        cliVersion == null ||
-        _sequence == _maxSequence) {
-      return false;
-    }
+    final generation = _generation;
     busy = true;
     try {
+      if (_backgroundRead case final read?) await read.future;
+      if (generation != _generation) return false;
+      final child = _process;
+      if (child == null) {
+        await _cleanup;
+        return !_cleanupFailed && _process == null && !_opening;
+      }
+      final reader = _reader;
+      final session = _session;
+      final cliVersion = version;
+      if (child is! BundledCliProcess ||
+          status != RuntimeStatus.ready ||
+          reader == null ||
+          !reader.atFrameBoundary ||
+          session == null ||
+          cliVersion == null ||
+          _sequence == _maxSequence) {
+        return false;
+      }
       if (!await child.park(_sequence, {
             'version': 1,
             'session': session,
@@ -595,13 +646,14 @@ class CliConnection extends ChangeNotifier {
       await reader.close();
       return true;
     } finally {
-      busy = false;
+      if (generation == _generation) busy = false;
       _changed();
     }
   }
 
   Future<void> close({bool preserveFailure = false}) {
     ++_generation;
+    _backgroundRead = null;
     cancelServerProfileCheck();
     _publicProfileCheck = null;
     final publicProfile = _publicProfileRun;

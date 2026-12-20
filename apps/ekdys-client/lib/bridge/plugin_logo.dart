@@ -1,4 +1,82 @@
-import 'dart:typed_data';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+/// Each owner keeps stable handles only for its current verified packages.
+final class PluginLogos<K extends Object> {
+  final _entries = <K, _PluginLogo>{};
+
+  ValueListenable<Uint8List?> source(
+    K key,
+    Future<Uint8List?> Function(bool Function() wanted) read,
+  ) => _entries.putIfAbsent(key, () => _PluginLogo(read));
+
+  void retainWhere(bool Function(K key) keep) {
+    for (final key in _entries.keys.where((key) => !keep(key)).toList()) {
+      _entries.remove(key)?.retire();
+    }
+  }
+
+  void clear() => retainWhere((_) => false);
+}
+
+/// A shared read, started only if the image is still mounted after the frame.
+/// The owner retires it when the verified package or session changes.
+final class _PluginLogo extends ChangeNotifier
+    implements ValueListenable<Uint8List?> {
+  _PluginLogo(this._read);
+
+  Uint8List? _value;
+  @override
+  Uint8List? get value => _value;
+
+  final Future<Uint8List?> Function(bool Function() wanted) _read;
+  bool _retired = false;
+  bool _loading = false;
+
+  bool get _wanted => !_retired && hasListeners;
+
+  @override
+  void addListener(VoidCallback listener) {
+    final first = !hasListeners;
+    super.addListener(listener);
+    if (first && !_loading && !_retired) {
+      _loading = true;
+      unawaited(Future<void>.delayed(Duration.zero, _load));
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      if (!_wanted) return;
+      final bytes = await _read(() => _wanted);
+      if (_wanted && bytes != null) {
+        _value = bytes;
+        notifyListeners();
+      }
+    } on Exception {
+      // A missing or invalid optional image uses the localized initial.
+    } on StateError {
+      // A closing CLI can cancel this frame while a view is being removed.
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) _value = null;
+  }
+
+  void retire() {
+    _retired = true;
+    if (_value != null) {
+      _value = null;
+      notifyListeners();
+    }
+  }
+}
 
 /// The host displays only a bounded static PNG from a verified package.
 Uint8List? decodePluginLogo(Object? encoded) {

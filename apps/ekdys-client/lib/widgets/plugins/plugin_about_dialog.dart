@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -52,7 +53,7 @@ Future<void> showPluginAbout(
   required ClientStrings strings,
   required String name,
   required String iconLabel,
-  Uint8List? logo,
+  ValueListenable<Uint8List?>? logo,
   required String version,
   required Future<PluginAbout> details,
   String? sha256,

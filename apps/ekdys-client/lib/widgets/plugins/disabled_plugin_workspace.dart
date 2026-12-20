@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../strings.dart';
@@ -17,7 +18,7 @@ class DisabledPluginWorkspace extends StatelessWidget {
 
   final String id;
   final String title;
-  final Uint8List? logo;
+  final ValueListenable<Uint8List?>? logo;
   final ClientStrings strings;
   final VoidCallback? onOpenManagement;
 

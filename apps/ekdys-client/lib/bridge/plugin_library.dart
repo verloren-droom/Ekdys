@@ -102,7 +102,13 @@ typedef PluginSelection = ({
 
 /// Presents the installed packages managed by the private CLI connection.
 class PluginLibrary extends ChangeNotifier {
-  PluginLibrary(this.runtime);
+  PluginLibrary(this.runtime) {
+    runtime.addListener(_runtimeChanged);
+  }
+
+  void _runtimeChanged() {
+    if (runtime.status != RuntimeStatus.ready) _logos.clear();
+  }
 
   final CliConnection runtime;
   final _progress = ValueNotifier<PluginProgress?>(null);
@@ -118,8 +124,25 @@ class PluginLibrary extends ChangeNotifier {
   LocalPluginUpdateChecker? get localUpdateChecker =>
       available ? null : runtime.localPluginUpdateChecker;
   List<InstalledPlugin> items = const [];
-  final _logos = <String, Uint8List?>{};
-  Uint8List? logo(InstalledPlugin plugin) => _logos[plugin.sha256];
+  final _logos = PluginLogos<String>();
+
+  ValueListenable<Uint8List?>? logo(InstalledPlugin plugin) {
+    if (!plugin.hasLogo || _disposed || !available || !items.contains(plugin)) {
+      return null;
+    }
+    final digest = plugin.sha256;
+    return _logos.source(digest, (wanted) async {
+      final response = await runtime.readPluginLogo(digest, wanted);
+      if (response == null || !wanted()) return null;
+      if (!exactFields(response, {'sequence', 'status', 'sha256', 'png'}) ||
+          response['status'] != 'plugin_logo' ||
+          response['sha256'] != digest) {
+        throw const FormatException('plugin_library_response_invalid');
+      }
+      return decodePluginLogo(response['png']);
+    });
+  }
+
   final _availableUpdates = <String>{};
   bool hasUpdate(InstalledPlugin plugin) =>
       _availableUpdates.contains(plugin.sha256);
@@ -136,22 +159,13 @@ class PluginLibrary extends ChangeNotifier {
   Future<void> _read() async {
     try {
       final response = await runtime.request('plugin_list', const {});
+      if (_disposed) return;
       _applyList(response);
-      _logos.removeWhere(
-        (key, _) => !items.any((item) => item.hasLogo && item.sha256 == key),
-      );
-      for (final item in items) {
-        if (!item.hasLogo || _logos.containsKey(item.sha256)) continue;
-        final result = await runtime.request('plugin_logo', {
-          'sha256': item.sha256,
-        });
-        if (!exactFields(result, {'sequence', 'status', 'sha256', 'png'}) ||
-            result['status'] != 'plugin_logo' ||
-            result['sha256'] != item.sha256) {
-          throw const FormatException('plugin_library_response_invalid');
-        }
-        _logos[item.sha256] = decodePluginLogo(result['png']);
-      }
+      final withLogo = {
+        for (final item in items)
+          if (item.hasLogo) item.sha256,
+      };
+      _logos.retainWhere(withLogo.contains);
       _catalogReadFailed = false;
     } catch (_) {
       items = const [];
@@ -437,6 +451,8 @@ class PluginLibrary extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    runtime.removeListener(_runtimeChanged);
+    _logos.clear();
     _progress.dispose();
     super.dispose();
   }

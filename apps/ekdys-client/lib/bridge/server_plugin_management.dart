@@ -14,6 +14,15 @@ Map<String, Object?> decodePluginCommand(
 }
 
 extension ServerPluginManagement on ServerManagement {
+  bool _hasPackage(
+    ServerPluginRole role,
+    String digest, {
+    required bool includeTarget,
+  }) =>
+      (_status['packageSelection'] as Map?)?[role.name]?['sha256'] == digest ||
+      includeTarget &&
+          (_status['packageTarget'] as Map?)?[role.name]?['sha256'] == digest;
+
   Future<T?> _pluginRequest<T>(
     ServerPluginRole role,
     ServerPluginPackage package,
@@ -23,14 +32,10 @@ extension ServerPluginManagement on ServerManagement {
     required bool mayCommit,
     required T Function(Map<String, Object?> response) accept,
   }) async {
-    final status = _status;
-    if ((operation != 'plugin-logo' && status['state'] != 'ready') ||
-        status['generation'] != generation ||
-        ((status['packageSelection'] as Map?)?[role.name]?['sha256'] !=
-                package.sha256 &&
-            (operation != 'plugin-logo' ||
-                (status['packageTarget'] as Map?)?[role.name]?['sha256'] !=
-                    package.sha256))) {
+    final logo = operation == 'plugin-logo';
+    if ((!logo && _status['state'] != 'ready') ||
+        _status['generation'] != generation ||
+        !_hasPackage(role, package.sha256, includeTarget: logo)) {
       throw PlatformException(code: 'management_plugin_changed');
     }
     final target = {
@@ -43,32 +48,56 @@ extension ServerPluginManagement on ServerManagement {
         operation: fields.isEmpty ? target : {'target': target, ...fields},
       },
       mayCommit: mayCommit,
+      background: logo,
       accept: accept,
     );
   }
 
-  Future<Uint8List?> pluginLogo(
+  ValueListenable<Uint8List?>? pluginLogo(
+    ServerPluginRole role,
+    ServerPluginPackage package,
+  ) {
+    final generation = _status['generation'] as int;
+    if (!package.hasLogo ||
+        generation <= 0 ||
+        _connection.management != this ||
+        !_hasPackage(role, package.sha256, includeTarget: true)) {
+      return null;
+    }
+    return _logos.source((role, package.sha256), (wanted) async {
+      while (wanted() && _connection.management == this) {
+        if (_connection.busy) {
+          await (_connection._channelChange ??= Completer<void>()).future;
+        } else if (_connection._backgroundRead case final pending?) {
+          await pending.future;
+        } else {
+          return _readLogo(role, package, generation);
+        }
+      }
+      return null;
+    });
+  }
+
+  Future<Uint8List?> _readLogo(
     ServerPluginRole role,
     ServerPluginPackage package,
     int generation,
-  ) async {
-    return _pluginRequest<Uint8List?>(
-      role,
-      package,
-      generation,
-      'plugin-logo',
-      const {},
-      mayCommit: false,
-      accept: (result) {
-        if (result.length != 3 ||
-            result['state'] != 'plugin_logo' ||
-            result['sha256'] != package.sha256) {
-          throw const FormatException('account_response_invalid');
-        }
-        return decodePluginLogo(result['png']);
-      },
-    );
-  }
+  ) => _pluginRequest<Uint8List?>(
+    role,
+    package,
+    generation,
+    'plugin-logo',
+    const {},
+    mayCommit: false,
+    accept: (result) {
+      if (result.length != 3 ||
+          result['state'] != 'plugin_logo' ||
+          result['sha256'] != package.sha256) {
+        throw const FormatException('account_response_invalid');
+      }
+      return decodePluginLogo(result['png']);
+    },
+  );
 
   Future<ServerPluginReview?> reviewPlugin(
     ServerPluginRole role,
@@ -184,7 +213,7 @@ extension ServerPluginManagement on ServerManagement {
             next['state'] != 'ready') {
           throw const FormatException('account_response_invalid');
         }
-        _status = next;
+        _replaceStatus(next);
       },
     );
   }

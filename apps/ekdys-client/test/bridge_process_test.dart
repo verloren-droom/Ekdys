@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -366,8 +367,18 @@ globalThis.handle = (input) => {
       await bridge.library.installSelection(candidate, packageDigest);
       expect(bridge.library.error, isNull);
       expect(stages, installStages);
-      expect(bridge.library.logo(bridge.library.items.single), image);
+      final logo = bridge.library.logo(bridge.library.items.single)!;
+      expect(logo.value, isNull);
+      final loaded = Completer<Uint8List>();
+      void observe() {
+        if (logo.value case final bytes?) loaded.complete(bytes);
+      }
+
+      logo.addListener(observe);
+      expect(await loaded.future.timeout(const Duration(seconds: 5)), image);
       await bridge.library.uninstall(bridge.library.items.single);
+      expect(logo.value, isNull);
+      logo.removeListener(observe);
     }
   }, skip: skip);
 

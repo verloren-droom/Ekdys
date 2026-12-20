@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ekdys_client/bridge/account_connection.dart';
+import 'package:ekdys_client/bridge/server_plugin_selection.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/server/profile_moderation.dart';
@@ -70,6 +71,84 @@ void main() {
       expect(await connection.signIn({}), isTrue);
       management = connection.management!;
     });
+
+    test(
+      'only requested logos run and foreground refresh cancels stale reads',
+      () async {
+        Map<String, Object?> package(String name, String digest) => {
+          'name': name,
+          'version': '0.1.1',
+          'sha256': digest,
+          'packageBytes': 1024,
+          'hasLogo': true,
+        };
+        final selection = {
+          'application': package('test.chat-ts', 'a' * 64),
+          'extension': package('test.auto-reply', 'b' * 64),
+        };
+        final selected = ServerPluginSelection.parse(selection);
+        final current = {...status, 'packageSelection': selection};
+        respond = (action) async {
+          expect(action, 'status');
+          return current;
+        };
+        await management.service(ServerManagementAction.status);
+        final app = management.pluginLogo(
+          ServerPluginRole.application,
+          selected.application!,
+        )!;
+        final extension = management.pluginLogo(
+          ServerPluginRole.extension,
+          selected.extension!,
+        )!;
+        expect(
+          management.pluginLogo(
+            ServerPluginRole.application,
+            selected.application!,
+          ),
+          same(app),
+        );
+        final started = Completer<void>();
+        final finish = Completer<void>();
+        final requests = <Object>[];
+        respond = (action) async {
+          requests.add(action);
+          if (action == 'status') return {...current, 'generation': 2};
+          expect(action, {
+            'plugin-logo': {
+              'role': 'application',
+              'sha256': 'a' * 64,
+              'generation': 1,
+            },
+          });
+          started.complete();
+          await finish.future;
+          return {'state': 'plugin_logo', 'sha256': 'a' * 64, 'png': null};
+        };
+        void observe() {}
+        app.addListener(observe);
+        await started.future;
+        extension.addListener(observe);
+        await Future<void>.delayed(Duration.zero);
+        expect(connection.busy, isFalse);
+        final refresh = management.service(ServerManagementAction.status);
+        expect(connection.busy, isTrue);
+        finish.complete();
+        await refresh;
+        await Future<void>.delayed(Duration.zero);
+        expect(requests, hasLength(2));
+        expect(requests.last, 'status');
+        expect(
+          management.pluginLogo(
+            ServerPluginRole.application,
+            selected.application!,
+          ),
+          isNot(same(app)),
+        );
+        app.removeListener(observe);
+        extension.removeListener(observe);
+      },
+    );
 
     test(
       'a service fault is visible only while stopped and clears on recovery',

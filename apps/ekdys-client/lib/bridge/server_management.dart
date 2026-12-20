@@ -81,8 +81,19 @@ final class ServerManagement {
     : _status = _parseManagementStatus(status);
 
   final AccountConnection _connection;
+  final _logos = PluginLogos<(ServerPluginRole, String)>();
   Map<String, Object?> _status;
   Map<String, Object?> get status => _status;
+
+  Map<String, Object?> _replaceStatus(Map<String, Object?> next) {
+    final changed = next['generation'] != _status['generation'];
+    _status = next;
+    _logos.retainWhere(
+      (key) => !changed && _hasPackage(key.$1, key.$2, includeTarget: true),
+    );
+    return next;
+  }
+
   bool get applicationConfigured =>
       (_status['packageSelection'] as Map?)?['application'] != null;
   int _pendingRegistrations = 0;
@@ -210,7 +221,7 @@ extension ServerService on ServerManagement {
                 (next['generation'] as int) > (_status['generation'] as int),
         };
         if (!valid) throw const FormatException('account_response_invalid');
-        return _status = next;
+        return _replaceStatus(next);
       },
     );
   }
@@ -231,7 +242,7 @@ extension ServerService on ServerManagement {
             ..['packageSelection'] = _status['packageTarget']
             ..remove('packagePublication')
             ..remove('packageTarget');
-          return _status = Map.unmodifiable(next);
+          return _replaceStatus(Map.unmodifiable(next));
         }
         throw const FormatException('account_response_invalid');
       },

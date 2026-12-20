@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -137,11 +138,25 @@ void main() {
           expect(bridge.error, 'gui_required_permission_missing');
           expect(bridge.runtime.status, RuntimeStatus.ready);
           expect(bridge.runtime.processId, runtimePid);
+
+          // Keep real pipe I/O on the live clock while the test advances the
+          // widget clock through desktop and compact navigation layouts.
+          final logo = bridge.library.logo(bridge.library.items.single)!;
+          final loaded = Completer<void>();
+          void observe() {
+            if (logo.value != null && !loaded.isCompleted) loaded.complete();
+          }
+
+          logo.addListener(observe);
+          addTearDown(() => logo.removeListener(observe));
+          await loaded.future.timeout(const Duration(seconds: 5));
         });
         for (final width in [1100.0, 325.0]) {
           tester.view.physicalSize = Size(width, 700);
           await tester.pumpAndSettle();
           expect(navigation.hitTestable(), findsOneWidget);
+          final logo = bridge.library.logo(bridge.library.items.single)!;
+          expect(find.image(MemoryImage(logo.value!)), findsWidgets);
           await tester.tap(navigation);
           await tester.pumpAndSettle();
           expect(
