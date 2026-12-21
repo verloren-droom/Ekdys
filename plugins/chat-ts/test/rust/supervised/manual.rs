@@ -143,7 +143,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         password: &'a str,
     }
     let admin: Credential<'_> = serde_json::from_slice(&secret).unwrap();
-    let (stream, input) = UnixStream::pair().unwrap();
+    let (stream, input) = crate::supervision::private_channel();
     stream
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();

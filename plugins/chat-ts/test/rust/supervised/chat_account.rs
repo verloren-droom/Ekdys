@@ -108,7 +108,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
     }
     let files_state = crate::accounts::Directory::new();
     let users_state = crate::accounts::Directory::new();
-    let (mut local, child_end) = UnixStream::pair().unwrap();
+    let (mut local, child_end) = crate::supervision::private_channel();
     local
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
@@ -737,13 +737,15 @@ pub(in super::super) fn install_client_plugin(
     package: &Path,
     digest: &str,
 ) {
-    let mut gui = Command::new(cli)
-        .arg("gui")
-        .arg(library)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut gui = crate::supervision::launch(|| {
+        Command::new(cli)
+            .arg("gui")
+            .arg(library)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+    })
+    .unwrap();
     let mut output = gui.stdout.take().unwrap();
     let mut input = gui.stdin.take().unwrap();
     let mut read = || {

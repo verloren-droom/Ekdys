@@ -345,7 +345,7 @@ fn exercise_management(cli: Option<&Path>) {
     let removal = sign_policy(&deployment.fixture, &empty_policy.to_string());
     let mut serve = service_plan(&deployment, revision, &hash, 60);
     let mut plan = serde_json::json!({"serve":serve,"publication":null});
-    let (stream, input) = UnixStream::pair().unwrap();
+    let (stream, input) = crate::supervision::private_channel();
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();

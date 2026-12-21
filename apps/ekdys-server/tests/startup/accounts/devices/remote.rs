@@ -226,7 +226,7 @@ fn start_with_flags(
     mode: &str,
     flags: &[&str],
 ) -> (ChildOwner, BufReader<UnixStream>) {
-    let (mut channel, input) = UnixStream::pair().unwrap();
+    let (mut channel, input) = crate::supervision::private_channel();
     channel
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -420,13 +420,15 @@ pub(crate) fn check_public_profile(cli: &Path, profile: &str) -> serde_json::Val
 }
 
 fn public_profile_request(cli: &Path, profile: &str, verify: bool) -> serde_json::Value {
-    let mut child = Command::new(cli)
-        .args(["gui"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = crate::supervision::launch(|| {
+        Command::new(cli)
+            .arg("gui")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    })
+    .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = child.stdout.take().unwrap();
     let read = |output: &mut std::process::ChildStdout| {

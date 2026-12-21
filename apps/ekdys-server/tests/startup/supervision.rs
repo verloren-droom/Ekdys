@@ -9,6 +9,29 @@ use std::{
 pub(super) const MAX_STDOUT_BYTES: usize = 8_192;
 pub(super) const MAX_STDERR_BYTES: usize = 1_024;
 
+// On Darwin, creating a pipe/socket and marking it close-on-exec are separate
+// operations. An overlapping long-lived child can hold another test's writer
+// open and keep its server waiting for EOF. Never hold admission during I/O.
+pub(super) fn launch<T>(prepare: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    ekdys_executor::with_launch(
+        None,
+        || Ok(()),
+        io::Error::other("startup launch admission unavailable"),
+        prepare,
+    )
+}
+
+/// Prepare both ends before handing either to a command or performing I/O.
+pub(super) fn private_channel() -> (UnixStream, UnixStream) {
+    ekdys_executor::with_descriptor_setup(
+        None,
+        || Ok(()),
+        io::Error::other("startup channel admission unavailable"),
+        UnixStream::pair,
+    )
+    .expect("startup private channel")
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum OutputMode {
     Capture,
@@ -104,17 +127,18 @@ impl ChildOwner {
         stderr: OutputMode,
         stdout_limit: usize,
     ) -> io::Result<Self> {
-        let (stdout, stdout_writer) = Capture::prepare(stdout, stdout_limit, "stdout")?;
-        let (stderr, stderr_writer) = Capture::prepare(stderr, MAX_STDERR_BYTES, "stderr")?;
-        command.stdout(stdout_writer).stderr(stderr_writer);
-        let child = command.spawn()?;
-        // Command retains custom Stdio owners after spawn. Release its writers
-        // so EOF depends only on the child and any actual inherited endpoints.
-        drop(command);
-        Ok(Self {
-            child: Some(child),
-            stdout,
-            stderr,
+        launch(move || {
+            let (stdout, stdout_writer) = Capture::prepare(stdout, stdout_limit, "stdout")?;
+            let (stderr, stderr_writer) = Capture::prepare(stderr, MAX_STDERR_BYTES, "stderr")?;
+            command.stdout(stdout_writer).stderr(stderr_writer);
+            let child = command.spawn()?;
+            // Release the parent's copies before admitting another launch.
+            drop(command);
+            Ok(Self {
+                child: Some(child),
+                stdout,
+                stderr,
+            })
         })
     }
 

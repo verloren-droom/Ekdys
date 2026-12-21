@@ -88,7 +88,7 @@ fn mailbox_process(mode: Mode) {
         Zeroizing::new([31; 32]),
     )
     .unwrap();
-    let (stream, input) = UnixStream::pair().unwrap();
+    let (stream, input) = crate::supervision::private_channel();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

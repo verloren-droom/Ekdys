@@ -353,7 +353,7 @@ fn actual_macos_account_channel_cli_and_server_verify_password_and_logout() {
         let receipt = inspect_public_profile(&cli, &profile);
         assert_eq!(receipt["passwordOnly"], true);
         let digest = receipt["connectionSha256"].as_str().unwrap();
-        let (mut parent, input) = UnixStream::pair().unwrap();
+        let (mut parent, input) = crate::supervision::private_channel();
         parent
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();

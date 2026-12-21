@@ -560,13 +560,15 @@ fn synthetic_tls(directory: &Path) -> Vec<u8> {
 }
 
 fn signal_worker(pid: u32, signal: &str) -> io::Result<bool> {
-    Ok(Command::new("/bin/kill")
-        .arg(signal)
-        .arg(pid.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?
-        .success())
+    let mut child = supervision::launch(|| {
+        Command::new("/bin/kill")
+            .arg(signal)
+            .arg(pid.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    })?;
+    Ok(child.wait()?.success())
 }
 
 struct StoppedWorker<'a> {

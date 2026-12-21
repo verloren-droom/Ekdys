@@ -14,6 +14,32 @@ fn run(script: &str) -> io::Result<(Output, bool)> {
 }
 
 #[test]
+fn startup_child_waits_for_other_descriptor_setup_then_runs_normally() {
+    let (started, ready) = mpsc::sync_channel(0);
+    let (finished, result) = mpsc::channel();
+    let (worker, early) = ekdys_executor::with_descriptor_setup(
+        None,
+        || Ok(()),
+        io::Error::other("descriptor setup unavailable"),
+        || {
+            let worker = thread::spawn(move || {
+                started.send(()).unwrap();
+                finished.send(run("printf ready")).unwrap();
+            });
+            ready.recv_timeout(TIMEOUT).map_err(io::Error::other)?;
+            let early = result.recv_timeout(Duration::from_millis(100));
+            Ok((worker, early))
+        },
+    )
+    .unwrap();
+    worker.join().unwrap();
+    assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+    let (output, timed_out) = result.recv().unwrap().unwrap();
+    assert!(!timed_out && output.status.success());
+    assert_eq!(output.stdout, b"ready");
+}
+
+#[test]
 fn finite_output_reaches_both_budgets_rejects_one_extra_byte_and_recovers() {
     // All commands use shell builtins and own no descendants. The oversized
     // commands retain their output after writing, so EOF cannot hide the fault.
@@ -185,7 +211,7 @@ impl Drop for RetainedOutput {
 #[test]
 fn exited_child_with_an_owned_writer_times_out_releases_output_and_fresh_call_recovers() {
     let normal = run("printf '%s' normal; exit 17");
-    let (reader, writer) = UnixStream::pair().unwrap();
+    let (reader, writer) = private_channel();
     reader.set_nonblocking(true).unwrap();
     let probe = writer.try_clone().unwrap();
     probe
@@ -202,8 +228,7 @@ fn exited_child_with_an_owned_writer_times_out_releases_output_and_fresh_call_re
     holder_command
         .stdout(Stdio::from(OwnedFd::from(writer.try_clone().unwrap())))
         .stderr(Stdio::null());
-    let holder_child = holder_command.spawn().unwrap();
-    drop(holder_command);
+    let holder_child = launch(move || holder_command.spawn()).unwrap();
     let mut retained = RetainedOutput {
         holder: ChildOwner {
             child: Some(holder_child),
@@ -214,14 +239,16 @@ fn exited_child_with_an_owned_writer_times_out_releases_output_and_fresh_call_re
         supervisor: None,
     };
 
-    let (stderr, stderr_writer) =
-        Capture::prepare(OutputMode::Capture, MAX_STDERR_BYTES, "stderr").unwrap();
-    let mut command = shell("printf '%s' completed; printf '%s' diagnostic >&2; exit 17");
-    command
-        .stdout(Stdio::from(OwnedFd::from(writer)))
-        .stderr(stderr_writer);
-    let child = command.spawn().unwrap();
-    drop(command);
+    let (child, stderr) = launch(move || {
+        let (stderr, stderr_writer) =
+            Capture::prepare(OutputMode::Capture, MAX_STDERR_BYTES, "stderr")?;
+        let child = shell("printf '%s' completed; printf '%s' diagnostic >&2; exit 17")
+            .stdout(Stdio::from(OwnedFd::from(writer)))
+            .stderr(stderr_writer)
+            .spawn()?;
+        Ok((child, stderr))
+    })
+    .unwrap();
     let owner = ChildOwner {
         child: Some(child),
         stdout: Capture {

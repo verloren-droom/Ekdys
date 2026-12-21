@@ -49,7 +49,7 @@ impl Protected {
         digest.update(b"Ekdys deployment control files\0\x01");
         digest.update(manifest.as_bytes());
         let hash = hex(digest.finish().as_ref());
-        let (input, reader) = UnixStream::pair().unwrap();
+        let (input, reader) = crate::supervision::private_channel();
         input
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();

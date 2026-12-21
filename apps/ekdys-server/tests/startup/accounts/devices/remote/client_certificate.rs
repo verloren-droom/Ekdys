@@ -79,7 +79,7 @@ fn connect(
         let profile = public_account_profile(&ready, pki, &pin);
         let receipt = inspect_public_profile(cli, &profile);
         let digest = receipt["connectionSha256"].as_str().unwrap();
-        let (mut channel, input) = UnixStream::pair().unwrap();
+        let (mut channel, input) = crate::supervision::private_channel();
         channel
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();

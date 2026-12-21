@@ -78,7 +78,7 @@ fn actual_private_terminal_accounts_reject_revoke_rotate_and_recover() {
             let (server, mut supervisor, ready) = server_for(&directory, &current, &pki, mode);
             hash = management::configure(&cli, &config, &hash, &pki, &ready, index == range.start);
             let original_config = fs::read(&config).unwrap();
-            let (mut channel, input) = UnixStream::pair().unwrap();
+            let (mut channel, input) = crate::supervision::private_channel();
             channel
                 .set_read_timeout(Some(Duration::from_secs(22)))
                 .unwrap();

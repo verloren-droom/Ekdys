@@ -419,7 +419,7 @@ impl Fixture {
 
     fn run_command(&self, mut command: Command, bytes: &[u8], socket_input: bool) -> Output {
         let writer = if socket_input {
-            let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (reader, writer) = crate::supervision::private_channel();
             command.stdin(Stdio::from(OwnedFd::from(reader)));
             Some(Box::new(writer) as Box<dyn Write>)
         } else {

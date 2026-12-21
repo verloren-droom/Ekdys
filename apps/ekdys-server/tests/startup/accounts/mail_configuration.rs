@@ -33,7 +33,7 @@ pub(crate) fn configure_with_keys(
     payload: &[u8],
     approve: bool,
 ) -> (Output, String) {
-    let (receiver, input) = UnixStream::pair().unwrap();
+    let (receiver, input) = crate::supervision::private_channel();
     receiver
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

@@ -173,7 +173,7 @@ fn administer_chat(with_registration: bool) {
         let status = actions.iter().position(|a| *a == Action::Status).unwrap();
         actions.insert(status + 1, Action::Logs(Default::default()));
     }
-    let (stream, input) = UnixStream::pair().unwrap();
+    let (stream, input) = crate::supervision::private_channel();
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();

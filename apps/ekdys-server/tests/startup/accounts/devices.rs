@@ -145,7 +145,7 @@ pub(super) fn start(
     current: &serde_json::Value,
     generation: Option<u64>,
 ) -> (ChildOwner, BufReader<UnixStream>) {
-    let (mut receiver, input) = UnixStream::pair().unwrap();
+    let (mut receiver, input) = crate::supervision::private_channel();
     receiver
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

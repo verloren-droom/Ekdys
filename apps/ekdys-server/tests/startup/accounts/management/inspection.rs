@@ -4,7 +4,8 @@ use super::*;
 #[test]
 #[cfg(not(feature = "media"))]
 fn media_policy_without_component_rejects_before_any_private_terminal_or_file_access() {
-    let out = Command::new(env!("CARGO_BIN_EXE_ekdys-server"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ekdys-server"));
+    command
         .args([
             "setup",
             "users",
@@ -15,10 +16,10 @@ fn media_policy_without_component_rejects_before_any_private_terminal_or_file_ac
             "unopened-users",
             &"c".repeat(64),
         ])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
+        .stdin(Stdio::null());
+    let child = ChildOwner::spawn(command, OutputMode::Capture, OutputMode::Capture).unwrap();
+    let (out, timed_out) = child.finish(Duration::from_secs(5)).unwrap();
+    assert!(!timed_out && !out.status.success());
     assert!(out.stdout.is_empty());
     assert_eq!(out.stderr, b"media_component_unavailable\n");
 }
