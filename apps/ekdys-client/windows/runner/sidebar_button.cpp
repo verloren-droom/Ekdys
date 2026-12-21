@@ -2,6 +2,7 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -11,6 +12,12 @@
 namespace {
 using Value = flutter::EncodableValue;
 using Channel = flutter::MethodChannel<Value>;
+
+template <typename T>
+const T* Field(const flutter::EncodableMap& args, const char* name) {
+  const auto it = args.find(Value(name));
+  return it == args.end() ? nullptr : std::get_if<T>(&it->second);
+}
 
 LRESULT CALLBACK ButtonProc(HWND button, UINT message, WPARAM wparam, LPARAM lparam,
                             UINT_PTR id, DWORD_PTR data) {
@@ -31,73 +38,121 @@ LRESULT CALLBACK ButtonProc(HWND button, UINT message, WPARAM wparam, LPARAM lpa
 }
 }  // namespace
 
-SidebarButton::SidebarButton(HWND window, flutter::BinaryMessenger* messenger)
+SidebarButton::SidebarButton(HWND window, HWND content, flutter::BinaryMessenger* messenger)
     : window_(window),
+      content_(content),
       button_(CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | BS_OWNERDRAW,
                               0, 0, 0, 0, window, nullptr, GetModuleHandleW(nullptr), nullptr)),
       channel_(messenger, "app.ekdys/sidebar", &flutter::StandardMethodCodec::GetInstance()) {
   if (!button_) return;
-  SetWindowSubclass(button_, ButtonProc, 1, reinterpret_cast<DWORD_PTR>(&channel_));
+  if (!SetWindowSubclass(button_, ButtonProc, 1, reinterpret_cast<DWORD_PTR>(&channel_)) ||
+      FAILED(BufferedPaintInit())) {
+    DestroyWindow(button_);
+    button_ = nullptr;
+    return;
+  }
   channel_.SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() != "update") {
       result->NotImplemented();
       return;
     }
-    const auto* args = call.arguments() ? std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
-    if (args) {
-      const auto label = Utf16FromUtf8(std::get<std::string>(args->at(Value("label"))));
-      SetWindowTextW(button_, label.c_str());
-      collapsed_ = std::get<bool>(args->at(Value("hidden")));
-      EnableWindow(button_, std::get<bool>(args->at(Value("enabled"))));
+    const auto* value = call.arguments();
+    if (!value || value->IsNull()) {
+      SetVisible(false);
+      result->Success();
+      return;
     }
-    if (visible_ != (args != nullptr)) {
-      visible_ = args != nullptr;
-      SetWindowPos(window_, nullptr, 0, 0, 0, 0,
-                   SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-      Layout();
-      ShowWindow(button_, visible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+    const auto* args = std::get_if<flutter::EncodableMap>(value);
+    const auto* label = args ? Field<std::string>(*args, "label") : nullptr;
+    const auto* hidden = args ? Field<bool>(*args, "hidden") : nullptr;
+    const auto* enabled = args ? Field<bool>(*args, "enabled") : nullptr;
+    if (!label || !hidden || !enabled) {
+      result->Error("sidebar_invalid");
+      return;
     }
-    InvalidateRect(button_, nullptr, TRUE);
+    collapsed_ = *hidden;
+    EnableWindow(button_, *enabled);
+    if (!SetWindowTextW(button_, Utf16FromUtf8(*label).c_str()) || !SetVisible(true)) {
+      SetVisible(false);
+      result->Error("sidebar_unavailable");
+      return;
+    }
+    InvalidateRect(button_, nullptr, FALSE);
     result->Success();
   });
 }
 
 SidebarButton::~SidebarButton() {
+  if (!button_) return;
   channel_.SetMethodCallHandler(nullptr);
   if (IsWindow(button_)) DestroyWindow(button_);
+  BufferedPaintUnInit();
 }
 
-int SidebarButton::Height() const {
-  return visible_ ? GetSystemMetricsForDpi(SM_CYCAPTION, GetDpiForWindow(window_)) : 0;
+bool SidebarButton::SetVisible(bool visible) {
+  if (visible_ == visible) return true;
+  visible_ = visible;
+  if (!visible) {
+    ShowWindow(button_, SW_HIDE);
+    button_bounds_ = {};
+    const MARGINS margins{};
+    DwmExtendFrameIntoClientArea(window_, &margins);
+  }
+  // Recalculate the client area before placing either child window.
+  if (!SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+                    SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)) {
+    return false;
+  }
+  return !visible || Layout();
 }
 
-void SidebarButton::Layout() {
-  const int height = Height();
-  const MARGINS margins{0, 0, height, 0};
-  DwmExtendFrameIntoClientArea(window_, &margins);
-  MoveWindow(button_, 0, 0, height * 3 / 2, height, TRUE);
+bool SidebarButton::Layout() {
+  const int top = IsZoomed(window_) ? border_ : 0;
+  const RECT bounds{0, top, height_ * 3 / 2, height_};
+  if (IsRectEmpty(&bounds)) return false;
+  if (EqualRect(&bounds, &button_bounds_)) return true;
+  const MARGINS margins{0, 0, height_, 0};
+  if (FAILED(DwmExtendFrameIntoClientArea(window_, &margins)) ||
+      !SetWindowPos(button_, HWND_TOP, bounds.left, bounds.top, bounds.right - bounds.left,
+                    bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+    return false;
+  }
+  // The main window may still be waiting for its first Flutter frame.
+  // Check the child's own visibility, independent of the parent's state.
+  if (!(GetWindowLongPtrW(button_, GWL_STYLE) & WS_VISIBLE)) return false;
+  button_bounds_ = bounds;
+  return true;
 }
 
 void SidebarButton::Draw(const DRAWITEMSTRUCT& item) const {
-  const int height = Height();
-  const auto dc = item.hDC;
+  const int width = item.rcItem.right - item.rcItem.left;
+  const int height = item.rcItem.bottom - item.rcItem.top;
+  // GDI draws with zero alpha. Make the button opaque on the extended frame.
+  HDC dc = nullptr;
+  const auto paint = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, nullptr, &dc);
+  if (!paint) dc = item.hDC;
   const int saved = SaveDC(dc);
-  const int weight = std::max(1, height / 14);
+  const int weight = std::max(1, height_ / 16);
   const auto pen = CreatePen(PS_SOLID, weight, GetSysColor(
       (item.itemState & ODS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-  FillRect(dc, &item.rcItem, GetSysColorBrush(COLOR_BTNFACE));
+  FillRect(dc, &item.rcItem, GetSysColorBrush(
+      (item.itemState & ODS_SELECTED) ? COLOR_BTNFACE : COLOR_WINDOW));
   SelectObject(dc, pen);
   SelectObject(dc, GetStockObject(NULL_BRUSH));
-  const int x = height * 3 / 8;
-  const int y = height / 5;
-  const int line = x + (collapsed_ ? height / 6 : height / 4);
-  const int inset = collapsed_ ? height / 7 : 0;
-  RoundRect(dc, x, y, item.rcItem.right - x, height - y, y, y);
+  const int x = (width - height_ * 3 / 5) / 2;
+  const int y = (height - height_ / 2) / 2;
+  const int line = x + (collapsed_ ? height_ / 7 : height_ / 5);
+  const int inset = collapsed_ ? height_ / 8 : 0;
+  RoundRect(dc, x, y, width - x, height - y, height_ / 5, height_ / 5);
   MoveToEx(dc, line, y + inset, nullptr);
   LineTo(dc, line, height - y - inset);
   if (item.itemState & ODS_FOCUS) DrawFocusRect(dc, &item.rcItem);
   RestoreDC(dc, saved);
   DeleteObject(pen);
+  if (paint) {
+    BufferedPaintSetAlpha(paint, nullptr, 255);
+    EndBufferedPaint(paint, TRUE);
+  }
 }
 
 std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
@@ -107,9 +162,17 @@ std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam,
   switch (message) {
     case WM_NCCALCSIZE:
       if (wparam) {
-        // Keep the system resize borders. Extend only into the caption.
+        // A remaining top non-client strip makes DWM center the caption buttons
+        // in that strip. Keep the other three native borders and reclaim the
+        // entire top inset, including the resize border above the caption.
+        auto& client = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0];
+        const RECT outer = client;
         DefWindowProcW(window_, message, wparam, lparam);
-        reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0].top -= Height();
+        if (!IsIconic(window_)) {
+          height_ = client.top - outer.top;
+          border_ = outer.bottom - client.bottom;
+        }
+        client.top = outer.top;
         return 0;
       }
       break;
@@ -118,14 +181,25 @@ std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam,
       ScreenToClient(window_, &point);
       RECT client{};
       GetClientRect(window_, &client);
-      if (PtInRect(&client, point) && point.y < Height()) {
-        return point.x < Height() * 3 / 2 ? HTCLIENT : HTCAPTION;
+      if (PtInRect(&client, point) && point.y < height_) {
+        if (!IsZoomed(window_) && point.y < border_) {
+          if (point.x < border_) return HTTOPLEFT;
+          if (point.x >= client.right - border_) return HTTOPRIGHT;
+          return HTTOP;
+        }
+        return PtInRect(&button_bounds_, point) ? HTCLIENT : HTCAPTION;
       }
       break;
     }
-    case WM_SIZE:
     case WM_DWMCOMPOSITIONCHANGED:
-      Layout();
+    case WM_SIZE:
+      if (!IsIconic(window_) && !IsRectEmpty(&button_bounds_)) {
+        if (message == WM_DWMCOMPOSITIONCHANGED) button_bounds_ = {};
+        if (!Layout()) {
+          SetVisible(false);
+          channel_.InvokeMethod("unavailable", nullptr);
+        }
+      }
       break;
     case WM_ERASEBKGND: {
       RECT rect{};
@@ -144,6 +218,7 @@ std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam,
     }
     case WM_COMMAND:
       if (reinterpret_cast<HWND>(lparam) == button_ && HIWORD(wparam) == BN_CLICKED) {
+        if (GetFocus() == button_) SetFocus(content_);
         channel_.InvokeMethod("toggle", nullptr);
         return 0;
       }

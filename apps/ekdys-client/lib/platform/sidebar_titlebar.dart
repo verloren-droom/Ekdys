@@ -39,7 +39,13 @@ final class SidebarTitlebar {
   }
 
   Future<void> _handle(MethodCall call) async {
-    if (_owner != this || _requested?.enabled != true) return;
+    if (_owner != this || _requested == null) return;
+    // The host can lose its button while a drag or dialog disables input.
+    if (call.method == 'unavailable') {
+      _fallback();
+      return;
+    }
+    if (_requested?.enabled != true) return;
     switch (call.method) {
       case 'toggle':
         onAction(SidebarAction.toggle);

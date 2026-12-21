@@ -250,6 +250,34 @@ void main() {
   );
 
   testWidgets(
+    'a lost sidebar button falls back during a disabled in-flight refresh',
+    (tester) async {
+      final delayed = Completer<void>();
+      final calls = <Object?>[];
+      final availability = <bool>[];
+      messenger.setMockMethodCallHandler(sidebar, (call) async {
+        calls.add(call.arguments);
+        if (calls.length == 2) await delayed.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(sidebar, null));
+      final current = SidebarTitlebar(
+        (_) => fail('disabled'),
+        availability.add,
+      );
+      addTearDown(current.dispose);
+      current.update(wide: true, label: 'Hide', hidden: false, enabled: true);
+      await tester.pump();
+      current.update(wide: true, label: 'Hide', hidden: false, enabled: false);
+      await send(sidebar, 'unavailable');
+      delayed.complete();
+      await tester.pump();
+      expect(availability, [true, false]);
+      expect(calls, hasLength(3));
+      expect(calls.last, isNull);
+    },
+  );
+  testWidgets(
     'title bar coalesces refreshes, falls back once and releases its handler',
     (tester) async {
       final delayed = Completer<void>();

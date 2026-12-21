@@ -373,6 +373,7 @@ jobs:
           path: |
             client-build.log
             ekdys-installer-*.log
+            ekdys-titlebar-*.png
           if-no-files-found: ignore
           retention-days: 14
   preview-sdk:

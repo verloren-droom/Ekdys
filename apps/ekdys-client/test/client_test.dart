@@ -7676,6 +7676,25 @@ void main() {
     },
     variant: TargetPlatformVariant.desktop(),
   );
+  testWidgets('a failed native title bar leaves a working sidebar toggle', (
+    tester,
+  ) async {
+    const channel = MethodChannel('app.ekdys/sidebar');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'sidebar_unavailable');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(EkdysClient(bridge: ClientBridge()));
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('toggle-navigation'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byType(ClientNavigation), findsNothing);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byType(ClientNavigation), findsOneWidget);
+  });
   testWidgets(
     'sidebar resizes, hides and peeks without stopping the current plugin',
     (tester) async {

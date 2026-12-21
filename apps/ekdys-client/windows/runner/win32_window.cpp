@@ -23,7 +23,7 @@ constexpr const wchar_t kWindowClassName[] = L"EKDYS_MAIN_WINDOW";
 constexpr const wchar_t kPreviewClassName[] = L"EKDYS_PREVIEW_WINDOW";
 constexpr const wchar_t kWorkspaceClassName[] = L"EKDYS_WORKSPACE_WINDOW";
 constexpr UINT kActivateMessage = WM_APP + 45;
-constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW;
+constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 constexpr Win32Window::Size kMinimumContentSize{800, 520};
 
 /// Registry key for app theme preference.
@@ -235,7 +235,7 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       SetWindowPos(hwnd, nullptr, bounds.left, bounds.top,
                    bounds.right - bounds.left, bounds.bottom - bounds.top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
       return 0;
     }
     case WM_SIZE: {

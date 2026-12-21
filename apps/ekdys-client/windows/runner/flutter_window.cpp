@@ -46,7 +46,7 @@ FlutterDesktopPluginRegistrarRef FlutterWindow::GetRegistrarForPlugin(const std:
 void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) {
   RegisterPlugins(this);
   workspaces_ = std::make_shared<WorkspaceWindows>(*this, Engine(), messenger);
-  sidebar_ = std::make_unique<SidebarButton>(GetHandle(), messenger);
+  sidebar_ = std::make_unique<SidebarButton>(GetHandle(), Content(), messenger);
   account_ = std::make_unique<AccountWindow>(GetHandle(), messenger);
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), messenger);
   media_ = std::make_unique<LocalMedia>(Engine(), messenger);

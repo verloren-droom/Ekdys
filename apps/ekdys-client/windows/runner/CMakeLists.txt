@@ -53,7 +53,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_plugin)
-target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "dwmapi.lib" "comctl32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "dwmapi.lib" "comctl32.lib" "uxtheme.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib" "ole32.lib" "uuid.lib" "setupapi.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "windowsapp.lib" "d3d11.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

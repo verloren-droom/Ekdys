@@ -278,44 +278,7 @@ if ($LASTEXITCODE -ne 0 -or $output -notmatch 'state/view/action round trip comp
   throw "Installed Windows worker did not complete an isolated widget round trip: $output"
 }
 $global:LASTEXITCODE = 0
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class EkdysWindow {
-  [StructLayout(LayoutKind.Sequential)]
-  private struct Rect {
-    public int Left, Top, Right, Bottom;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  private struct MonitorInfo {
-    public int Size;
-    public Rect Monitor, Work;
-    public int Flags;
-  }
-  [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
-  [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-  [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
-  [DllImport("user32.dll", ExactSpelling = true)]
-  private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-  public static bool FitsMonitorWorkArea(IntPtr window) {
-    var previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor V2.
-    if (previous == IntPtr.Zero) return false;
-    try {
-      var monitor = MonitorFromWindow(window, 2);
-      var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-      return monitor != IntPtr.Zero && GetMonitorInfoW(monitor, ref info) &&
-        GetWindowRect(window, out var bounds) &&
-        bounds.Left >= info.Work.Left && bounds.Top >= info.Work.Top &&
-        bounds.Right <= info.Work.Right && bounds.Bottom <= info.Work.Bottom;
-    } finally {
-      SetThreadDpiAwarenessContext(previous);
-    }
-  }
-}
-'@
+Add-Type -Path (Join-Path $PSScriptRoot 'EkdysWindow.cs')
 function Wait-EkdysCondition($condition, $failure) {
   $deadline = [Diagnostics.Stopwatch]::StartNew()
   do {
@@ -323,6 +286,35 @@ function Wait-EkdysCondition($condition, $failure) {
     Start-Sleep -Milliseconds 50
   } while ($deadline.Elapsed.TotalSeconds -lt 10)
   throw $failure
+}
+function Test-EkdysTitleBar($window, $phase) {
+  Wait-EkdysCondition {
+    [EkdysWindow]::Sidebar($window) -ne [IntPtr]::Zero
+  } "No enabled title bar sidebar button ($phase)."
+  $button = [EkdysWindow]::Sidebar($window)
+  $size = [EkdysWindow]::CheckTitleBar($window, $button)
+  # Print only the test app's title bar. Do not capture the desktop.
+  $image = [Drawing.Bitmap]::new($size[0], $size[1])
+  try {
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+      $dc = $graphics.GetHdc()
+      try { $painted = [EkdysWindow]::PrintWindow($window, $dc, 2) }
+      finally { $graphics.ReleaseHdc($dc) }
+    } finally { $graphics.Dispose() }
+    if ($painted) {
+      $image.Save((Join-Path $env:GITHUB_WORKSPACE "ekdys-titlebar-$phase.png"), [Drawing.Imaging.ImageFormat]::Png)
+    }
+  } finally { $image.Dispose() }
+  $before = [EkdysWindow]::Label($button)
+  [EkdysWindow]::Click($button)
+  Wait-EkdysCondition {
+    [EkdysWindow]::Sidebar($window) -eq $button -and [EkdysWindow]::Label($button) -cne $before
+  } "Sidebar did not toggle ($phase)."
+  [EkdysWindow]::Click($button)
+  Wait-EkdysCondition {
+    [EkdysWindow]::Sidebar($window) -eq $button -and [EkdysWindow]::Label($button) -ceq $before
+  } "Sidebar did not toggle back ($phase)."
 }
 $launches = @()
 $runtimeLogs = @(1, 2 | ForEach-Object { Join-Path $env:RUNNER_TEMP "ekdys-runtime-stderr-$_.txt" })
@@ -369,6 +361,16 @@ try {
   } 'The installed client did not start its bundled CLI with the plugin library under %APPDATA%\Ekdys.'
   $runtimeChild = Get-CimInstance Win32_Process -Filter $childQuery
   $runtime = Get-Process -Id $runtimeChild.ProcessId
+  Test-EkdysTitleBar $window 'initial'
+  foreach ($command in 3, 9) {
+    if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
+      throw 'Could not maximize or restore the main window.'
+    }
+    Wait-EkdysCondition {
+      [EkdysWindow]::IsZoomed($window) -eq ($command -eq 3)
+    } 'Main window did not finish maximizing or restoring.'
+    Test-EkdysTitleBar $window $(if ($command -eq 3) { 'maximized' } else { 'restored' })
+  }
   python -m scripts.checks.plugin_preview $executable
   if ($LASTEXITCODE -ne 0) { throw 'The independent preview failed while the main window was open.' }
   # Exercise the native minimized state and the hidden state used by the tray.
