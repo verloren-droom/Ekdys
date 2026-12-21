@@ -292,9 +292,9 @@ function Test-EkdysTitleBar($window, $phase) {
     [EkdysWindow]::Sidebar($window) -ne [IntPtr]::Zero
   } "No enabled title bar sidebar button ($phase)."
   $button = [EkdysWindow]::Sidebar($window)
-  $size = [EkdysWindow]::CheckTitleBar($window, $button)
+  $bar = [EkdysWindow]::CheckTitleBar($window, $button)
   # Print only the test app's title bar. Do not capture the desktop.
-  $image = [Drawing.Bitmap]::new($size[0], $size[1])
+  $image = [Drawing.Bitmap]::new($bar.Width, $bar.Height)
   try {
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
@@ -302,8 +302,18 @@ function Test-EkdysTitleBar($window, $phase) {
       try { $painted = [EkdysWindow]::PrintWindow($window, $dc, 2) }
       finally { $graphics.ReleaseHdc($dc) }
     } finally { $graphics.Dispose() }
-    if ($painted) {
-      $image.Save((Join-Path $env:GITHUB_WORKSPACE "ekdys-titlebar-$phase.png"), [Drawing.Imaging.ImageFormat]::Png)
+    if (!$painted) { throw "Could not capture the title bar ($phase)." }
+    $image.Save((Join-Path $env:GITHUB_WORKSPACE "ekdys-titlebar-$phase.png"), [Drawing.Imaging.ImageFormat]::Png)
+    if (!$bar.Maximized) {
+      # Compare with the same window's frame, independent of the system color.
+      $middle = $bar.Width -shr 1
+      $y = $bar.Height -shr 1
+      $top = $image.GetPixel($middle, 0).ToArgb()
+      if ($image.GetPixel($bar.ToggleCenter, 0).ToArgb() -ne $top -or
+          $image.GetPixel($bar.CloseCenter, 0).ToArgb() -ne $top -or
+          $image.GetPixel($bar.LeftEdge, $y).ToArgb() -ne $image.GetPixel($bar.RightEdge, $y).ToArgb()) {
+        throw "A title bar control painted over the window outline ($phase)."
+      }
     }
   } finally { $image.Dispose() }
   $before = [EkdysWindow]::Label($button)

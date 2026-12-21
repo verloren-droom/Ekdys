@@ -16,6 +16,7 @@ class SidebarButton {
  private:
   bool SetVisible(bool visible);
   bool Layout();
+  std::optional<LRESULT> HitTest(LPARAM lparam) const;
   void Draw(const DRAWITEMSTRUCT& item) const;
   HWND window_;
   HWND content_;

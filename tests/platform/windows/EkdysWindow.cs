@@ -43,6 +43,7 @@ public static class EkdysWindow {
                                                   uint flags, uint timeout, out IntPtr result);
   [DllImport("dwmapi.dll")]
   private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect rect, int size);
+  [DllImport("dwmapi.dll")] private static extern int DwmFlush();
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
 
   public static bool FitsMonitorWorkArea(IntPtr window) {
@@ -85,7 +86,8 @@ public static class EkdysWindow {
   // Wait for the system command handler to finish before reading geometry.
   public static void SetMaximized(IntPtr window, bool maximized) {
     Send(window, 0x0112, maximized ? 0xF030 : 0xF120); // WM_SYSCOMMAND
-    if (IsZoomed(window) != maximized)
+    // Frame bounds come from the compositor, after the window's own layout.
+    if (IsZoomed(window) != maximized || DwmFlush() != 0)
       throw new Exception("Main window did not finish maximizing or restoring.");
   }
 
@@ -95,38 +97,63 @@ public static class EkdysWindow {
       throw new Exception($"Title bar hit at ({x},{y}) was {hit}, expected {expected}.");
   }
 
-  public static int[] CheckTitleBar(IntPtr window, IntPtr button) {
+  public sealed class TitleBar {
+    public int Width, Height, LeftEdge, RightEdge, ToggleCenter, CloseCenter;
+    public bool Maximized;
+  }
+
+  public static TitleBar CheckTitleBar(IntPtr window, IntPtr button) {
+    const uint CaptionButtonBounds = 5, ExtendedFrameBounds = 9;
     var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
     if (previous == IntPtr.Zero) throw new Exception("Could not select physical coordinates.");
     try {
       var origin = new Point();
       if (!GetWindowRect(window, out var outer) || !GetClientRect(window, out var client) ||
           !ClientToScreen(window, ref origin) || !GetWindowRect(button, out var toggle) ||
-          DwmGetWindowAttribute(window, 5, out var caption, Marshal.SizeOf<Rect>()) != 0)
+          DwmGetWindowAttribute(window, CaptionButtonBounds, out var caption, Marshal.SizeOf<Rect>()) != 0 ||
+          DwmGetWindowAttribute(window, ExtendedFrameBounds, out var frame, Marshal.SizeOf<Rect>()) != 0)
         throw new Exception("Windows did not report title bar bounds.");
       var middle = new Point { X = client.Width / 2, Y = client.Height / 2 };
       var view = ChildWindowFromPointEx(window, middle, 1);
       if (view == window || !GetWindowRect(view, out var content))
         throw new Exception("No Flutter content below the title bar.");
-      Console.WriteLine($"Maximized={IsZoomed(window)} window={outer} sidebar={toggle} content={content} caption(relative)={caption}");
+      bool maximized = IsZoomed(window);
+      Console.WriteLine($"Maximized={maximized} window={outer} frame={frame} sidebar={toggle} content={content} caption(relative)={caption}");
       // Maximized windows extend all four borders beyond the work area.
       int bottomBorder = outer.Bottom - (origin.Y + client.Height);
-      int visibleTop = origin.Y + (IsZoomed(window) ? bottomBorder : 0);
-      if (origin.Y != outer.Top || toggle.Left != origin.X || toggle.Top != visibleTop ||
-          toggle.Bottom != content.Top || toggle.Height <= 0 || toggle.Width < toggle.Height ||
+      int visibleTop = origin.Y + (maximized ? bottomBorder : 0);
+      int inset = toggle.Top - visibleTop;
+      if (origin.Y != outer.Top || (maximized ? inset != 0 : inset <= 0) ||
+          toggle.Left != origin.X + inset || toggle.Bottom != content.Top - inset ||
+          toggle.Height <= 0 || toggle.Width < toggle.Height ||
           content.Left != origin.X || content.Width != client.Width || content.Bottom != origin.Y + client.Height ||
-          caption.Width <= 0 || caption.Height <= 0 || toggle.Right >= outer.Left + caption.Left)
+          toggle.Left < frame.Left || toggle.Top < frame.Top || content.Right > frame.Right ||
+          caption.Width <= 0 || caption.Height <= 0 || toggle.Right >= outer.Left + caption.Left ||
+          outer.Top + caption.Bottom > content.Top || outer.Left + caption.Right > outer.Right)
         throw new Exception("Sidebar, caption buttons or content are misplaced.");
       int y = toggle.Top + toggle.Height / 2;
-      CheckHit(window, toggle.Left + toggle.Width / 2, y, 1); // HTCLIENT
+      int toggleX = toggle.Left + toggle.Width / 2;
+      int closeX = outer.Left + caption.Left + 5 * caption.Width / 6;
+      CheckHit(window, toggleX, y, 1); // HTCLIENT
       CheckHit(window, origin.X + middle.X, y, 2); // HTCAPTION
-      if (!IsZoomed(window)) CheckHit(window, origin.X + middle.X, origin.Y + 1, 12); // HTTOP
+      if (!maximized) {
+        CheckHit(window, origin.X + middle.X, origin.Y + 1, 12); // HTTOP
+        CheckHit(window, toggleX, visibleTop, 12);
+        CheckHit(window, closeX, visibleTop, 12);
+        CheckHit(window, content.Left - 1, y, 10); // HTLEFT
+        CheckHit(window, content.Right, y, 11); // HTRIGHT
+        CheckHit(window, content.Right, visibleTop, 14); // HTTOPRIGHT
+      }
       // Probe on the same horizontal line as the sidebar icon. A cropped
       // caption can still have valid window handles and a non-empty rectangle.
       int[] buttons = {8, 9, 20}; // HTMINBUTTON, HTMAXBUTTON, HTCLOSE
       for (int i = 0; i < buttons.Length; ++i)
         CheckHit(window, outer.Left + caption.Left + (2 * i + 1) * caption.Width / 6, y, buttons[i]);
-      return new[] {outer.Width, content.Top - outer.Top};
+      return new TitleBar {
+        Width = outer.Width, Height = content.Top - outer.Top, Maximized = maximized,
+        LeftEdge = content.Left - outer.Left - 1, RightEdge = content.Right - outer.Left,
+        ToggleCenter = toggleX - outer.Left, CloseCenter = closeX - outer.Left
+      };
     } finally {
       SetThreadDpiAwarenessContext(previous);
     }

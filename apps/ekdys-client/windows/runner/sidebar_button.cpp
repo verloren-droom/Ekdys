@@ -19,6 +19,18 @@ const T* Field(const flutter::EncodableMap& args, const char* name) {
   return it == args.end() ? nullptr : std::get_if<T>(&it->second);
 }
 
+int FrameStroke(HWND window) {
+  // Windows 11 reports the actual painted border. Older systems expose the
+  // per-DPI border metric, which excludes the invisible resize padding.
+  constexpr DWORD kVisibleFrameBorderThickness = 37;
+  UINT stroke = 0;
+  if (SUCCEEDED(DwmGetWindowAttribute(window, kVisibleFrameBorderThickness,
+                                      &stroke, sizeof(stroke))) && stroke > 0) {
+    return static_cast<int>(stroke);
+  }
+  return GetSystemMetricsForDpi(SM_CYBORDER, GetDpiForWindow(window));
+}
+
 LRESULT CALLBACK ButtonProc(HWND button, UINT message, WPARAM wparam, LPARAM lparam,
                             UINT_PTR id, DWORD_PTR data) {
   auto* channel = reinterpret_cast<Channel*>(data);
@@ -107,8 +119,12 @@ bool SidebarButton::SetVisible(bool visible) {
 }
 
 bool SidebarButton::Layout() {
-  const int top = IsZoomed(window_) ? border_ : 0;
-  const RECT bounds{0, top, height_ * 3 / 2, height_};
+  // Only inset the opaque child. Leaving a strip in WM_NCCALCSIZE would
+  // squeeze the system caption buttons back into that strip.
+  const bool maximized = IsZoomed(window_) != FALSE;
+  const int inset = maximized ? 0 : FrameStroke(window_);
+  const int top = maximized ? border_ : inset;
+  const RECT bounds{inset, top, height_ * 3 / 2 - inset, height_ - inset};
   if (IsRectEmpty(&bounds)) return false;
   if (EqualRect(&bounds, &button_bounds_)) return true;
   const MARGINS margins{0, 0, height_, 0};
@@ -155,8 +171,35 @@ void SidebarButton::Draw(const DRAWITEMSTRUCT& item) const {
   }
 }
 
+std::optional<LRESULT> SidebarButton::HitTest(LPARAM lparam) const {
+  POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+  RECT client{};
+  if (!ScreenToClient(window_, &point) || !GetClientRect(window_, &client)) return std::nullopt;
+  const bool in_caption = point.y >= 0 && point.y < height_;
+  const bool resizable = in_caption && !IsZoomed(window_);
+  // DWM's close-button hit area may include the outer frame. Give the
+  // visible outline and the side resize strips to the window first.
+  if (resizable) {
+    if (point.x < 0) return point.y < border_ ? HTTOPLEFT : HTLEFT;
+    if (point.x >= client.right) return point.y < border_ ? HTTOPRIGHT : HTRIGHT;
+  }
+  LRESULT native = 0;
+  if ((!resizable || point.y >= button_bounds_.top) &&
+      DwmDefWindowProc(window_, WM_NCHITTEST, 0, lparam, &native)) {
+    return native;
+  }
+  if (!in_caption || !PtInRect(&client, point)) return std::nullopt;
+  if (resizable && point.y < border_) {
+    if (point.x < border_) return HTTOPLEFT;
+    if (point.x >= client.right - border_) return HTTOPRIGHT;
+    return HTTOP;
+  }
+  return PtInRect(&button_bounds_, point) ? HTCLIENT : HTCAPTION;
+}
+
 std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
   if (!visible_) return std::nullopt;
+  if (message == WM_NCHITTEST) return HitTest(lparam);
   LRESULT result = 0;
   if (DwmDefWindowProc(window_, message, wparam, lparam, &result)) return result;
   switch (message) {
@@ -176,21 +219,6 @@ std::optional<LRESULT> SidebarButton::HandleMessage(UINT message, WPARAM wparam,
         return 0;
       }
       break;
-    case WM_NCHITTEST: {
-      POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-      ScreenToClient(window_, &point);
-      RECT client{};
-      GetClientRect(window_, &client);
-      if (PtInRect(&client, point) && point.y < height_) {
-        if (!IsZoomed(window_) && point.y < border_) {
-          if (point.x < border_) return HTTOPLEFT;
-          if (point.x >= client.right - border_) return HTTOPRIGHT;
-          return HTTOP;
-        }
-        return PtInRect(&button_bounds_, point) ? HTCLIENT : HTCAPTION;
-      }
-      break;
-    }
     case WM_DWMCOMPOSITIONCHANGED:
     case WM_SIZE:
       if (!IsIconic(window_) && !IsRectEmpty(&button_bounds_)) {
