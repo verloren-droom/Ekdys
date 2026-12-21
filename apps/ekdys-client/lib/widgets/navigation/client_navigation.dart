@@ -402,8 +402,12 @@ class ClientNavigation extends StatelessWidget {
         ),
       );
     }
+    final inset = ((width - NavigationEntry.minimumExtent) / 2).clamp(
+      0.0,
+      12.0,
+    );
     Widget entry(Widget child) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: EdgeInsets.symmetric(horizontal: inset, vertical: 4),
       child: child,
     );
     return SizedBox(

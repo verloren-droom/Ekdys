@@ -4,7 +4,7 @@ import '../navigation/navigation_badge.dart';
 import 'theme_reader.dart';
 
 class NavigationAppearance {
-  static const minSidebarWidth = 72.0;
+  static const minSidebarWidth = 56.0;
   static const maxSidebarWidth = 320.0;
   static const sidebarTitleWidth = 144.0;
 

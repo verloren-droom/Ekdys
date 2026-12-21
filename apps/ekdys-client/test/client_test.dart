@@ -7779,35 +7779,46 @@ void main() {
       );
       await resize.moveBy(const Offset(-99, 0));
       await tester.pumpAndSettle();
-      final resisted = tester.getTopRight(edge).dx;
-      expect(resisted, inExclusiveRange(90, 144));
-      await resize.moveBy(const Offset(-18, 0));
+      expect(tester.getTopRight(edge).dx, 90);
+      await resize.moveBy(const Offset(-34, 0));
       await tester.pumpAndSettle();
       final atLimit = tester.getTopRight(edge).dx;
-      expect(atLimit, inExclusiveRange(resisted - 18, resisted));
+      expect(atLimit, 56);
+      expectAlignedEntries(compact: true);
+      final entry = tester.getRect(
+        find.byKey(const ValueKey('navigation-plugins')),
+      );
+      expect(entry.width, 48);
+      expect(tester.getTopLeft(edge).dx - entry.left, greaterThanOrEqualTo(44));
+      await resize.moveBy(const Offset(-28, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopRight(edge).dx, atLimit);
       await resize.moveBy(const Offset(-1, 0));
+
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(tester.getTopRight(edge).dx, inExclusiveRange(0, atLimit));
+      expect(tester.getSize(find.byType(ClientNavigation)).width, atLimit);
       await tester.pumpAndSettle();
       expect(find.byType(ClientNavigation), findsNothing);
-      await resize.moveBy(const Offset(2, 0));
+      await resize.moveBy(const Offset(12, 0));
       await tester.pumpAndSettle();
       expect(find.byType(ClientNavigation), findsNothing);
-      await resize.moveBy(const Offset(30, 0));
+      await resize.moveBy(const Offset(1, 0));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       final opening = tester.getTopRight(edge).dx;
       await tester.pumpAndSettle();
       expect(opening, inExclusiveRange(0, tester.getTopRight(edge).dx));
       expect(find.byType(ClientNavigation), findsOneWidget);
-      await resize.moveBy(const Offset(-40, 0));
+      expect(tester.getTopRight(edge).dx, 56);
+      await resize.moveBy(const Offset(-13, 0));
       await tester.pumpAndSettle();
       await resize.cancel();
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
       final touch = await tester.startGesture(tester.getCenter(edge));
-      await touch.moveBy(const Offset(-120, 0));
+      await touch.moveBy(const Offset(-162, 0));
       await tester.pump();
       await touch.up();
       await tester.pumpAndSettle();
@@ -7819,7 +7830,10 @@ void main() {
         beforePeek.top,
         greaterThanOrEqualTo(tester.getBottomLeft(toggle).dy),
       );
-      await mouse.moveTo(const Offset(1, 100));
+      await mouse.moveTo(const Offset(4, 100));
+      await tester.pumpAndSettle();
+      expect(find.byType(ClientNavigation), findsNothing);
+      await mouse.moveTo(const Offset(3, 100));
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
       expect(tester.getRect(body), beforePeek);
@@ -7849,16 +7863,19 @@ void main() {
       expect(tester.getSize(find.byType(ClientNavigation)).width, 189);
       await tester.drag(
         edge,
-        const Offset(-117, 0),
+        const Offset(-134, 0),
         kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(ClientNavigation)).width, 72);
+      expect(tester.getSize(find.byType(ClientNavigation)).width, 56);
       expectAlignedEntries(compact: true);
       expect(find.byTooltip('Account'), findsOneWidget);
       expect(bridge.status, BridgeStatus.active);
       expect(find.text('Current plugin'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('account-entry')));
+      final account = tester.getRect(
+        find.byKey(const ValueKey('account-entry')),
+      );
+      await tester.tapAt(Offset(account.left + 43, account.center.dy));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('account-settings')), findsNothing);
       expect(find.byKey(const ValueKey('account-plugins')), findsNothing);
@@ -7976,7 +7993,7 @@ void main() {
           expect(find.text('Plugin running'), findsNothing);
           expect(
             tester.getSize(find.byType(ClientNavigation)).width,
-            size.width < 1040 || size.height < 480 ? 72 : 208,
+            size.width < 1040 || size.height < 480 ? 56 : 208,
           );
           expect(find.byType(NavigationBar), findsNothing);
           final edge = tester.getRect(

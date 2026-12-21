@@ -119,6 +119,8 @@ class NavigationGraphic extends StatelessWidget {
 
 /// Shared geometry keeps icons, avatars and labels on the same navigation grid.
 class NavigationEntry extends StatelessWidget {
+  static const minimumExtent = 48.0;
+
   const NavigationEntry({
     super.key,
     required this.leading,
@@ -166,7 +168,7 @@ class NavigationEntry extends StatelessWidget {
     bool compact = false,
     bool stacked = false,
   }) {
-    if (compact && !stacked) return 48;
+    if (compact && !stacked) return minimumExtent;
     final style = _labelStyle(context, stacked: stacked);
     final labelHeight =
         MediaQuery.textScalerOf(context).scale(style.fontSize!) *
@@ -239,7 +241,7 @@ class NavigationEntry extends StatelessWidget {
       style:
           TextButton.styleFrom(
             minimumSize: Size(
-              48,
+              minimumExtent,
               heightFor(context, compact: compact, stacked: stacked),
             ),
             padding: EdgeInsets.symmetric(

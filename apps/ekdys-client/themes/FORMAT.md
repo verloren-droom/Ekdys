@@ -79,7 +79,7 @@
 | --- | --- |
 | `radius`、`iconSize` | 圆角 0–24，图标 16–28 |
 | `itemWidth` | 底栏按钮宽度 64–104 |
-| `sidebarWidth`、`compactSidebarWidth` | 展开宽度 168–320，收起宽度 72–104 |
+| `sidebarWidth`、`compactSidebarWidth` | 展开宽度 168–320，图标栏宽度 56–104 |
 | `labelSize`、`bottomLabelSize` | 侧栏字号 12–20，底栏字号 11–16 |
 | `animationMs` | 侧栏动画 0–300 毫秒 |
 | `edgeHighlight`、`edgeHighlightWidth` | 侧栏边缘悬停颜色和线宽（1–4）。默认使用当前高亮色，线宽为 2。 |

@@ -17,6 +17,19 @@ import 'support/client_theme.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('compact sidebar accepts a 56 pixel icon rail and wider themes', () {
+    expect(const NavigationAppearance().compactSidebarWidth, 56);
+    for (final width in [56, 80, 104]) {
+      final style = NavigationAppearance.read({'compactSidebarWidth': width});
+      expect(style.compactSidebarWidth, width);
+    }
+    for (final width in [55, 105]) {
+      expect(
+        () => NavigationAppearance.read({'compactSidebarWidth': width}),
+        throwsFormatException,
+      );
+    }
+  });
   testWidgets(
     'Windows text roles share the Chinese fallback and preserve custom fonts',
     (_) async {

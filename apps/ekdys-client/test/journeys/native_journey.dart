@@ -15,6 +15,7 @@ import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/platform/account_platform.dart';
 import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
@@ -675,7 +676,10 @@ Future<void> main() async {
     final sidebarWidth =
         (edge.findRenderObject()! as RenderBox).localToGlobal(Offset.zero).dx +
         edge.size!.width;
-    await resizeEdge('resize-navigation-edge', Offset(72 - sidebarWidth, 0));
+    await resizeEdge(
+      'resize-navigation-edge',
+      Offset(NavigationAppearance.minSidebarWidth - sidebarWidth, 0),
+    );
     await snapshot('EKDYS_COMPACT_IMAGE');
     await resizeEdge('resize-navigation-edge', const Offset(125, 0));
     await bridge.start();

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -35,7 +34,10 @@ class SidebarLayout extends StatefulWidget {
 }
 
 class SidebarLayoutState extends State<SidebarLayout> {
-  static const _edgeWidth = 12.0;
+  static const _edgeWidth = 8.0;
+  static const _peekWidth = 4.0;
+  static const _collapseAt = NavigationAppearance.minSidebarWidth / 2;
+  static const _reopenAt = _collapseAt + 12;
   static const _buttonExtent = 48.0;
   late final _titlebar = SidebarTitlebar(_handleTitlebar, (available) {
     if (mounted && _native != available) setState(() => _native = available);
@@ -43,6 +45,7 @@ class SidebarLayoutState extends State<SidebarLayout> {
   bool _native = false;
   Timer? _leaveTitlebar;
   bool _hovered = false;
+  double _panelWidth = 0;
   double? _dragWidth;
   bool _reopening = false;
 
@@ -99,35 +102,20 @@ class SidebarLayoutState extends State<SidebarLayout> {
 
   void _resize(double value) {
     if (widget.preferences.busy) return;
-    // Keep the gesture alive across the snap. Reopening takes a deliberate
-    // drag back across the grip so small movements cannot toggle it repeatedly.
-    final threshold =
-        NavigationAppearance.minSidebarWidth +
-        (_dragWidth == 0 ? _edgeWidth : 0);
-    final width = value < threshold
+    // Park at the icon rail before hiding. Crossing back needs a deliberate
+    // movement, so pointer jitter cannot switch the sidebar repeatedly.
+    final collapsed = _dragWidth == 0;
+    final width = value < (collapsed ? _reopenAt : _collapseAt)
         ? 0.0
-        : math.min(value, NavigationAppearance.maxSidebarWidth);
+        : value.clamp(
+            NavigationAppearance.minSidebarWidth,
+            NavigationAppearance.maxSidebarWidth,
+          );
     if (_dragWidth == width) return;
     setState(() {
-      _reopening = _dragWidth == 0;
+      _reopening = collapsed;
       _dragWidth = width;
     });
-  }
-
-  double get _panelWidth {
-    final drag = _dragWidth;
-    if (drag == null) return _restingWidth;
-    final start = math.min(
-      _restingWidth,
-      NavigationAppearance.sidebarTitleWidth,
-    );
-    const minimum = NavigationAppearance.minSidebarWidth;
-    if (drag >= start || start == minimum) return math.max(minimum, drag);
-    // Reduce the edge's speed continuously from 1 to 0 near the snap point.
-    // Persist the pointer's target, never the resisted preview width.
-    final target = math.max(minimum, drag);
-    final distance = start - target;
-    return target + distance * distance / (2 * (start - minimum));
   }
 
   Future<void> _finishResize(bool commit) async {
@@ -162,11 +150,15 @@ class SidebarLayoutState extends State<SidebarLayout> {
     final overlay =
         widget.wide && widget.preferences.sidebarHidden && _dragWidth == null;
     final shown = widget.wide && (!_hidden || _hovered);
-    final width = _panelWidth;
-    final visibleWidth =
-        overlay && width < NavigationAppearance.sidebarTitleWidth
-        ? navigation.sidebarWidth
-        : width;
+    // Slide the last visible layout out intact, including when the pointer
+    // is released and the saved width becomes current during the animation.
+    if (shown) {
+      final width = _dragWidth ?? _restingWidth;
+      _panelWidth = overlay && width < NavigationAppearance.sidebarTitleWidth
+          ? navigation.sidebarWidth
+          : width;
+    }
+    final visibleWidth = _panelWidth;
     final animate =
         (_dragWidth == null || _dragWidth == 0 || _reopening) &&
         !MediaQuery.disableAnimationsOf(context);
@@ -179,7 +171,10 @@ class SidebarLayoutState extends State<SidebarLayout> {
                   button &&
                   position.dx < _buttonExtent &&
                   position.dy < _buttonExtent;
-              _hover(overButton || position.dx < (_hovered ? visibleWidth : 6));
+              _hover(
+                overButton ||
+                    position.dx < (_hovered ? visibleWidth : _peekWidth),
+              );
             }
           : null,
       child: TweenAnimationBuilder<double>(
@@ -188,7 +183,7 @@ class SidebarLayoutState extends State<SidebarLayout> {
             ? Duration(milliseconds: navigation.animationMs)
             : Duration.zero,
         curve: Curves.easeOutCubic,
-        child: widget.wide
+        child: widget.wide && visibleWidth > 0
             ? Material(
                 elevation: overlay ? 6 : 0,
                 child: widget.navigation(visibleWidth),
