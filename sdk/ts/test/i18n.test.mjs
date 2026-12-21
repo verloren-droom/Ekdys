@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { isLocaleTag, localizeWidget, matchLocale } from "../dist/ekdys-sdk.js";
 import { bundleScript } from "../tools/bundle.mjs";
 import { readCatalog } from "../tools/catalog.mjs";
+import { writeGenerated } from "../tools/generated.mjs";
 import { localizeNavigation, messageModule, writeDeclarations } from "../tools/messages.mjs";
 
 const fixtures = JSON.parse(await readFile(new URL("../../../tests/fixtures/locales.json", import.meta.url)));
@@ -181,11 +182,29 @@ test("removing the final locale retires only declarations owned by the generator
   await assert.rejects(writeDeclarations(undefined, directory), /changed during generation/);
   for (const tag of ["en", "zh"]) await rm(join(directory, tag), { recursive: true });
   const empty = await readCatalog(directory);
-  await Promise.all([writeDeclarations(empty, directory), writeDeclarations(empty, directory)]);
+  await Promise.all(Array.from({ length: 8 }, () => writeDeclarations(empty, directory)));
   await assert.rejects(stat(path), { code: "ENOENT" });
   await write("messages.d.ts", "handwritten");
   await assert.rejects(writeDeclarations(undefined, directory), /handwritten/);
   assert.equal(await readFile(path, "utf8"), "handwritten");
+});
+
+test("a retiring build preserves a newer declaration or handwritten replacement", async t => {
+  const { directory } = await setup(t);
+  const path = join(directory, "messages.d.ts");
+  for (const handwritten of [false, true]) {
+    await writeGenerated(path, "old");
+    let replacement;
+    await assert.rejects(writeGenerated(path, undefined, {
+      async verify() {
+        if (handwritten) await writeFile(path, "handwritten");
+        else await writeGenerated(path, "new");
+        replacement = await readFile(path);
+        return true;
+      },
+    }), handwritten ? /handwritten file/ : /changed during generation/);
+    assert.deepEqual(await readFile(path), replacement);
+  }
 });
 
 test("invalid manifests, malformed sources and mismatched parameters fail before compilation", async t => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { readExactly, withRegularFile } from "./files.mjs";
+import { fileInfo, readExactly, withRegularFile } from "./files.mjs";
 
 const header = Buffer.from("// Generated from i18n sources. Do not edit.\n");
 const equal = Symbol("unchanged");
@@ -34,7 +34,12 @@ export async function writeGenerated(path, body, { check = false, verify } = {})
   if (!contents) {
     const latest = await current(path);
     if (!latest) return;
-    if (latest !== previous) throw new Error(`${path}: translations changed during generation`);
+    if (latest !== previous) {
+      // An open handle can see a changed ctime after another build unlinks
+      // the same file. Only a still-present replacement is a conflict.
+      if (!await fileInfo(path)) return;
+      throw new Error(`${path}: translations changed during generation`);
+    }
     return removeIfPresent(path);
   }
   const temporary = join(dirname(path), `.${basename(path)}-${randomUUID()}.tmp`);
