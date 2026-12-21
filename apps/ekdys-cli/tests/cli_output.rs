@@ -34,8 +34,7 @@ fn cli_output_failures_return_explicit_errors_and_fresh_instances_recover() {
             "M1 widget probe: state/view/action round trip completed;",
         ),
     ];
-    // Complete and reap every owned child before checking a regression, even on
-    // the old-production run where the first broken stdout panics.
+    // Complete and reap every owned child before reporting the failing case.
     let completed = cases.map(|(arguments, expected)| {
         (
             run(arguments, false, false),
@@ -57,8 +56,13 @@ fn cli_output_failures_return_explicit_errors_and_fresh_instances_recover() {
     ) in completed
     {
         assert!(!normal_timeout && !broken_timeout && !restored_timeout);
-        for output in [normal, restored] {
-            assert!(output.status.success());
+        for (phase, output) in [("initial", normal), ("recovered", restored)] {
+            assert!(
+                output.status.success(),
+                "{phase} {expected:?} exited with {}, stderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
             assert!(output.stderr.is_empty());
             assert!(
                 String::from_utf8(output.stdout)
