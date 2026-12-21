@@ -73,16 +73,24 @@ public static class EkdysWindow {
     return label.ToString();
   }
 
-  private static int Send(IntPtr window, uint message, int data) {
-    if (SendMessageTimeout(window, message, IntPtr.Zero, new IntPtr(data), 2, 2000, out var result) == IntPtr.Zero)
+  private static int Send(IntPtr window, uint message, int wParam = 0, int lParam = 0) {
+    if (SendMessageTimeout(window, message, new IntPtr(wParam), new IntPtr(lParam), 2, 2000, out var result) == IntPtr.Zero)
       throw new Exception($"Window did not respond to message {message:X}.");
     return result.ToInt32();
   }
 
-  public static void Click(IntPtr button) => Send(button, 0x00F5, 0); // BM_CLICK
+  public static void Click(IntPtr button) => Send(button, 0x00F5); // BM_CLICK
+
+  // ShowWindowAsync changes IsZoomed before both child windows have resized.
+  // Wait for the system command handler to finish before reading geometry.
+  public static void SetMaximized(IntPtr window, bool maximized) {
+    Send(window, 0x0112, maximized ? 0xF030 : 0xF120); // WM_SYSCOMMAND
+    if (IsZoomed(window) != maximized)
+      throw new Exception("Main window did not finish maximizing or restoring.");
+  }
 
   private static void CheckHit(IntPtr window, int x, int y, int expected) {
-    int hit = Send(window, 0x0084, (x & 0xffff) | (y << 16)); // WM_NCHITTEST
+    int hit = Send(window, 0x0084, lParam: (x & 0xffff) | (y << 16)); // WM_NCHITTEST
     if (hit != expected)
       throw new Exception($"Title bar hit at ({x},{y}) was {hit}, expected {expected}.");
   }
@@ -101,8 +109,12 @@ public static class EkdysWindow {
       if (view == window || !GetWindowRect(view, out var content))
         throw new Exception("No Flutter content below the title bar.");
       Console.WriteLine($"Maximized={IsZoomed(window)} window={outer} sidebar={toggle} content={content} caption(relative)={caption}");
-      if (origin.Y != outer.Top || toggle.Left != origin.X || toggle.Top < origin.Y ||
+      // Maximized windows extend all four borders beyond the work area.
+      int bottomBorder = outer.Bottom - (origin.Y + client.Height);
+      int visibleTop = origin.Y + (IsZoomed(window) ? bottomBorder : 0);
+      if (origin.Y != outer.Top || toggle.Left != origin.X || toggle.Top != visibleTop ||
           toggle.Bottom != content.Top || toggle.Height <= 0 || toggle.Width < toggle.Height ||
+          content.Left != origin.X || content.Width != client.Width || content.Bottom != origin.Y + client.Height ||
           caption.Width <= 0 || caption.Height <= 0 || toggle.Right >= outer.Left + caption.Left)
         throw new Exception("Sidebar, caption buttons or content are misplaced.");
       int y = toggle.Top + toggle.Height / 2;

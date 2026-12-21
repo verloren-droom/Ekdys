@@ -362,15 +362,10 @@ try {
   $runtimeChild = Get-CimInstance Win32_Process -Filter $childQuery
   $runtime = Get-Process -Id $runtimeChild.ProcessId
   Test-EkdysTitleBar $window 'initial'
-  foreach ($command in 3, 9) {
-    if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
-      throw 'Could not maximize or restore the main window.'
-    }
-    Wait-EkdysCondition {
-      [EkdysWindow]::IsZoomed($window) -eq ($command -eq 3)
-    } 'Main window did not finish maximizing or restoring.'
-    Test-EkdysTitleBar $window $(if ($command -eq 3) { 'maximized' } else { 'restored' })
-  }
+  [EkdysWindow]::SetMaximized($window, $true)
+  Test-EkdysTitleBar $window 'maximized'
+  [EkdysWindow]::SetMaximized($window, $false)
+  Test-EkdysTitleBar $window 'restored'
   python -m scripts.checks.plugin_preview $executable
   if ($LASTEXITCODE -ne 0) { throw 'The independent preview failed while the main window was open.' }
   # Exercise the native minimized state and the hidden state used by the tray.
