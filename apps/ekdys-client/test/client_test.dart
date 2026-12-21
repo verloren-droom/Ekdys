@@ -658,6 +658,9 @@ class _InstallConnection extends CliConnection {
   Map<String, dynamic>? localSelectionRequest;
   Map<String, dynamic>? localInstallRequest;
   List<Uint8List>? archiveBody;
+  List<Uint8List>? borrowedArchive;
+  bool invalidInspection = false;
+  int? discardedSelection;
   String? networkInstallError;
   String? uninstallError;
   bool failList = false;
@@ -704,6 +707,7 @@ class _InstallConnection extends CliConnection {
       return {'sequence': 1, 'status': 'plugin_changed'};
     }
     if (operation == 'plugin_discard_selection') {
+      discardedSelection = fields['selection'] as int;
       return {'sequence': operations.length, 'status': 'plugin_discarded'};
     }
     if (operation == 'plugin_install_selection') {
@@ -717,7 +721,8 @@ class _InstallConnection extends CliConnection {
       expect(body, isEmpty);
     } else if (operation == 'plugin_select_archive') {
       expect(body, hasLength(1));
-      archiveBody = body;
+      borrowedArchive = body;
+      archiveBody = body.map(Uint8List.fromList).toList();
     } else {
       expect(operation, 'plugin_select_files');
       expect(body, hasLength(2));
@@ -725,15 +730,18 @@ class _InstallConnection extends CliConnection {
     return {
       'sequence': operations.length,
       'status': 'plugin_selection',
-      'package': {
-        'name': 'dev.ekdys.chat-ts',
-        'version': '0.1.1',
-        'packageBytes': 74408,
-        'navigationLabel': 'Chat',
-        'navigationLabels': {'zh': '聊天'},
-        'sha256': 'a' * 64,
-        if (operation == 'plugin_select_archive') 'archiveSha256': 'b' * 64,
-      },
+      'package': invalidInspection
+          ? null
+          : {
+              'name': 'dev.ekdys.chat-ts',
+              'version': '0.1.1',
+              'packageBytes': 74408,
+              'navigationLabel': 'Chat',
+              'navigationLabels': {'zh': '聊天'},
+              'sha256': 'a' * 64,
+              if (operation == 'plugin_select_archive')
+                'archiveSha256': 'b' * 64,
+            },
     };
   }
 }
@@ -2636,6 +2644,7 @@ void main() {
         'plugin_list',
       ]);
       expect(runtime.archiveBody, [archive]);
+      expect(runtime.borrowedArchive!.single, [0, 0, 0]);
       expect(runtime.localSelectionRequest, {
         'archiveBytes': 3,
         'sha256': 'b' * 64,
@@ -2925,6 +2934,25 @@ void main() {
       expect(badgeReads, [id]);
       expect(entryReads, [id]);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'an invalid inspection releases the newly allocated CLI selection',
+    () async {
+      final runtime = _InstallConnection()..invalidInspection = true;
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      await expectLater(
+        library.selectDirectory('/fixture'),
+        throwsFormatException,
+      );
+      expect(runtime.operations, [
+        'plugin_select_local',
+        'plugin_discard_selection',
+      ]);
+      expect(runtime.discardedSelection, 1);
     },
   );
 

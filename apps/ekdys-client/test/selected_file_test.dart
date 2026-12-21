@@ -108,6 +108,41 @@ void main() {
     },
   );
 
+  test('a view closed while the native picker releases its sources never receives the files', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var active = true;
+    final inline = Uint8List.fromList([7, 8, 9]);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'releaseAttachmentSources');
+      expect(call.arguments, [42]);
+      active = false;
+      return null;
+    });
+    await expectLater(
+      readAttachmentSources(
+        [
+          {'name': 'note.txt', 'bytes': inline},
+          {'name': 'skip.pdf', 'source': 42},
+        ],
+        maxBytes: null,
+        maxCount: 2,
+        formats: ['txt'],
+        current: () => active,
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          'attachment_expired',
+        ),
+      ),
+    );
+    expect(inline, [0, 0, 0]);
+  });
+
   test('attachment reads start only while the selection still belongs to the active view', () async {
     for (final expiredBeforeLength in [true, false]) {
       final file = _SelectedFile(const Stream.empty(), name: 'note.txt');

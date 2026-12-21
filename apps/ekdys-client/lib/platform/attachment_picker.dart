@@ -1,7 +1,8 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-import '../bridge/plugin_attachments.dart';
+import '../attachment_content.dart';
+import '../attachment_metadata.dart';
 import '../local_attachment.dart';
 import '../local_image.dart' show LocalImageFormat;
 import 'host_channel.dart';
@@ -96,6 +97,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
         );
       }
     }
+    if (!current()) throw const FormatException('attachment_expired');
     return files;
   } catch (_) {
     // Inline payloads can still be waiting behind an expired native source.
@@ -130,18 +132,19 @@ final class AttachmentClipboard {
         true;
   }
 
-  Future<List<LocalAttachment>> paste(
-    PluginAttachments policy,
-    bool Function() current,
-  ) async {
+  Future<List<LocalAttachment>> paste({
+    required int? maxBytes,
+    required List<String> formats,
+    required bool Function() current,
+  }) async {
     final result = await clientChannel.invokeMethod<Object>(
       'pasteLocalAttachment',
     );
     return readAttachmentSources(
       [?result],
-      maxBytes: policy.maxBytes,
+      maxBytes: maxBytes,
       maxCount: 1,
-      formats: policy.formats,
+      formats: formats,
       current: current,
     );
   }
@@ -152,7 +155,8 @@ bool _active() => true;
 Future<List<LocalAttachment>> readDroppedAttachment(
   String path, {
   required bool directory,
-  required PluginAttachments policy,
+  required int? maxBytes,
+  required List<String> formats,
   required bool Function() current,
 }) async {
   if (directory) throw const FormatException('attachment_selection_invalid');
@@ -160,8 +164,8 @@ Future<List<LocalAttachment>> readDroppedAttachment(
     await readAttachmentFile(
       XFile(path),
       current: current,
-      maxBytes: policy.maxBytes,
-      formats: policy.formats,
+      maxBytes: maxBytes,
+      formats: formats,
     ),
   ];
 }
@@ -283,6 +287,7 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
         ),
       );
     }
+    if (!current()) throw const FormatException('attachment_expired');
     return files;
   } catch (_) {
     await Future.wait(files.map((file) => file.clear()));

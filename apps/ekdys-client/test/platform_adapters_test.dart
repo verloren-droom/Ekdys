@@ -64,6 +64,34 @@ void main() {
   );
 
   test(
+    'a late document selection releases its grant before returning',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      var current = true;
+      final events = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        events.add(call.method);
+        if (call.method == 'chooseReviewedDocument') {
+          current = false;
+          return {
+            'name': 'late.txt',
+            'data': Uint8List.fromList([1]),
+            'token': 'grant',
+            'revision': 'before',
+          };
+        }
+        expect(call.method, 'releaseReviewedDocument');
+        expect(call.arguments, 'grant');
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      expect(await ReviewAccess.inPlace.choose(() => current), isNull);
+      expect(await ReviewAccess.copy.choose(() => current), isNull);
+      expect(events, ['chooseReviewedDocument', 'releaseReviewedDocument']);
+    },
+  );
+
+  test(
     'a late window is released without displacing the new window owner',
     () async {
       const channel = MethodChannel('app.ekdys/workspace-window');
@@ -387,6 +415,151 @@ void main() {
       expect(await fresh.ready, isTrue);
       fresh.dispose();
       expect(probes, 2);
+    },
+  );
+
+  testWidgets('rejected drops clear only their own file buffers', (
+    tester,
+  ) async {
+    late int target;
+    final pending = Completer<void>();
+    final deliveries = <Uint8List>[];
+    messenger.setMockMethodCallHandler(drop, (call) async {
+      if (call.method == 'payload') return 'files';
+      target = call.arguments[0] as int;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(drop, null));
+    final registration = FileDropRegistration(
+      region: () => (
+        view: 1,
+        kind: FileDropKind.plugin,
+        rect: const Rect.fromLTWH(0, 0, 80, 48),
+      ),
+      highlight: (_) {},
+      onData: (files, _) async {
+        deliveries.add((files as Map)['archive'] as Uint8List);
+        await pending.future;
+      },
+      onPath: (_, _) => fail('unexpected path'),
+    );
+    addTearDown(registration.dispose);
+    expect(await registration.ready, isTrue);
+    registration.update();
+    await tester.pump();
+    Future<void> reject(int id) async {
+      final encoded = drop.codec.encodeMethodCall(
+        MethodCall('drop', {
+          'id': id,
+          'files': {
+            'manifest': Uint8List.fromList([3]),
+            'source': Uint8List.fromList([4, 5]),
+          },
+        }),
+      );
+      final files =
+          drop.codec.decodeMethodCall(encoded).arguments['files'] as Map;
+      await messenger.handlePlatformMessage(drop.name, encoded, null);
+      expect(files['manifest'], [0]);
+      expect(files['source'], [0, 0]);
+    }
+
+    final accepted = send(drop, 'drop', {
+      'id': target,
+      'files': {
+        'archive': Uint8List.fromList([1, 2]),
+      },
+    });
+    await tester.pump();
+    await reject(target);
+    await reject(target + 1);
+    expect(deliveries.single, [1, 2]);
+    pending.complete();
+    await accepted;
+  });
+
+  testWidgets(
+    'imports borrow drop buffers while attachment owners retain them',
+    (tester) async {
+      late int target;
+      messenger.setMockMethodCallHandler(drop, (call) async {
+        if (call.method == 'payload') return 'files';
+        target = call.arguments[0] as int;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(drop, null));
+      for (final kind in [
+        FileDropKind.theme,
+        FileDropKind.serverProfile,
+        FileDropKind.attachment,
+      ]) {
+        final finish = Completer<void>();
+        late Uint8List received;
+        final registration = FileDropRegistration(
+          region: () =>
+              (view: 1, kind: kind, rect: const Rect.fromLTWH(0, 0, 80, 48)),
+          highlight: (_) {},
+          onData: (files, _) async {
+            received = (files as Map)['file'] as Uint8List;
+            await finish.future;
+          },
+          onPath: (_, _) => fail('unexpected path'),
+        );
+        expect(await registration.ready, isTrue);
+        registration.update();
+        await tester.pump();
+        final delivery = send(drop, 'drop', {
+          'id': target,
+          'files': {
+            'file': Uint8List.fromList([5, 6]),
+          },
+        });
+        await tester.pump();
+        registration.dispose();
+        expect(received, [5, 6]);
+        finish.complete();
+        await delivery;
+        expect(received, kind == FileDropKind.attachment ? [5, 6] : [0, 0]);
+      }
+    },
+  );
+
+  test('invalid plugin files do not retain the selected buffers', () {
+    final source = Uint8List.fromList([9, 8]);
+    final extra = Uint8List.fromList([7]);
+    expect(
+      () => localPluginFiles('fixture', {'source': source, 'extra': extra}),
+      throwsFormatException,
+    );
+    expect(source, [0, 0]);
+    expect(extra, [0]);
+  });
+
+  test(
+    'closing a picker cannot erase an in-flight package or lend it twice',
+    () async {
+      final manifest = Uint8List.fromList([1]);
+      final source = Uint8List.fromList([2, 3]);
+      final selection = localPluginFiles('fixture', {
+        'manifest': manifest,
+        'source': source,
+      });
+      final finish = Completer<void>();
+      final write = selection.withFiles((files) async {
+        await finish.future;
+        expect(files!['manifest'], [1]);
+        expect(files['source'], [2, 3]);
+        throw const FormatException('rejected');
+      });
+      selection.clear();
+      await expectLater(
+        selection.withFiles((_) async {}),
+        throwsFormatException,
+      );
+      finish.complete();
+      await expectLater(write, throwsFormatException);
+      expect(manifest, [0]);
+      expect(source, [0, 0]);
     },
   );
 

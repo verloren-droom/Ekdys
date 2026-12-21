@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:ekdys_client/bridge/bundled_cli_process.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/frames.dart';
-import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

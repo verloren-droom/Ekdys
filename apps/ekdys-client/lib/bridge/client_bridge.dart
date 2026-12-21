@@ -7,6 +7,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../account/account_capability.dart';
+import '../attachment_metadata.dart';
 import '../bounded_json.dart';
 import 'account_connection.dart';
 import 'cli_connection.dart';

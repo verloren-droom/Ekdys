@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import '../bridge/plugin_attachments.dart';
+import '../attachment_content.dart';
+import '../attachment_metadata.dart';
 import 'file_export.dart';
 
 Future<void> saveAttachmentAs(

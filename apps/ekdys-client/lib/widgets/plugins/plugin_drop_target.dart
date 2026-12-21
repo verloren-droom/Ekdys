@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_library.dart';
 import '../../platform/plugin_file_picker.dart';
+import '../../platform/selected_file.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';
@@ -34,7 +35,10 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       !widget.library.runtime.busy;
 
   Future<void> _handle(Object? files, String? name) async {
-    if (!_accepting || !widget.library.available) return;
+    if (!_accepting || !widget.library.available) {
+      clearSelectedBytes(files);
+      return;
+    }
     await _select(() => localPluginFiles(name ?? '', files));
   }
 
@@ -56,7 +60,10 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       );
       return;
     }
-    if (!mounted) return;
+    if (!mounted) {
+      selection.clear();
+      return;
+    }
     setState(() => _installing = true);
     try {
       await showDialog<void>(
@@ -70,6 +77,7 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
         ),
       );
     } finally {
+      selection.clear();
       if (mounted) setState(() => _installing = false);
     }
   }

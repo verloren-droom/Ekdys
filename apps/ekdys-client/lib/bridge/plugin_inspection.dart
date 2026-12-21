@@ -3,10 +3,10 @@ import 'dart:io';
 
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../plugin_package.dart';
 import '../sha256.dart';
 import 'bundled_cli_command.dart';
 import 'plugin_metadata.dart';
-import 'plugin_progress.dart';
 
 typedef PluginInspection = ({
   String name,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
 import '../attachment_content.dart';
+import '../attachment_metadata.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 
@@ -13,10 +14,6 @@ export '../attachment_content.dart'
 
 const attachmentPartChars = attachmentPartBytes ~/ 3 * 4;
 const smallPluginAttachmentBytes = attachmentPartBytes * 4;
-const maxExactInteger = 9007199254740991;
-
-bool validAttachmentLength(Object? bytes) =>
-    bytes is int && bytes > 0 && bytes <= maxExactInteger;
 const maxPluginAttachmentCount = 4;
 
 typedef AttachmentSendProgress = ({
@@ -152,16 +149,6 @@ PluginAttachments parsePluginAttachments(
     maxBytes: value['maxBytes'] as int?,
     maxCount: value['maxCount'] as int,
   );
-}
-
-String checkedAttachmentName(Object? value) {
-  final name = boundedText(value, 64);
-  if (name.startsWith('.') ||
-      name.trim() != name ||
-      RegExp(r'[\\/:*?"<>|]').hasMatch(name)) {
-    throw const FormatException('gui_items_invalid');
-  }
-  return displayTitle(name);
 }
 
 typedef PluginAttachmentKey = ({

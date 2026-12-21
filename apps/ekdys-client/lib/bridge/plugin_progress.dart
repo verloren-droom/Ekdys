@@ -1,8 +1,4 @@
-// These bridge limits mirror package admission in the Rust host.
-const maxPluginManifestBytes = 16 * 1024;
-const maxPluginSourceBytes = 1024 * 1024;
-const maxPluginResourcesBytes = 8 * 1024 * 1024;
-const maxPluginArchiveBytes = 10 * 1024 * 1024;
+import '../plugin_package.dart';
 
 enum PluginStage {
   checking,

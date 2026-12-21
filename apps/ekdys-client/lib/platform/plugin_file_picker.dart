@@ -3,8 +3,9 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-import '../bridge/plugin_progress.dart';
+import '../plugin_package.dart';
 import 'host_channel.dart';
+import 'selected_file.dart';
 
 enum PluginDirectorySelection { path, scoped, folder }
 
@@ -15,12 +16,50 @@ Future<PluginDirectorySelection?> pluginDirectorySelection() async {
       .firstOrNull;
 }
 
-typedef LocalPluginSelection = ({
-  String name,
-  String? path,
-  bool archive,
-  Map<String, Uint8List>? files,
-});
+/// The picker owns the buffers until a single consumer borrows them. A dialog
+/// can close during a CLI write without clearing the bytes under that write.
+final class LocalPluginSelection {
+  LocalPluginSelection._(
+    this.name, {
+    this.path,
+    required this.archive,
+    this._files,
+  });
+
+  final String name;
+  final String? path;
+  final bool archive;
+  Map<String, Uint8List>? _files;
+
+  void clear() {
+    clearSelectedBytes(_files);
+    _files = null;
+  }
+
+  Future<T> withFiles<T>(
+    Future<T> Function(Map<String, Uint8List>? files) read,
+  ) async {
+    var files = _files;
+    _files = null;
+    if (files == null && path == null) {
+      throw const FormatException('package_selection_invalid');
+    }
+    if (files == null && archive) {
+      files = {
+        'archive': await readSelectedPath(
+          path!,
+          limit: maxPluginArchiveBytes,
+          error: 'package_unreadable',
+        ),
+      };
+    }
+    try {
+      return await read(files);
+    } finally {
+      clearSelectedBytes(files);
+    }
+  }
+}
 
 const _pluginFiles = XTypeGroup(
   label: 'Ekdys plugin',
@@ -37,13 +76,15 @@ LocalPluginSelection localPluginPath(String path, {required bool directory}) {
                 .lastOrNull ??
             path
       : file.uri.pathSegments.last;
-  if (directory) return (name: name, path: path, archive: false, files: null);
+  if (directory) {
+    return LocalPluginSelection._(name, path: path, archive: false);
+  }
   if (name == 'plugin.json') {
-    return (name: name, path: file.parent.path, archive: false, files: null);
+    return LocalPluginSelection._(name, path: file.parent.path, archive: false);
   }
   final suffix = name.toLowerCase();
   if (suffix.endsWith('.tar.gz') || suffix.endsWith('.tgz')) {
-    return (name: name, path: path, archive: true, files: null);
+    return LocalPluginSelection._(name, path: path, archive: true);
   }
   throw const FormatException('package_selection_invalid');
 }
@@ -53,7 +94,11 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
       when files.length == 1 &&
           archive.isNotEmpty &&
           archive.length <= maxPluginArchiveBytes) {
-    return (name: name, path: null, archive: true, files: {'archive': archive});
+    return LocalPluginSelection._(
+      name,
+      archive: true,
+      files: {'archive': archive},
+    );
   }
   if (files
       case {
@@ -70,9 +115,8 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
             resources is Uint8List &&
             resources.isNotEmpty &&
             resources.length <= maxPluginResourcesBytes)) {
-      return (
-        name: name,
-        path: null,
+      return LocalPluginSelection._(
+        name,
         archive: false,
         files: {
           'manifest': manifest,
@@ -82,6 +126,7 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
       );
     }
   }
+  clearSelectedBytes(files);
   throw const FormatException('package_selection_invalid');
 }
 
@@ -94,6 +139,7 @@ Future<LocalPluginSelection?> pickLocalPlugin({bool folder = false}) async {
         when selected.length == 2 && name.isNotEmpty) {
       return localPluginFiles(name, files);
     }
+    if (selected is Map) clearSelectedBytes(selected['files']);
     throw const FormatException('package_selection_invalid');
   } on MissingPluginException {
     if (!folder) {

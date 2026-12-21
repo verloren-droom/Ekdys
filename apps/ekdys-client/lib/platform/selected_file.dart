@@ -6,6 +6,18 @@ import 'package:flutter/services.dart';
 import '../local_image.dart' show maxLocalImageBytes;
 import 'host_channel.dart';
 
+/// Native selections are flat maps of buffers and metadata. Only the owner
+/// that rejects or finishes consuming the selection may clear its buffers.
+void clearSelectedBytes(Object? files) {
+  if (files is Uint8List) {
+    files.fillRange(0, files.length, 0);
+  } else if (files is Map) {
+    for (final bytes in files.values.whereType<Uint8List>()) {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+}
+
 Future<Uint8List?> selectAccountAvatar() =>
     selectLocalImage(allowAnimation: true);
 

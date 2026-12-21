@@ -14,6 +14,14 @@ enum ReviewAccess {
   }
 
   Future<ReviewedFile?> choose(bool Function() current) async {
+    if (!current()) return null;
+    final file = await _choose(current);
+    if (current()) return file;
+    await file?.close();
+    return null;
+  }
+
+  Future<ReviewedFile?> _choose(bool Function() current) async {
     if (this == local) {
       final file = await openFile();
       if (file == null || !current()) return null;

@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'bridge/frames.dart';
-import 'bridge/plugin_progress.dart';
+import 'plugin_package.dart';
 import 'strings.dart';
 import 'theme/client_material_app.dart';
 import 'widgets/server/server_plugin_administration.dart';

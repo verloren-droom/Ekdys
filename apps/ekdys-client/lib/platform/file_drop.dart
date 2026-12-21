@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'selected_file.dart';
+
 enum FileDropKind { plugin, theme, serverProfile, attachment }
 
 typedef FileDropRegion = ({int view, FileDropKind kind, Rect rect});
@@ -79,10 +81,14 @@ final class FileDropRegistration {
     if (call.method != 'drop') throw MissingPluginException();
     if (arguments is! Map) return;
     final target = _targets[arguments['id']];
-    if (target == null || !target._accepting) return;
+    if (target == null || !target._accepting) {
+      clearSelectedBytes(arguments['files']);
+      return;
+    }
+    final kind = target._visible!.kind;
     target._delivering = true;
-    target.highlight(false);
     try {
+      target.highlight(false);
       if (target.paths) {
         if (arguments
             case {'path': final String path, 'directory': final bool directory}
@@ -99,6 +105,13 @@ final class FileDropRegistration {
       }
     } finally {
       target._delivering = false;
+      // Imports borrow the payload for this call. Attachments and plugins
+      // can transfer it to a longer-lived snapshot or an in-flight CLI write.
+      if (target.paths ||
+          kind == FileDropKind.theme ||
+          kind == FileDropKind.serverProfile) {
+        clearSelectedBytes(arguments['files']);
+      }
     }
   }
 

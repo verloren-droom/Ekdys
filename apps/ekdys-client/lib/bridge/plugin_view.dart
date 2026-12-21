@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../attachment_metadata.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../l10n/locale.dart';

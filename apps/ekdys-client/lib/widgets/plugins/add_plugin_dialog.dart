@@ -7,7 +7,6 @@ import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
 import '../../platform/plugin_file_picker.dart';
-import '../../platform/selected_file.dart';
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -62,6 +61,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
 
   @override
   void dispose() {
+    widget.selection?.clear();
     _releaseCandidate();
     _address.dispose();
     _digest.dispose();
@@ -89,15 +89,29 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     _digest.clear();
   }
 
+  bool _current(PluginLibrary library, int generation) =>
+      mounted &&
+      widget.library == library &&
+      library.runtime.generation == generation;
+
   Future<void> _chooseLocal({bool folder = false}) async {
+    final library = widget.library;
+    final generation = library.runtime.generation;
     setState(() => _choosing = true);
     try {
       final selection = await pickLocalPlugin(folder: folder);
-      if (mounted && selection != null) await _readLocal(selection);
+      if (selection == null) return;
+      if (!_current(library, generation)) {
+        selection.clear();
+        return;
+      }
+      await _readLocal(selection);
     } on PlatformException catch (error) {
-      if (mounted) await _reportFailure(widget.strings.addPlugin, error.code);
+      if (_current(library, generation)) {
+        await _reportFailure(widget.strings.addPlugin, error.code);
+      }
     } on FormatException catch (error) {
-      if (mounted) {
+      if (_current(library, generation)) {
         await _reportFailure(widget.strings.addPlugin, error.message);
       }
     } finally {
@@ -105,37 +119,33 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     }
   }
 
-  Future<PluginSelection> _selectPackage(LocalPluginSelection selection) async {
+  Future<PluginSelection> _selectPackage(LocalPluginSelection selection) {
     final library = widget.library;
-    final files = selection.files;
-    if (selection.archive) {
-      final bytes =
-          files?['archive'] ??
-          await readSelectedPath(
-            selection.path!,
-            limit: maxPluginArchiveBytes,
-            error: 'package_unreadable',
-          );
-      if (!mounted) throw const FormatException('package_selection_invalid');
-      final digest = _digest.text.trim().toLowerCase();
-      return library.selectArchive(
-        bytes,
-        sha256: isSha256Hex(digest) ? digest : null,
-      );
-    }
-    if (files != null) {
+    final generation = library.runtime.generation;
+    return selection.withFiles((files) {
+      if (!_current(library, generation)) {
+        throw const FormatException('package_selection_invalid');
+      }
+      if (files == null) return library.selectDirectory(selection.path!);
+      if (files['archive'] case final bytes?) {
+        final digest = _digest.text.trim().toLowerCase();
+        return library.selectArchive(
+          bytes,
+          sha256: isSha256Hex(digest) ? digest : null,
+        );
+      }
       return library.selectFiles(
         files['manifest']!,
         files['source']!,
         resources: files['resources'],
       );
-    }
-    return library.selectDirectory(selection.path!);
+    });
   }
 
   Future<void> _readLocal(LocalPluginSelection selection) async {
     setState(() => _reading = true);
     final library = widget.library;
+    final generation = library.runtime.generation;
     final inspector = widget.inspector;
     String? failure;
     try {
@@ -146,10 +156,11 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
           throw const FormatException('plugin_inspection_failed');
         }
         report = await inspector(path, archive: selection.archive);
+        if (!_current(library, generation)) return;
         _inspectedPath = path;
       } else {
         final candidate = await _selectPackage(selection);
-        if (!mounted) {
+        if (!_current(library, candidate.generation)) {
           library.discardSelection(candidate).ignore();
           return;
         }
@@ -168,9 +179,10 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     } on Exception {
       failure = 'package_unreadable';
     } finally {
+      selection.clear();
       if (mounted) setState(() => _reading = false);
     }
-    if (mounted && failure != null) {
+    if (_current(library, generation) && failure != null) {
       setState(() => _showSources = true);
       await _reportFailure(widget.strings.addPlugin, failure);
     }

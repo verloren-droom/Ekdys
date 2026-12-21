@@ -6,16 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
 
-import '../../platform/attachment_export.dart';
+import '../../attachment_metadata.dart';
 import '../../bridge/client_bridge.dart';
 import '../../bridge/https_request.dart';
-import '../../bridge/plugin_view.dart';
 import '../../bridge/plugin_attachments.dart';
-import '../../presentation_preferences.dart';
+import '../../bridge/plugin_view.dart';
 import '../../local_attachment.dart';
-import '../../platform/attachment_picker.dart';
-import '../../local_media.dart';
 import '../../local_image.dart';
+import '../../local_media.dart';
+import '../../platform/attachment_export.dart';
+import '../../platform/attachment_picker.dart';
+import '../../platform/selected_file.dart';
+import '../../presentation_preferences.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
 import '../client_notice.dart';
@@ -1773,7 +1775,11 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                   !bridge.attachmentInProgress
               ? () => _offerAttachments(
                   view,
-                  (current) => _clipboard!.paste(policy, current),
+                  (current) => _clipboard!.paste(
+                    maxBytes: policy.maxBytes,
+                    formats: policy.formats,
+                    current: current,
+                  ),
                 )
               : null,
         ),
@@ -2142,8 +2148,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                 } finally {
                   await source.clear();
                 }
-              } else if (mounted && identical(bridge.view, view)) {
-                _attachmentError();
+              } else {
+                clearSelectedBytes(files);
+                if (mounted && identical(bridge.view, view)) _attachmentError();
               }
             },
             onPathDropped: (path, directory) => _offerAttachments(
@@ -2152,7 +2159,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                 path,
                 directory: directory,
                 current: current,
-                policy: attachments,
+                maxBytes: attachments.maxBytes,
+                formats: attachments.formats,
               ),
             ),
             child: surface,

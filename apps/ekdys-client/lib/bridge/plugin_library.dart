@@ -235,24 +235,33 @@ class PluginLibrary extends ChangeNotifier {
         sequence <= 0) {
       throw const FormatException('plugin_library_response_invalid');
     }
-    return (
-      sequence: sequence,
-      generation: generation,
-      archiveBytes: archiveBytes,
-      package: parsePluginInspection(
-        reply['package'],
-        archive: archiveBytes != null,
-      ),
-    );
+    try {
+      return (
+        sequence: sequence,
+        generation: generation,
+        archiveBytes: archiveBytes,
+        package: parsePluginInspection(
+          reply['package'],
+          archive: archiveBytes != null,
+        ),
+      );
+    } on FormatException {
+      // The CLI already holds the selection even when its report is unusable.
+      await _discard(sequence, generation);
+      rethrow;
+    }
   }
 
-  Future<void> discardSelection(PluginSelection selection) async {
+  Future<void> discardSelection(PluginSelection selection) =>
+      _discard(selection.sequence, selection.generation);
+
+  Future<void> _discard(int sequence, int generation) async {
     if (runtime.busy) await runtime.waitForIdle();
-    if (_disposed || selection.generation != runtime.generation || !available) {
+    if (_disposed || generation != runtime.generation || !available) {
       return;
     }
     final reply = await runtime.request('plugin_discard_selection', {
-      'selection': selection.sequence,
+      'selection': sequence,
     });
     if (!exactFields(reply, {'sequence', 'status'}) ||
         reply['status'] != 'plugin_discarded') {
