@@ -6,17 +6,17 @@ import 'dart:io';
 import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:ekdys_client/app.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/platform/account_platform.dart';
+import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
-import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/client_theme.dart';
 

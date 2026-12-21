@@ -4,10 +4,10 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
-import 'bridge/account_platform.dart';
 import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
+import 'platform/account_platform.dart';
 import 'platform/screen_privacy.dart';
 import 'platform/server_profile_platform.dart';
 import 'platform/system_preferences.dart';

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:ekdys_client/bridge/account_platform.dart';
+import 'package:ekdys_client/account/account_capability.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/preferences.dart';

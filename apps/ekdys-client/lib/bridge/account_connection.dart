@@ -5,11 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../account/account_avatar.dart';
+import '../account/account_capability.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../platform/account_platform.dart';
 import '../preferences.dart';
 import '../sha256.dart';
-import 'account_platform.dart';
 import 'cli_connection.dart';
 import 'network_policy.dart';
 import 'plugin_logo.dart';
@@ -98,8 +99,6 @@ class ProfileModeration {
   }
 }
 
-enum SessionStorageIssue { unavailable, signingRequired }
-
 final class AccountSwitchTarget {
   AccountSwitchTarget._(
     this._connection,
@@ -125,10 +124,20 @@ final class AccountConnection extends ChangeNotifier {
     required this.capabilities,
     required AccountPreferences storage,
   }) : _preferences = storage {
-    if (supported) _platform.setMethodCallHandler(_handle);
+    if (supported) {
+      _platform = AccountChannel(
+        capabilities,
+        () => session,
+        onSubmitted: _submitted,
+        onEnded: _ended,
+        onStorageIssue: _storageIssue,
+        retire: _retire,
+      );
+    }
   }
 
-  late final _platform = AccountChannel(capabilities, () => session);
+  late final AccountChannel _platform;
+
   // Native account exchanges have a 15-second I/O deadline. Bound the
   // additional wait for the platform reply and child exit as well.
   static const _nativeReplyTimeout = Duration(seconds: 18);
@@ -162,6 +171,9 @@ final class AccountConnection extends ChangeNotifier {
   bool get serverAvailable => runtime.serverProfileAvailable;
   bool get canCheck => !_disposed && serverAvailable && !runtime.busy && !busy;
   bool get canConnect => canCheck && id == null;
+  // Native events can outlive a connection. Never reuse its first attempt
+  // when a new window starts signing in on the same engine.
+  static int _nextAttempt = 0;
   int _attempt = 0;
   int? _active;
   _ServerSelection? _signInSelection;
@@ -260,45 +272,31 @@ final class AccountConnection extends ChangeNotifier {
     _replaceAvatar(null);
   }
 
-  Future<void> _handle(MethodCall call) async {
-    switch (call) {
-      case MethodCall(
-            method: 'accountSubmitted',
-            arguments: {
-              'attempt': final int attempt,
-              'id': final String account,
-            },
-          )
-          when (call.arguments as Map).length == 2:
-        final selection = _signInSelection;
-        if (_disposed ||
-            !_nativeBusy ||
-            _attempt != attempt ||
-            selection == null ||
-            !_validLoginName(account)) {
-          return;
-        }
-        _submittedLoginName = account;
-        await _history.submit(selection.reference.digest, account);
-      case MethodCall(method: 'ended', arguments: final int attempt):
-        if (_signInSelection != null && _attempt == attempt) {
-          _signInEnded = true;
-        }
-        if (_active != attempt) return;
-        _clearSession();
-        _changed();
-      case MethodCall(method: final method, arguments: final int attempt)
-          when method == 'sessionStorageUnavailable' ||
-              method == 'sessionSigningRequired':
-        if (_active == attempt ||
-            (_signInSelection != null && _attempt == attempt)) {
-          _sessionStorageIssue = method == 'sessionSigningRequired'
-              ? SessionStorageIssue.signingRequired
-              : SessionStorageIssue.unavailable;
-          _changed();
-        }
-      default:
-        throw MissingPluginException();
+  Future<void> _submitted(int attempt, String account) async {
+    final selection = _signInSelection;
+    if (_disposed ||
+        !_nativeBusy ||
+        _attempt != attempt ||
+        selection == null ||
+        !_validLoginName(account)) {
+      return;
+    }
+    _submittedLoginName = account;
+    await _history.submit(selection.reference.digest, account);
+  }
+
+  void _ended(int attempt) {
+    if (_signInSelection != null && _attempt == attempt) _signInEnded = true;
+    if (_active != attempt) return;
+    _clearSession();
+    _changed();
+  }
+
+  void _storageIssue(int attempt, SessionStorageIssue issue) {
+    if (_active == attempt ||
+        (_signInSelection != null && _attempt == attempt)) {
+      _sessionStorageIssue = issue;
+      _changed();
     }
   }
 
@@ -728,7 +726,7 @@ final class AccountConnection extends ChangeNotifier {
     if (!supported || _disposed || busy || switching != (previous != null)) {
       return false;
     }
-    final attempt = ++_attempt;
+    final attempt = _attempt = ++_nextAttempt;
     final previousIssue = _sessionStorageIssue;
     _sessionStorageIssue = null;
     if (!switching) _active = attempt;
@@ -742,6 +740,7 @@ final class AccountConnection extends ChangeNotifier {
           switchTarget?._prefill ??
           await _history.prefill(selection.reference.digest);
       if (_backgroundRead case final read?) await read.future;
+      if (_platform.cancelling case final cancellation?) await cancellation;
       if (_disposed || _attempt != attempt || session != previous) return false;
       final response = await _platform.invokeMethod<Object>(method, {
         ...fields,
@@ -1155,16 +1154,14 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<void> _close() async {
-    final attempt = ++_attempt;
+    final attempt = _attempt = ++_nextAttempt;
     _clearSession();
     _signInSelection = null;
     _signInEnded = false;
     _nativeBusy = true;
     _changed();
     try {
-      if (supported) await _platform.invokeMethod<void>('cancel');
-    } on MissingPluginException {
-      // A missing native owner cannot keep an authenticated session.
+      if (supported) await _platform.cancel();
     } finally {
       _closing = null;
       if (_attempt == attempt) _nativeBusy = false;
@@ -1186,14 +1183,28 @@ final class AccountConnection extends ChangeNotifier {
     }
   }
 
+  bool _retire() {
+    if (_disposed) return false;
+    final cancel = _active != null || _nativeBusy;
+    _disposed = true;
+    _attempt = 0;
+    _nativeBusy = false;
+    _signInSelection = null;
+    _wakeChannelWaiters();
+    if (_profileTask != null) runtime.cancelServerProfileCheck();
+    _clearSession();
+    devices.observe();
+    return cancel;
+  }
+
   @override
   void dispose() {
-    _disposed = true;
-    _wakeChannelWaiters();
-    runtime.cancelServerProfileCheck();
+    if (supported) {
+      _platform.dispose();
+    } else {
+      _retire();
+    }
     devices.dispose();
-    _clearSession();
-    if (supported) _platform.setMethodCallHandler(null);
     super.dispose();
   }
 }

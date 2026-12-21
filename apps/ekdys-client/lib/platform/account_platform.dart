@@ -3,18 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../account/account_capability.dart';
 import '../bounded_json.dart';
-
-enum AccountCapability {
-  jsonPayloads,
-  ordinarySignIn,
-  accountEmail,
-  administratorSignIn,
-  accountWorkspace,
-  keepSessionWhenHidden,
-  traySync,
-  sessionUpgrade,
-}
+import 'host_channel.dart';
 
 /// Resolves the installed native adapter once at application startup.
 abstract final class AccountPlatform {
@@ -22,51 +13,110 @@ abstract final class AccountPlatform {
   static String get devicePlatform => Platform.operatingSystem;
 
   static Future<Set<AccountCapability>> capabilities() async {
-    try {
-      final values = await channel.invokeListMethod<String>('capabilities');
-      if (values == null ||
-          !values.contains(AccountCapability.ordinarySignIn.name)) {
-        return const {};
-      }
-      return Set.unmodifiable(
-        AccountCapability.values.where((value) => values.contains(value.name)),
-      );
-    } on MissingPluginException {
-      return const {};
-    } on PlatformException {
-      return const {};
-    } on TypeError {
+    final values = await channel.probe<List>('capabilities');
+    if (values == null ||
+        values.any((value) => value is! String) ||
+        !values.contains(AccountCapability.ordinarySignIn.name)) {
       return const {};
     }
+    return Set.unmodifiable(
+      AccountCapability.values.where((value) => values.contains(value.name)),
+    );
   }
 }
 
 /// Desktop Rust adapters return public JSON and a separate binary avatar.
 /// Keep the account model independent of the runner's representation.
-class AccountChannel {
-  const AccountChannel(this.capabilities, this.owner);
+final class AccountChannel {
+  AccountChannel(
+    this.capabilities,
+    this.owner, {
+    required this.onSubmitted,
+    required this.onEnded,
+    required this.onStorageIssue,
+    required this.retire,
+  }) {
+    final previous = _callbacks.bind(this, _handle);
+    if (previous != null && previous.retire()) cancel().ignore();
+  }
+
+  static final _callbacks = HostCallbacks<AccountChannel>(
+    AccountPlatform.channel,
+  );
+  static Future<void>? _cancelling;
   final Set<AccountCapability> capabilities;
   final int? Function() owner;
+  final Future<void> Function(int, String) onSubmitted;
+  final void Function(int) onEnded;
+  final void Function(int, SessionStorageIssue) onStorageIssue;
+  final bool Function() retire;
 
-  // These keys are shared with installed preview builds.
-  static const upgradeDeferredKey = 'account.macos-upgrade-deferred';
-  static const upgradeCompleteKey = 'account.macos-upgrade-complete';
+  Future<void> _handle(MethodCall call) async {
+    switch (call) {
+      case MethodCall(
+            method: 'accountSubmitted',
+            arguments: {'attempt': final int attempt, 'id': final String id},
+          )
+          when (call.arguments as Map).length == 2:
+        await onSubmitted(attempt, id);
+      case MethodCall(method: 'ended', arguments: final int attempt):
+        onEnded(attempt);
+      case MethodCall(
+        method: 'sessionStorageUnavailable',
+        arguments: final int attempt,
+      ):
+        onStorageIssue(attempt, SessionStorageIssue.unavailable);
+      case MethodCall(
+        method: 'sessionSigningRequired',
+        arguments: final int attempt,
+      ):
+        onStorageIssue(attempt, SessionStorageIssue.signingRequired);
+      default:
+        throw MissingPluginException();
+    }
+  }
+
+  // Cancellation is global to the native session. A replacement waits for its
+  // acknowledgement before starting another sign-in on the same channel.
+  Future<void>? get cancelling => _cancelling;
+
+  Future<void> cancel() {
+    if (!_callbacks.owns(this)) return Future.value();
+    return _cancelling ??= _cancel();
+  }
+
+  static Future<void> _cancel() async {
+    try {
+      await AccountPlatform.channel.invokeMethod<void>('cancel');
+    } on MissingPluginException {
+      // A missing native owner cannot keep an authenticated session.
+    } finally {
+      _cancelling = null;
+    }
+  }
+
+  void dispose() {
+    if (!_callbacks.owns(this)) return;
+    if (retire()) cancel().ignore();
+    _callbacks.release(this);
+  }
 
   Future<bool> canSetUpSession() async =>
-      await AccountPlatform.channel.invokeMethod<bool>('canSetUpSession') ==
-      true;
+      _callbacks.owns(this) &&
+      await AccountPlatform.channel.probe<bool>('canSetUpSession') == true;
 
   Future<bool> verifySavedSession(int attempt) async =>
+      _callbacks.owns(this) &&
       await AccountPlatform.channel.invokeMethod<bool>(
-        'verifySavedSession',
-        attempt,
-      ) ==
-      true;
-
-  void setMethodCallHandler(Future<void> Function(MethodCall)? handler) =>
-      AccountPlatform.channel.setMethodCallHandler(handler);
+            'verifySavedSession',
+            attempt,
+          ) ==
+          true;
 
   Future<T?> invokeMethod<T>(String method, [Object? argument]) async {
+    if (!_callbacks.owns(this)) {
+      throw PlatformException(code: 'account_connection_failed');
+    }
     const channel = AccountPlatform.channel;
     if (!capabilities.contains(AccountCapability.jsonPayloads)) {
       return channel.invokeMethod<T>(method, argument);

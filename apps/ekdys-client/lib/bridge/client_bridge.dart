@@ -6,14 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
+import '../account/account_capability.dart';
 import '../bounded_json.dart';
 import 'account_connection.dart';
-import 'account_platform.dart';
 import 'cli_connection.dart';
 import 'device_access.dart';
 import 'https_request.dart';
-import 'plugin_library.dart';
 import 'plugin_attachments.dart';
+import 'plugin_library.dart';
 import 'plugin_metadata.dart';
 import 'plugin_progress.dart';
 import 'plugin_view.dart';

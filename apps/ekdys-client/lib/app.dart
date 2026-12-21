@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account/account_action.dart';
+import 'account/account_capability.dart';
 import 'bridge/account_connection.dart';
-import 'bridge/account_platform.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'bridge/plugin_library.dart';

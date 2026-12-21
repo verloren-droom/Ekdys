@@ -2,6 +2,9 @@ part of 'account_connection.dart';
 
 /// One prompt is bound to the server and role shown before sign-in.
 final class AccountUpgrade {
+  static const deferredKey = 'account.macos-upgrade-deferred';
+  static const completeKey = 'account.macos-upgrade-complete';
+
   AccountUpgrade._(
     this._account,
     this._reference,
@@ -31,7 +34,7 @@ final class AccountUpgrade {
     }
     final preferences = account._preferences;
     try {
-      if (await preferences.getString(AccountChannel.upgradeCompleteKey) ==
+      if (await preferences.getString(AccountUpgrade.completeKey) ==
           reference.digest) {
         return null;
       }
@@ -45,7 +48,7 @@ final class AccountUpgrade {
         return null;
       }
       final deferred =
-          await preferences.getString(AccountChannel.upgradeDeferredKey) ==
+          await preferences.getString(AccountUpgrade.deferredKey) ==
           reference.digest;
       final upgrade = AccountUpgrade._(
         account,
@@ -64,7 +67,7 @@ final class AccountUpgrade {
 
   Future<void> defer() async {
     if (!canContinue) return;
-    await _mark(AccountChannel.upgradeDeferredKey);
+    await _mark(AccountUpgrade.deferredKey);
   }
 
   Future<void> _mark(String key) async {
@@ -85,7 +88,7 @@ final class AccountUpgrade {
       return current() ? false : null;
     }
     if (!current()) return null;
-    if (verified) await _mark(AccountChannel.upgradeCompleteKey);
+    if (verified) await _mark(AccountUpgrade.completeKey);
     return current() ? verified : null;
   }
 }

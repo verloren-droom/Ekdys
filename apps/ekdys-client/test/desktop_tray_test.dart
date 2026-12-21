@@ -137,6 +137,7 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'cancel') return null;
       expect(call.method, 'signIn');
       return {
         'id': id,
@@ -231,6 +232,8 @@ void main() {
     await tester.tap(logout);
     await tester.pumpAndSettle();
     expect(signedOut, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await account.close();
   });
   testWidgets(
     'verified administrator opens plugin operations from user details',
@@ -1755,6 +1758,7 @@ void main() {
       expect(find.text('Original content'), findsOneWidget);
       expect(find.byType(AnnouncementSurface), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
+      await account.close();
     },
   );
 

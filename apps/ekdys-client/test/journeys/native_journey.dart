@@ -5,32 +5,31 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-
-import '../../../../plugins/chat-ts/test/native_journey.dart';
-import '../support/client_theme.dart';
-import '../support/server_connection.dart' show TestServerPreferences;
-
 import 'package:ekdys_client/app.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
-import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
+import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/navigation/navigation_badge.dart';
+import 'package:ekdys_client/navigation/navigation_folder.dart';
+import 'package:ekdys_client/platform/account_platform.dart';
+import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
-import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/theme/theme_package.dart';
-import 'package:archive/archive.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_folder_menu.dart';
 import 'package:ekdys_client/widgets/settings/settings_panel.dart';
-import 'package:ekdys_client/navigation/navigation_badge.dart';
-import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../../plugins/chat-ts/test/native_journey.dart';
+import '../support/client_theme.dart';
+import '../support/server_connection.dart' show TestServerPreferences;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

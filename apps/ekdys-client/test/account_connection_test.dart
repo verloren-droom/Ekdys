@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ekdys_client/account/account_capability.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/account_platform.dart';
-import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart' show CliOperationError;
+import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/display_text.dart';
+import 'package:ekdys_client/platform/account_platform.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/account/account_panel.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,19 @@ void main() {
   const id = 'user:1234567890abcdef1234567890abcdef';
   const sample = {'uploaded': 220, 'downloaded': 460, 'elapsedMicros': 1000000};
   const identity = {'id': id, 'traffic': sample};
+
+  AccountChannel desktopChannel(int attempt) {
+    final channel = AccountChannel(
+      const {AccountCapability.jsonPayloads},
+      () => attempt,
+      onSubmitted: (_, _) => fail('unexpected submission'),
+      onEnded: (_) => fail('unexpected logout'),
+      onStorageIssue: (_, _) => fail('unexpected storage event'),
+      retire: () => false,
+    );
+    addTearDown(channel.dispose);
+    return channel;
+  }
 
   test(
     'native account support follows the installed channel and executable',
@@ -59,12 +73,88 @@ void main() {
     },
   );
 
+  for (final pending in [false, true]) {
+    test(
+      'account handoff isolates delayed events and cancellation (pending: $pending)',
+      () async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final runtime = TestServerRuntime()..passwordOnly = true;
+        final storage = TestServerPreferences();
+        AccountConnection connect() => AccountConnection(
+          runtime: runtime,
+          storage: storage,
+          capabilities: testAccountCapabilities,
+        );
+        final attempts = <int>[];
+        final first = Completer<void>();
+        final reply = Completer<Object>();
+        final cancelled = Completer<void>();
+        var cancels = 0;
+        messenger.setMockMethodCallHandler(platform, (call) async {
+          if (call.method == 'cancel') {
+            cancels++;
+            await cancelled.future;
+            return null;
+          }
+          expect(call.method, 'signIn');
+          attempts.add(call.arguments['attempt'] as int);
+          if (attempts.length == 1) {
+            first.complete();
+            if (pending) return reply.future;
+          }
+          return identity;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+        Future<void> send(String method, Object arg) =>
+            messenger.handlePlatformMessage(
+              platform.name,
+              platform.codec.encodeMethodCall(MethodCall(method, arg)),
+              null,
+            );
+
+        final previous = connect();
+        await previous.saveServer(runtime.origin, utf8.encode('{}'));
+        final login = previous.signIn({});
+        await first.future;
+        if (!pending) expect(await login, isTrue);
+
+        final current = connect();
+        addTearDown(current.dispose);
+        expect(previous.session, isNull);
+        expect(await previous.signIn({}), isFalse);
+        await current.restoreServer();
+        final next = current.signIn({});
+        await Future<void>.delayed(Duration.zero);
+        expect(cancels, 1);
+        expect(attempts, hasLength(1));
+        await previous.close();
+        previous.dispose();
+        cancelled.complete();
+        expect(await next, isTrue);
+        expect(attempts.last, isNot(attempts.first));
+        if (pending) {
+          reply.complete(identity);
+          expect(await login, isFalse);
+        }
+
+        await send('sessionSigningRequired', attempts.first);
+        await send('ended', attempts.first);
+        expect(current.session, attempts.last);
+        expect(current.sessionStorageIssue, isNull);
+        await send('sessionStorageUnavailable', attempts.last);
+        expect(current.sessionStorageIssue, SessionStorageIssue.unavailable);
+        await send('ended', attempts.last);
+        expect(current.session, isNull);
+        expect(cancels, 1);
+      },
+    );
+  }
+
   test('desktop management binds discovery, action and logout to the selected session', () async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final channel = AccountChannel(const {
-      AccountCapability.jsonPayloads,
-    }, () => 3);
+    final channel = desktopChannel(3);
     addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
     final digest = 'a' * 64;
     final selectors = ['b' * 64];
@@ -106,9 +196,7 @@ void main() {
     () async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final channel = AccountChannel(const {
-        AccountCapability.jsonPayloads,
-      }, () => 9);
+      final channel = desktopChannel(9);
       final pixels = Uint8List.fromList([0, 40, 1, 2]);
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
       messenger.setMockMethodCallHandler(platform, (call) async {
@@ -982,6 +1070,7 @@ void main() {
         isNull,
       );
       await tester.pumpWidget(const SizedBox());
+      await connection.close();
     },
   );
 
@@ -1384,10 +1473,7 @@ void main() {
       await connection.saveServer(runtime.origin, utf8.encode('{}'));
       expect(setup.canContinue, isFalse);
       await setup.defer();
-      expect(
-        await storage.getString(AccountChannel.upgradeDeferredKey),
-        isNull,
-      );
+      expect(await storage.getString(AccountUpgrade.deferredKey), isNull);
       expect(await connection.signIn({}), isTrue);
       expect(await setup.complete(connection.session!), isNull);
       expect(reads, 0);
@@ -1400,10 +1486,7 @@ void main() {
       expect(await connection.signIn({}), isTrue);
       verified.complete(true);
       expect(await reading, isNull);
-      expect(
-        await storage.getString(AccountChannel.upgradeCompleteKey),
-        isNull,
-      );
+      expect(await storage.getString(AccountUpgrade.completeKey), isNull);
       expect(reads, 1);
     },
   );
