@@ -311,11 +311,18 @@ globalThis.handle = ({event, granted}) => {
       reply.complete(choice);
       await tester.pump();
       expect(access.selectingFile, isNotNull);
+      final released = access.selectingFile!.then(
+        (_) => access.selectingFile == null,
+      );
+      expect(await access.perform('d', readTextFileOperation, 1000), {
+        'status': 'unavailable',
+      });
       binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(await pending, {'status': 'ok', 'text': 'selected'});
+      expect(await released, isTrue);
       expect(access.selectingFile, isNull);
     },
   );

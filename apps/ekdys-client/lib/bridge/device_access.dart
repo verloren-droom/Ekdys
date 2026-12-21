@@ -1,11 +1,12 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../local_attachment.dart';
 import '../platform/attachment_picker.dart';
+import '../platform/device.dart';
 
 const readTextFileOperation = 'client.file.read';
 const notificationOperation = 'client.notification.show';
@@ -29,24 +30,13 @@ const nativeDeviceOperations = {
 const deviceOperations = {...nativeDeviceOperations, readTextFileOperation};
 
 class DeviceAccess {
-  static const _channel = MethodChannel('app.ekdys/device');
-
   _FileSelection? _selection;
 
-  Future<void>? get selectingFile => _selection?.finished;
+  Future<void>? get selectingFile => _selection?.finished.future;
 
   Future<bool> available(String capability) async {
     if (capability == readTextFileOperation) return _selection == null;
-    try {
-      return await _channel
-              .invokeMethod<bool>('available', capability)
-              .timeout(const Duration(seconds: 2), onTimeout: () => false) ==
-          true;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
+    return DevicePlatform.available(capability);
   }
 
   Future<Map<String, dynamic>> perform(
@@ -67,23 +57,20 @@ class DeviceAccess {
         return await selection.read(Duration(milliseconds: timeoutMs));
       } finally {
         _selection = null;
-        selection.close();
+        selection.finished.complete();
       }
     }
     try {
-      final result = await _channel
-          .invokeMapMethod<String, dynamic>(
-            authorize ? 'authorize' : 'perform',
-            {
-              'request': request,
-              'capability': capability,
-              'timeoutMs': timeoutMs,
-              if (passive) 'passive': true,
-              'text': ?text,
-              'notification': ?notification,
-            },
-          )
-          .timeout(
+      final result =
+          await DevicePlatform.request(
+            request,
+            capability,
+            timeoutMs,
+            authorize: authorize,
+            passive: passive,
+            text: text,
+            notification: notification,
+          ).timeout(
             Duration(milliseconds: timeoutMs),
             onTimeout: () async {
               await cancel(request);
@@ -112,18 +99,7 @@ class DeviceAccess {
       selection.cancel();
       return true;
     }
-    try {
-      await _channel
-          .invokeMethod<void>('cancel', request)
-          .timeout(const Duration(seconds: 2));
-    } on PlatformException {
-      return false;
-    } on TimeoutException {
-      return false;
-    } on MissingPluginException {
-      // No native request could have started on this platform.
-    }
-    return true;
+    return DevicePlatform.cancel(request);
   }
 }
 
@@ -135,8 +111,7 @@ final class _FileSelection {
   static const _maxBytes = 1024;
   final String request;
   final _result = Completer<Map<String, dynamic>>();
-  final _finished = Completer<void>();
-  Future<void> get finished => _finished.future;
+  final finished = Completer<void>();
   AppLifecycleListener? _lifecycle;
   LocalAttachment? _file;
 
@@ -146,12 +121,6 @@ final class _FileSelection {
     if (!_result.isCompleted) _result.complete(result);
   }
 
-  void close() {
-    _lifecycle?.dispose();
-    _file?.clear();
-    _finished.complete();
-  }
-
   Future<Map<String, dynamic>> read(Duration remaining) async {
     final timer = Timer(remaining, () => _finish({'status': 'timeout'}));
     try {
@@ -159,6 +128,8 @@ final class _FileSelection {
       return await _result.future;
     } finally {
       timer.cancel();
+      _lifecycle?.dispose();
+      await _file?.clear();
     }
   }
 
