@@ -13,6 +13,7 @@ import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/platform/account_platform.dart';
+import 'package:ekdys_client/platform/screen_privacy.dart';
 import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
@@ -51,12 +52,16 @@ Future<void> main() async {
   );
   final boundary = GlobalKey();
   final previewSize = ValueNotifier<Size?>(null);
-  final accountCapabilities = await AccountPlatform.capabilities();
+  final (accountCapabilities, privacy) = await (
+    AccountPlatform.capabilities(),
+    ScreenPrivacy.restore(false),
+  ).wait;
   runApp(
     ValueListenableBuilder<Size?>(
       valueListenable: previewSize,
       child: EkdysClient(
         accountCapabilities: accountCapabilities,
+        screenPrivacy: privacy,
         bridge: bridge,
         themes: themes,
         accountStorage: TestServerPreferences(),
@@ -672,21 +677,29 @@ Future<void> main() async {
       throw StateError('theme_image_cleanup');
     }
     await selectPage('plugins');
-    final edge = await reveal('resize-navigation-edge');
-    final sidebarWidth =
-        (edge.findRenderObject()! as RenderBox).localToGlobal(Offset.zero).dx +
-        edge.size!.width;
+    const minimum = NavigationAppearance.minSidebarWidth;
+    final sidebarWidth = (await reveal('account-entry'))
+        .findAncestorWidgetOfExactType<ClientNavigation>()!
+        .sidebarWidth!;
     await resizeEdge(
       'resize-navigation-edge',
-      Offset(NavigationAppearance.minSidebarWidth - sidebarWidth, 0),
+      Offset(minimum - sidebarWidth, 0),
     );
+    final compact = (await reveal('account-entry'))
+        .findAncestorWidgetOfExactType<ClientNavigation>()!;
+    if (!compact.compact || compact.sidebarWidth != minimum) {
+      throw StateError('sidebar_compact_width_mismatch');
+    }
     await snapshot('EKDYS_COMPACT_IMAGE');
     await resizeEdge('resize-navigation-edge', const Offset(125, 0));
-    await bridge.start();
-    if (bridge.runtime.processId == null ||
-        await WidgetsBinding.instance.handleRequestAppExit() !=
+    if (originalRuntime == null ||
+        bridge.runtime.processId != originalRuntime) {
+      throw StateError('cli_changed_before_app_exit');
+    }
+    if (await WidgetsBinding.instance.handleRequestAppExit() !=
             ui.AppExitResponse.exit ||
-        bridge.runtime.processId != null) {
+        bridge.runtime.processId != null ||
+        bridge.runtime.status != RuntimeStatus.disconnected) {
       throw StateError('app_exit_cli_cleanup_failed');
     }
     // Layout-only synthetic shortcuts exercise the shared navigation widget;
