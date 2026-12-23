@@ -182,8 +182,19 @@ impl Fixture {
         )
     }
     fn request(&self, method: &str, path: &str, headers: &str, body: &str) -> String {
+        let request = zeroize::Zeroizing::new(format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            self.shared.authority,
+            body.len()
+        ));
+        self.send_request(&request)
+    }
+    fn send_request(&self, request: &str) -> String {
         let mut tls = self.tls_with(self.client.clone(), "localhost");
-        write!(tls, "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\n{headers}Content-Length: {}\r\n\r\n{body}", self.address.port(), body.len()).unwrap();
+        // Formatted writes can send the body after a header-only rejection.
+        // Keep ordinary requests together. Split-body tests control their own writes.
+        tls.write_all(request.as_bytes()).unwrap();
+        tls.flush().unwrap();
         let mut output = String::new();
         tls.read_to_string(&mut output).unwrap();
         assert_eq!(

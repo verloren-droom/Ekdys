@@ -1,0 +1,25 @@
+name: Prepare Windows native builds
+description: Install the pinned Rust toolchain and locate OpenSSL for disposable TLS fixtures
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $channel = python -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())'
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $target = python -c 'from scripts.ekdys_tools.client_artifacts import WINDOWS_TARGET; print(WINDOWS_TARGET)'
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        rustup toolchain install $channel --profile minimal --target $target
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $gitTools = git --exec-path
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $openssl = @('openssl.exe', (Join-Path $gitTools '../../bin/openssl.exe'),
+            (Join-Path $gitTools '../../../usr/bin/openssl.exe')) |
+          ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } |
+          Select-Object -First 1
+        if (!$openssl) {
+          throw 'OpenSSL is required to generate disposable TLS fixtures.'
+        }
+        "RUST_CHANNEL=$channel" >> $env:GITHUB_ENV
+        "RUST_TARGET=$target" >> $env:GITHUB_ENV
+        "EKDYS_TEST_OPENSSL=$($openssl.Source)" >> $env:GITHUB_ENV

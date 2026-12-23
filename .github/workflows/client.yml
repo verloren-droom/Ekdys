@@ -91,6 +91,42 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
+  windows-native:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-windows
+      - name: Verify Windows worker process isolation
+        shell: pwsh
+        run: |
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --lib error_reporting::tests::
+          if ($LASTEXITCODE -ne 0) { throw 'Windows process dump reporting protection failed.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --test boundary
+          if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
+      - name: Verify Windows pipes and server networking
+        shell: pwsh
+        run: |
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-private --lib inherited_pipes::tests::
+          if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation, cancellation or recovery failed.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --lib -- net:: startup_config::tests:: --test-threads=4
+          if ($LASTEXITCODE -ne 0) { throw 'Windows server TLS, WebSocket or startup regression failed.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --bin ekdys-server control::
+          if ($LASTEXITCODE -ne 0) { throw 'Shared server control framing or native control pipe test failed on Windows.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --test windows_signing
+          if ($LASTEXITCODE -ne 0) { throw 'Windows server signing entry point failed.' }
+      - name: Verify Windows peer networking and cancellation
+        shell: pwsh
+        run: |
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
+          if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
+          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-peer --test listener
+          if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
   platform-builds:
     name: ${{ matrix.platform }} client
     runs-on: ${{ matrix.runner }}
@@ -112,22 +148,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare the pinned Windows Rust toolchain
-        id: windows-rust
+      - uses: ./.github/actions/setup-windows
         if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          $channel = python -c 'from scripts.ekdys_tools.rust_toolchain import pinned_channel; print(pinned_channel())'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup toolchain install $channel --profile minimal
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $target = python -c 'from scripts.ekdys_tools.client_artifacts import WINDOWS_TARGET; print(WINDOWS_TARGET)'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add --toolchain $channel $target
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "channel=$channel" >> $env:GITHUB_OUTPUT
-          "target=$target" >> $env:GITHUB_OUTPUT
-          "CARGO_TARGET_DIR=$env:GITHUB_WORKSPACE/apps/ekdys-client/build/windows/x64/rust" >> $env:GITHUB_ENV
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.platform == 'windows' || matrix.platform == 'linux'
         with:
@@ -142,32 +164,6 @@ jobs:
       - name: Verify Windows plugin builds
         if: matrix.platform == 'windows'
         run: node plugins/build.mjs
-      - name: Verify Windows worker process isolation
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
-          RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
-        run: |
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --lib error_reporting::tests::
-          if ($LASTEXITCODE -ne 0) { throw 'Windows process dump reporting protection failed.' }
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-windows-worker --test boundary
-          if ($LASTEXITCODE -ne 0) { throw 'Windows worker isolation and recovery test failed.' }
-      - name: Verify Windows pipes and server networking
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
-          RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
-        run: |
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-private --lib inherited_pipes::tests::
-          if ($LASTEXITCODE -ne 0) { throw 'Windows inherited pipe validation, cancellation or recovery failed.' }
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --lib net:: -- --test-threads=4
-          if ($LASTEXITCODE -ne 0) { throw 'Windows server TLS or WebSocket regression failed.' }
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --bin ekdys-server control::
-          if ($LASTEXITCODE -ne 0) { throw 'Shared server control framing or native control pipe test failed on Windows.' }
-          rustup run $env:RUST_CHANNEL cargo test --release --locked --target $env:RUST_TARGET -p ekdys-server --test windows_signing
-          if ($LASTEXITCODE -ne 0) { throw 'Windows server signing entry point failed.' }
       - name: Prepare Linux dependencies
         if: matrix.platform == 'linux'
         shell: bash
@@ -296,11 +292,12 @@ jobs:
             --release --no-pub --target test/journeys/local_media.dart
           xvfb-run -a timeout 30s build/linux/x64/release/bundle/Ekdys
       - name: Verify Windows install, launch, and uninstall
+        # Allow the always() step to retain installer logs if a child stalls.
+        timeout-minutes: 25
         if: matrix.platform == 'windows'
         env:
           INSTALLER_FILE: ${{ steps.bundle.outputs.file }}
-          RUST_TARGET: ${{ steps.windows-rust.outputs.target }}
-          RUST_CHANNEL: ${{ steps.windows-rust.outputs.channel }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/apps/ekdys-client/build/windows/x64/rust
         shell: pwsh
         run: ./tests/platform/windows/installer.ps1
       - name: Exercise independent Windows workspaces and local playback
@@ -412,7 +409,7 @@ jobs:
           if-no-files-found: error
   publish-preview:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-preview.')
-    needs: [macos, android, platform-builds, preview-sdk]
+    needs: [macos, android, windows-native, platform-builds, preview-sdk]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: client-preview

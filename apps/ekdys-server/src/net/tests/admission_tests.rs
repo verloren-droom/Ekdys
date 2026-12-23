@@ -228,9 +228,23 @@ fn deployment_login_rate_is_independent_of_tcp_accepts_and_active_sessions() {
         "Content-Type: application/json\r\n",
         &format!(r#"{{"credential":"{}"}}"#, "2".repeat(64)),
     );
-    assert!(output.starts_with("HTTP/1.1 429"));
+    // A limited login must also receive the complete rejection when the
+    // client has sent only the head and is still holding its body.
+    let head_only = fixture.send_request(&format!(
+        "POST /session HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n",
+        fixture.shared.authority
+    ));
+    for response in [output, head_only] {
+        assert!(response.starts_with("HTTP/1.1 429 Too Many Requests\r\n"));
+        assert!(!response.contains("Set-Cookie:"));
+        assert_eq!(
+            response.split_once("\r\n\r\n").unwrap().1,
+            r#"{"error":"request_rejected"}"#
+        );
+    }
     fixture.exchange_and_close(&cookie);
     let snapshot = fixture.shared.metrics.snapshot();
-    assert_eq!(snapshot.login_rate_rejected, 1);
+    assert_eq!(snapshot.login_rate_rejected, 2);
     assert_eq!(snapshot.accept_rate_rejected, 0);
+    assert_eq!(snapshot.connection_failed, 0);
 }

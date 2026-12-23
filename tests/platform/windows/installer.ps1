@@ -83,6 +83,7 @@ try {
 }
 $cli = Join-Path $installDir 'ekdys-cli.exe'
 $worker = Join-Path $installDir 'ekdys-worker.exe'
+Write-Host 'Verify the installed account transport and credential storage'
 $accountTransport = Join-Path $env:RUNNER_TEMP 'account-transport'
 $accountBridge = Join-Path $env:CARGO_TARGET_DIR "$env:RUST_TARGET/release/ekdys_desktop_bridge.lib"
 cmake -S tests/platform/account/desktop -B $accountTransport "-DEKDYS_INSTALLED_CLI=$cli" "-DEKDYS_ACCOUNT_BRIDGE=$accountBridge"
@@ -98,18 +99,9 @@ if ($LASTEXITCODE -ne 0 -or $info.target -cne $package.client.target -or
     $info.version -cne $package.client.version -or $info.flavor -cne 'reference') {
   throw 'Installed Windows CLI build information differs from the client.'
 }
+Write-Host 'Verify the installed CLI, account commands, and plugin library'
 $channel = $env:RUST_CHANNEL
-$gitTools = git --exec-path
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$openssl = @('openssl.exe', (Join-Path $gitTools '../../bin/openssl.exe'),
-    (Join-Path $gitTools '../../../usr/bin/openssl.exe')) |
-  ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } |
-  Select-Object -First 1
-if (!$openssl) {
-  throw 'OpenSSL is required to generate disposable TLS fixtures.'
-}
 $env:EKDYS_TEST_INSTALLED_CLI = $cli
-$env:EKDYS_TEST_OPENSSL = $openssl.Source
 $env:EKDYS_TEST_ACCOUNT_WORKER = Join-Path $accountTransport 'installed/account-worker-test.exe'
 try {
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-desktop-bridge --lib document::tests::
@@ -118,15 +110,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib -- plugin_library::tests:: plugin_library::storage::tests:: gui_frames::tests::
   if ($LASTEXITCODE -ne 0) { throw 'Windows CLI plugin storage, catalog, workspace lease or GUI frame tests failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --lib https::tests::real_tcp_short_timeouts_cancel_and_original_deadline_then_recover -- --exact
-  if ($LASTEXITCODE -ne 0) { throw 'Windows TCP cancellation and deadline test failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-server --lib -- net::listener::tests:: net::tests::wakeup_tests:: net::tests::socket_deadline_is_absolute_and_shutdown_interrupts startup_config::tests::
-  if ($LASTEXITCODE -ne 0) { throw 'Windows server listener readiness or startup configuration test failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-peer --test listener
-  if ($LASTEXITCODE -ne 0) { throw 'Windows peer TLS admission, session, and transfer tests failed.' }
 } finally {
-  Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_OPENSSL, Env:EKDYS_TEST_ACCOUNT_WORKER
+  Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_ACCOUNT_WORKER
 }
+Write-Host 'Verify the Flutter bridge against the installed CLI'
 $flutter = Join-Path $env:GITHUB_WORKSPACE '.cache/client-ci/flutter/bin/flutter.bat'
 $testReceipt = Join-Path $env:GITHUB_WORKSPACE 'apps/ekdys-client/assets/build-info.json'
 $originalReceipt = [IO.File]::ReadAllBytes($testReceipt)
