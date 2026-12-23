@@ -113,7 +113,9 @@ class _VersionPanelState extends State<VersionPanel> {
       await transfer.install();
     } else {
       await transfer.openPackage();
-      if (noticeContext.mounted) {
+      if (noticeContext.mounted &&
+          (transfer.notice == UpdateTransferNotice.opened ||
+              transfer.stage == UpdateTransferStage.ready)) {
         showClientSuccess(
           noticeContext,
           transfer.notice == UpdateTransferNotice.opened

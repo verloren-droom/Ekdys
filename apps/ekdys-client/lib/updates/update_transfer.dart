@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../platform/update_files.dart';
 import 'release_asset.dart';
 import 'release_download.dart';
+import 'verified_asset.dart';
 
 enum UpdateTransferStage {
   idle,
@@ -38,9 +39,9 @@ enum UpdateTransferNotice {
 class ClientUpdateTransfer extends ChangeNotifier {
   ClientUpdateTransfer({
     Future<Directory> Function()? temporaryDirectory,
-    Future<String?> Function(File)? save,
+    Future<bool> Function(File, ReleaseAsset, bool Function())? save,
     Future<bool> Function(File)? openPackage,
-    Future<UpdateInstallResult> Function(File)? install,
+    Future<UpdateInstallResult> Function(File, ReleaseAsset)? install,
     bool Function(ReleaseAsset)? supportsInstall,
   }) : _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        _save = save ?? saveUpdateFile,
@@ -49,9 +50,9 @@ class ClientUpdateTransfer extends ChangeNotifier {
        _supportsInstall = supportsInstall ?? canInstallUpdate;
 
   final Future<Directory> Function() _temporaryDirectory;
-  final Future<String?> Function(File) _save;
+  final Future<bool> Function(File, ReleaseAsset, bool Function()) _save;
   final Future<bool> Function(File) _openPackage;
-  final Future<UpdateInstallResult> Function(File) _install;
+  final Future<UpdateInstallResult> Function(File, ReleaseAsset) _install;
   final bool Function(ReleaseAsset) _supportsInstall;
 
   UpdateTransferStage _stage = UpdateTransferStage.idle;
@@ -119,6 +120,7 @@ class ClientUpdateTransfer extends ChangeNotifier {
     _received = 0;
     _startRate();
     _update(UpdateTransferStage.downloading);
+    final File candidate;
     try {
       if (!RegExp(r'^ekdys-[a-z0-9.-]+$').hasMatch(asset.name)) {
         throw const FormatException('client_download_name');
@@ -127,7 +129,7 @@ class ClientUpdateTransfer extends ChangeNotifier {
       final root = Directory('${temporary.path}/ekdys-updates');
       await root.create(recursive: true);
       final directory = _directory = await root.createTemp('ekdys-update-');
-      final candidate = File('${directory.path}/${asset.name}');
+      candidate = File('${directory.path}/${asset.name}');
       final clock = Stopwatch()..start();
       await download.download(asset, candidate, (bytes) {
         if (download.cancelled || _disposed) return;
@@ -153,15 +155,22 @@ class ClientUpdateTransfer extends ChangeNotifier {
       _candidate = candidate;
       _download = null;
       _update(UpdateTransferStage.ready);
-      if (onVerified != null) scheduleMicrotask(onVerified);
     } catch (_) {
       await _finish(
         download.cancelled
             ? UpdateTransferNotice.cancelled
             : UpdateTransferNotice.failed,
       );
+      return;
     } finally {
       if (identical(_download, download)) _download = null;
+    }
+    // A ready listener can cancel or claim this candidate synchronously.
+    // Deliver the notification before start completes, outside download cleanup.
+    if (!_disposed &&
+        _stage == UpdateTransferStage.ready &&
+        _candidate == candidate) {
+      onVerified?.call();
     }
   }
 
@@ -199,20 +208,29 @@ class ClientUpdateTransfer extends ChangeNotifier {
 
   Future<void> save() async {
     final candidate = _candidate;
-    if (_stage != UpdateTransferStage.ready || candidate == null) return;
+    final asset = _asset;
+    if (_stage != UpdateTransferStage.ready ||
+        candidate == null ||
+        asset == null) {
+      return;
+    }
     final previous = _notice;
     _update(UpdateTransferStage.saving);
     try {
-      final saved = await _save(candidate);
-      if (saved != null || _disposed) {
+      final saved = await _save(
+        candidate,
+        asset,
+        () => !_disposed && _candidate == candidate,
+      );
+      if (saved || _disposed) {
         await _finish(
-          saved == null
-              ? UpdateTransferNotice.cancelled
-              : UpdateTransferNotice.saved,
+          saved ? UpdateTransferNotice.saved : UpdateTransferNotice.cancelled,
         );
       } else {
         _update(UpdateTransferStage.ready, previous);
       }
+    } on UpdateIntegrityException {
+      await _finish(UpdateTransferNotice.failed);
     } catch (_) {
       await _keepCandidate(UpdateTransferNotice.saveFailed);
     }
@@ -227,7 +245,28 @@ class ClientUpdateTransfer extends ChangeNotifier {
         !supportsInstall(asset)) {
       return;
     }
-    await _installCandidate(candidate);
+    _update(UpdateTransferStage.installing);
+    try {
+      if (_disposed) {
+        await _finish(UpdateTransferNotice.cancelled);
+        return;
+      }
+      final result = await _install(candidate, asset);
+      switch (result) {
+        case UpdateInstallResult.installed:
+          await _finish(UpdateTransferNotice.installed);
+        case UpdateInstallResult.permissionRequired:
+          await _keepCandidate(UpdateTransferNotice.permissionRequired);
+        case UpdateInstallResult.cancelled:
+          await _keepCandidate(UpdateTransferNotice.installCancelled);
+        case UpdateInstallResult.deferred:
+          await _keepCandidate();
+      }
+    } on UpdateIntegrityException {
+      await _finish(UpdateTransferNotice.failed);
+    } catch (_) {
+      await _keepCandidate(UpdateTransferNotice.installFailed);
+    }
   }
 
   Future<void> openPackage() async {
@@ -241,6 +280,14 @@ class ClientUpdateTransfer extends ChangeNotifier {
     }
     _update(UpdateTransferStage.opening);
     try {
+      await verifiedAssetBytes(
+        readUpdateCandidate(candidate, () => !_disposed),
+        asset,
+      ).drain<void>();
+      if (_disposed) {
+        await _finish(UpdateTransferNotice.cancelled);
+        return;
+      }
       if (await _openPackage(candidate)) {
         // The system can still be extracting the archive after the client exits.
         _directory = null;
@@ -248,27 +295,10 @@ class ClientUpdateTransfer extends ChangeNotifier {
       } else {
         await _keepCandidate(UpdateTransferNotice.openFailed);
       }
+    } on UpdateIntegrityException {
+      await _finish(UpdateTransferNotice.failed);
     } catch (_) {
       await _keepCandidate(UpdateTransferNotice.openFailed);
-    }
-  }
-
-  Future<void> _installCandidate(File file) async {
-    _update(UpdateTransferStage.installing);
-    try {
-      final result = await _install(file);
-      switch (result) {
-        case UpdateInstallResult.installed:
-          await _finish(UpdateTransferNotice.installed);
-        case UpdateInstallResult.permissionRequired:
-          await _keepCandidate(UpdateTransferNotice.permissionRequired);
-        case UpdateInstallResult.cancelled:
-          await _keepCandidate(UpdateTransferNotice.installCancelled);
-        case UpdateInstallResult.deferred:
-          await _keepCandidate();
-      }
-    } catch (_) {
-      await _keepCandidate(UpdateTransferNotice.installFailed);
     }
   }
 
@@ -286,6 +316,8 @@ class ClientUpdateTransfer extends ChangeNotifier {
     _candidate = null;
     try {
       await directory?.delete(recursive: true);
+    } on PathNotFoundException {
+      // The cache may have been evicted while the package was ready.
     } catch (_) {
       notice = UpdateTransferNotice.cleanupFailed;
     }

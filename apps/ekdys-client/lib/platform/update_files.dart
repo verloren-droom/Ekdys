@@ -1,9 +1,12 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../updates/release_asset.dart';
+import '../updates/verified_asset.dart';
+import 'file_export.dart';
 import 'host_channel.dart';
 
 enum UpdateInstallResult { installed, cancelled, permissionRequired, deferred }
@@ -18,10 +21,26 @@ Future<bool> openUpdatePackage(File file) async {
   return launchUrl(file.uri, mode: LaunchMode.externalApplication);
 }
 
-Future<UpdateInstallResult> installUpdateFile(File file) async {
-  final result = await clientChannel.invokeMethod<String>('installUpdate', {
-    'path': file.path,
-  });
+Future<T?> _handoff<T>(String method, File file, ReleaseAsset asset) async {
+  try {
+    return await clientChannel.invokeMethod<T>(method, {
+      'path': file.path,
+      'bytes': asset.bytes,
+      'sha256': asset.sha256,
+    });
+  } on PlatformException catch (failure) {
+    if (failure.code == 'update_integrity') {
+      throw const UpdateIntegrityException();
+    }
+    rethrow;
+  }
+}
+
+Future<UpdateInstallResult> installUpdateFile(
+  File file,
+  ReleaseAsset asset,
+) async {
+  final result = await _handoff<String>('installUpdate', file, asset);
   return switch (result) {
     'installed' => UpdateInstallResult.installed,
     'cancelled' => UpdateInstallResult.cancelled,
@@ -31,17 +50,54 @@ Future<UpdateInstallResult> installUpdateFile(File file) async {
   };
 }
 
-/// System-mediated export of a fully downloaded and verified public package.
-Future<String?> saveUpdateFile(File file) async {
+Future<bool> saveUpdateFile(
+  File file,
+  ReleaseAsset asset,
+  bool Function() current,
+) async {
+  if (!current()) return false;
   if (Platform.isAndroid) {
-    return clientChannel.invokeMethod<String>('saveUpdate', {
-      'path': file.path,
-    });
+    return await _handoff<bool>('saveUpdate', file, asset) == true;
   }
   if (Platform.isIOS) throw UnsupportedError('client_update_platform');
-  final name = file.uri.pathSegments.last;
-  final location = await getSaveLocation(suggestedName: name);
-  if (location == null) return null;
-  await XFile(file.path).saveTo(location.path);
-  return location.path;
+  final location = await getSaveLocation(suggestedName: asset.name);
+  if (location == null || !current()) return false;
+  return exportUpdateFile(file, File(location.path), asset, current);
+}
+
+Future<bool> exportUpdateFile(
+  File source,
+  File destination,
+  ReleaseAsset asset,
+  bool Function() current,
+) async {
+  if (!current()) return false;
+  // Finishing the transfer removes the candidate directory, including children.
+  final String temporary;
+  try {
+    temporary = await source.parent.resolveSymbolicLinks();
+  } on FileSystemException {
+    throw const UpdateIntegrityException();
+  }
+  // File identity also covers links and different spellings on a
+  // case-insensitive volume, independent of the host operating system.
+  var directory = Directory(await destination.parent.resolveSymbolicLinks());
+  while (true) {
+    if (!current()) return false;
+    if (await FileSystemEntity.identical(directory.path, temporary)) {
+      throw const FileSystemException('client_update_temporary_destination');
+    }
+    final parent = directory.parent;
+    if (parent.path == directory.path) break;
+    directory = parent;
+  }
+  return stageSelectedFile(destination, current, (staged) async {
+    await writeVerifiedAsset(
+      readUpdateCandidate(source, current),
+      staged,
+      asset,
+      (_) {},
+    );
+    return true;
+  });
 }

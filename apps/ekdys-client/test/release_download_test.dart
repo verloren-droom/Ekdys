@@ -14,9 +14,11 @@ import 'package:ekdys_client/theme/theme_library.dart';
 import 'package:ekdys_client/updates/client_updates.dart';
 import 'package:ekdys_client/updates/release_download.dart';
 import 'package:ekdys_client/updates/update_transfer.dart';
+import 'package:ekdys_client/updates/verified_asset.dart';
 import 'package:ekdys_client/widgets/page_layout.dart';
 import 'package:ekdys_client/widgets/settings/settings_panel.dart';
 import 'package:ekdys_client/widgets/settings/version_panel.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -389,7 +391,8 @@ void main() {
       final transfer = ClientUpdateTransfer(
         temporaryDirectory: () async => directory,
         supportsInstall: (_) => true,
-        install: (file) async {
+        install: (file, asset) async {
+          expect(asset.bytes, bytes.length);
           expect(file.path, endsWith('/ekdys-0.2.0-android-arm64.apk'));
           expect(await file.readAsBytes(), bytes);
           installerCalled = true;
@@ -468,7 +471,8 @@ void main() {
     final transfer = ClientUpdateTransfer(
       temporaryDirectory: () async => directory,
       supportsInstall: (_) => true,
-      install: (candidate) async {
+      install: (candidate, asset) async {
+        expect(asset.sha256, sha256.convert(bytes).toString());
         expect(await candidate.readAsBytes(), bytes);
         return switch (++installs) {
           1 => UpdateInstallResult.deferred,
@@ -516,6 +520,199 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'a package inside the temporary download tree cannot be its own export',
+    () async {
+      final source = await directory.createTemp('candidate-');
+      final input = File.fromUri(source.uri.resolve('original.dmg'));
+      await input.writeAsBytes(bytes);
+      final nested = await source.createTemp('child-');
+      for (final file in [
+        input,
+        File.fromUri(nested.uri.resolve('saved.dmg')),
+      ]) {
+        await expectLater(
+          exportUpdateFile(input, file, asset, () => true),
+          throwsA(isA<FileSystemException>()),
+        );
+      }
+      if (!Platform.isWindows) {
+        final alias = await Link.fromUri(directory.uri.resolve('alias'))
+            .create(nested.absolute.path);
+        await expectLater(
+          exportUpdateFile(
+            input,
+            File('${alias.path}/inside.dmg'),
+            asset,
+            () => true,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+      }
+      expect(await input.readAsBytes(), bytes);
+      expect(await nested.list().isEmpty, isTrue);
+      final sibling = await Directory('${source.path}-other').create();
+      final saved = File.fromUri(sibling.uri.resolve('saved.dmg'));
+      expect(await exportUpdateFile(input, saved, asset, () => true), isTrue);
+      expect(await saved.readAsBytes(), bytes);
+    },
+  );
+
+  test('a ready listener can retire a package before notification', () async {
+    final transfer = ClientUpdateTransfer(
+      temporaryDirectory: () async => directory,
+    );
+    addTearDown(transfer.dispose);
+    late Future<void> cancellation;
+    transfer.addListener(() {
+      if (transfer.stage == UpdateTransferStage.ready) {
+        cancellation = transfer.cancel();
+      }
+    });
+    final package = ReleaseAsset(
+      id: asset.id,
+      name: 'ekdys-0.2.0-macos-arm64.dmg',
+      bytes: asset.bytes,
+      sha256: asset.sha256,
+    );
+    var notifications = 0;
+    await HttpOverrides.runZoned(
+      () => transfer.start(package, onVerified: () => notifications++),
+      createHttpClient: (_) => _Client([_Response(200, Stream.value(bytes))]),
+    );
+    await cancellation;
+    expect(notifications, 0);
+    expect(transfer.notice, UpdateTransferNotice.cancelled);
+    expect(transfer.active, isFalse);
+    expect(
+      await Directory('${directory.path}/ekdys-updates').list().isEmpty,
+      isTrue,
+    );
+  });
+
+  test(
+    'a failed destination can be retried, an evicted cache cannot',
+    () async {
+      final output = File.fromUri(directory.uri.resolve('saved.dmg'));
+      File? input;
+      final transfer = ClientUpdateTransfer(
+        temporaryDirectory: () async => directory,
+        save: (file, item, active) {
+          input = file;
+          if (!output.existsSync()) {
+            throw const FileSystemException('destination');
+          }
+          return exportUpdateFile(file, output, item, active);
+        },
+      );
+      addTearDown(transfer.dispose);
+      final package = ReleaseAsset(
+        id: asset.id,
+        name: 'ekdys-0.2.0-macos-arm64.dmg',
+        bytes: asset.bytes,
+        sha256: asset.sha256,
+      );
+      await HttpOverrides.runZoned(
+        () => transfer.start(package),
+        createHttpClient: (_) => _Client([_Response(200, Stream.value(bytes))]),
+      );
+      await transfer.save();
+      expect(transfer.stage, UpdateTransferStage.ready);
+      expect(transfer.notice, UpdateTransferNotice.saveFailed);
+      expect(await input!.readAsBytes(), bytes);
+      await output.writeAsString('previous');
+      await input!.parent.delete(recursive: true);
+      await transfer.save();
+      expect(transfer.stage, UpdateTransferStage.idle);
+      expect(transfer.notice, UpdateTransferNotice.failed);
+      expect(await output.readAsString(), 'previous');
+    },
+  );
+
+  for (final operation in ['save', 'open', 'install']) {
+    test(
+      'a changed update is discarded before $operation can be retried',
+      () async {
+        final original = File.fromUri(directory.uri.resolve('saved.dmg'));
+        await original.writeAsString('previous');
+        var opened = false;
+        const channel = MethodChannel('app.ekdys/client');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final calls = <Object?>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.arguments);
+          throw PlatformException(code: 'update_integrity');
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final transfer = ClientUpdateTransfer(
+          temporaryDirectory: () async => directory,
+          supportsInstall: (_) => operation == 'install',
+          save: (file, item, active) =>
+              exportUpdateFile(file, original, item, active),
+          openPackage: (_) async => opened = true,
+        );
+        addTearDown(transfer.dispose);
+        final package = ReleaseAsset(
+          id: 42,
+          name: 'ekdys-0.2.0-android-arm64.apk',
+          bytes: bytes.length,
+          sha256: asset.sha256,
+        );
+        await HttpOverrides.runZoned(
+          () => transfer.start(package),
+          createHttpClient: (_) =>
+              _Client([_Response(200, Stream.value(bytes))]),
+        );
+        expect(transfer.stage, UpdateTransferStage.ready);
+        final source = await directory
+            .list(recursive: true)
+            .where((entry) => entry.path.endsWith(package.name))
+            .single;
+        await File(source.path).writeAsBytes(Uint8List(bytes.length));
+        final perform = switch (operation) {
+          'save' => transfer.save,
+          'open' => transfer.openPackage,
+          _ => transfer.install,
+        };
+        await perform();
+        await perform();
+        expect(transfer.stage, UpdateTransferStage.idle);
+        expect(transfer.notice, UpdateTransferNotice.failed);
+        expect(transfer.asset, isNull);
+        expect(await source.exists(), isFalse);
+        expect(await original.readAsString(), 'previous');
+        expect(opened, isFalse);
+        expect(calls, [
+          if (operation == 'install')
+            {
+              'path': source.path,
+              'bytes': bytes.length,
+              'sha256': asset.sha256,
+            },
+        ]);
+      },
+    );
+  }
+
+  test(
+    'missing, shortened and extended input never replace a selected file',
+    () async {
+      final folder = await directory.createTemp('input-');
+      final source = File.fromUri(folder.uri.resolve('package'));
+      await candidate.writeAsString('original');
+      for (final size in [-1, bytes.length - 1, bytes.length + 1]) {
+        if (size >= 0) await source.writeAsBytes(Uint8List(size));
+        await expectLater(
+          exportUpdateFile(source, candidate, asset, () => true),
+          throwsA(isA<UpdateIntegrityException>()),
+        );
+        expect(await candidate.readAsString(), 'original');
+        expect(directory.listSync(), hasLength(2));
+      }
+    },
+  );
 
   test('release metadata rejects encoded bodies before reading and accepts identity', () async {
     final service = ClientUpdates();

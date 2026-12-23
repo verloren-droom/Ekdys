@@ -1,50 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import '../sha256.dart';
 import 'release_asset.dart';
-
-/// The destination is always a new temporary candidate, never the install path.
-Future<void> writeVerifiedDownload(
-  Stream<List<int>> stream,
-  File candidate,
-  ReleaseAsset asset,
-  void Function(int) onProgress,
-) async {
-  if (asset.bytes < 1 ||
-      asset.bytes > maxClientDownloadBytes ||
-      !isSha256Hex(asset.sha256)) {
-    throw const FormatException('client_download_metadata');
-  }
-  // The caller owns the temporary directory. Acquire this filename before
-  // opening it and clean up only the candidate created by this download.
-  await candidate.create(exclusive: true);
-  try {
-    final output = await candidate.open(mode: FileMode.writeOnlyAppend);
-    try {
-      final hash = Sha256Accumulator();
-      var received = 0;
-      await for (final chunk in stream) {
-        if (received + chunk.length > asset.bytes) {
-          throw const FormatException('client_download_size');
-        }
-        hash.add(chunk);
-        await output.writeFrom(chunk);
-        received += chunk.length;
-        onProgress(received);
-      }
-      if (received != asset.bytes || hash.finish() != asset.sha256) {
-        throw const FormatException('client_download_integrity');
-      }
-      await output.flush();
-    } finally {
-      await output.close();
-    }
-  } catch (_) {
-    await candidate.delete();
-    rethrow;
-  }
-}
+import 'verified_asset.dart';
 
 Uri githubAssetRedirect(String location) {
   final uri = Uri.parse(location);
@@ -183,7 +141,7 @@ class ReleaseDownload {
     });
     try {
       final response = await requestReleaseAsset(client, asset, _checkActive);
-      await writeVerifiedDownload(_chunks(response), candidate, asset, (bytes) {
+      await writeVerifiedAsset(_chunks(response), candidate, asset, (bytes) {
         _checkActive();
         progress(bytes);
         _checkActive();

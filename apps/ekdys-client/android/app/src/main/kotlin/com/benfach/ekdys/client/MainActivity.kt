@@ -52,7 +52,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var pendingSave: Pair<File, MethodChannel.Result>? = null
     private enum class Document(val mime: String, val limit: Int) {
         PLUGIN_FILE("*/*", 10 * 1024 * 1024),
         SERVER_PROFILE("application/json", 128 * 1024),
@@ -72,7 +71,6 @@ class MainActivity : FlutterActivity() {
     private var pendingAttachmentPaste: MethodChannel.Result? = null
     private var pluginRuntime: PluginRuntime? = null
     private var account: AccountLogin? = null
-    private var copying = false
     private var keyboardPresence: KeyboardPresence? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -187,35 +185,8 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
-                    "installUpdate" -> {
-                        if (pendingSave != null || copying) result.error("update_install_busy", null, null)
-                        else updateInstaller.install(call.argument("path"), result)
-                        return@setMethodCallHandler
-                    }
-                }
-                if (call.method != "saveUpdate") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                if (pendingSave != null || copying || updateInstaller.busy) {
-                    result.error("update_save_busy", null, null)
-                    return@setMethodCallHandler
-                }
-                val file = updateInstaller.candidate(call.argument("path"))
-                if (file == null) {
-                    result.error("update_save_input", null, null)
-                    return@setMethodCallHandler
-                }
-                pendingSave = Pair(file, result)
-                try {
-                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType(ClientUpdateInstaller.mime)
-                        .putExtra(Intent.EXTRA_TITLE, file.name)
-                    startActivityForResult(intent, ActivityRequest.SAVE_UPDATE.code)
-                } catch (_: Exception) {
-                    pendingSave = null
-                    result.error("update_save_unavailable", null, null)
+                    "installUpdate", "saveUpdate" -> updateInstaller.start(call, result)
+                    else -> result.notImplemented()
                 }
             }
     }
@@ -456,7 +427,7 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Activity results are owned by native system prompts")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (updateInstaller.selected(requestCode, resultCode)) return
+        if (updateInstaller.selected(requestCode, resultCode, data)) return
         if (attachmentExport.selected(requestCode, resultCode, data)) return
         if (requestCode == ActivityRequest.SELECT_DOCUMENT.code) {
             val selection = pendingDocument ?: return
@@ -547,36 +518,7 @@ class MainActivity : FlutterActivity() {
             }.start()
             return
         }
-        if (requestCode != ActivityRequest.SAVE_UPDATE.code) {
-            super.onActivityResult(requestCode, resultCode, data)
-            return
-        }
-        val pending = pendingSave ?: return
-        pendingSave = null
-        val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null) {
-            pending.second.success(null)
-            return
-        }
-        copying = true
-        Thread {
-            val saved = try {
-                pending.first.inputStream().use { input ->
-                    contentResolver.openOutputStream(uri, "w")?.use { output ->
-                        input.copyTo(output, 64 * 1024)
-                        output.flush()
-                    } ?: error("output unavailable")
-                }
-                true
-            } catch (_: Exception) {
-                false
-            }
-            runOnUiThread {
-                copying = false
-                if (saved) pending.second.success(uri.toString())
-                else pending.second.error("update_save_failed", null, null)
-            }
-        }.start()
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun readPluginFolder(uri: Uri, selectedManifest: Uri?): Map<String, ByteArray>? {
@@ -628,6 +570,7 @@ class MainActivity : FlutterActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            updateInstaller.focusRestored()
             devices?.focusRestored()
             if (!checkedStartupNotification) {
                 checkedStartupNotification = true
@@ -653,8 +596,6 @@ class MainActivity : FlutterActivity() {
         account = null
         keyboardPresence?.dispose()
         keyboardPresence = null
-        pendingSave?.second?.error("update_save_cancelled", null, null)
-        pendingSave = null
         pendingDocument?.result?.error("document_picker_cancelled", null, null)
         pendingDocument = null
         pendingNotificationPermission?.success(false)

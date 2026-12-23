@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:ekdys_client/updates/release_download.dart';
+import 'package:ekdys_client/updates/verified_asset.dart';
 
 import 'package:ekdys_client/build_info.dart';
 import 'package:ekdys_client/updates/client_updates.dart';
@@ -906,7 +907,7 @@ void main() {
       );
       final candidate = File('${directory.path}/candidate');
       final received = <int>[];
-      await writeVerifiedDownload(
+      await writeVerifiedAsset(
         Stream.fromIterable([bytes.sublist(0, 4), bytes.sublist(4)]),
         candidate,
         asset,
@@ -915,7 +916,7 @@ void main() {
       expect(await candidate.readAsBytes(), bytes);
       expect(received, [4, bytes.length]);
       await expectLater(
-        writeVerifiedDownload(
+        writeVerifiedAsset(
           Stream.value([0]),
           candidate,
           asset,
@@ -934,7 +935,7 @@ void main() {
         [List.filled(bytes.length, 0)],
       ]) {
         await expectLater(
-          writeVerifiedDownload(
+          writeVerifiedAsset(
             Stream.fromIterable(chunks),
             candidate,
             asset,
@@ -945,7 +946,7 @@ void main() {
         expect(await candidate.exists(), isFalse);
       }
       await expectLater(
-        writeVerifiedDownload(
+        writeVerifiedAsset(
           Stream<List<int>>.error(StateError('cancelled')),
           candidate,
           asset,
