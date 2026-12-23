@@ -39,7 +39,7 @@ final class DesktopTray: NSObject {
   private var reopening = false
   private var suspending = false
   private var item: NSStatusItem?
-  private var menu: NSMenu?
+  private(set) var menu: NSMenu?
   var isAvailable: Bool { item?.button != nil && item?.isVisible == true }
   var hasInterface: Bool { configured }
 
@@ -51,8 +51,8 @@ final class DesktopTray: NSObject {
   func attach(_ messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "app.ekdys/desktop", binaryMessenger: messenger)
     self.channel = channel
-    channel.setMethodCallHandler { [weak self] call, result in
-      guard let self else { result(nil); return }
+    channel.setMethodCallHandler { [weak self, weak channel] call, result in
+      guard let self, let channel, self.channel === channel else { result(nil); return }
       self.handle(call, result: result)
     }
   }

@@ -160,6 +160,12 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
     if let request = current, !request.authorizing { finish(request, "cancelled") }
   }
 
+  func close() {
+    NotificationCenter.default.removeObserver(self)
+    channel.setMethodCallHandler(nil)
+    cancel()
+  }
+
   @objc func cancel() { if let request = current { finish(request, "cancelled") } }
 
   private func finish(_ request: Request, _ status: String, _ data: [String: Any] = [:]) {

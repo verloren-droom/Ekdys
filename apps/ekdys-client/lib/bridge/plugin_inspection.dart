@@ -5,7 +5,7 @@ import '../bounded_json.dart';
 import '../display_text.dart';
 import '../plugin_package.dart';
 import '../sha256.dart';
-import 'bundled_cli_command.dart';
+import '../platform/bundled_cli_command.dart';
 import 'plugin_metadata.dart';
 
 typedef PluginInspection = ({

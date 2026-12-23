@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
@@ -18,7 +19,7 @@ void main() {
       'ekdys-export-test-',
     );
     addTearDown(() => directory.delete(recursive: true));
-    final file = File('${directory.path}/original.txt');
+    final file = File.fromUri(directory.uri.resolve('original.txt'));
     await file.writeAsString('original');
     for (final action in ['fail', 'cancel', 'stale', 'success']) {
       var active = true;
@@ -85,10 +86,88 @@ void main() {
         );
       }
       expect(writes, [(1, block, true), (2, block, true), (2, 9, false)]);
-      expect(released, [1, 2]);
+      expect(released, [1]);
       expect(await content.readAt(block, 9), Uint8List(9));
     },
   );
+
+  test('mobile export waits for each receipt and the final receipt releases the grant', () async {
+    final first = Completer<void>();
+    final resume = Completer<void>();
+    final original = Uint8List(AttachmentContent.blockBytes + 1)..last = 42;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'chooseAttachmentDestination') return 9;
+      expect(call.method, 'writeAttachment');
+      final args = call.arguments as Map;
+      expect(args['token'], 9);
+      if (args['more'] == true) {
+        expect(
+          (args['bytes'] as Uint8List).length,
+          AttachmentContent.blockBytes,
+        );
+        first.complete();
+        await resume.future;
+      } else {
+        expect(args['bytes'], [42]);
+      }
+      return null;
+    });
+    final saving = saveSelectedContent(
+      'sample.txt',
+      current: () => true,
+      read: () async => AttachmentContent.memory(original),
+    );
+    await first.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, ['chooseAttachmentDestination', 'writeAttachment']);
+    expect(original.last, 42);
+    resume.complete();
+    expect(await saving, isTrue);
+    expect(calls, [
+      'chooseAttachmentDestination',
+      'writeAttachment',
+      'writeAttachment',
+    ]);
+    expect(original.last, 0);
+  });
+
+  test('release failure is visible on cancellation and preserves an earlier write error', () async {
+    for (final cancel in [true, false]) {
+      var current = true;
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'chooseAttachmentDestination':
+            current = !cancel;
+            return 1;
+          case 'writeAttachment':
+            throw PlatformException(code: 'write');
+          case 'releaseAttachmentDestination':
+            releases++;
+            throw PlatformException(code: 'release');
+          default:
+            fail(call.method);
+        }
+      });
+      await expectLater(
+        saveSelectedContent(
+          'sample.txt',
+          read: () async => AttachmentContent.memory(Uint8List(1)),
+          current: () => current,
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            cancel ? 'release' : 'write',
+          ),
+        ),
+      );
+      expect(releases, 1);
+    }
+  });
 
   for (final scenario in [
     'saved',
@@ -148,7 +227,8 @@ void main() {
         if (read) 'read',
         if (scenario == 'saved' || scenario == 'write failure')
           'writeAttachment',
-        if (scenario != 'cancelled') 'releaseAttachmentDestination',
+        if (scenario != 'cancelled' && scenario != 'saved')
+          'releaseAttachmentDestination',
       ]);
       expect(bytes, read ? [0, 0] : [1, 2]);
     });

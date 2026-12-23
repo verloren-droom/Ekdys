@@ -42,7 +42,7 @@ internal class AttachmentExport(private val activity: Activity) {
     }
 
     private fun choose(name: String?, result: MethodChannel.Result) {
-        if (picker != null || destination != null || sequence == Long.MAX_VALUE ||
+        if (picker != null || destination != null || writing || sequence == Long.MAX_VALUE ||
             name.isNullOrEmpty() || name.toByteArray().size > 64 ||
             name.any { it.isISOControl() || it in "\\/:" }) {
             result.error("attachment_save_unavailable", null, null)
@@ -115,7 +115,12 @@ internal class AttachmentExport(private val activity: Activity) {
             }
             activity.runOnUiThread {
                 writing = false
-                if ((!more || !saved) && destination == target) destination = null
+                if (io.isShutdown) return@runOnUiThread
+                if (destination != target) {
+                    result.error("attachment_save_unavailable", null, null)
+                    return@runOnUiThread
+                }
+                if (!more || !saved) destination = null
                 if (saved) result.success(null)
                 else result.error("attachment_save_failed", null, null)
             }
@@ -123,6 +128,7 @@ internal class AttachmentExport(private val activity: Activity) {
     }
 
     fun close() {
+        if (io.isShutdown) return
         io.execute { closeOutput() }
         io.shutdown()
         picker?.success(null)

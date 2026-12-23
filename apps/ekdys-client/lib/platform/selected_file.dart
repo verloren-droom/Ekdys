@@ -18,26 +18,29 @@ void clearSelectedBytes(Object? files) {
   }
 }
 
-Future<Uint8List?> selectAccountAvatar() =>
-    selectLocalImage(allowAnimation: true);
+Future<Uint8List?> selectAccountAvatar({required bool Function() current}) =>
+    selectLocalImage(allowAnimation: true, current: current);
 
-Future<Uint8List?> selectLocalImage({bool allowAnimation = false}) =>
-    pickSelectedFile(
-      limit: maxLocalImageBytes,
-      error: 'local_image_size',
-      nativeMethod: 'selectLocalImage',
-      arguments: allowAnimation,
-      type: XTypeGroup(
-        label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
-        extensions: ['png', 'jpg', 'jpeg', if (allowAnimation) 'gif'],
-        mimeTypes: ['image/png', 'image/jpeg', if (allowAnimation) 'image/gif'],
-        uniformTypeIdentifiers: [
-          'public.png',
-          'public.jpeg',
-          if (allowAnimation) 'com.compuserve.gif',
-        ],
-      ),
-    );
+Future<Uint8List?> selectLocalImage({
+  bool allowAnimation = false,
+  required bool Function() current,
+}) => pickSelectedFile(
+  current: current,
+  limit: maxLocalImageBytes,
+  error: 'local_image_size',
+  nativeMethod: 'selectLocalImage',
+  arguments: allowAnimation,
+  type: XTypeGroup(
+    label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
+    extensions: ['png', 'jpg', 'jpeg', if (allowAnimation) 'gif'],
+    mimeTypes: ['image/png', 'image/jpeg', if (allowAnimation) 'image/gif'],
+    uniformTypeIdentifiers: [
+      'public.png',
+      'public.jpeg',
+      if (allowAnimation) 'com.compuserve.gif',
+    ],
+  ),
+);
 
 const _json = XTypeGroup(
   label: 'JSON',
@@ -46,16 +49,23 @@ const _json = XTypeGroup(
   uniformTypeIdentifiers: ['public.json'],
 );
 
-Future<Uint8List?> pickServerProfileFile({required int limit}) =>
-    pickSelectedFile(
-      limit: limit,
-      error: 'server_profile_size',
-      type: _json,
-      nativeMethod: 'selectServerProfile',
-    );
+Future<Uint8List?> pickServerProfileFile({
+  required int limit,
+  required bool Function() current,
+}) => pickSelectedFile(
+  current: current,
+  limit: limit,
+  error: 'server_profile_size',
+  type: _json,
+  nativeMethod: 'selectServerProfile',
+);
 
-Future<Uint8List?> pickJsonFile({required int limit, required String error}) =>
-    pickSelectedFile(limit: limit, error: error, type: _json);
+Future<Uint8List?> pickJsonFile({
+  required int limit,
+  required String error,
+  required bool Function() current,
+}) =>
+    pickSelectedFile(limit: limit, error: error, type: _json, current: current);
 
 /// A native picker can consume a document grant while it is valid. A null
 /// reply is a completed cancellation. Only an absent method uses file_selector.
@@ -65,53 +75,65 @@ Future<Uint8List?> pickSelectedFile({
   required XTypeGroup type,
   String? nativeMethod,
   Object? arguments,
+  required bool Function() current,
 }) async {
+  if (!current()) return null;
   if (nativeMethod != null) {
     try {
       final bytes = await clientChannel.invokeMethod<Uint8List>(
         nativeMethod,
         arguments,
       );
+      if (!current()) {
+        clearSelectedBytes(bytes);
+        return null;
+      }
       if (bytes != null && (bytes.isEmpty || bytes.length > limit)) {
         bytes.fillRange(0, bytes.length, 0);
         throw FormatException(error);
       }
       return bytes;
     } on MissingPluginException {
-      // This runner delegates the selection to file_selector.
+      if (!current()) return null;
     }
   }
   final file = await openFile(acceptedTypeGroups: [type]);
   if (file == null) return null;
-  return readSelectedFile(file, limit: limit, error: error);
+  return readSelectedFile(file, limit: limit, error: error, current: current);
 }
 
-Future<Uint8List> readSelectedPath(
+Future<Uint8List?> readSelectedPath(
   String path, {
   required int limit,
   required String error,
-}) => readSelectedFile(XFile(path), limit: limit, error: error);
+  required bool Function() current,
+}) =>
+    readSelectedFile(XFile(path), limit: limit, error: error, current: current);
 
 Future<({String name, Uint8List bytes})?> pickDocument({
   required int limit,
   required String error,
   required bool Function() current,
 }) async {
+  if (!current()) return null;
   final file = await openFile();
   if (file == null || !current()) return null;
-  final bytes = await readSelectedFile(file, limit: limit, error: error);
-  if (!current()) {
-    bytes.fillRange(0, bytes.length, 0);
-    return null;
-  }
-  return (name: file.name, bytes: bytes);
+  final bytes = await readSelectedFile(
+    file,
+    limit: limit,
+    error: error,
+    current: current,
+  );
+  return bytes == null ? null : (name: file.name, bytes: bytes);
 }
 
-Future<Uint8List> readSelectedFile(
+Future<Uint8List?> readSelectedFile(
   XFile file, {
   required int limit,
   required String error,
+  bool Function()? current,
 }) async {
+  if (current?.call() == false) return null;
   const budget = Duration(seconds: 10);
   final elapsed = Stopwatch()..start();
   Duration remaining() {
@@ -121,25 +143,30 @@ Future<Uint8List> readSelectedFile(
   }
 
   final length = await file.length().timeout(remaining());
+  if (current?.call() == false) return null;
   if (length < 1 || length > limit) throw FormatException(error);
   final bytes = Uint8List(length);
   final stream = StreamIterator(file.openRead());
   var offset = 0;
+  var delivered = false;
   try {
     try {
       while (await stream.moveNext().timeout(remaining())) {
+        if (current?.call() == false) return null;
         final chunk = stream.current;
         if (chunk.length > length - offset) throw FormatException(error);
         bytes.setRange(offset, offset + chunk.length, chunk);
         offset += chunk.length;
       }
+      if (current?.call() == false) return null;
       if (offset != length) throw FormatException(error);
     } finally {
       await stream.cancel();
     }
+    if (current?.call() == false) return null;
+    delivered = true;
     return bytes;
-  } catch (_) {
-    bytes.fillRange(0, offset, 0);
-    rethrow;
+  } finally {
+    if (!delivered) bytes.fillRange(0, offset, 0);
   }
 }

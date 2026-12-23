@@ -27,8 +27,9 @@ Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
       [source, AttachmentContent.blockBytes],
     );
     if (bytes == null) return;
-    if (bytes.isEmpty) throw const FormatException('attachment_file_invalid');
     try {
+      if (!current()) return;
+      if (bytes.isEmpty) throw const FormatException('attachment_file_invalid');
       yield bytes;
     } finally {
       bytes.fillRange(0, bytes.length, 0);
@@ -56,12 +57,16 @@ Future<List<LocalAttachment>> readAttachmentSources(
       for (final result in results) {
         if (!current()) throw const FormatException('attachment_expired');
         if (result case {'bytes': final Uint8List bytes}) {
-          files.add(
-            LocalAttachment.fromBytes(
-              bytes,
-              (result as Map)['name'] as String?,
-            ),
-          );
+          final supplied = (result as Map)['name'];
+          final name = supplied == null
+              ? (LocalImageFormat.jpeg.matches(bytes) ? 'image.jpg' : null)
+              : checkedAttachmentName(supplied);
+          if (_accepts(name, bytes.length, formats, maxBytes)) {
+            files.add(LocalAttachment.fromBytes(bytes, name));
+          } else {
+            files.add(LocalAttachment.metadata(name, bytes.length));
+            bytes.fillRange(0, bytes.length, 0);
+          }
         } else if (result case {
           'name': final String name,
           'source': final int token,
@@ -137,6 +142,7 @@ final class AttachmentClipboard {
     required List<String> formats,
     required bool Function() current,
   }) async {
+    if (!current()) return [];
     final result = await clientChannel.invokeMethod<Object>(
       'pasteLocalAttachment',
     );
@@ -191,6 +197,25 @@ Future<LocalAttachment> readAttachmentFile(
   );
 }
 
+bool _accepts(
+  String? name,
+  int? length,
+  List<String> formats,
+  int? maxBytes, {
+  bool imagesOnly = false,
+}) {
+  if (length != null &&
+      (!validAttachmentLength(length) ||
+          (maxBytes != null && length > maxBytes))) {
+    return false;
+  }
+  final image = attachmentImageFormat(name);
+  if (image != null) return formats.contains(image.name);
+  if (imagesOnly || name == null || !name.contains('.')) return false;
+  final extension = attachmentExtension(name);
+  return _fileTypes.containsKey(extension) && formats.contains(extension);
+}
+
 Future<LocalAttachment> _captureSelection(
   String name,
   int? length,
@@ -201,14 +226,7 @@ Future<LocalAttachment> _captureSelection(
   bool imagesOnly = false,
 }) async {
   if (!current()) throw const FormatException('attachment_expired');
-  final extension = attachmentExtension(name);
-  final image = attachmentImageFormats[extension];
-  if (!name.contains('.') ||
-      (image == null && (imagesOnly || !_fileTypes.containsKey(extension))) ||
-      !formats.contains(image?.name ?? extension) ||
-      (length != null &&
-          (!validAttachmentLength(length) ||
-              (maxBytes != null && length > maxBytes)))) {
+  if (!_accepts(name, length, formats, maxBytes, imagesOnly: imagesOnly)) {
     return LocalAttachment.metadata(name, length ?? 0);
   }
   final content = await AttachmentContent.capture(
@@ -227,6 +245,7 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   bool imagesOnly = false,
   bool Function() current = _active,
 }) async {
+  if (!current() || maxCount < 1) return [];
   final supported = {
     for (final MapEntry(:key, :value) in attachmentImageFormats.entries)
       if (formats.contains(value.name)) key: _imageTypes[value]!,
@@ -257,6 +276,7 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
       current: current,
     );
   }
+  if (!current()) return [];
   final groups = [
     XTypeGroup(
       label: supported.keys.map((format) => format.toUpperCase()).join(' / '),

@@ -530,6 +530,7 @@ class _NicknameWordsState extends State<_NicknameWords> {
     setState(() => _picking = true);
     try {
       final result = await pickWordList(
+        current: () => mounted && ModalRoute.of(context)?.isCurrent == true,
         items: ServerModeration.maxWords,
         wordBytes: ServerModeration.maxWordBytes,
       );

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -285,6 +286,7 @@ class PluginRuntime::State {
       const auto path = !preview && root ? LibraryPath(*root) : std::wstring{};
       const auto cli = BundledCli();
       if ((!preview && path.empty()) || cli.empty() ||
+          lease_ == (std::numeric_limits<int64_t>::max)() ||
           !RegularFile(cli.parent_path() / L"ekdys-worker.exe") ||
           (child_ && !child_->process.Exited())) {
         RuntimeDiagnostic("admit launch request", ERROR_INVALID_DATA);
@@ -295,14 +297,16 @@ class PluginRuntime::State {
       auto next = std::make_unique<Child>(window_);
       if (!next->Launch(cli, path)) { reply->Error("gui_runtime_unavailable"); return; }
       child_ = std::move(next);
-      reply->Success(Value(static_cast<int64_t>(child_->process.pid())));
+      ++lease_;
+      reply->Success(Value(flutter::EncodableList{
+          Value(static_cast<int64_t>(child_->process.pid())), Value(lease_)}));
       return;
     }
     const auto* list = args ? std::get_if<flutter::EncodableList>(args) : nullptr;
     if (!child_ || !list || list->size() != 2 ||
         !(std::holds_alternative<int32_t>((*list)[0]) ||
           std::holds_alternative<int64_t>((*list)[0])) ||
-        (*list)[0].LongValue() != child_->process.pid()) {
+        (*list)[0].LongValue() != lease_) {
       reply->Error("gui_channel_failed");
       return;
     }
@@ -331,6 +335,7 @@ class PluginRuntime::State {
 
   const HWND window_;
   flutter::MethodChannel<Value> channel_;
+  int64_t lease_ = 0;
   std::unique_ptr<Child> child_;
 };
 

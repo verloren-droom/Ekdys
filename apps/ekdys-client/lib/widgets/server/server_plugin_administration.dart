@@ -301,6 +301,7 @@ class _ServerPluginAdministrationState
       List<String>? words;
       try {
         words = await pickWordList(
+          current: () => mounted && current(),
           items: limits.items,
           wordBytes: limits.bytes,
         );

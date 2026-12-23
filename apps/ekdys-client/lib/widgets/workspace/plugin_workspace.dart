@@ -291,12 +291,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     LocalAttachment source,
     PluginAttachments policy,
   ) async {
-    final raw = source.bytes;
-    final name =
-        source.name ??
-        (raw != null && LocalImageFormat.jpeg.matches(raw)
-            ? 'image.jpg'
-            : null);
+    final name = source.name;
     final label = name ?? widget.strings.pluginImage;
     final imageFormat = attachmentImageFormat(name);
     String? error;
@@ -2129,29 +2124,30 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                 !bridge.attachmentInProgress &&
                 !_choosingAttachment,
             onDropped: (files, name) async {
-              if (files case {'source': int _}) {
-                await _offerAttachments(
-                  view,
-                  (current) => readAttachmentSources(
-                    [files],
-                    current: current,
-                    maxCount: 1,
-                    maxBytes: attachments.maxBytes,
-                    formats: attachments.formats,
-                  ),
-                );
-              } else if (files case {'file': final Uint8List bytes}
-                  when files.length == 1) {
-                final source = LocalAttachment.fromBytes(bytes, name);
-                try {
-                  await _offerAttachments(view, (_) async => [source]);
-                } finally {
-                  await source.clear();
-                }
-              } else {
+              final source = switch (files) {
+                {'source': int _} => files,
+                {'file': final Uint8List bytes} when files.length == 1 => {
+                  'bytes': bytes,
+                  'name': name,
+                },
+                _ => null,
+              };
+              if (source == null) {
                 clearSelectedBytes(files);
                 if (mounted && identical(bridge.view, view)) _attachmentError();
+                return;
               }
+              final accepted = await _offerAttachments(
+                view,
+                (current) => readAttachmentSources(
+                  [source],
+                  current: current,
+                  maxCount: 1,
+                  maxBytes: attachments.maxBytes,
+                  formats: attachments.formats,
+                ),
+              );
+              if (!accepted) clearSelectedBytes(files);
             },
             onPathDropped: (path, directory) => _offerAttachments(
               view,

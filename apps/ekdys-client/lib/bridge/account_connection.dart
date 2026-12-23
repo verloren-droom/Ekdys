@@ -418,6 +418,18 @@ final class AccountConnection extends ChangeNotifier {
         () => _preferences.setString(_publicProfileKey, configuration.stored),
       );
 
+  /// A system picker can stay open across a sign-in or profile replacement.
+  bool Function() watchServerProfile() {
+    final generation = _profileGeneration;
+    final profile = _configuration;
+    final owner = session;
+    return () =>
+        !_disposed &&
+        generation == _profileGeneration &&
+        identical(profile, _configuration) &&
+        session == owner;
+  }
+
   Uint8List? exportServerLoginProfile() {
     final configuration = _configuration;
     if (configuration == null || !hasAccountProfile) return null;

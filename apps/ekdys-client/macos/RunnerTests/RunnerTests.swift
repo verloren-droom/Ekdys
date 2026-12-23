@@ -6,6 +6,36 @@ import Darwin
 
 @MainActor
 struct RunnerTests {
+  @Test func closingAnEngineRevokesOnlyItsOwnFileSelections() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let original = Data([11, 12])
+    try original.write(to: url, options: .withoutOverwriting)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let sources = AttachmentSources()
+    defer { sources.close() }
+    func select() async throws -> Int64 {
+      let token: Int64? = await withCheckedContinuation { reply in
+        sources.select([url]) { files in reply.resume(returning: files.first?["source"] as? Int64) }
+      }
+      return try #require(token)
+    }
+    func read(_ token: Int64) async -> Any? {
+      await withCheckedContinuation { reply in
+        let call = FlutterMethodCall(methodName: "readAttachmentSource", arguments: [token, Int64(2)])
+        _ = sources.handle(call) { reply.resume(returning: $0) }
+      }
+    }
+    let retired = try await select()
+    sources.close()
+    let current = try await select()
+    #expect(retired != current)
+    sources.release([retired])
+    let oldReply = await read(retired)
+    #expect((oldReply as? FlutterError)?.code == "attachment_read_failed")
+    let newReply = await read(current)
+    #expect((newReply as? FlutterStandardTypedData)?.data == original)
+  }
+
   @Test func windowCloseReleasesFlutterAndCanReopen() async throws {
     let app = NSApplication.shared
     let delegate = try #require(app.delegate as? FlutterAppDelegate)
@@ -42,6 +72,8 @@ struct RunnerTests {
 
     var sequence = 0
     for cycle in 1...3 {
+      let lease = window.pluginRuntime.lease
+      #expect(lease > 0)
       weak var engine = (window.contentViewController as? FlutterViewController)?.engine
       try #require(engine != nil)
       window.orderOut(nil)
@@ -63,6 +95,7 @@ struct RunnerTests {
       try await waitUntil("engine released in cycle \(cycle)") { engine == nil }
       #expect(window.tray?.menu === menu)
       #expect(window.pluginRuntime.processID == cli)
+      #expect(window.pluginRuntime.lease == lease)
       #expect(kill(cli, 0) == 0)
       let parked = try #require(window.pluginRuntime.parkedSequence)
       // Reopening refreshes the library through the original sequenced pipe.
@@ -78,6 +111,10 @@ struct RunnerTests {
         #expect(app.delegate?.applicationShouldHandleReopen?(app, hasVisibleWindows: false) == true)
       }
       try await waitUntil("window and tray ready in cycle \(cycle)") { window.isVisible && window.interfaceReady }
+      try await waitUntil("new CLI attachment in cycle \(cycle)") {
+        window.pluginRuntime.lease > lease && window.pluginRuntime.parkedSequence == nil
+      }
+      #expect(window.pluginRuntime.processID == cli)
       let elapsed = (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
       print("EKDYS_TRAY_SAMPLE \(cycle) hidden=\(hidden) tray=\(resident) reopen_ms=\(elapsed)")
       #expect(delegate.mainFlutterWindow === window)

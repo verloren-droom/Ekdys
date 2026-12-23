@@ -1,56 +1,44 @@
-import 'dart:io';
-
 import 'package:flutter/widgets.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
-import 'bridge/bundled_cli_process.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
 import 'platform/account_platform.dart';
+import 'platform/cli_launcher.dart';
+import 'platform/client_installation.dart';
 import 'platform/screen_privacy.dart';
 import 'platform/server_profile_platform.dart';
 import 'platform/system_preferences.dart';
-import 'platform/theme_asset_store.dart';
 import 'presentation_preferences.dart';
 import 'preview.dart';
 import 'theme/theme_preferences.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (arguments case ['--plugin-preview']
-      when Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
-    final (executable, custody) = await _localExecutable();
+  if (arguments case ['--plugin-preview'] when CliLauncher.supportsPreview) {
+    final cli = await CliLauncher.discover(preview: true);
     await runPluginPreview(
       CliConnection(
         preview: true,
-        custody: custody,
-        executable: executable,
+        launcher: cli.launcher,
+        executable: cli.executable,
         verifyInstalledExecutable: true,
       ),
     );
     return;
   }
   final storage = SystemPreferences();
-  final support = _applicationSupport();
+  final support = ClientDirectories.locate();
   final themes = support.then(
-    (directory) => loadThemeLibrary(
-      storage: storage,
-      assets: directory == null
-          ? null
-          : ThemeAssetStore(
-              Directory.fromUri(
-                directory.uri.resolve('appearance/catalog/assets/'),
-              ),
-            ),
-    ),
+    (directory) =>
+        loadThemeLibrary(storage: storage, assets: directory?.themeAssets),
   );
   final preferences = PresentationPreferences.load(storage: storage);
-  final cli = _localExecutable();
+  final cli = CliLauncher.discover();
   final (
     library,
     settings,
-    (executable, custody),
+    installation,
     pluginDirectory,
     accountCapabilities,
     nativeServerProfiles,
@@ -59,10 +47,11 @@ Future<void> main(List<String> arguments) async {
     themes,
     preferences,
     cli,
-    (
-      support,
-      cli,
-    ).wait.then((paths) => _pluginDirectory(paths.$1, paths.$2.$1)),
+    (support, cli).wait.then(
+      (paths) async => paths.$2.executable == null
+          ? null
+          : await paths.$1?.preparePluginLibrary(),
+    ),
     AccountPlatform.capabilities(),
     ServerProfilePlatform.available(),
     preferences.then(
@@ -72,9 +61,9 @@ Future<void> main(List<String> arguments) async {
   final bridge = ClientBridge(
     connection: CliConnection(
       pluginDirectory: pluginDirectory,
-      custody: custody,
-      verifyInstalledExecutable: executable != null,
-      executable: executable,
+      launcher: installation.launcher,
+      verifyInstalledExecutable: true,
+      executable: installation.executable,
       nativeServerProfiles: nativeServerProfiles,
     ),
   );
@@ -89,38 +78,4 @@ Future<void> main(List<String> arguments) async {
       screenPrivacy: screenPrivacy,
     ),
   );
-}
-
-Future<Directory?> _applicationSupport() async {
-  try {
-    return await getApplicationSupportDirectory();
-  } on Exception {
-    // Plain themes and settings remain usable without an application directory.
-    return null;
-  }
-}
-
-Future<(String?, PluginRuntimeCustody)> _localExecutable() async {
-  try {
-    final native = await BundledCliProcess.launchInfo();
-    if (native != null) return native;
-    final bundled = await CliConnection.locateBundledExecutable();
-    if (bundled != null) {
-      return (bundled, PluginRuntimeCustody.none);
-    }
-  } on Exception {
-    // A native launcher refusal must not fall back to the unprotected launcher.
-    return (null, PluginRuntimeCustody.none);
-  }
-  return (null, PluginRuntimeCustody.none);
-}
-
-Future<String?> _pluginDirectory(Directory? support, String? executable) async {
-  if (executable == null || support == null) return null;
-  try {
-    await support.create(recursive: true);
-    return '${support.path}${Platform.pathSeparator}plugin-library';
-  } on FileSystemException {
-    return null;
-  }
 }

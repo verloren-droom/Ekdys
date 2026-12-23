@@ -43,6 +43,32 @@ void main() {
     getSystemTempDirectory: () => temp,
   );
 
+  test(
+    'memory blocks borrow just the selected range and stay read-only',
+    () async {
+      final bytes = fixture(2 * block + 12);
+      final view = Uint8List.sublistView(bytes, 3, bytes.length - 2);
+      final content = AttachmentContent.memory(view);
+      final lengths = <int>[];
+      var offset = 0;
+      try {
+        await for (final chunk in content.blocks()) {
+          lengths.add(chunk.length);
+          expect(chunk.offsetInBytes, view.offsetInBytes + offset);
+          expect(chunk.first, view[offset]);
+          expect(() => chunk[0] = 0, throwsUnsupportedError);
+          offset += chunk.length;
+        }
+        expect(lengths, [block, block, 7]);
+      } finally {
+        await content.close();
+      }
+      expect(bytes[2], 2);
+      expect(view.every((b) => b == 0), isTrue);
+      expect(bytes.last, (bytes.length - 1) % 251);
+    },
+  );
+
   for (final size in [block - 1, block, block + 1, 2 * block, 1152001]) {
     test('stream and seek across irregular chunks of $size bytes', () async {
       final input = fixture(size);

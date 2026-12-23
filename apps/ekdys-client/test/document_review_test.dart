@@ -38,8 +38,6 @@ void main() {
               'token': 17,
               'bytes': utf8.encode('\uFEFFa\r\nB\r\n'),
             });
-          case 'releaseAttachmentDestination':
-            expect(call.arguments, 17);
           default:
             fail('Unexpected method ${call.method}');
         }
@@ -63,7 +61,6 @@ void main() {
         'chooseAttachmentDestination',
         'chooseAttachmentDestination',
         'writeAttachment',
-        'releaseAttachmentDestination',
       ]);
       await review.toggle(1);
       expect(review.copySaved, isFalse);

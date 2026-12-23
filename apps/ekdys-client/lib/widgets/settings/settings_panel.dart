@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../build_info.dart';
+import '../../platform/client_installation.dart';
 import '../../platform/screen_privacy.dart';
 import '../../presentation_preferences.dart';
 import '../../strings.dart';
@@ -249,7 +250,7 @@ class SettingsPanel extends StatelessWidget {
           VersionPanel(
             strings: s,
             updates: updates,
-            info: buildInfo ?? ClientBuildInfo.load(),
+            info: buildInfo ?? loadClientBuildInfo(),
           ),
           const Divider(height: 1),
           SettingsRow(

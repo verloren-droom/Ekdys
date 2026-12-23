@@ -180,11 +180,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         self.unregisterDraggedTypes()
         self.account.detach()
         self.tray?.detach(accountOwner: owner)
-        self.devices?.cancel()
+        self.devices?.close()
         self.devices = nil
         self.keyboard?.close()
         self.keyboard = nil
         self.reviewedDocuments.close()
+        self.attachmentSources.close()
         self.pluginRuntime.detach()
         self.workspaceChannel?.setMethodCallHandler(nil)
         self.workspaceChannel = nil

@@ -6,7 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:ekdys_client/account/account_capability.dart';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/bundled_cli_command.dart';
+import 'package:ekdys_client/platform/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';

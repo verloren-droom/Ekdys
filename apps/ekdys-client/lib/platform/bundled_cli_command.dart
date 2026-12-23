@@ -3,16 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 
-import '../build_info.dart';
 import '../sha256.dart';
+import 'cli_process_start.dart';
+import 'client_installation.dart';
 
 typedef CliCommandResult = (int, Uint8List, Uint8List);
-
-// Dart's Windows launcher needs a nonempty environment to build a
-// double-NUL-terminated block. Give direct CLI launches an explicit locale.
-const bundledCliEnvironment = {'LANG': 'en_US.UTF-8'};
 
 final class CliCommandCancellation {
   Process? _child;
@@ -38,7 +34,7 @@ final class BundledCliCommand {
     final executable = File(installedPath);
     if (!executable.isAbsolute) return null;
     try {
-      final info = await ClientBuildInfo.load().timeout(_identityTimeout);
+      final info = await loadClientBuildInfo().timeout(_identityTimeout);
       final expected = info.cli?.sha256['ekdys-cli'];
       if (expected != null &&
           isSha256Hex(expected) &&
@@ -112,43 +108,12 @@ Future<CliCommandResult> _runCliCommand(
   required String failed,
 }) async {
   if (cancellation?.cancelled == true) throw FormatException(failed);
-  final launch = Process.start(
-    executable.path,
-    arguments,
-    workingDirectory: executable.parent.path,
-    includeParentEnvironment: false,
-    environment: bundledCliEnvironment,
-  );
   final Process child;
   try {
-    child = await launch.timeout(const Duration(seconds: 3));
+    child = await launchCliCommand(startCliProcess(executable.path, arguments));
   } on ProcessException {
     throw FormatException(failed);
   } on TimeoutException {
-    // A start that returns after its deadline still belongs to this caller.
-    unawaited(
-      launch
-          .then<void>(
-            (late) async {
-              late.kill(ProcessSignal.sigkill);
-              late.stdin.done.ignore();
-              await (
-                late.stdin.close().catchError((Object _) {}),
-                late.exitCode,
-                late.stdout.drain<void>(),
-                late.stderr.drain<void>(),
-              ).wait.timeout(const Duration(seconds: 2));
-            },
-            onError: (Object _) {
-              // A failed launch produced no child to collect.
-            },
-          )
-          .onError((Object _, StackTrace _) {
-            FlutterError.reportError(
-              FlutterErrorDetails(exception: StateError('cli_cleanup_failed')),
-            );
-          }),
-    );
     throw FormatException(failed);
   }
   final stdout = StreamIterator<List<int>>(child.stdout);

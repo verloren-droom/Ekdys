@@ -30,6 +30,55 @@ class _SelectedFile extends XFile {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'inline files follow the same format and byte limits as streamed files',
+    () async {
+      final jpeg = Uint8List.fromList([255, 216, 255]);
+      final large = Uint8List.fromList([1, 2, 3, 4]);
+      final disabled = Uint8List.fromList([5, 6]);
+      final files = await readAttachmentSources(
+        [
+          {'bytes': jpeg},
+          {'name': 'large.txt', 'bytes': large},
+          {'name': 'disabled.pdf', 'bytes': disabled},
+        ],
+        maxBytes: 3,
+        maxCount: 3,
+        formats: ['jpeg', 'txt'],
+        current: () => true,
+      );
+      expect(files.first.name, 'image.jpg');
+      expect(files.first.bytes, [255, 216, 255]);
+      expect(files.skip(1).map((file) => (file.name, file.size)), [
+        ('large.txt', 4),
+        ('disabled.pdf', 2),
+      ]);
+      expect(files.skip(1).every((file) => file.content == null), isTrue);
+      expect(large, [0, 0, 0, 0]);
+      expect(disabled, [0, 0]);
+      await Future.wait(files.map((file) => file.clear()));
+      expect(jpeg, [0, 0, 0]);
+    },
+  );
+
+  test('an expired theme import never opens remaining files', () async {
+    var current = true;
+    Stream<Uint8List> chunks() async* {
+      yield Uint8List.fromList([123, 125]);
+      current = false;
+    }
+
+    final first = _SelectedFile(chunks());
+    final next = _SelectedFile(const Stream.empty());
+    expect(
+      await readThemeFiles([first, next], current: () => current),
+      isEmpty,
+    );
+    expect(first.reads, 1);
+    expect(next.lengthChecks, 0);
+    expect(next.reads, 0);
+  });
+
   test('native sources stream short reads and release skipped and failed selections together', () async {
     const channel = MethodChannel('app.ekdys/client');
     final messenger =
@@ -166,6 +215,44 @@ void main() {
     }
   });
 
+  test(
+    'retiring a selection stops before opening or reading another chunk',
+    () async {
+      for (final phase in ['before', 'length', 'second chunk', 'end']) {
+        var active = phase != 'before';
+        var reads = 0;
+        var closed = false;
+        Stream<Uint8List> chunks() async* {
+          try {
+            reads++;
+            yield Uint8List.fromList([1]);
+            if (phase == 'second chunk') active = false;
+            reads++;
+            yield Uint8List.fromList([2]);
+            if (phase == 'end') active = false;
+          } finally {
+            closed = true;
+          }
+        }
+
+        final file = _SelectedFile(chunks());
+        final bytes = await readSelectedFile(
+          file,
+          limit: 2,
+          error: 'size',
+          current: () =>
+              active && (phase != 'length' || file.lengthChecks == 0),
+        );
+        expect(bytes, isNull);
+        expect(file.lengthChecks, phase == 'before' ? 0 : 1);
+        final opened = phase == 'second chunk' || phase == 'end';
+        expect(file.reads, opened ? 1 : 0);
+        expect(reads, opened ? 2 : 0);
+        expect(closed, opened);
+      }
+    },
+  );
+
   test('attachment reads start only after checking format and size', () async {
     final file = _SelectedFile(
       Stream.value(Uint8List.fromList([1, 2])),
@@ -255,7 +342,8 @@ void main() {
       return reply;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    Future<Uint8List?> pick() => pickServerProfileFile(limit: 2);
+    Future<Uint8List?> pick() =>
+        pickServerProfileFile(limit: 2, current: () => true);
     expect(await pick(), isNull);
     await expectLater(
       pick(),

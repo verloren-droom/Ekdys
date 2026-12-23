@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ekdys_client/bridge/bundled_cli_process.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/platform/bundled_cli_process.dart';
+import 'package:ekdys_client/platform/cli_launcher.dart';
 import 'package:ekdys_client/plugin_package.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
@@ -11,74 +12,103 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('app.ekdys/plugin-runtime');
+  const channel = runtimeChannel;
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  final executable = File(Platform.resolvedExecutable).absolute.path;
+  final hello = {
+    'version': 1,
+    'session': 'a' * 64,
+    'cliVersion': '0.1.1',
+    'capabilities': ['widget.echo', 'plugin.library'],
+  };
+  CliConnection connection([CliLauncher launcher = CliLauncher.resumable]) {
+    final runtime = CliConnection(
+      pluginDirectory: '/library',
+      launcher: launcher,
+      executable: executable,
+    );
+    addTearDown(runtime.dispose);
+    return runtime;
+  }
+
+  test('only the intended platform launcher can open a session or preview', () {
+    for (final (system, normal, preview) in [
+      ('linux', CliLauncher.direct, CliLauncher.direct),
+      ('macos', CliLauncher.resumable, CliLauncher.direct),
+      ('windows', CliLauncher.owned, CliLauncher.owned),
+      ('android', CliLauncher.owned, CliLauncher.unavailable),
+      ('ios', CliLauncher.unavailable, CliLauncher.unavailable),
+      ('other', CliLauncher.unavailable, CliLauncher.unavailable),
+    ]) {
+      expect(CliLauncher.forSystem(system, preview: false), normal);
+      expect(CliLauncher.forSystem(system, preview: true), preview);
+    }
+  });
+
   test(
-    'bundled CLI discovery selects the executable present beside the app',
+    'sibling lookup accepts only the local executable name and a regular file',
     () async {
       final directory = await Directory.systemTemp.createTemp(
         'ekdys-cli-location-',
       );
       addTearDown(() => directory.delete(recursive: true));
       final prefix = '${directory.path}${Platform.pathSeparator}';
-      final extensionless = File('${prefix}ekdys-cli');
-      final windowsExecutable = File('${prefix}ekdys-cli.exe');
-
-      await windowsExecutable.writeAsString('synthetic executable');
-      expect(
-        await CliConnection.locateBundledExecutable(directory),
-        windowsExecutable.path,
+      final local = File(
+        '${prefix}ekdys-cli${Platform.isWindows ? '.exe' : ''}',
       );
-
-      await windowsExecutable.delete();
-      await extensionless.writeAsString('synthetic executable');
-      expect(
-        await CliConnection.locateBundledExecutable(directory),
-        extensionless.path,
+      final foreign = File(
+        '${prefix}ekdys-cli${Platform.isWindows ? '' : '.exe'}',
       );
+      expect(await locateSiblingCli(directory), isNull);
+      await foreign.writeAsString('other platform');
+      expect(await locateSiblingCli(directory), isNull);
+      await local.writeAsString('synthetic executable');
+      expect(await locateSiblingCli(directory), local.path);
+      await local.delete();
+      if (!Platform.isWindows) {
+        final link = await Link(local.path).create(foreign.path);
+        expect(await locateSiblingCli(directory), isNull);
+        await link.delete();
+      }
+      await Directory(local.path).create();
+      expect(await locateSiblingCli(directory), isNull);
     },
   );
 
   test(
-    'native launcher reports a usable path and custody capability',
+    'native discovery requires the expected capability and an absolute path',
     () async {
-      expect(await BundledCliProcess.launchInfo(), isNull);
-      final path = File(Platform.resolvedExecutable).absolute.path;
-      for (final (mode, expected) in [
-        ('owned', PluginRuntimeCustody.owned),
-        ('resumable', PluginRuntimeCustody.resumable),
-      ]) {
+      expect(await CliLauncher.owned.locate(), isNull);
+      for (final launcher in [CliLauncher.owned, CliLauncher.resumable]) {
         messenger.setMockMethodCallHandler(channel, (call) async {
           expect(call.method, 'launchInfo');
-          return [path, mode];
+          return [executable, launcher.name];
         });
-        expect(await BundledCliProcess.launchInfo(), (path, expected));
+        expect(await launcher.locate(), executable);
+        expect(await CliLauncher.unavailable.locate(), isNull);
+        final other = launcher == CliLauncher.owned
+            ? CliLauncher.resumable
+            : CliLauncher.owned;
+        expect(await other.locate(), isNull);
       }
       messenger.setMockMethodCallHandler(
         channel,
         (_) async => ['relative', 'owned'],
       );
-      await expectLater(BundledCliProcess.launchInfo(), throwsFormatException);
+      expect(await CliLauncher.owned.locate(), isNull);
       messenger.setMockMethodCallHandler(channel, (_) async {
         throw PlatformException(code: 'gui_runtime_unavailable');
       });
-      await expectLater(
-        BundledCliProcess.launchInfo(),
-        throwsA(isA<PlatformException>()),
-      );
+      expect(await CliLauncher.owned.locate(), isNull);
     },
   );
 
   test('native custody requires the private plugin directory', () async {
-    final executable = File(Platform.resolvedExecutable).absolute.path;
-    for (final custody in [
-      PluginRuntimeCustody.owned,
-      PluginRuntimeCustody.resumable,
-    ]) {
-      final runtime = CliConnection(custody: custody, executable: executable);
+    for (final launcher in [CliLauncher.owned, CliLauncher.resumable]) {
+      final runtime = CliConnection(launcher: launcher, executable: executable);
       addTearDown(runtime.dispose);
       await runtime.connect(executable);
       expect(runtime.status, RuntimeStatus.failed);
@@ -91,7 +121,7 @@ void main() {
   test('native custody uses the executable selected by the launcher', () async {
     final executable = File(Platform.resolvedExecutable).absolute;
     final runtime = CliConnection(
-      custody: PluginRuntimeCustody.owned,
+      launcher: CliLauncher.owned,
       executable: executable.path,
       pluginDirectory: executable.parent.path,
     );
@@ -110,12 +140,6 @@ void main() {
   test(
     'macOS reuses the GUI handshake and next sequence after parking',
     () async {
-      final hello = {
-        'version': 1,
-        'session': 'a' * 64,
-        'cliVersion': '0.1.1',
-        'capabilities': ['widget.echo', 'plugin.library'],
-      };
       final frames = <Uint8List>[encodeFrame(hello)];
       List<Object?>? parked;
       var sequence = 0;
@@ -123,15 +147,16 @@ void main() {
       final operations = <String>[];
       final firstLogo = Completer<void>();
       final releaseLogo = Completer<void>();
-      var watches = 0;
+      final waits = <Completer<int?>>[];
+      var lease = 0;
       var stops = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'attach') {
           expect(call.arguments, '/library');
-          return [42, ...?parked];
+          return [42, ++lease, ...?parked];
         }
         final args = call.arguments as List;
-        expect(args.first, 42);
+        expect(args.first, lease);
         switch (call.method) {
           case 'read':
             reads++;
@@ -151,37 +176,23 @@ void main() {
             }
             frames.add(encodeFrame({'sequence': sequence, 'status': 'ready'}));
             return null;
-          case 'watchExit':
-            watches++;
-            return null;
+          case 'wait':
+            final wait = Completer<int?>();
+            waits.add(wait);
+            return wait.future;
           case 'park':
             expect(args.last, [sequence, hello]);
             parked = (args.last as List).cast<Object?>();
+            waits.last.complete(null);
             return true;
           case 'finishInput':
             stops++;
-            await messenger.handlePlatformMessage(
-              channel.name,
-              const StandardMethodCodec().encodeMethodCall(
-                const MethodCall('exited', [42, 0]),
-              ),
-              (_) {},
-            );
+            waits.last.complete(0);
             return null;
           default:
             throw StateError(call.method);
         }
       });
-
-      CliConnection connection() {
-        final runtime = CliConnection(
-          pluginDirectory: '/library',
-          custody: PluginRuntimeCustody.resumable,
-          executable: File(Platform.resolvedExecutable).absolute.path,
-        );
-        addTearDown(runtime.dispose);
-        return runtime;
-      }
 
       final first = connection();
       await first.connect(first.executable);
@@ -206,7 +217,7 @@ void main() {
       expect(await parking, isTrue);
       await first.close();
       expect(stops, 0);
-      expect(watches, 1);
+      expect(waits, hasLength(1));
       expect(reads, 5);
 
       final next = connection();
@@ -217,8 +228,217 @@ void main() {
       expect((await next.request('plugin_list', {}))['sequence'], 5);
       await next.close();
       expect(stops, 1);
-      expect(watches, 2);
+      expect(waits, hasLength(2));
       expect(reads, 6);
+    },
+  );
+
+  test(
+    'a native process requires both a positive pid and a connection token',
+    () async {
+      for (final result in <Object>[
+        42,
+        [42],
+        [0, 1],
+        [42, 0],
+        [42, '1'],
+        [42, 1, 2, hello],
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => result);
+        await expectLater(BundledCliProcess.start('library'), throwsStateError);
+      }
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'startPreview') return [42, 5];
+        expect(call.method, 'wait');
+        expect(call.arguments, [5, null]);
+        return null;
+      });
+      final preview = await BundledCliProcess.start(null);
+      await expectLater(preview.completion, throwsStateError);
+    },
+  );
+
+  test(
+    'a connection keeps its own token after another attachment to the same pid',
+    () async {
+      var lease = 0;
+      final oldExit = Completer<int?>();
+      final newExit = Completer<int?>();
+      final closed = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'attach') return [42, ++lease, 1, hello];
+        final owner = (call.arguments as List).first as int;
+        if (call.method == 'wait') {
+          return owner == 1 ? oldExit.future : newExit.future;
+        }
+        expect(call.method, 'finishInput');
+        if (owner != lease) {
+          throw PlatformException(code: 'gui_runtime_unavailable');
+        }
+        closed.add(owner);
+        newExit.complete(0);
+        return null;
+      });
+      final first = await BundledCliProcess.attach('/library');
+      final waiting = first.completion;
+      final next = connection();
+      await next.connect(executable);
+      oldExit.complete(null);
+      expect(await waiting, isNull);
+      await expectLater(first.stdin.close(), throwsA(isA<PlatformException>()));
+      expect(next.status, RuntimeStatus.ready);
+      expect(closed, isEmpty);
+      await next.close();
+      expect(closed, [2]);
+    },
+  );
+
+  test(
+    'closing during handoff drains the original connection through actual exit',
+    () async {
+      final runtime = connection();
+      final parking = Completer<void>();
+      final parked = Completer<bool>();
+      final wait = Completer<int?>();
+      final stopped = Completer<int>();
+      final waitingForExit = Completer<void>();
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'attach') return [42, 9, 1, hello];
+        expect((call.arguments as List).first, 9);
+        calls.add(call.method);
+        switch (call.method) {
+          case 'wait':
+            if (!wait.isCompleted) return wait.future;
+            waitingForExit.complete();
+            return stopped.future;
+          case 'park':
+            parking.complete();
+            return parked.future;
+          case 'finishInput':
+            wait.complete(null);
+            return null;
+          default:
+            fail(call.method);
+        }
+      });
+      await runtime.connect(executable);
+      final pending = runtime.parkForTray();
+      await parking.future;
+      var closed = false;
+      final closing = runtime.close().then((_) => closed = true);
+      await waitingForExit.future;
+      parked.complete(true);
+      expect(await pending, isFalse);
+      expect(closed, isFalse);
+      stopped.complete(0);
+      await closing;
+      expect(calls, ['wait', 'park', 'finishInput', 'wait']);
+      expect(runtime.status, RuntimeStatus.disconnected);
+      expect(runtime.error, isNull);
+    },
+  );
+
+  test(
+    'late launches are collected without accepting a handshake after close',
+    () async {
+      final runtime = connection(CliLauncher.owned);
+      final started = Completer<void>();
+      final launch = Completer<List<int>>();
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'start') {
+          started.complete();
+          return launch.future;
+        }
+        expect((call.arguments as List).first, 14);
+        calls.add(call.method);
+        return call.method == 'wait' ? 0 : null;
+      });
+      final opening = runtime.connect(executable);
+      await started.future;
+      final closing = runtime.close();
+      launch.complete([42, 14]);
+      await (opening, closing).wait;
+      expect(calls, ['finishInput', 'wait', 'read']);
+      expect(runtime.status, RuntimeStatus.disconnected);
+      expect(runtime.processId, isNull);
+    },
+  );
+
+  test(
+    'a stalled launch cannot block close or revoke a later attachment',
+    () async {
+      final runtime = connection();
+      final starting = Completer<void>();
+      final delayed = Completer<List<int>>();
+      final collected = Completer<void>();
+      final exit = Completer<int>();
+      var launches = 0;
+      final finished = <int>[];
+      final waits = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'attach') {
+          if (++launches == 1) {
+            starting.complete();
+            return delayed.future;
+          }
+          return [42, 2, 0, hello];
+        }
+        final lease = (call.arguments as List).first as int;
+        switch (call.method) {
+          case 'finishInput':
+            finished.add(lease);
+            if (lease == 2) exit.complete(0);
+            return null;
+          case 'wait':
+            waits.add(lease);
+            if (lease == 2) return exit.future;
+            return 0;
+          case 'read':
+            expect(lease, 1);
+            collected.complete();
+            return null;
+          default:
+            fail(call.method);
+        }
+      });
+
+      final opening = runtime.connect(executable);
+      await starting.future;
+      final closing = runtime.close();
+      await (opening, closing).wait.timeout(const Duration(seconds: 6));
+      expect(runtime.status, RuntimeStatus.disconnected);
+      await runtime.connect(executable);
+      expect(runtime.status, RuntimeStatus.ready);
+      delayed.complete([42, 1]);
+      await collected.future;
+      expect(finished, [1]);
+      expect(waits, [2, 1]);
+      expect(runtime.processId, 42);
+      expect(runtime.status, RuntimeStatus.ready);
+      await runtime.close();
+      expect(runtime.error, isNull);
+      expect(finished, [1, 2]);
+    },
+  );
+
+  test(
+    'an invalid resumed handshake closes and collects the same attachment',
+    () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'attach') return [42, 7, -1, hello];
+        expect((call.arguments as List).first, 7);
+        calls.add(call.method);
+        return call.method == 'wait' ? 1 : null;
+      });
+      final runtime = connection();
+      await runtime.connect(executable);
+      expect(runtime.status, RuntimeStatus.failed);
+      expect(runtime.error, 'gui_connection_failed');
+      expect(runtime.processId, isNull);
+      expect(calls, ['finishInput', 'wait']);
     },
   );
 
@@ -236,9 +456,9 @@ void main() {
       var calls = 0;
       var closed = false;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'start') return 42;
+        if (call.method == 'start') return [42, 19];
         final args = call.arguments as List;
-        expect(args.first, 42);
+        expect(args.first, 19);
         if (call.method == 'finishInput') {
           closed = true;
           return null;
@@ -282,7 +502,7 @@ void main() {
       });
       final connection = CliConnection(
         pluginDirectory: '/library',
-        custody: PluginRuntimeCustody.owned,
+        launcher: CliLauncher.owned,
       );
       connection.addListener(() {
         if (connection.status == RuntimeStatus.connecting) {

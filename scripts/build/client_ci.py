@@ -148,10 +148,11 @@ def main():
             analyze = [sys.executable, Path(__file__).with_name('linux_analyzer.py'), *analyze]
         run(analyze, APP)
         run_flutter_tests(flutter, 'test/bundled_cli_process_test.dart', 'test/platform_adapters_test.dart',
-                          'test/control_theme_test.dart', 'test/theme_variants_test.dart', execute=partial(run, cwd=APP))
+                          'test/control_theme_test.dart', 'test/theme_variants_test.dart',
+                          'test/selected_file_test.dart', 'test/file_export_test.dart', execute=partial(run, cwd=APP))
     if args.platform in ('linux', 'windows'):
-        run_flutter_tests(flutter, '--name', 'attachment reads start|a dropped attachment path',
-                          'test/selected_file_test.dart', 'test/client_test.dart', execute=partial(run, cwd=APP))
+        run_flutter_tests(flutter, '--name', 'a dropped attachment path',
+                          'test/client_test.dart', execute=partial(run, cwd=APP))
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
     metadata = APP / 'assets/build-info.json'

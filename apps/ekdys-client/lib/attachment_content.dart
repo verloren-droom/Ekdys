@@ -146,7 +146,14 @@ final class AttachmentContent {
     _readers++;
     try {
       if (_snapshot.view case final memory?) {
-        yield memory;
+        for (var offset = 0; offset < size; offset += blockBytes) {
+          if (!isOpen) throw StateError('attachment_closed');
+          yield Uint8List.sublistView(
+            memory,
+            offset,
+            min(size, offset + blockBytes),
+          );
+        }
         return;
       }
       final storage = _snapshot.storage!;

@@ -16,9 +16,11 @@ import '../file_drop_target.dart';
 import '../navigation/navigation_badge.dart';
 import '../settings/settings_action_button.dart';
 
-Future<Uint8List?> _selectProfile() async {
-  return pickServerProfileFile(limit: AccountConnection.maxProfileBytes);
-}
+Future<Uint8List?> _selectProfile(bool Function() current) =>
+    pickServerProfileFile(
+      limit: AccountConnection.maxProfileBytes,
+      current: current,
+    );
 
 Future<bool?> showServerSetup(
   BuildContext context,
@@ -119,7 +121,7 @@ class ServerProfileImportButton extends StatefulWidget {
 
   final AccountConnection connection;
   final ClientStrings strings;
-  final Future<Uint8List?> Function() selectProfile;
+  final Future<Uint8List?> Function(bool Function() current) selectProfile;
   final bool requireAccount;
   final VoidCallback? onSaved;
   final ValueChanged<AccountSwitchTarget>? onPrepared;
@@ -133,36 +135,42 @@ class ServerProfileImportButton extends StatefulWidget {
 class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
   bool _selecting = false;
 
-  Future<void> _import(Future<Uint8List?> Function() select) async {
+  Future<void> _import(
+    Future<Uint8List?> Function(bool Function() current) select,
+  ) async {
     if (_selecting || !_canImport) return;
+    final connection = widget.connection;
+    final active = connection.watchServerProfile();
+    bool current() =>
+        mounted &&
+        connection == widget.connection &&
+        active() &&
+        ModalRoute.of(context)?.isCurrent != false;
     setState(() => _selecting = true);
     Uint8List? bytes;
     try {
-      bytes = await select();
-      if (bytes == null ||
-          !mounted ||
-          ModalRoute.of(context)?.isCurrent == false) {
-        return;
-      }
+      bytes = await select(current);
+      if (bytes == null || !current() || !_canImport) return;
       if (widget.onPrepared case final prepared?) {
-        final target = await widget.connection.prepareServerSwitch(
+        final target = await connection.prepareServerSwitch(
           bytes,
           confirm: _confirm,
         );
-        if (target != null &&
-            mounted &&
-            ModalRoute.of(context)?.isCurrent == true) {
+        if (target != null && current()) {
           prepared(target);
         }
         return;
       }
-      final saved = await widget.connection.saveServer(
+      final saved = await connection.saveServer(
         null,
         bytes,
         requireAccount: widget.requireAccount,
         confirm: _confirm,
       );
-      if (saved && mounted && ModalRoute.of(context)?.isCurrent != false) {
+      if (saved &&
+          mounted &&
+          connection == widget.connection &&
+          ModalRoute.of(context)?.isCurrent != false) {
         if (widget.onSaved case final continueSignIn?) {
           continueSignIn();
         } else {
@@ -257,14 +265,14 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
       return FileDropTarget(
         kind: FileDropKind.serverProfile,
         enabled: enabled,
-        onDropped: (files, _) => _import(() async {
+        onDropped: (files, _) => _import((_) async {
           if (files case {'file': final Uint8List bytes}
               when files.length == 1) {
             return bytes;
           }
           throw const FormatException('server_profile_drop_invalid');
         }),
-        onPathDropped: (path, directory) => _import(() async {
+        onPathDropped: (path, directory) => _import((current) async {
           if (directory) {
             throw const FormatException('server_profile_drop_invalid');
           }
@@ -272,6 +280,7 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
             path,
             limit: AccountConnection.maxProfileBytes,
             error: 'server_profile_size',
+            current: current,
           );
         }),
         child: SettingsActionButton(
@@ -406,25 +415,21 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
   });
 
   Future<void> _exportLoginProfile() => _run(() async {
-    final bytes = connection.exportServerLoginProfile();
-    if (bytes == null) throw const FormatException('server_profile_invalid');
-    var transferred = false;
-    final bool saved;
-    try {
-      saved = await saveSelectedFile(
-        'server-login.json',
-        read: () async {
-          transferred = true;
-          return bytes;
-        },
-        current: () => mounted && ModalRoute.of(context)?.isCurrent == true,
-        limit: AccountConnection.maxProfileBytes,
-        error: 'server_profile_size',
-      );
-    } finally {
-      if (!transferred) bytes.fillRange(0, bytes.length, 0);
-    }
-    if (mounted && saved) {
+    final owner = connection;
+    final active = owner.watchServerProfile();
+    bool current() =>
+        mounted &&
+        owner == connection &&
+        active() &&
+        ModalRoute.of(context)?.isCurrent == true;
+    final saved = await saveSelectedFile(
+      'server-login.json',
+      read: () async => owner.exportServerLoginProfile(),
+      current: current,
+      limit: AccountConnection.maxProfileBytes,
+      error: 'server_profile_size',
+    );
+    if (mounted && current() && saved) {
       showClientSuccess(context, s.serverLoginProfileExported);
     }
   }, failureMessage: s.serverLoginProfileExportFailed);

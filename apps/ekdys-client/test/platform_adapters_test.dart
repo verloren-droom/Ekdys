@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:ekdys_client/bridge/network_policy.dart';
+import 'package:ekdys_client/build_info.dart';
 import 'package:ekdys_client/desktop_tray.dart';
 import 'package:ekdys_client/media_playback.dart';
 import 'package:ekdys_client/platform/attachment_picker.dart';
@@ -23,6 +25,43 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const sidebar = MethodChannel('app.ekdys/sidebar');
   const drop = MethodChannel('app.ekdys/file-drop');
+
+  test(
+    'build metadata binds the client and bundled CLI to the installed target',
+    () {
+      for (final target in [
+        'aarch64-apple-darwin',
+        'x86_64-apple-darwin',
+        'aarch64-linux-android',
+        'x86_64-unknown-linux-gnu',
+        'aarch64-unknown-linux-gnu',
+        'x86_64-pc-windows-msvc',
+        'aarch64-apple-ios',
+      ]) {
+        String metadata(String? cli) => jsonEncode({
+          'client': {'target': target, 'version': '0.1.1'},
+          if (cli != null)
+            'cli': {
+              'target': cli,
+              'version': '0.1.1',
+              'flavor': 'test',
+              'sha256': {'ekdys-cli': 'a' * 64},
+            },
+        });
+        final info = ClientBuildInfo.parse(metadata(target), target);
+        expect(info.target, target);
+        expect(info.cli?.target, target);
+        expect(ClientBuildInfo.parse(metadata(null), target).cli, isNull);
+        expect(ClientBuildInfo.parse(metadata('other'), target).cli, isNull);
+        for (final installed in [null, 'other']) {
+          final unknown = ClientBuildInfo.parse(metadata(target), installed);
+          expect(unknown.version, '0.1.1');
+          expect(unknown.target, isNull);
+          expect(unknown.cli, isNull);
+        }
+      }
+    },
+  );
 
   Future<void> send(
     MethodChannel channel,
@@ -550,10 +589,10 @@ void main() {
         expect(files!['manifest'], [1]);
         expect(files['source'], [2, 3]);
         throw const FormatException('rejected');
-      });
+      }, current: () => true);
       selection.clear();
       await expectLater(
-        selection.withFiles((_) async {}),
+        selection.withFiles((_) async {}, current: () => true),
         throwsFormatException,
       );
       finish.complete();

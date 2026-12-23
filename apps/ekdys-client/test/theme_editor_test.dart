@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:ekdys_client/build_info.dart';
+import 'package:ekdys_client/platform/client_installation.dart';
 import 'package:ekdys_client/platform/theme_asset_store.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
@@ -53,7 +53,7 @@ Future<GlobalKey> open(
   addTearDown(prefs.dispose);
   final updates = ClientUpdates();
   addTearDown(updates.dispose);
-  final info = full ? ClientBuildInfo.load() : null;
+  final info = full ? loadClientBuildInfo() : null;
   await loadScreenshotFonts(tester);
   final base = screenshotDirectory.isEmpty
       ? ThemeDocument.standard
@@ -662,8 +662,6 @@ void main() {
           case 'writeAttachment':
             expect(call.arguments['token'], 19);
             exported = call.arguments['bytes'] as Uint8List;
-          case 'releaseAttachmentDestination':
-            expect(call.arguments, 19);
         }
         return null;
       });
@@ -721,7 +719,7 @@ void main() {
       await pick();
       await act('save', () => library.activeId != 0);
       expect(directory.listSync(), hasLength(1));
-      await act('export', () => calls.last == 'releaseAttachmentDestination');
+      await act('export', () => exported != null);
       final restored = (await tester.runAsync(
         () => ThemePackage.zip(exported!),
       ))!;
@@ -732,7 +730,6 @@ void main() {
         'selectLocalImage',
         'chooseAttachmentDestination',
         'writeAttachment',
-        'releaseAttachmentDestination',
       ]);
     },
   );
@@ -757,18 +754,12 @@ void main() {
           case 'writeAttachment':
             expect(call.arguments['token'], 123);
             json = utf8.decode(call.arguments['bytes'] as Uint8List);
-          case 'releaseAttachmentDestination':
-            expect(call.arguments, 123);
         }
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tap(tester, 'export');
-      expect(calls, [
-        'chooseAttachmentDestination',
-        'writeAttachment',
-        'releaseAttachmentDestination',
-      ]);
+      expect(calls, ['chooseAttachmentDestination', 'writeAttachment']);
       expect(ThemePackage.json(json!).config.name, library.active.name);
     },
   );

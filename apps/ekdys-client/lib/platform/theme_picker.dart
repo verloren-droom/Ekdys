@@ -13,7 +13,7 @@ Future<ThemePicture?> selectThemeBackground({
   required bool Function() current,
 }) async {
   if (!current()) return null;
-  final bytes = await selectLocalImage();
+  final bytes = await selectLocalImage(current: current);
   if (bytes == null) return null;
   try {
     if (!current()) return null;
@@ -25,7 +25,9 @@ Future<ThemePicture?> selectThemeBackground({
 
 Future<List<ThemePackage>> selectThemeFiles({
   ThemeLimits limits = const ThemeLimits(),
+  required bool Function() current,
 }) async {
+  if (!current()) return [];
   final files = await openFiles(
     acceptedTypeGroups: const [
       XTypeGroup(
@@ -36,14 +38,16 @@ Future<List<ThemePackage>> selectThemeFiles({
       ),
     ],
   );
-  return readThemeFiles(files, limits: limits);
+  return readThemeFiles(files, limits: limits, current: current);
 }
 
 /// File selection and bounded parsing share the same manifest rules.
 Future<List<ThemePackage>> readThemeFiles(
   List<XFile> files, {
   ThemeLimits limits = const ThemeLimits(),
+  bool Function()? current,
 }) async {
+  if (current?.call() == false) return [];
   if (files.length > limits.count) {
     throw const FormatException('theme_limit');
   }
@@ -55,9 +59,13 @@ Future<List<ThemePackage>> readThemeFiles(
       file,
       limit: min(type.limit, limits.importBytes - total),
       error: 'theme_import_size',
+      current: current,
     );
+    if (bytes == null) return [];
     try {
+      if (current?.call() == false) return [];
       final package = await type.parse(bytes, limits, consumed: total);
+      if (current?.call() == false) return [];
       total += max(bytes.length, package.imageBytes);
       sources.add(package);
     } finally {
@@ -70,7 +78,12 @@ Future<List<ThemePackage>> readThemeFiles(
 Future<List<ThemePackage>> readThemePaths(
   List<String> paths, {
   ThemeLimits limits = const ThemeLimits(),
-}) => readThemeFiles([for (final path in paths) XFile(path)], limits: limits);
+  required bool Function() current,
+}) => readThemeFiles(
+  [for (final path in paths) XFile(path)],
+  limits: limits,
+  current: current,
+);
 
 Future<bool> exportSelectedTheme(
   ThemeLibrary library,

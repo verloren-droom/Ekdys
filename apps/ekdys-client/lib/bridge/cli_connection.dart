@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../bounded_json.dart';
+import '../platform/bundled_cli_command.dart';
+import '../platform/bundled_cli_process.dart';
+import '../platform/cli_launcher.dart';
+import '../platform/cli_process_start.dart';
 import '../platform/server_profile_platform.dart';
-import 'bundled_cli_command.dart';
-import 'bundled_cli_process.dart';
 import 'frames.dart';
 import 'plugin_inspection.dart';
 import 'plugin_progress.dart';
@@ -29,49 +30,33 @@ String cliErrorCode(Object? value) {
   return value;
 }
 
-/// Owns a direct CLI connection and its single in-flight framed request.
+/// Owns one CLI connection and its single in-flight framed request.
 class CliConnection extends ChangeNotifier {
   CliConnection({
     this.preview = false,
     this.pluginDirectory,
-    this.custody = PluginRuntimeCustody.none,
+    this.launcher = CliLauncher.direct,
     this.verifyInstalledExecutable = false,
     this.executable,
     this.nativeServerProfiles = false,
   });
 
-  final PluginRuntimeCustody custody;
+  final CliLauncher launcher;
   final bool preview;
-  bool get systemCustody => custody != PluginRuntimeCustody.none;
-
   bool get requiresKeychainSigning =>
-      Platform.isMacOS &&
-      systemCustody &&
-      !capabilities.contains('plugin.approvals');
+      launcher.usesKeychain && !capabilities.contains('plugin.approvals');
   final bool verifyInstalledExecutable;
   final String? pluginDirectory;
   final String? executable;
   final bool nativeServerProfiles;
-  static Future<String?> locateBundledExecutable([Directory? directory]) async {
-    final executableDirectory =
-        directory ?? File(Platform.resolvedExecutable).parent;
-    for (final name in ['ekdys-cli', 'ekdys-cli.exe']) {
-      final path = '${executableDirectory.path}${Platform.pathSeparator}$name';
-      if (await FileSystemEntity.type(path, followLinks: false) ==
-          FileSystemEntityType.file) {
-        return path;
-      }
-    }
-    return null;
-  }
 
   static const _timeout = Duration(seconds: 3);
   static const _maxSequence = 9007199254740991;
 
-  Process? _process;
+  BundledCliProcess? _process;
   String? _activeExecutable;
   String? get activeExecutable => _activeExecutable;
-  Future<Process>? _launch;
+  Future<BundledCliProcess>? _launch;
   FrameReader? _reader;
   Future<void>? _stderrClosed;
   Future<void> _cleanup = Future.value();
@@ -147,7 +132,7 @@ class CliConnection extends ChangeNotifier {
       _opening = false;
       return;
     }
-    if (executable == null || !File(executable).isAbsolute) {
+    if (executable == null || !isAbsolutePath(executable)) {
       status = executable == null
           ? RuntimeStatus.unavailable
           : RuntimeStatus.failed;
@@ -162,7 +147,8 @@ class CliConnection extends ChangeNotifier {
     _changed();
     try {
       if (generation != _generation || _disposed) return;
-      if (systemCustody && executable != this.executable) {
+      if ((launcher != CliLauncher.direct || verifyInstalledExecutable) &&
+          executable != this.executable) {
         throw const CliOperationError('gui_runtime_unavailable');
       }
       if (verifyInstalledExecutable) {
@@ -173,23 +159,16 @@ class CliConnection extends ChangeNotifier {
         await installed.verify('gui_runtime_unavailable');
         if (generation != _generation || _disposed) return;
       }
-      final library = pluginDirectory;
-      _launch = switch ((custody, library)) {
-        (PluginRuntimeCustody.owned, null) when preview =>
-          BundledCliProcess.start(null),
-        (PluginRuntimeCustody.resumable, final String directory) =>
-          BundledCliProcess.attach(directory),
-        (PluginRuntimeCustody.owned, final String directory) =>
-          BundledCliProcess.start(directory),
-        (PluginRuntimeCustody.none, _) => Process.start(
-          executable,
-          [preview ? 'gui-preview' : 'gui', ?library],
-          includeParentEnvironment: false,
-          environment: bundledCliEnvironment,
-        ),
-        _ => throw const CliOperationError('gui_runtime_unavailable'),
-      };
-      final child = await _launch!.timeout(_timeout);
+      final launch = launcher.launch(
+        executable,
+        library: pluginDirectory,
+        preview: preview,
+      );
+      if (launch == null) {
+        throw const CliOperationError('gui_runtime_unavailable');
+      }
+      _launch = awaitCliLaunch(launch, (late) => _stop(late, null, null));
+      final child = await _launch!;
       if (generation != _generation || _disposed) return;
       _launch = null;
       _process = child;
@@ -200,7 +179,7 @@ class CliConnection extends ChangeNotifier {
         }
       });
       _reader = FrameReader(child.stdout);
-      final resume = child is BundledCliProcess ? child.resume : null;
+      final resume = child.resume;
       final hello = resume?.$2 ?? await _reader!.read().timeout(_timeout);
       if (generation != _generation) return;
       if (hello['status'] == 'error' &&
@@ -246,8 +225,8 @@ class CliConnection extends ChangeNotifier {
       );
       status = RuntimeStatus.ready;
       unawaited(
-        child.exitCode.catchError((Object _) => -1).then((_) {
-          if (_process == child) {
+        child.completion.catchError((Object _) => -1).then((status) {
+          if (status != null && _process == child) {
             _fail('gui_runtime_stopped');
             unawaited(close(preserveFailure: true));
           }
@@ -604,7 +583,7 @@ class CliConnection extends ChangeNotifier {
 
   /// A resumable native launcher can retain an idle child across engines.
   Future<bool> parkForTray() async {
-    if (custody != PluginRuntimeCustody.resumable || busy || _opening) {
+    if (launcher != CliLauncher.resumable || busy || _opening) {
       return false;
     }
     final generation = _generation;
@@ -620,8 +599,7 @@ class CliConnection extends ChangeNotifier {
       final reader = _reader;
       final session = _session;
       final cliVersion = version;
-      if (child is! BundledCliProcess ||
-          status != RuntimeStatus.ready ||
+      if (status != RuntimeStatus.ready ||
           reader == null ||
           !reader.atFrameBoundary ||
           session == null ||
@@ -640,7 +618,6 @@ class CliConnection extends ChangeNotifier {
       }
       _process = null;
       _activeExecutable = null;
-      child.releaseExitObserver();
       _reader = null;
       _stderrClosed = null;
       _session = null;
@@ -691,7 +668,7 @@ class CliConnection extends ChangeNotifier {
           // The caller of the public profile command receives its diagnostic.
         }
       }
-      Process? owned = child;
+      BundledCliProcess? owned = child;
       if (owned == null && launch != null) {
         try {
           owned = await launch;
@@ -699,48 +676,40 @@ class CliConnection extends ChangeNotifier {
           return;
         }
       }
-      if (owned != null) await _stop(owned, reader, stderrClosed);
+      if (owned == null) return;
+      try {
+        await _stop(owned, reader, stderrClosed);
+      } catch (_) {
+        _cleanupFailed = true;
+        _fail('gui_cleanup_failed');
+      }
     }();
     _changed();
     return _cleanup;
   }
 
-  Future<void> _stop(
-    Process child,
+  static Future<void> _stop(
+    BundledCliProcess child,
     FrameReader? reader,
     Future<void>? stderrClosed,
   ) async {
+    const grace = Duration(seconds: 2);
     try {
-      await child.stdin.close().timeout(const Duration(seconds: 2));
-      await child.exitCode.timeout(_timeout);
+      await child.stdin.close().timeout(grace);
+      await child.stopped.timeout(_timeout);
     } catch (_) {
-      child.kill(ProcessSignal.sigterm);
+      child.stop();
       try {
-        await child.exitCode.timeout(const Duration(seconds: 2));
+        await child.stopped.timeout(grace);
       } catch (_) {
-        child.kill(ProcessSignal.sigkill);
-        try {
-          await child.exitCode.timeout(const Duration(seconds: 2));
-        } catch (_) {
-          _cleanupFailed = true;
-          _fail('gui_cleanup_failed');
-        }
+        child.stop(force: true);
+        await child.stopped.timeout(grace);
       }
     } finally {
-      try {
-        if (reader == null) {
-          await Future.wait([
-            child.stdout.drain<void>(),
-            child.stderr.drain<void>(),
-          ]).timeout(const Duration(seconds: 2));
-        } else {
-          await reader.close().timeout(const Duration(seconds: 2));
-          await stderrClosed?.timeout(const Duration(seconds: 2));
-        }
-      } catch (_) {
-        _cleanupFailed = true;
-        _fail('gui_cleanup_failed');
-      }
+      await Future.wait([
+        reader?.close() ?? child.stdout.drain<void>(),
+        stderrClosed ?? child.stderr.drain<void>(),
+      ]).timeout(grace);
     }
   }
 

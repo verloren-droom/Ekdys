@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/bundled_cli_command.dart';
+import '../../platform/bundled_cli_command.dart';
 import '../../bridge/cli_connection.dart';
 import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
@@ -123,9 +123,6 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     final library = widget.library;
     final generation = library.runtime.generation;
     return selection.withFiles((files) {
-      if (!_current(library, generation)) {
-        throw const FormatException('package_selection_invalid');
-      }
       if (files == null) return library.selectDirectory(selection.path!);
       if (files['archive'] case final bytes?) {
         final digest = _digest.text.trim().toLowerCase();
@@ -139,7 +136,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         files['source']!,
         resources: files['resources'],
       );
-    });
+    }, current: () => _current(library, generation));
   }
 
   Future<void> _readLocal(LocalPluginSelection selection) async {

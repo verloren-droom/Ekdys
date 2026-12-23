@@ -48,6 +48,7 @@ internal class PluginRuntime(private val context: Context, private val channel: 
     private val reader = Executors.newSingleThreadExecutor()
     private val waiter = Executors.newSingleThreadExecutor()
     private var child: Child? = null
+    private var lease = 0L
     private var closed = false
 
     init {
@@ -61,7 +62,8 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                         result.success(listOf(path, "owned"))
                     }
                 } else if (call.method == "start") {
-                    check(!closed && child?.let { it.exitCode == null } != true)
+                    check(!closed && lease < Long.MAX_VALUE)
+                    check(child?.let { it.exitCode == null } != true)
                     val root = call.arguments as String
                     val custody = try {
                         ApprovalCustody.channel(context, root)
@@ -75,24 +77,35 @@ internal class PluginRuntime(private val context: Context, private val channel: 
                         runCatching { custody.close() }
                     }
                     observe(process)
-                    result.success(process.pid)
+                    lease++
+                    result.success(listOf(process.pid, lease))
                 } else {
                     val process = requireNotNull(child)
                     val args = call.arguments as List<*>
-                    require(args.size == 2 && args.first() == process.pid)
+                    require(args.size == 2)
+                    val owner = args.first()
+                    require(owner == lease || (owner is Int && owner.toLong() == lease))
                     when (call.method) {
-                        "read" -> run(reader, result) {
+                        "read" -> run(process, reader, result) {
                             val bytes = ByteArray(32768)
-                            val size = process.output.read(bytes)
-                            if (size < 0) null else bytes.copyOf(size)
+                            try {
+                                val size = process.output.read(bytes)
+                                if (size < 0) null else bytes.copyOf(size)
+                            } finally {
+                                bytes.fill(0)
+                            }
                         }
-                        "write" -> run(writer, result) {
+                        "write" -> run(process, writer, result) {
                             val bytes = args[1] as ByteArray
-                            require(bytes.size <= 2 * 1024 * 1024)
-                            process.input.write(bytes)
+                            try {
+                                require(bytes.size <= 2 * 1024 * 1024)
+                                process.input.write(bytes)
+                            } finally {
+                                bytes.fill(0)
+                            }
                             null
                         }
-                        "finishInput" -> run(writer, result) { process.input.close(); null }
+                        "finishInput" -> run(process, writer, result) { process.input.close(); null }
                         "wait" -> {
                             val code = process.exitCode
                             if (code != null) reportExit(result, code)
@@ -157,11 +170,17 @@ internal class PluginRuntime(private val context: Context, private val channel: 
         }
     }
 
-    private fun run(executor: ExecutorService, result: MethodChannel.Result, work: () -> Any?) {
+    private fun run(process: Child, executor: ExecutorService, result: MethodChannel.Result, work: () -> Any?) {
         executor.execute {
             val value = runCatching(work)
             ui.post {
-                if (!closed) value.fold(result::success) { result.error("gui_channel_failed", null, null) }
+                try {
+                    if (closed) return@post
+                    if (child === process && value.isSuccess) result.success(value.getOrNull())
+                    else result.error("gui_channel_failed", null, null)
+                } finally {
+                    (value.getOrNull() as? ByteArray)?.fill(0)
+                }
             }
         }
     }
@@ -176,6 +195,7 @@ internal class PluginRuntime(private val context: Context, private val channel: 
         closed = true
         channel.setMethodCallHandler(null)
         child?.let {
+            it.waiting = null
             runCatching { it.stop(OsConstants.SIGKILL) }
             runCatching { it.input.close() }
             runCatching { it.output.close() }

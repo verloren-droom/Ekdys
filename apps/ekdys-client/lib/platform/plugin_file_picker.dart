@@ -37,23 +37,28 @@ final class LocalPluginSelection {
   }
 
   Future<T> withFiles<T>(
-    Future<T> Function(Map<String, Uint8List>? files) read,
-  ) async {
+    Future<T> Function(Map<String, Uint8List>? files) read, {
+    required bool Function() current,
+  }) async {
     var files = _files;
     _files = null;
     if (files == null && path == null) {
       throw const FormatException('package_selection_invalid');
     }
     if (files == null && archive) {
-      files = {
-        'archive': await readSelectedPath(
-          path!,
-          limit: maxPluginArchiveBytes,
-          error: 'package_unreadable',
-        ),
-      };
+      final bytes = await readSelectedPath(
+        path!,
+        limit: maxPluginArchiveBytes,
+        error: 'package_unreadable',
+        current: current,
+      );
+      if (bytes == null) {
+        throw const FormatException('package_selection_invalid');
+      }
+      files = {'archive': bytes};
     }
     try {
+      if (!current()) throw const FormatException('package_selection_invalid');
       return await read(files);
     } finally {
       clearSelectedBytes(files);

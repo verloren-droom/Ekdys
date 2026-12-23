@@ -54,6 +54,11 @@ final class AttachmentSources {
     }
   }
 
+  /// Queue revocation behind in-flight reads and before the next engine's selections.
+  func close() {
+    io.async { self.sources.removeAll() }
+  }
+
   func release(_ tokens: [Int64], completion: (() -> Void)? = nil) {
     io.async {
       for token in tokens { self.sources.removeValue(forKey: token) }

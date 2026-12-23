@@ -45,7 +45,8 @@ class AccountPanel extends StatefulWidget {
   final bool announcementPending;
   final VoidCallback? onChangePassword;
   final Future<void> Function()? onDeleteAccount;
-  final Future<Uint8List?> Function() selectAvatar;
+  final Future<Uint8List?> Function({required bool Function() current})
+  selectAvatar;
 
   @override
   State<AccountPanel> createState() => _AccountPanelState();
@@ -266,7 +267,9 @@ class _AccountPanelState extends State<AccountPanel>
       _choosingAvatar = true;
     });
     try {
-      final image = await widget.selectAvatar();
+      final image = await widget.selectAvatar(
+        current: () => _sameSession(address, session),
+      );
       if (image == null) return;
       final Uint8List pixels;
       try {

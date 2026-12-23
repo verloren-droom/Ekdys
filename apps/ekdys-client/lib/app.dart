@@ -15,6 +15,7 @@ import 'desktop_tray.dart';
 import 'navigation/client_page.dart';
 import 'navigation/navigation_badge.dart';
 import 'navigation/navigation_folder.dart';
+import 'platform/client_installation.dart';
 import 'platform/keyboard_presence.dart';
 import 'platform/screen_privacy.dart';
 import 'platform/selected_file.dart';
@@ -89,7 +90,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   late ThemeDocument _appearance;
 
   late final PresentationPreferences _preferences;
-  late final Future<ClientBuildInfo> _buildInfo = ClientBuildInfo.load();
+  late final Future<ClientBuildInfo> _buildInfo = loadClientBuildInfo();
   bool _windowHidden = false;
   late final ClientUpdates _updates;
   late final KeyboardPresence _keyboard;
@@ -1170,10 +1171,12 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
   }
 
-  Future<Uint8List?> _pickAccountAvatar() async {
+  Future<Uint8List?> _pickAccountAvatar({
+    required bool Function() current,
+  }) async {
     _accountPickerOpen = true;
     try {
-      return await selectAccountAvatar();
+      return await selectAccountAvatar(current: current);
     } finally {
       _accountPickerOpen = false;
     }

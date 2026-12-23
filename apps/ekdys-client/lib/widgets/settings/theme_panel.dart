@@ -227,14 +227,15 @@ class _ThemePanelState extends State<ThemePanel> {
             ),
           ),
         );
+        bool current() => mounted && library == widget.library;
         Future<void> importThemes(
           Future<List<ThemePackage>> Function() select,
         ) => _run(() async {
           final sources = await select();
-          if (sources.isEmpty || !mounted || library != widget.library) return;
+          if (sources.isEmpty || !current()) return;
           final previousCount = library.themes.length;
           await library.importPackages(sources);
-          if (context.mounted && !library.cleanupFailed) {
+          if (context.mounted && current() && !library.cleanupFailed) {
             showClientSuccess(
               context,
               library.themes.length > previousCount
@@ -264,7 +265,10 @@ class _ThemePanelState extends State<ThemePanel> {
                   ? null
                   : () => importThemes(
                       widget.selectFiles ??
-                          () => selectThemeFiles(limits: library.limits),
+                          () => selectThemeFiles(
+                            limits: library.limits,
+                            current: current,
+                          ),
                     );
               final canExport = library.activeId != 0;
               final scaler = MediaQuery.textScalerOf(context);
@@ -278,7 +282,11 @@ class _ThemePanelState extends State<ThemePanel> {
                 kind: FileDropKind.theme,
                 enabled: !busy,
                 onPathDropped: (path, _) => importThemes(
-                  () => readThemePaths([path], limits: library.limits),
+                  () => readThemePaths(
+                    [path],
+                    limits: library.limits,
+                    current: current,
+                  ),
                 ),
                 onDropped: (files, name) => importThemes(() async {
                   if (files case {'file': final Uint8List bytes}

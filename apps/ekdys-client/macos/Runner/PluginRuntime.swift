@@ -17,7 +17,13 @@ final class PluginRuntime {
     let output: FileHandle
     var operations = 0
     var checkpoint: Checkpoint?
-    var watchingExit = false
+    var waiting: FlutterResult?
+
+    func endWait(_ status: Int?) {
+      let reply = waiting
+      waiting = nil
+      reply?(status)
+    }
 
     init(_ process: Process, root: String, input: FileHandle, output: FileHandle) {
       self.process = process
@@ -28,6 +34,7 @@ final class PluginRuntime {
   }
 
   private var child: Child?
+  private(set) var lease: Int64 = 0
   private var channel: FlutterMethodChannel?
   private let writes = DispatchQueue(label: "app.ekdys.plugin-runtime.write")
   private let reads = DispatchQueue(label: "app.ekdys.plugin-runtime.read")
@@ -57,7 +64,7 @@ final class PluginRuntime {
   func detach() {
     channel?.setMethodCallHandler(nil)
     channel = nil
-    child?.watchingExit = false
+    child?.waiting = nil
   }
 
   func finish(_ completion: @escaping () -> Void) {
@@ -101,14 +108,10 @@ final class PluginRuntime {
     process.standardError = keeper ?? FileHandle.nullDevice
     process.terminationHandler = { [weak self, weak child] process in
       DispatchQueue.main.async {
-        guard let self, let child, self.child === child else { return }
+        guard let child else { return }
         child.checkpoint = nil
-        if child.watchingExit {
-          child.watchingExit = false
-          self.channel?.invokeMethod("exited", arguments: [
-            Int(process.processIdentifier), Int(process.terminationStatus)
-          ])
-        }
+        child.endWait(Int(process.terminationStatus))
+        guard let self, self.child === child else { return }
         let completion = self.finishing
         self.finishing = nil
         if let completion {
@@ -120,7 +123,8 @@ final class PluginRuntime {
     do {
       try process.run()
       self.child = child
-      reply([Int(process.processIdentifier)])
+      lease += 1
+      reply([Int(process.processIdentifier), lease] as [Any])
     } catch {
       reply(Self.unavailable)
     }
@@ -147,20 +151,22 @@ final class PluginRuntime {
       return
     }
     if call.method == "attach" {
-      guard let root = call.arguments as? String else { reply(Self.unavailable); return }
+      guard let root = call.arguments as? String, lease < Int64.max else { reply(Self.unavailable); return }
       if let child, child.process.isRunning {
         guard child.root == root, let checkpoint = child.checkpoint
         else { reply(Self.unavailable); return }
         child.checkpoint = nil
-        child.watchingExit = false
-        reply([Int(child.process.processIdentifier), checkpoint.sequence, checkpoint.hello])
+        lease += 1
+        reply([Int(child.process.processIdentifier), lease, checkpoint.sequence, checkpoint.hello])
       } else {
+        // An exit can already be observable while its handler is still queued.
+        if let child { child.endWait(Int(child.process.terminationStatus)) }
         launch(root: root, reply: reply)
       }
       return
     }
     guard let child, let args = call.arguments as? [Any], args.count == 2,
-          args[0] as? Int == Int(child.process.processIdentifier) else { reply(Self.unavailable); return }
+          args[0] as? Int64 == lease else { reply(Self.unavailable); return }
     let queue: DispatchQueue
     let work: () throws -> Any?
     switch call.method {
@@ -179,6 +185,7 @@ final class PluginRuntime {
         return
       }
       child.checkpoint = Checkpoint(sequence: sequence, hello: hello)
+      child.endWait(nil)
       reply(true)
       return
     case "read":
@@ -201,10 +208,10 @@ final class PluginRuntime {
       child.checkpoint = nil
       queue = writes
       work = { try child.input.close(); return nil }
-    case "watchExit":
+    case "wait":
+      guard child.waiting == nil, child.checkpoint == nil else { reply(Self.unavailable); return }
       if child.process.isRunning {
-        child.watchingExit = true
-        reply(nil)
+        child.waiting = reply
       } else {
         reply(Int(child.process.terminationStatus))
       }
@@ -227,7 +234,7 @@ final class PluginRuntime {
       DispatchQueue.main.async {
         child.operations -= 1
         guard let self, let channel, self.channel === channel else { return }
-        reply(result)
+        reply(self.child === child ? result : Self.unavailable)
       }
     }
   }

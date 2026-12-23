@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
-import 'package:ekdys_client/bridge/bundled_cli_command.dart';
+import 'package:ekdys_client/platform/bundled_cli_command.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_inspection.dart';
@@ -595,7 +595,7 @@ void main() {
                     key: const ValueKey('test-import'),
                     connection: account,
                     strings: ClientStrings.resolve(const Locale('en')),
-                    selectProfile: () async => selection = utf8.encode(file),
+                    selectProfile: (_) async => selection = utf8.encode(file),
                     requireAccount: requireAccount,
                   ),
                   TextButton(

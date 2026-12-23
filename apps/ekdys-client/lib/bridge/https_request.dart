@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../bounded_json.dart';
-import 'bundled_cli_command.dart';
+import '../platform/cli_process_start.dart';
 import 'frames.dart';
 
 const httpsRequestOperation = 'client.https.request';
@@ -78,15 +78,8 @@ class HttpsRequestSession {
   ExcerptDestination? get excerptRecipient => _excerptRecipient;
   HttpsRequestCall? _active;
 
-  Future<Process> launch(String executable) {
-    return Process.start(
-      executable,
-      const ['request'],
-      workingDirectory: File(executable).parent.path,
-      includeParentEnvironment: false,
-      environment: bundledCliEnvironment,
-    );
-  }
+  Future<Process> launch(String executable) =>
+      startCliProcess(executable, const ['request']);
 
   HttpsRequestCall begin() {
     _active?.cancel();
@@ -109,7 +102,8 @@ class HttpsRequestCall {
   HttpsRequestCall._(this.owner);
   final HttpsRequestSession owner;
   final _cancelled = Completer<void>();
-  Future<Process>? _launch;
+  Future<void>? _opening;
+  Future<void>? _stderrClosed;
   Process? _process;
   FrameReader? _reader;
   String? _mode;
@@ -131,20 +125,39 @@ class HttpsRequestCall {
     _process?.kill(ProcessSignal.sigkill);
   }
 
+  Future<void> _open(String executable) async {
+    final child = await launchCliCommand(owner.launch(executable));
+    if (!current) {
+      await discardCliCommand(child);
+      return;
+    }
+    _process = child;
+    child.stdin.done.ignore();
+    _stderrClosed = child.stderr.drain<void>().catchError((Object _) {
+      cancel();
+    });
+    _reader = FrameReader(child.stdout);
+  }
+
   Future<void> close() async {
     cancel();
     try {
-      if (_process == null && _launch != null) {
-        try {
-          final child = await _launch!;
-          child.kill(ProcessSignal.sigkill);
-          await child.exitCode.timeout(const Duration(seconds: 2));
-        } on ProcessException {
-          // A failed launch acquired no child.
-        }
+      try {
+        await _opening;
+      } on ProcessException {
+        // prepare reports launch errors.
+      } on TimeoutException {
+        // The launch still owns any late process.
       }
-      await _reader?.close();
-      await _process?.exitCode.timeout(const Duration(seconds: 2));
+      final child = _process;
+      if (child != null) {
+        await (
+          child.stdin.close().catchError((Object _) {}),
+          _reader!.close(),
+          _stderrClosed!,
+          child.exitCode,
+        ).wait.timeout(const Duration(seconds: 2));
+      }
     } finally {
       if (identical(owner._active, this)) owner._active = null;
     }
@@ -176,14 +189,11 @@ class HttpsRequestCall {
         !current) {
       return {'status': 'unavailable'};
     }
-    final process = await (_launch = owner.launch(executable));
-    _process = process;
-    unawaited(process.stderr.drain<void>());
-    if (!current) {
-      process.kill(ProcessSignal.sigkill);
-      return {'status': 'cancelled'};
-    }
-    final reader = _reader = FrameReader(process.stdout);
+    _opening = _open(executable);
+    await _opening;
+    if (!current) return {'status': 'cancelled'};
+    final process = _process!;
+    final reader = _reader!;
     process.stdin.add(
       encodeFrame({
         'argument': argument,
