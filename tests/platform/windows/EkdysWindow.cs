@@ -99,6 +99,7 @@ public static class EkdysWindow {
 
   public sealed class TitleBar {
     public int Width, Height, LeftEdge, RightEdge, ToggleCenter, CloseCenter;
+    public int ToggleLeft, ToggleTop, ToggleWidth, ToggleHeight;
     public bool Maximized;
   }
 
@@ -151,6 +152,8 @@ public static class EkdysWindow {
         CheckHit(window, outer.Left + caption.Left + (2 * i + 1) * caption.Width / 6, y, buttons[i]);
       return new TitleBar {
         Width = outer.Width, Height = content.Top - outer.Top, Maximized = maximized,
+        ToggleLeft = toggle.Left - outer.Left, ToggleTop = toggle.Top - outer.Top,
+        ToggleWidth = toggle.Width, ToggleHeight = toggle.Height,
         LeftEdge = content.Left - outer.Left - 1, RightEdge = content.Right - outer.Left,
         ToggleCenter = toggleX - outer.Left, CloseCenter = closeX - outer.Left
       };

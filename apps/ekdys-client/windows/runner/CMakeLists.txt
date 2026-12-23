@@ -61,7 +61,11 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
-# Explicit CI target only. Never install test code or fixtures in the bundle.
+# Explicit CI targets only. Never install test code or fixtures in the bundle.
+add_executable(sidebar_icon_test EXCLUDE_FROM_ALL "../../test/windows/sidebar_icon_test.cpp")
+apply_standard_settings(sidebar_icon_test)
+target_include_directories(sidebar_icon_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_executable(media_stream_test EXCLUDE_FROM_ALL
   "../../test/windows/media_stream_test.cpp" "media_stream.cpp")
 apply_standard_settings(media_stream_test)

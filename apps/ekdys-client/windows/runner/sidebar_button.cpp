@@ -5,8 +5,7 @@
 #include <uxtheme.h>
 #include <windowsx.h>
 
-#include <algorithm>
-
+#include "sidebar_icon.h"
 #include "utf8.h"
 
 namespace {
@@ -31,6 +30,14 @@ int FrameStroke(HWND window) {
   return GetSystemMetricsForDpi(SM_CYBORDER, GetDpiForWindow(window));
 }
 
+double IconOpacity(UINT state) {
+  if (state & (ODS_DISABLED | ODS_SELECTED)) return 1;
+  HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
+  if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+      (contrast.dwFlags & HCF_HIGHCONTRASTON)) return 1;
+  return 0.72;
+}
+
 LRESULT CALLBACK ButtonProc(HWND button, UINT message, WPARAM wparam, LPARAM lparam,
                             UINT_PTR id, DWORD_PTR data) {
   auto* channel = reinterpret_cast<Channel*>(data);
@@ -43,6 +50,9 @@ LRESULT CALLBACK ButtonProc(HWND button, UINT message, WPARAM wparam, LPARAM lpa
     }
   } else if (message == WM_MOUSELEAVE) {
     channel->InvokeMethod("exit", nullptr);
+  } else if (message == WM_DPICHANGED_AFTERPARENT || message == WM_SYSCOLORCHANGE ||
+             message == WM_SETTINGCHANGE) {
+    InvalidateRect(button, nullptr, FALSE);
   } else if (message == WM_NCDESTROY) {
     RemoveWindowSubclass(button, ButtonProc, id);
   }
@@ -137,36 +147,49 @@ bool SidebarButton::Layout() {
   // Check the child's own visibility, independent of the parent's state.
   if (!(GetWindowLongPtrW(button_, GWL_STYLE) & WS_VISIBLE)) return false;
   button_bounds_ = bounds;
+  // Windows may copy the old pixels when the child is resized or moved.
+  InvalidateRect(button_, nullptr, FALSE);
   return true;
 }
 
 void SidebarButton::Draw(const DRAWITEMSTRUCT& item) const {
   const int width = item.rcItem.right - item.rcItem.left;
   const int height = item.rcItem.bottom - item.rcItem.top;
-  // GDI draws with zero alpha. Make the button opaque on the extended frame.
+  const double scale = GetDpiForWindow(window_) / static_cast<double>(USER_DEFAULT_SCREEN_DPI);
+  const auto foreground = GetSysColor(
+      (item.itemState & ODS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT);
+  const int background = (item.itemState & ODS_SELECTED) ? COLOR_BTNFACE : COLOR_WINDOW;
+  const auto surface = GetSysColor(background);
+  const double opacity = IconOpacity(item.itemState);
+
   HDC dc = nullptr;
-  const auto paint = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, nullptr, &dc);
+  BP_PAINTPARAMS params{sizeof(params), BPPF_NOCLIP, nullptr, nullptr};
+  const auto paint = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, &params, &dc);
   if (!paint) dc = item.hDC;
-  const int saved = SaveDC(dc);
-  const int weight = std::max(1, height_ / 16);
-  const auto pen = CreatePen(PS_SOLID, weight, GetSysColor(
-      (item.itemState & ODS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-  FillRect(dc, &item.rcItem, GetSysColorBrush(
-      (item.itemState & ODS_SELECTED) ? COLOR_BTNFACE : COLOR_WINDOW));
-  SelectObject(dc, pen);
-  SelectObject(dc, GetStockObject(NULL_BRUSH));
-  const int x = (width - height_ * 3 / 5) / 2;
-  const int y = (height - height_ / 2) / 2;
-  const int line = x + (collapsed_ ? height_ / 7 : height_ / 5);
-  const int inset = collapsed_ ? height_ / 8 : 0;
-  RoundRect(dc, x, y, width - x, height - y, height_ / 5, height_ / 5);
-  MoveToEx(dc, line, y + inset, nullptr);
-  LineTo(dc, line, height - y - inset);
+  RGBQUAD* pixels = nullptr;
+  int stride = 0;
+  if (paint) GetBufferedPaintBits(paint, &pixels, &stride);
+  if (!pixels) FillRect(dc, &item.rcItem, GetSysColorBrush(background));
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const double alpha = opacity * SidebarIconCoverage(
+          x + 0.5 - width * 0.5, y + 0.5 - height * 0.5, scale, collapsed_);
+      const auto blend = [alpha](BYTE bg, BYTE fg) {
+        return static_cast<BYTE>(bg + (fg - bg) * alpha + 0.5);
+      };
+      const BYTE r = blend(GetRValue(surface), GetRValue(foreground));
+      const BYTE g = blend(GetGValue(surface), GetGValue(foreground));
+      const BYTE b = blend(GetBValue(surface), GetBValue(foreground));
+      if (pixels) {
+        pixels[y * stride + x] = {b, g, r, 255};
+      } else if (alpha > 0) {
+        SetPixelV(dc, item.rcItem.left + x, item.rcItem.top + y, RGB(r, g, b));
+      }
+    }
+  }
   if (item.itemState & ODS_FOCUS) DrawFocusRect(dc, &item.rcItem);
-  RestoreDC(dc, saved);
-  DeleteObject(pen);
   if (paint) {
-    BufferedPaintSetAlpha(paint, nullptr, 255);
+    if (!pixels || (item.itemState & ODS_FOCUS)) BufferedPaintSetAlpha(paint, nullptr, 255);
     EndBufferedPaint(paint, TRUE);
   }
 }

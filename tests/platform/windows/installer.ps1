@@ -287,12 +287,7 @@ function Wait-EkdysCondition($condition, $failure) {
   } while ($deadline.Elapsed.TotalSeconds -lt 10)
   throw $failure
 }
-function Test-EkdysTitleBar($window, $phase) {
-  Wait-EkdysCondition {
-    [EkdysWindow]::Sidebar($window) -ne [IntPtr]::Zero
-  } "No enabled title bar sidebar button ($phase)."
-  $button = [EkdysWindow]::Sidebar($window)
-  $bar = [EkdysWindow]::CheckTitleBar($window, $button)
+function Measure-EkdysTitleBarIcon($window, $bar, $phase) {
   # Print only the test app's title bar. Do not capture the desktop.
   $image = [Drawing.Bitmap]::new($bar.Width, $bar.Height)
   try {
@@ -315,12 +310,41 @@ function Test-EkdysTitleBar($window, $phase) {
         throw "A title bar control painted over the window outline ($phase)."
       }
     }
+    # The icon is vertically symmetric, including the divider endpoints.
+    # Check the actual pixels without assuming a system color or scale.
+    $colors = [Collections.Generic.HashSet[int]]::new()
+    $surface = $image.GetPixel($bar.ToggleLeft + 1, $bar.ToggleTop + 1).ToArgb()
+    $ink = 0
+    for ($y = 1; $y -lt $bar.ToggleHeight - 1; ++$y) {
+      $row = $bar.ToggleTop + $y
+      $mirror = $bar.ToggleTop + $bar.ToggleHeight - 1 - $y
+      for ($x = $bar.ToggleLeft + 1; $x -lt $bar.ToggleLeft + $bar.ToggleWidth - 1; ++$x) {
+        $color = $image.GetPixel($x, $row).ToArgb()
+        if ($color -ne $image.GetPixel($x, $mirror).ToArgb()) {
+          throw "Asymmetric sidebar icon at ($x,$row) in $phase."
+        }
+        [void]$colors.Add($color)
+        if ($color -ne $surface) { ++$ink }
+      }
+    }
+    if ($colors.Count -lt 4) { throw "Missing or aliased sidebar icon ($phase)." }
+    return $ink
   } finally { $image.Dispose() }
+}
+function Test-EkdysTitleBar($window, $phase) {
+  Wait-EkdysCondition {
+    [EkdysWindow]::Sidebar($window) -ne [IntPtr]::Zero
+  } "No enabled title bar sidebar button ($phase)."
+  $button = [EkdysWindow]::Sidebar($window)
+  $bar = [EkdysWindow]::CheckTitleBar($window, $button)
+  $initial = Measure-EkdysTitleBarIcon $window $bar $phase
   $before = [EkdysWindow]::Label($button)
   [EkdysWindow]::Click($button)
   Wait-EkdysCondition {
     [EkdysWindow]::Sidebar($window) -eq $button -and [EkdysWindow]::Label($button) -cne $before
   } "Sidebar did not toggle ($phase)."
+  $toggled = Measure-EkdysTitleBarIcon $window $bar "$phase-toggled"
+  if ($initial -eq $toggled) { throw "Sidebar icon did not change ($phase)." }
   [EkdysWindow]::Click($button)
   Wait-EkdysCondition {
     [EkdysWindow]::Sidebar($window) -eq $button -and [EkdysWindow]::Label($button) -ceq $before

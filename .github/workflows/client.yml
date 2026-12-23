@@ -331,7 +331,9 @@ jobs:
           # Media Foundation uses the Windows Audio service even on hosted VMs.
           Start-Service -Name Audiosrv
           Test-EkdysJourney 'local_media' 'Verified mp4 playback and disposal'
-          cmake --build build/windows/x64 --config Release --target media_stream_test
+          cmake --build build/windows/x64 --config Release --target sidebar_icon_test media_stream_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & 'build/windows/x64/runner/Release/sidebar_icon_test.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $test = Start-Process -FilePath 'build/windows/x64/runner/Release/media_stream_test.exe' -WorkingDirectory (Get-Location).Path -PassThru -NoNewWindow
           try {
