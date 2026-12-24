@@ -1,71 +1,17 @@
 import 'dart:async';
-import 'dart:io';
 
+import '../platform/release_http.dart';
 import 'release_asset.dart';
-import 'verified_asset.dart';
 
-Uri githubAssetRedirect(String location) {
-  final uri = Uri.parse(location);
-  // Uri normalizes an explicit :443 away; check the original authority too.
-  if (!location.startsWith('https://release-assets.githubusercontent.com/') ||
-      uri.scheme != 'https' ||
-      uri.host != 'release-assets.githubusercontent.com' ||
-      uri.hasPort ||
-      uri.userInfo.isNotEmpty ||
-      uri.fragment.isNotEmpty ||
-      location.length > 8192 ||
-      uri.path.isEmpty) {
-    throw const FormatException('client_download_redirect');
-  }
-  return uri;
+final class ReleaseCleanupException implements Exception {
+  const ReleaseCleanupException();
 }
 
-Future<HttpClientResponse> requestReleaseAsset(
-  HttpClient client,
-  ReleaseAsset asset,
-  void Function() checkActive,
-) async {
-  Future<HttpClientResponse> get(Uri uri) async {
-    checkActive();
-    final request = await client.getUrl(uri);
-    request.followRedirects = false;
-    request.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
-    request.headers.set(HttpHeaders.userAgentHeader, 'Ekdys-client');
-    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    return request.close();
-  }
-
-  var response = await get(
-    Uri.https(
-      'api.github.com',
-      '/repos/$clientRepository/releases/assets/${asset.id}',
-    ),
-  );
-  if (const [301, 302, 303, 307, 308].contains(response.statusCode)) {
-    final redirect = response.headers.value(HttpHeaders.locationHeader);
-    if (redirect == null) {
-      throw const FormatException('client_download_redirect');
-    }
-    await response.listen((_) {}).cancel();
-    response = await get(githubAssetRedirect(redirect));
-  }
-  final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
-  if (response.statusCode != 200 ||
-      (encoding != null && encoding != 'identity') ||
-      (response.contentLength >= 0 && response.contentLength != asset.bytes)) {
-    throw const FormatException('client_download_response');
-  }
-  return response;
-}
-
-/// A bounded download from the selected repository's asset API, with one
-/// provider-specific redirect. The GitHub digest checks transport integrity;
-/// it is not an independent publisher signature or permission to execute.
-class ReleaseDownload {
-  HttpClient? _client;
-  StreamIterator<List<int>>? _body;
-  Future<void>? _closingBody;
+/// A single transfer. Preparation, pauses and final writes share one deadline.
+final class ReleaseDownload {
+  ReleaseHttp? _http;
   Completer<void>? _pause;
+  bool _started = false;
   bool _cancelled = false;
   bool _expired = false;
 
@@ -88,69 +34,60 @@ class ReleaseDownload {
 
   void _interrupt() {
     resume();
-    _client?.close(force: true);
-    _closingBody ??= _body?.cancel();
-    _closingBody?.ignore();
+    // download() joins the same cleanup before the candidate can be released.
+    _http?.close().ignore();
   }
 
-  void _checkActive() {
+  void checkActive() {
     if (_expired) throw TimeoutException('client_download_timeout');
     if (_cancelled) throw StateError('client_download_cancelled');
   }
 
-  Future<void> _waitUntilActive() async {
-    var pause = _pause;
-    while (pause != null) {
-      await pause.future;
-      pause = _pause;
+  Future<void> _waitForResume() async {
+    while (_pause != null) {
+      await _pause!.future;
     }
-    _checkActive();
   }
 
-  Stream<List<int>> _chunks(HttpClientResponse response) async* {
-    final body = _body = StreamIterator(response);
-    try {
-      while (true) {
-        await _waitUntilActive();
-        if (!await body.moveNext()) break;
-        await _waitUntilActive();
-        yield body.current;
-      }
-      _checkActive();
-    } finally {
-      _body = null;
-      await (_closingBody ?? body.cancel());
+  Stream<List<int>> _chunks(ReleaseAsset asset) async* {
+    if (_pause != null) await _waitForResume();
+    checkActive();
+    final http = _http = ReleaseHttp(
+      connectionTimeout: const Duration(seconds: 15),
+    );
+    final body = await http.asset(asset);
+    while (true) {
+      if (_pause != null) await _waitForResume();
+      checkActive();
+      if (!await body.moveNext()) break;
+      if (_pause != null) await _waitForResume();
+      checkActive();
+      yield body.current;
     }
+    checkActive();
   }
 
   Future<void> download(
     ReleaseAsset asset,
-    File candidate,
-    void Function(int) progress,
+    Future<void> Function(Stream<List<int>>) write,
   ) async {
-    if (_client != null || _cancelled) {
-      throw StateError('client_download_closed');
-    }
-    final client = HttpClient()
-      ..autoUncompress = false
-      ..connectionTimeout = const Duration(seconds: 15);
-    _client = client;
+    if (_started) throw StateError('client_download_closed');
+    _started = true;
+    checkActive();
     final deadline = Timer(const Duration(minutes: 5), () {
       _expired = true;
       _interrupt();
     });
     try {
-      final response = await requestReleaseAsset(client, asset, _checkActive);
-      await writeVerifiedAsset(_chunks(response), candidate, asset, (bytes) {
-        _checkActive();
-        progress(bytes);
-        _checkActive();
-      });
-      _checkActive();
+      await write(_chunks(asset));
+      checkActive();
     } finally {
       deadline.cancel();
-      client.close(force: true);
-      _client = null;
+      try {
+        await _http?.close();
+      } catch (_) {
+        throw const ReleaseCleanupException();
+      }
     }
   }
 }

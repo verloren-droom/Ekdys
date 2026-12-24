@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -8,9 +7,9 @@ import 'package:flutter/foundation.dart';
 
 import '../bounded_json.dart';
 import '../build_info.dart';
+import '../platform/release_http.dart';
 import '../sha256.dart';
 import 'release_asset.dart';
-import 'release_download.dart';
 import 'update_transfer.dart';
 
 export 'release_asset.dart';
@@ -253,74 +252,50 @@ class ClientUpdates extends ChangeNotifier {
   bool get busy => status == UpdateStatus.checking;
   bool get hasUpdate => release != null;
 
-  HttpClient? _client;
-  bool _disposed = false;
+  ReleaseHttp? _http;
+  bool _closed = false;
 
-  Future<String> _download({ReleaseAsset? manifest}) async {
-    final client = HttpClient()
-      ..autoUncompress = false
-      ..connectionTimeout = const Duration(seconds: 10);
-    _client = client;
-    final deadline = Timer(
-      const Duration(seconds: 10),
-      () => client.close(force: true),
-    );
+  Future<String> _fetch({ReleaseAsset? manifest}) async {
+    const deadline = Duration(seconds: 10);
+    final injected = manifest == null
+        ? fetch?.call()
+        : fetchManifest?.call(manifest);
+    if (injected != null) return injected.timeout(deadline);
+
+    final http = _http = ReleaseHttp(connectionTimeout: deadline);
     try {
-      final limit = manifest?.bytes ?? _maxDiscoveryBytes;
-      final response = manifest == null
-          ? await _requestDiscovery(client)
-          : await requestReleaseAsset(client, manifest, () {
-              if (_disposed) throw StateError('client_updates_closed');
-            });
-      if (manifest == null && response.statusCode == 404) return '[]';
-      if (response.statusCode != 200 || response.contentLength > limit) {
-        throw const FormatException('client_release_response');
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response) {
-        if (bytes.length + chunk.length > limit) {
-          throw const FormatException('client_release_size');
-        }
-        bytes.add(chunk);
-      }
-      return utf8.decode(bytes.takeBytes());
+      return await _readDocument(http, manifest).timeout(deadline);
     } finally {
-      deadline.cancel();
-      client.close(force: true);
-      if (identical(_client, client)) _client = null;
+      _http = null;
+      await http.close();
     }
   }
 
-  Future<HttpClientResponse> _requestDiscovery(HttpClient client) async {
-    final request = await client.getUrl(
-      Uri.https('api.github.com', '/repos/$clientRepository/releases', {
-        'per_page': '20',
-      }),
-    );
-    request.followRedirects = false;
-    request.headers.set(
-      HttpHeaders.acceptHeader,
-      'application/vnd.github+json',
-    );
-    request.headers.set(HttpHeaders.userAgentHeader, 'Ekdys-client');
-    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    final response = await request.close();
-    final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
-    if (encoding != null && encoding != 'identity') {
-      throw const FormatException('client_release_response');
+  Future<String> _readDocument(ReleaseHttp http, ReleaseAsset? manifest) async {
+    final body = manifest == null
+        ? await http.discovery(_maxDiscoveryBytes)
+        : await http.asset(manifest);
+    if (body == null) return '[]';
+    final limit = manifest?.bytes ?? _maxDiscoveryBytes;
+    final bytes = BytesBuilder(copy: false);
+    while (await body.moveNext()) {
+      final chunk = body.current;
+      if (bytes.length + chunk.length > limit) {
+        throw const FormatException('client_release_size');
+      }
+      bytes.add(chunk);
     }
-    return response;
+    return utf8.decode(bytes.takeBytes());
   }
 
   Future<void> check(ClientBuildInfo info) async {
-    if (_disposed || busy || transfer.active) return;
+    if (_closed || busy || transfer.active) return;
     status = UpdateStatus.checking;
     notifyListeners();
     try {
-      final source = await (fetch?.call() ?? _download()).timeout(
-        const Duration(seconds: 10),
-      );
-      if (_disposed) return;
+      if (_closed) return;
+      final source = await _fetch();
+      if (_closed) return;
       if (source.length > _maxDiscoveryBytes ||
           utf8.encode(source).length > _maxDiscoveryBytes) {
         throw const FormatException('client_release_size');
@@ -338,11 +313,8 @@ class ClientUpdates extends ChangeNotifier {
         if (manifest == null) {
           throw const FormatException('client_manifest_required');
         }
-        final latest =
-            await (fetchManifest?.call(manifest) ??
-                    _download(manifest: manifest))
-                .timeout(const Duration(seconds: 10));
-        if (_disposed) return;
+        final latest = await _fetch(manifest: manifest);
+        if (_closed) return;
         validateClientManifest(value, latest);
         release = value;
         status = UpdateStatus.available;
@@ -351,17 +323,24 @@ class ClientUpdates extends ChangeNotifier {
         status = UpdateStatus.current;
       }
     } catch (_) {
-      if (_disposed) return;
+      if (_closed) return;
       // A failed check cannot confirm that an earlier available release vanished.
       status = UpdateStatus.failed;
     }
     notifyListeners();
   }
 
+  Future<void> close() async {
+    _closed = true;
+    await Future.wait([
+      if (_http case final http?) http.close(),
+      transfer.close(),
+    ]);
+  }
+
   @override
   void dispose() {
-    _disposed = true;
-    _client?.close(force: true);
+    unawaited(close());
     transfer.dispose();
     super.dispose();
   }

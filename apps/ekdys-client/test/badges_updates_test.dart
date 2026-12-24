@@ -3,17 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:ekdys_client/updates/release_download.dart';
-import 'package:ekdys_client/updates/verified_asset.dart';
-
 import 'package:ekdys_client/build_info.dart';
-import 'package:ekdys_client/updates/client_updates.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
+import 'package:ekdys_client/platform/release_http.dart';
+import 'package:ekdys_client/platform/update_files.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
+import 'package:ekdys_client/updates/client_updates.dart';
 import 'package:ekdys_client/widgets/navigation/client_navigation.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_badge.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';

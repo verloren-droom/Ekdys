@@ -945,6 +945,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _preferences = widget.preferences ?? PresentationPreferences();
     _preferences.addListener(_preferencesChanged);
     _updates = ClientUpdates()..addListener(_preferencesChanged);
+    _updates.transfer.addListener(_scheduleTraySuspension);
     _workspaceWindow = WorkspaceWindow(_workspaceClosed);
     unawaited(
       _workspaceWindow.available().then((available) {
@@ -1186,6 +1187,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
 
   Future<void> _closeSession() async {
     _endingSession = true;
+    final updatesClosed = _updates.close();
     _navigator.currentState?.popUntil((route) => route.isFirst);
     _workspaceSync.stop();
     unawaited(_notifications.clear(ClientNotification.avatarReview));
@@ -1202,6 +1204,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
 
     await Future.wait([
+      updatesClosed,
       _preferences.flush(),
       _themes.flush(),
       closeConnections(),
@@ -1259,7 +1262,8 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       bridge.library.busy ||
       _accountConnection.busy ||
       _themes.busy ||
-      _updates.busy;
+      _updates.busy ||
+      _updates.transfer.active;
 
   void _scheduleTraySuspension() {
     if (!_retainingTrayInterface ||
@@ -1313,6 +1317,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
     _workspaceWindow.dispose();
     _updates.removeListener(_preferencesChanged);
+    _updates.transfer.removeListener(_scheduleTraySuspension);
     _updates.dispose();
     _keyboard.removeListener(_updateTray);
     _keyboard.dispose();
