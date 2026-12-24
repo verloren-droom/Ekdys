@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -85,7 +86,7 @@ Future<AccountSwitchTarget?> showAccountSwitchProfile(
 
 String _serverError(ClientStrings s, Object error, String fallback) {
   final code = switch (error) {
-    AccountFailure(:final code) || PlatformException(:final code) => code,
+    AccountFailure(:final code) => code,
     FormatException(:final message) => message,
     _ => null,
   };
@@ -141,11 +142,10 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
     if (_selecting || !_canImport) return;
     final connection = widget.connection;
     final active = connection.watchServerProfile();
-    bool current() =>
-        mounted &&
+    bool visible() =>
         connection == widget.connection &&
-        active() &&
         ModalRoute.of(context)?.isCurrent != false;
+    bool current() => mounted && visible() && active();
     setState(() => _selecting = true);
     Uint8List? bytes;
     try {
@@ -167,10 +167,7 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
         requireAccount: widget.requireAccount,
         confirm: _confirm,
       );
-      if (saved &&
-          mounted &&
-          connection == widget.connection &&
-          ModalRoute.of(context)?.isCurrent != false) {
+      if (saved && mounted && visible()) {
         if (widget.onSaved case final continueSignIn?) {
           continueSignIn();
         } else {
@@ -181,7 +178,9 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
         }
       }
     } catch (error) {
-      if (!mounted) return;
+      // Saving can replace this profile. Only a pending picker still needs
+      // the original profile to report its failure.
+      if (!mounted || !visible() || (bytes == null && !active())) return;
       final s = widget.strings;
       await showClientError(
         context,

@@ -33,6 +33,7 @@ class TestServerRuntime extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     if (operation != 'server_profile' ||
@@ -106,6 +107,7 @@ class TestServerBundleRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) {
     final profile =
@@ -115,6 +117,12 @@ class TestServerBundleRuntime extends TestServerRuntime {
     registration = profile.containsKey('registration_port');
     passwordOnly = true;
     digest = registration ? '5' * 64 : profile['account_authority'] as String;
-    return super.request(operation, fields, body: body);
+    return super.request(
+      operation,
+      fields,
+      body: body,
+      beforeSend: beforeSend,
+      onProgress: onProgress,
+    );
   }
 }

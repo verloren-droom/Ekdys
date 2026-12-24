@@ -22,6 +22,7 @@ final class _Runtime extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     if (operation != 'preview') throw StateError('unexpected operation');

@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/services.dart' show PlatformException;
 
 import '../../attachment_metadata.dart';
 import '../../bridge/client_bridge.dart';
@@ -256,11 +255,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       }
       return true;
     } catch (error) {
-      final code = switch (error) {
-        FormatException(:final message) => message,
-        PlatformException(:final code) => code,
-        _ => null,
-      };
+      final code = error is FormatException ? error.message : null;
       if (current()) {
         _attachmentError(switch (code) {
           'attachment_format_disabled' =>

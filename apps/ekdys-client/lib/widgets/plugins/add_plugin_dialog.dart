@@ -7,6 +7,7 @@ import '../../bridge/plugin_inspection.dart';
 import '../../bridge/plugin_library.dart';
 import '../../bridge/plugin_progress.dart';
 import '../../platform/plugin_file_picker.dart';
+import '../../platform/selected_file.dart' show SelectionFailure;
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -99,16 +100,19 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     final generation = library.runtime.generation;
     setState(() => _choosing = true);
     try {
-      final selection = await pickLocalPlugin(folder: folder);
+      final selection = await pickLocalPlugin(
+        folder: folder,
+        current: () => _current(library, generation),
+      );
       if (selection == null) return;
       if (!_current(library, generation)) {
         selection.clear();
         return;
       }
       await _readLocal(selection);
-    } on PlatformException catch (error) {
+    } on SelectionFailure {
       if (_current(library, generation)) {
-        await _reportFailure(widget.strings.addPlugin, error.code);
+        await _reportFailure(widget.strings.addPlugin, 'package_unreadable');
       }
     } on FormatException catch (error) {
       if (_current(library, generation)) {
@@ -117,26 +121,6 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     } finally {
       if (mounted) setState(() => _choosing = false);
     }
-  }
-
-  Future<PluginSelection> _selectPackage(LocalPluginSelection selection) {
-    final library = widget.library;
-    final generation = library.runtime.generation;
-    return selection.withFiles((files) {
-      if (files == null) return library.selectDirectory(selection.path!);
-      if (files['archive'] case final bytes?) {
-        final digest = _digest.text.trim().toLowerCase();
-        return library.selectArchive(
-          bytes,
-          sha256: isSha256Hex(digest) ? digest : null,
-        );
-      }
-      return library.selectFiles(
-        files['manifest']!,
-        files['source']!,
-        resources: files['resources'],
-      );
-    }, current: () => _current(library, generation));
   }
 
   Future<void> _readLocal(LocalPluginSelection selection) async {
@@ -148,15 +132,21 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     try {
       final PluginInspection report;
       if (inspector != null) {
-        final path = selection.path;
-        if (path == null) {
-          throw const FormatException('plugin_inspection_failed');
-        }
+        final path = selection.takePath();
         report = await inspector(path, archive: selection.archive);
         if (!_current(library, generation)) return;
         _inspectedPath = path;
       } else {
-        final candidate = await _selectPackage(selection);
+        bool current() => _current(library, generation);
+        final digest = _digest.text.trim().toLowerCase();
+        final candidate = await selection.withPackage(
+          (input) => library.selectPackage(
+            input,
+            sha256: isSha256Hex(digest) ? digest : null,
+            current: current,
+          ),
+          current: current,
+        );
         if (!_current(library, candidate.generation)) {
           library.discardSelection(candidate).ignore();
           return;
@@ -199,26 +189,31 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
   Future<void> _install(String? digest) async {
     final s = widget.strings;
     final candidate = _candidate;
+    final library = widget.library;
+    final generation = library.runtime.generation;
+    bool current() => _current(library, generation);
     String? failure;
     setState(() => _working = true);
     try {
       await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
+      if (!current()) return;
       if (_network) {
-        await widget.library.installNetwork(_address.text.trim(), digest);
+        await library.installNetwork(
+          _address.text.trim(),
+          digest,
+          current: current,
+        );
       } else if (candidate != null) {
-        await widget.library.installSelection(candidate, digest);
-        if (widget.library.error == null) _candidate = null;
+        await library.installSelection(candidate, digest, current: current);
+        if (library.error == null) _candidate = null;
       } else {
         return;
       }
-      failure = widget.library.error;
-      if (mounted && failure == null) {
+      failure = library.error;
+      if (mounted && current() && failure == null) {
         showClientSuccess(context, s.pluginInstalled);
         Navigator.of(context).pop();
       }
-    } on PlatformException catch (error) {
-      failure = error.code;
     } on FormatException catch (error) {
       failure = error.message;
     } catch (_) {
@@ -226,7 +221,9 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     } finally {
       if (mounted) setState(() => _working = false);
     }
-    if (mounted && failure != null) await _reportFailure(s.addPlugin, failure);
+    if (mounted && widget.library == library && failure != null) {
+      await _reportFailure(s.addPlugin, failure);
+    }
   }
 
   Future<void> _inspect(

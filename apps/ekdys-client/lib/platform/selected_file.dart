@@ -6,6 +6,26 @@ import 'package:flutter/services.dart';
 import '../local_image.dart' show maxLocalImageBytes;
 import 'host_channel.dart';
 
+/// A picker was unavailable or refused access. Keep native paths and error
+/// details out of callers, and expose only the requested format error.
+final class SelectionFailure implements Exception {
+  const SelectionFailure();
+}
+
+Future<T> fileSelection<T>(
+  Future<T> Function() action, {
+  String? formatError,
+}) async {
+  try {
+    return await action();
+  } on PlatformException catch (error) {
+    if (error.code == formatError) throw FormatException(error.code);
+    throw const SelectionFailure();
+  } on MissingPluginException {
+    throw const SelectionFailure();
+  }
+}
+
 /// Native selections are flat maps of buffers and metadata. Only the owner
 /// that rejects or finishes consuming the selection may clear its buffers.
 void clearSelectedBytes(Object? files) {
@@ -30,6 +50,7 @@ Future<Uint8List?> selectLocalImage({
   limit: maxLocalImageBytes,
   error: 'local_image_size',
   nativeMethod: 'selectLocalImage',
+  formatError: 'local_image_invalid',
   arguments: allowAnimation,
   type: XTypeGroup(
     label: allowAnimation ? 'PNG / JPEG / GIF' : 'PNG / JPEG',
@@ -59,6 +80,7 @@ Future<Uint8List?> pickServerProfileFile({
   error: 'server_profile_size',
   type: _json,
   nativeMethod: 'selectServerProfile',
+  formatError: 'server_profile_invalid',
 );
 
 Future<Uint8List?> pickJsonFile({
@@ -75,13 +97,14 @@ Future<Uint8List?> pickSelectedFile({
   required String error,
   required XTypeGroup type,
   String? nativeMethod,
+  String? formatError,
   Object? arguments,
   required bool Function() current,
-}) async {
+}) => fileSelection(() async {
   if (!current()) return null;
   if (nativeMethod != null) {
     try {
-      final bytes = await clientChannel.invokeMethod<Uint8List>(
+      final bytes = await clientChannel.invokeMethod<Object>(
         nativeMethod,
         arguments,
       );
@@ -89,8 +112,13 @@ Future<Uint8List?> pickSelectedFile({
         clearSelectedBytes(bytes);
         return null;
       }
-      if (bytes != null && (bytes.isEmpty || bytes.length > limit)) {
-        bytes.fillRange(0, bytes.length, 0);
+      if (bytes == null) return null;
+      if (bytes is! Uint8List) {
+        clearSelectedBytes(bytes);
+        throw const SelectionFailure();
+      }
+      if (bytes.isEmpty || bytes.length > limit) {
+        clearSelectedBytes(bytes);
         throw FormatException(error);
       }
       return bytes;
@@ -101,7 +129,7 @@ Future<Uint8List?> pickSelectedFile({
   final file = await openFile(acceptedTypeGroups: [type]);
   if (file == null) return null;
   return readSelectedFile(file, limit: limit, error: error, current: current);
-}
+}, formatError: formatError);
 
 Future<Uint8List?> readSelectedPath(
   String path, {
@@ -117,7 +145,7 @@ Future<({String name, Uint8List bytes})?> pickDocument({
   required bool Function() current,
 }) async {
   if (!current()) return null;
-  final file = await openFile();
+  final file = await fileSelection(() => openFile());
   if (file == null || !current()) return null;
   final bytes = await readSelectedFile(
     file,

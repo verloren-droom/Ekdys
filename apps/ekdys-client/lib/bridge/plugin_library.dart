@@ -4,6 +4,7 @@ import '../bounded_json.dart';
 import '../display_text.dart';
 import '../l10n/locale.dart';
 import '../navigation/navigation_badge.dart';
+import '../plugin_package.dart';
 import '../sha256.dart';
 import 'cli_connection.dart';
 import 'plugin_inspection.dart';
@@ -192,61 +193,70 @@ class PluginLibrary extends ChangeNotifier {
     );
   }
 
-  Future<PluginSelection> selectDirectory(String directory) =>
-      _select('plugin_select_local', {'directory': directory});
+  bool _owns(int generation) =>
+      !_disposed && generation == runtime.generation && available;
 
-  Future<PluginSelection> selectFiles(
-    Uint8List manifest,
-    Uint8List source, {
-    Uint8List? resources,
-  }) => _select(
-    'plugin_select_files',
-    {
-      'manifestBytes': manifest.length,
-      'sourceBytes': source.length,
-      if (resources != null) 'resourceBytes': resources.length,
-    },
-    body: [manifest, source, ?resources],
-  );
-
-  Future<PluginSelection> selectArchive(Uint8List bytes, {String? sha256}) =>
-      _select(
-        'plugin_select_archive',
-        {'archiveBytes': bytes.length, 'sha256': ?sha256},
-        body: [bytes],
-      );
-
-  Future<PluginSelection> _select(
-    String operation,
-    Map<String, Object> fields, {
-    List<Uint8List> body = const [],
-  }) async {
-    final generation = runtime.generation;
-    if (runtime.busy) await runtime.waitForIdle();
-    if (_disposed || generation != runtime.generation || !available) {
+  void _requireOwner(int generation, bool Function()? current) {
+    if (!_owns(generation) || current?.call() == false) {
       throw const CliOperationError('plugin_library_unavailable');
     }
-    final reply = await runtime.request(operation, fields, body: body);
+  }
+
+  Future<PluginSelection> selectPackage(
+    PluginInput input, {
+    String? sha256,
+    bool Function()? current,
+  }) async {
+    final generation = runtime.generation;
+    void check() => _requireOwner(generation, current);
+    if (runtime.busy) await runtime.waitForIdle();
+    check();
+    final (operation, fields) = switch (input) {
+      PluginDirectory(:final path) => (
+        'plugin_select_local',
+        {'directory': path},
+      ),
+      PluginArchive(:final bytes) => (
+        'plugin_select_archive',
+        {'archiveBytes': bytes.length, 'sha256': ?sha256},
+      ),
+      PluginFiles(:final manifest, :final source, :final resources) => (
+        'plugin_select_files',
+        {
+          'manifestBytes': manifest.length,
+          'sourceBytes': source.length,
+          if (resources != null) 'resourceBytes': resources.length,
+        },
+      ),
+    };
+    final reply = await runtime.request(
+      operation,
+      fields,
+      body: input.buffers,
+      beforeSend: check,
+    );
     final sequence = reply['sequence'];
-    final archiveBytes = fields['archiveBytes'] as int?;
-    if (!exactFields(reply, {'sequence', 'status', 'package'}) ||
-        reply['status'] != 'plugin_selection' ||
+    if (reply['status'] != 'plugin_selection' ||
         sequence is! int ||
         sequence <= 0) {
       throw const FormatException('plugin_library_response_invalid');
     }
     try {
+      check();
+      if (!exactFields(reply, {'sequence', 'status', 'package'})) {
+        throw const FormatException('plugin_library_response_invalid');
+      }
       return (
         sequence: sequence,
         generation: generation,
-        archiveBytes: archiveBytes,
+        archiveBytes: input is PluginArchive ? input.bytes.length : null,
         package: parsePluginInspection(
           reply['package'],
-          archive: archiveBytes != null,
+          archive: input is PluginArchive,
         ),
       );
-    } on FormatException {
-      // The CLI already holds the selection even when its report is unusable.
+    } catch (_) {
+      // The CLI already holds this candidate, even if the dialog has left.
       await _discard(sequence, generation);
       rethrow;
     }
@@ -257,9 +267,7 @@ class PluginLibrary extends ChangeNotifier {
 
   Future<void> _discard(int sequence, int generation) async {
     if (runtime.busy) await runtime.waitForIdle();
-    if (_disposed || generation != runtime.generation || !available) {
-      return;
-    }
+    if (!_owns(generation)) return;
     final reply = await runtime.request('plugin_discard_selection', {
       'selection': sequence,
     });
@@ -269,14 +277,25 @@ class PluginLibrary extends ChangeNotifier {
     }
   }
 
-  Future<void> installSelection(PluginSelection selection, String? sha256) =>
-      _change('plugin_install_selection', {
-        'selection': selection.sequence,
-        'sha256': ?sha256,
-      }, generation: selection.generation);
+  Future<void> installSelection(
+    PluginSelection selection,
+    String? sha256, {
+    bool Function()? current,
+  }) => _change(
+    'plugin_install_selection',
+    {'selection': selection.sequence, 'sha256': ?sha256},
+    generation: selection.generation,
+    current: current,
+  );
 
-  Future<void> installNetwork(String url, String? sha256) =>
-      _change('plugin_install_network', {'url': url, 'sha256': ?sha256});
+  Future<void> installNetwork(
+    String url,
+    String? sha256, {
+    bool Function()? current,
+  }) => _change('plugin_install_network', {
+    'url': url,
+    'sha256': ?sha256,
+  }, current: current);
 
   Future<void> uninstall(InstalledPlugin plugin) =>
       _change('plugin_uninstall', {'sha256': plugin.sha256});
@@ -315,44 +334,53 @@ class PluginLibrary extends ChangeNotifier {
     String operation,
     Map<String, Object> fields, {
     int? generation,
-  }) => _run(() async {
-    if (runtime.busy) await runtime.waitForIdle();
-    if (generation != null && generation != runtime.generation) {
-      throw const CliOperationError('package_selection_invalid');
-    }
-    final Map<String, dynamic> response;
-    try {
-      response = await runtime.request(
-        operation,
-        fields,
-        onProgress: _reportProgress,
-      );
-    } on CliOperationError catch (failure) {
-      if (const {
-        'plugin_library_selection_unknown',
-        'plugin_update_cleanup_failed',
-        'plugin_uninstall_cleanup_failed',
-      }.contains(failure.code)) {
-        // Only the CLI catalog can confirm which packages are still installed.
-        // Invalidate stale actions even when the subsequent read fails.
-        try {
-          await _read();
-        } on Object {
-          // Preserve the original commit or cleanup outcome for the operator.
-        }
+    bool Function()? current,
+  }) {
+    final owner = runtime.generation;
+    void check() => _requireOwner(owner, current);
+    return _run(() async {
+      if (runtime.busy) await runtime.waitForIdle();
+      if (generation != null && generation != runtime.generation) {
+        throw const CliOperationError('package_selection_invalid');
       }
-      rethrow;
-    }
-    if (!exactFields(response, {'sequence', 'status'}) ||
-        response['status'] != 'plugin_changed') {
-      throw const FormatException('plugin_library_response_invalid');
-    }
-    try {
-      await _read();
-    } on Object {
-      throw const CliOperationError('plugin_change_refresh_failed');
-    }
-  }, waitForRuntime: true);
+      check();
+      final Map<String, dynamic> response;
+      try {
+        response = await runtime.request(
+          operation,
+          fields,
+          beforeSend: check,
+          onProgress: _reportProgress,
+        );
+      } on CliOperationError catch (failure) {
+        if (_owns(owner) &&
+            const {
+              'plugin_library_selection_unknown',
+              'plugin_update_cleanup_failed',
+              'plugin_uninstall_cleanup_failed',
+            }.contains(failure.code)) {
+          // Only the CLI catalog can confirm which packages are still installed.
+          // Invalidate stale actions even when the subsequent read fails.
+          try {
+            await _read();
+          } on Object {
+            // Preserve the original commit or cleanup outcome for the operator.
+          }
+        }
+        rethrow;
+      }
+      if (!_owns(owner)) return;
+      if (!exactFields(response, {'sequence', 'status'}) ||
+          response['status'] != 'plugin_changed') {
+        throw const FormatException('plugin_library_response_invalid');
+      }
+      try {
+        await _read();
+      } on Object {
+        throw const CliOperationError('plugin_change_refresh_failed');
+      }
+    }, waitForRuntime: true);
+  }
 
   Future<PluginAbout> about(InstalledPlugin plugin) async {
     final values = await runtime.request('plugin_about', {

@@ -12,6 +12,7 @@ import 'package:ekdys_client/platform/file_drop.dart';
 import 'package:ekdys_client/platform/media_player.dart';
 import 'package:ekdys_client/platform/plugin_file_picker.dart';
 import 'package:ekdys_client/platform/reviewed_file.dart';
+import 'package:ekdys_client/platform/selected_file.dart';
 import 'package:ekdys_client/platform/server_profile_platform.dart';
 import 'package:ekdys_client/platform/sidebar_titlebar.dart';
 import 'package:ekdys_client/platform/workspace_window.dart';
@@ -563,6 +564,104 @@ void main() {
     },
   );
 
+  test('an expired plugin picker never opens a fallback or delivers a late package', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var active = false;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      active = false;
+      if (++calls == 1) throw MissingPluginException();
+      return {
+        'name': 'fixture.tgz',
+        'files': {
+          'archive': Uint8List.fromList([5]),
+        },
+      };
+    });
+    Future<LocalPluginSelection?> pick() =>
+        pickLocalPlugin(current: () => active);
+    expect(await pick(), isNull);
+    expect(calls, 0);
+    active = true;
+    expect(await pick(), isNull);
+    active = true;
+    expect(await pickLocalPlugin(folder: true, current: () => active), isNull);
+    expect(calls, 2);
+  });
+
+  test('a plugin picker only reports stable failures and does not reopen after refusal', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final results = <Object?>[
+      null,
+      PlatformException(code: 'picker_denied', message: 'private path'),
+      PlatformException(code: 'package_unreadable'),
+      {'name': 'fixture', 'files': Uint8List(1)},
+    ];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final next = results.removeAt(0);
+      if (next is PlatformException) throw next;
+      return next;
+    });
+    Future<LocalPluginSelection?> pick() =>
+        pickLocalPlugin(current: () => true);
+    expect(await pick(), isNull);
+    await expectLater(pick(), throwsA(isA<SelectionFailure>()));
+    await expectLater(
+      pick(),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'code',
+          'package_unreadable',
+        ),
+      ),
+    );
+    await expectLater(pick(), throwsFormatException);
+    expect(results, isEmpty);
+  });
+
+  test(
+    'closing a plugin path retires directories and unopened archives',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('ekdys-package-');
+      addTearDown(() => directory.delete(recursive: true));
+      final archive = File(
+        '${directory.path}${Platform.pathSeparator}fixture.tgz',
+      );
+      await archive.writeAsBytes([1, 2]);
+      for (final path in [directory.path, archive.path]) {
+        LocalPluginSelection select() =>
+            localPluginPath(path, directory: path == directory.path);
+        final retired = select()..clear();
+        await expectLater(
+          retired.withPackage((_) async {}, current: () => true),
+          throwsFormatException,
+        );
+        final selection = select();
+        final finish = Completer<void>();
+        final pending = selection.withPackage(
+          (_) => finish.future,
+          current: () => true,
+        );
+        try {
+          await expectLater(
+            selection.withPackage((_) async {}, current: () => true),
+            throwsFormatException,
+          );
+        } finally {
+          finish.complete();
+          await pending;
+        }
+        await expectLater(
+          selection.withPackage((_) async {}, current: () => true),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
   test('invalid plugin files do not retain the selected buffers', () {
     final source = Uint8List.fromList([9, 8]);
     final extra = Uint8List.fromList([7]);
@@ -584,15 +683,17 @@ void main() {
         'source': source,
       });
       final finish = Completer<void>();
-      final write = selection.withFiles((files) async {
+      final write = selection.withPackage((files) async {
         await finish.future;
-        expect(files!['manifest'], [1]);
-        expect(files['source'], [2, 3]);
+        expect(files.buffers, [
+          [1],
+          [2, 3],
+        ]);
         throw const FormatException('rejected');
       }, current: () => true);
       selection.clear();
       await expectLater(
-        selection.withFiles((_) async {}, current: () => true),
+        selection.withPackage((_) async {}, current: () => true),
         throwsFormatException,
       );
       finish.complete();

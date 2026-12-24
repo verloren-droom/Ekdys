@@ -16,6 +16,7 @@ import 'package:ekdys_client/platform/account_platform.dart';
 import 'package:ekdys_client/platform/cli_launcher.dart';
 import 'package:ekdys_client/platform/screen_privacy.dart';
 import 'package:ekdys_client/platform/theme_asset_store.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
 import 'package:ekdys_client/theme/theme_library.dart';
@@ -242,10 +243,8 @@ Future<void> main() async {
       bytes.add((ByteData(8)..setUint64(0, field.length)).buffer.asUint8List());
       bytes.add(field);
     }
-    final selection = await bridge.library.selectFiles(
-      manifest,
-      source,
-      resources: resourceBytes,
+    final selection = await bridge.library.selectPackage(
+      PluginFiles(manifest, source, resources: resourceBytes),
     );
     await bridge.library.installSelection(
       selection,

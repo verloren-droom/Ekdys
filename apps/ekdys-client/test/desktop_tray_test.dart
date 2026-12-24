@@ -1960,6 +1960,7 @@ class _ServerUpdateRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     if (operation != 'server_plugin_check_update') {
@@ -1967,6 +1968,7 @@ class _ServerUpdateRuntime extends TestServerRuntime {
         operation,
         fields,
         body: body,
+        beforeSend: beforeSend,
         onProgress: onProgress,
       );
     }

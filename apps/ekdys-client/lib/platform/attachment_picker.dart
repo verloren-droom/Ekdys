@@ -6,6 +6,7 @@ import '../attachment_metadata.dart';
 import '../local_attachment.dart';
 import '../local_image.dart' show LocalImageFormat;
 import 'host_channel.dart';
+import 'selected_file.dart';
 
 const _imageTypes = {
   LocalImageFormat.png: ('image/png', 'public.png'),
@@ -28,11 +29,14 @@ Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
     );
     if (bytes == null) return;
     if (bytes is! Uint8List) {
+      clearSelectedBytes(bytes);
       throw const FormatException('attachment_file_invalid');
     }
     try {
       if (!current()) return;
-      if (bytes.isEmpty) throw const FormatException('attachment_file_invalid');
+      if (bytes.isEmpty || bytes.length > AttachmentContent.blockBytes) {
+        throw const FormatException('attachment_file_invalid');
+      }
       yield bytes;
     } finally {
       bytes.fillRange(0, bytes.length, 0);
@@ -48,15 +52,28 @@ Future<List<LocalAttachment>> readAttachmentSources(
   required bool Function() current,
 }) async {
   final files = <LocalAttachment>[];
-  final tokens = <int>[
-    for (final result in results)
-      if (result case {'source': final int token}) token,
-  ];
+  final tokens = <int>{};
+  var invalid = false;
+  // Collect every grant, even after a malformed item. Reject a shared cursor
+  // before opening any of the files in this selection.
+  for (final result in results) {
+    if (result case {'source': final int token}) {
+      if (token <= 0 ||
+          !tokens.add(token) ||
+          !result.keys.every(const {'name', 'source', 'size'}.contains)) {
+        invalid = true;
+      }
+    } else if (result is! Map ||
+        !result.keys.every(const {'name', 'bytes'}.contains)) {
+      invalid = true;
+    }
+  }
   try {
     try {
       if (results.length > maxCount) {
         throw const FormatException('attachment_count_exceeded');
       }
+      if (invalid) throw const FormatException('attachment_selection_invalid');
       for (final result in results) {
         if (!current()) throw const FormatException('attachment_expired');
         if (result case {'bytes': final Uint8List bytes}) {
@@ -105,7 +122,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
       if (tokens.isNotEmpty) {
         await clientChannel.invokeMethod<void>(
           'releaseAttachmentSources',
-          tokens,
+          tokens.toList(),
         );
       }
     }
@@ -114,9 +131,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
   } catch (_) {
     // Inline payloads can still be waiting behind an expired native source.
     for (final result in results.skip(files.length)) {
-      if (result case {'bytes': final Uint8List bytes}) {
-        bytes.fillRange(0, bytes.length, 0);
-      }
+      clearSelectedBytes(result);
     }
     await Future.wait(files.map((file) => file.clear()));
     rethrow;
@@ -150,8 +165,8 @@ final class AttachmentClipboard {
     required bool Function() current,
   }) async {
     if (!current()) return [];
-    final result = await clientChannel.invokeMethod<Object>(
-      'pasteLocalAttachment',
+    final result = await fileSelection(
+      () => clientChannel.invokeMethod<Object>('pasteLocalAttachment'),
     );
     return readAttachmentSources(
       [?result],
@@ -251,7 +266,7 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   required List<String> formats,
   bool imagesOnly = false,
   bool Function() current = _active,
-}) async {
+}) => fileSelection(() async {
   if (!current() || maxCount < 1) return [];
   final supported = {
     for (final MapEntry(:key, :value) in attachmentImageFormats.entries)
@@ -275,6 +290,12 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   if (native) {
     if (results == null) return [];
     if (results is! List) {
+      clearSelectedBytes(results);
+      if (results case {'source': final int token} when token > 0) {
+        await clientChannel.invokeMethod<void>('releaseAttachmentSources', [
+          token,
+        ]);
+      }
       throw const FormatException('attachment_selection_invalid');
     }
     return readAttachmentSources(
@@ -324,4 +345,4 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
     await Future.wait(files.map((file) => file.clear()));
     rethrow;
   }
-}
+}, formatError: 'attachment_count_exceeded');

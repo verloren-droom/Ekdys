@@ -22,6 +22,7 @@ import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/plugin_file_picker.dart';
 import 'package:ekdys_client/platform/screen_privacy.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:ekdys_client/preferences.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/shortcuts.dart';
@@ -531,6 +532,7 @@ class _AttachmentPauseConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     if (operation == 'plugin_enable') {
@@ -588,6 +590,7 @@ class _NavigationShortcutConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     final sequence = ++_sequence;
@@ -680,6 +683,7 @@ class _InstallConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     operations.add(operation);
@@ -2945,7 +2949,7 @@ void main() {
       addTearDown(runtime.dispose);
       addTearDown(library.dispose);
       await expectLater(
-        library.selectDirectory('/fixture'),
+        library.selectPackage(const PluginDirectory('/fixture')),
         throwsFormatException,
       );
       expect(runtime.operations, [
@@ -2956,12 +2960,82 @@ void main() {
     },
   );
 
+  test(
+    'a retired dialog cannot transfer a selection or start a queued install',
+    () async {
+      final runtime = _InstallConnection()..setBusy(true);
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      var active = true;
+      final select = library.selectPackage(
+        const PluginDirectory('/fixture'),
+        current: () => active,
+      );
+      active = false;
+      runtime.setBusy(false);
+      await expectLater(select, throwsA(isA<CliOperationError>()));
+      expect(runtime.operations, isEmpty);
+      final candidate = await library.selectPackage(
+        const PluginDirectory('/new'),
+      );
+      runtime.setBusy(true);
+      active = true;
+      final install = library.installSelection(
+        candidate,
+        null,
+        current: () => active,
+      );
+      active = false;
+      runtime.setBusy(false);
+      await install;
+      expect(runtime.operations, ['plugin_select_local']);
+      await library.discardSelection(candidate);
+      expect(runtime.discardedSelection, 1);
+    },
+  );
+
+  test('a late CLI selection is discarded by its original session', () async {
+    final runtime = _InstallConnection()..setBusy(false);
+    final library = PluginLibrary(runtime);
+    addTearDown(runtime.dispose);
+    addTearDown(library.dispose);
+    var active = true;
+    final candidate = library.selectPackage(
+      const PluginDirectory('/fixture'),
+      current: () => active,
+    );
+    active = false;
+    await expectLater(candidate, throwsA(isA<CliOperationError>()));
+    expect(runtime.operations, [
+      'plugin_select_local',
+      'plugin_discard_selection',
+    ]);
+    expect(runtime.discardedSelection, 1);
+  });
+
+  test('closing the plugin library cancels a waiting installation', () async {
+    final runtime = _InstallConnection()..setBusy(true);
+    final library = PluginLibrary(runtime);
+    addTearDown(runtime.dispose);
+    final install = library.installNetwork(
+      'https://example.test/fixture.tgz',
+      null,
+    );
+    library.dispose();
+    runtime.setBusy(false);
+    await install;
+    expect(runtime.operations, isEmpty);
+  });
+
   test('archive installation waits for the current CLI request', () async {
     final runtime = _InstallConnection()..setBusy(false);
     final library = PluginLibrary(runtime);
     addTearDown(runtime.dispose);
     addTearDown(library.dispose);
-    final selection = await library.selectArchive(Uint8List.fromList([1]));
+    final selection = await library.selectPackage(
+      PluginArchive(Uint8List.fromList([1])),
+    );
     runtime.setBusy(true);
     final install = library.installSelection(selection, 'b' * 64);
     expect(library.busy, isTrue);

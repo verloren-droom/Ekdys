@@ -21,47 +21,57 @@ Future<PluginDirectorySelection?> pluginDirectorySelection() async {
 final class LocalPluginSelection {
   LocalPluginSelection._(
     this.name, {
-    this.path,
+    this._path,
     required this.archive,
-    this._files,
+    this._input,
   });
 
   final String name;
-  final String? path;
+  String? _path;
   final bool archive;
-  Map<String, Uint8List>? _files;
+  PluginInput? _input;
 
   void clear() {
-    clearSelectedBytes(_files);
-    _files = null;
+    clearSelectedBytes(_input?.buffers);
+    _input = null;
+    _path = null;
   }
 
-  Future<T> withFiles<T>(
-    Future<T> Function(Map<String, Uint8List>? files) read, {
+  String takePath() {
+    final path = _path;
+    if (path == null) throw const FormatException('package_selection_invalid');
+    _path = null;
+    return path;
+  }
+
+  Future<T> withPackage<T>(
+    Future<T> Function(PluginInput input) read, {
     required bool Function() current,
   }) async {
-    var files = _files;
-    _files = null;
-    if (files == null && path == null) {
-      throw const FormatException('package_selection_invalid');
-    }
-    if (files == null && archive) {
-      final bytes = await readSelectedPath(
-        path!,
-        limit: maxPluginArchiveBytes,
-        error: 'package_unreadable',
-        current: current,
-      );
-      if (bytes == null) {
-        throw const FormatException('package_selection_invalid');
+    var input = _input;
+    _input = null;
+    if (input == null) {
+      final path = takePath();
+      if (archive) {
+        final bytes = await readSelectedPath(
+          path,
+          limit: maxPluginArchiveBytes,
+          error: 'package_unreadable',
+          current: current,
+        );
+        if (bytes == null) {
+          throw const FormatException('package_selection_invalid');
+        }
+        input = PluginArchive(bytes);
+      } else {
+        input = PluginDirectory(path);
       }
-      files = {'archive': bytes};
     }
     try {
       if (!current()) throw const FormatException('package_selection_invalid');
-      return await read(files);
+      return await read(input);
     } finally {
-      clearSelectedBytes(files);
+      clearSelectedBytes(input.buffers);
     }
   }
 }
@@ -102,7 +112,7 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
     return LocalPluginSelection._(
       name,
       archive: true,
-      files: {'archive': archive},
+      input: PluginArchive(archive),
     );
   }
   if (files
@@ -123,11 +133,11 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
       return LocalPluginSelection._(
         name,
         archive: false,
-        files: {
-          'manifest': manifest,
-          'source': source,
-          if (resources is Uint8List) 'resources': resources,
-        },
+        input: PluginFiles(
+          manifest,
+          source,
+          resources: resources as Uint8List?,
+        ),
       );
     }
   }
@@ -135,25 +145,32 @@ LocalPluginSelection localPluginFiles(String name, Object? files) {
   throw const FormatException('package_selection_invalid');
 }
 
-Future<LocalPluginSelection?> pickLocalPlugin({bool folder = false}) async {
+Future<LocalPluginSelection?> pickLocalPlugin({
+  required bool Function() current,
+  bool folder = false,
+}) => fileSelection(() async {
+  if (!current()) return null;
+  final Object? selected;
   try {
     final method = folder ? 'selectLocalPluginFolder' : 'selectLocalPlugin';
-    final selected = await clientChannel.invokeMethod<Object>(method);
-    if (selected == null) return null;
-    if (selected case {'name': final String name, 'files': final Object files}
-        when selected.length == 2 && name.isNotEmpty) {
-      return localPluginFiles(name, files);
-    }
-    if (selected is Map) clearSelectedBytes(selected['files']);
-    throw const FormatException('package_selection_invalid');
+    selected = await clientChannel.invokeMethod<Object>(method);
   } on MissingPluginException {
-    if (!folder) {
-      final selected = await openFile(acceptedTypeGroups: const [_pluginFiles]);
-      return selected == null
-          ? null
-          : localPluginPath(selected.path, directory: false);
-    }
-    final selected = await getDirectoryPath();
-    return selected == null ? null : localPluginPath(selected, directory: true);
+    if (!current()) return null;
+    final path = folder
+        ? await getDirectoryPath()
+        : (await openFile(acceptedTypeGroups: const [_pluginFiles]))?.path;
+    return path == null || !current()
+        ? null
+        : localPluginPath(path, directory: folder);
   }
-}
+  if (selected == null) return null;
+  final active = current();
+  if (selected case {'name': final String name, 'files': final Object files}
+      when active && selected.length == 2 && name.isNotEmpty) {
+    return localPluginFiles(name, files);
+  }
+  if (selected is Map) clearSelectedBytes(selected['files']);
+  clearSelectedBytes(selected);
+  if (!active) return null;
+  throw const FormatException('package_selection_invalid');
+}, formatError: 'package_unreadable');

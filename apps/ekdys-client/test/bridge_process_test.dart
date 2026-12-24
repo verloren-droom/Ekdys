@@ -274,7 +274,7 @@ globalThis.handle = (input) => {
       String? expected,
     }) async {
       await expectLater(
-        bridge.library.selectArchive(data, sha256: expected),
+        bridge.library.selectPackage(PluginArchive(data), sha256: expected),
         throwsA(isA<CliOperationError>().having((e) => e.code, 'code', error)),
       );
     }
@@ -296,7 +296,7 @@ globalThis.handle = (input) => {
       buildArchive(sourceBytes, changedResource),
       'package_resource_mismatch',
     );
-    final stale = await bridge.library.selectArchive(bytes);
+    final stale = await bridge.library.selectPackage(PluginArchive(bytes));
     await bridge.library.discardSelection(stale);
     await bridge.library.installSelection(stale, null);
     expect(bridge.library.error, 'package_selection_invalid');
@@ -313,12 +313,23 @@ globalThis.handle = (input) => {
       PluginStage.installing,
     ];
     final installTime = Stopwatch()..start();
-    final archive = await bridge.library.selectArchive(
-      bytes,
+    final archive = await bridge.library.selectPackage(
+      PluginArchive(bytes),
       sha256: archiveDigest,
     );
     expect(archive.package.sha256, packageDigest);
     expect(archive.archiveBytes, bytes.length);
+    // Expire the owner during the initial progress callback, immediately
+    // before the frame. The same candidate and CLI sequence must still work.
+    await bridge.library.installSelection(
+      archive,
+      archiveDigest,
+      current: () => stages.isEmpty,
+    );
+    expect(stages, [PluginStage.reading]);
+    expect(bridge.library.error, 'plugin_library_unavailable');
+    expect(bridge.library.items, isEmpty);
+    stages.clear();
     await bridge.library.installSelection(archive, archiveDigest);
     installTime.stop();
     expect(stages, installStages);
@@ -402,13 +413,11 @@ globalThis.handle = (input) => {
     await File('${selected.path}/resources.bin').writeAsBytes(resources);
     for (final directoryMode in [true, false]) {
       stages.clear();
-      final candidate = directoryMode
-          ? await bridge.library.selectDirectory(selected.path)
-          : await bridge.library.selectFiles(
-              manifestBytes,
-              sourceBytes,
-              resources: resources,
-            );
+      final candidate = await bridge.library.selectPackage(
+        directoryMode
+            ? PluginDirectory(selected.path)
+            : PluginFiles(manifestBytes, sourceBytes, resources: resources),
+      );
       expect(
         candidate.package.packageBytes,
         manifestBytes.length + sourceBytes.length + resources.length,

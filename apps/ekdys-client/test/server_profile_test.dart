@@ -343,10 +343,17 @@ class _DelayedProfileRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     started.complete();
     await finish.future;
-    return super.request(operation, fields, body: body, onProgress: onProgress);
+    return super.request(
+      operation,
+      fields,
+      body: body,
+      beforeSend: beforeSend,
+      onProgress: onProgress,
+    );
   }
 }

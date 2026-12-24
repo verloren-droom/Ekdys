@@ -311,6 +311,7 @@ class CliConnection extends ChangeNotifier {
             if (discoverServices) 'discoverServices': true,
           },
           body: [profile],
+          beforeSend: check.ensureActive,
         );
         check.ensureActive();
         if (response['sequence'] is! int) {
@@ -348,6 +349,7 @@ class CliConnection extends ChangeNotifier {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
     // Optional image reads use the same framed pipe. Reserve the next
@@ -361,8 +363,13 @@ class CliConnection extends ChangeNotifier {
       _changed();
       if (_backgroundRead case final read?) await read.future;
       if (generation != _generation) throw StateError('gui_request_cancelled');
-      if (operation == 'server_profile') _profileCheck?.ensureActive();
-      return await _exchange(operation, fields, body, onProgress);
+      return await _exchange(
+        operation,
+        fields,
+        body,
+        onProgress,
+        beforeSend: beforeSend,
+      );
     } finally {
       if (generation == _generation) busy = false;
       _changed();
@@ -404,8 +411,9 @@ class CliConnection extends ChangeNotifier {
     String operation,
     Map<String, dynamic> fields,
     List<Uint8List> body,
-    void Function(PluginProgress)? onProgress,
-  ) async {
+    void Function(PluginProgress)? onProgress, {
+    void Function()? beforeSend,
+  }) async {
     final child = _process;
     final reader = _reader;
     if (status != RuntimeStatus.ready || child == null || reader == null) {
@@ -420,15 +428,18 @@ class CliConnection extends ChangeNotifier {
       throw StateError('gui_request_invalid');
     }
     final generation = _generation;
-    final sequence = ++_sequence;
     final initial = onProgress == null ? null : PluginStage.initial(operation);
     PluginProgress? progress;
+    if (initial != null) {
+      progress = (stage: initial, received: null, total: null);
+      onProgress!(progress);
+    }
+    // Waiting for a logo read or notifying progress may retire the owner.
+    // Reject before reserving a sequence. Once written, always drain the reply.
+    beforeSend?.call();
+    if (generation != _generation) throw StateError('gui_request_cancelled');
+    final sequence = ++_sequence;
     try {
-      if (initial != null) {
-        progress = (stage: initial, received: null, total: null);
-        onProgress!(progress);
-      }
-      if (generation != _generation) throw StateError('gui_request_cancelled');
       final response =
           await (() async {
             child.stdin.add(

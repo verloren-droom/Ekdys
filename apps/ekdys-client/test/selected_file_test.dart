@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:ekdys_client/attachment_content.dart';
 import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/selected_file.dart';
 import 'package:ekdys_client/platform/theme_picker.dart';
@@ -192,6 +193,126 @@ void main() {
     expect(inline, [0, 0, 0]);
   });
 
+  test('attachment selections reject shared grants and ambiguous payloads before reading', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final releases = <Object?>[];
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readAttachmentSource') reads++;
+      if (call.method == 'releaseAttachmentSources') {
+        releases.add(call.arguments);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final mixed = Uint8List.fromList([2]);
+    final extra = Uint8List.fromList([3]);
+    for (final results in [
+      [
+        {'name': 'note.txt', 'source': 1},
+        {'name': 'other.txt', 'source': 1},
+      ],
+      [
+        {'name': 'note.txt', 'source': 2, 'bytes': mixed},
+      ],
+      [
+        {'name': 'note.txt', 'source': 3, 'extra': extra},
+      ],
+      [
+        {'name': 'note.txt', 'source': 0},
+      ],
+    ]) {
+      await expectLater(
+        readAttachmentSources(
+          results,
+          maxBytes: null,
+          maxCount: 2,
+          formats: ['txt'],
+          current: () => true,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'code',
+            'attachment_selection_invalid',
+          ),
+        ),
+      );
+    }
+    expect(reads, 0);
+    expect(releases, [
+      [1],
+      [2],
+      [3],
+    ]);
+    expect(mixed, [0]);
+    expect(extra, [0]);
+  });
+
+  test('a native attachment block must fit the requested read', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final releases = <Object?>[];
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'releaseAttachmentSources') {
+        releases.add(call.arguments);
+      } else {
+        expect(call.method, 'readAttachmentSource');
+        expect(call.arguments, [1, AttachmentContent.blockBytes]);
+        if (++reads == 1) return Uint8List(AttachmentContent.blockBytes + 1);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await expectLater(
+      readAttachmentSources(
+        [
+          {'name': 'tiny.txt', 'source': 1},
+        ],
+        maxBytes: null,
+        maxCount: 1,
+        formats: ['txt'],
+        current: () => true,
+      ).then((files) => Future.wait(files.map((file) => file.clear()))),
+      throwsFormatException,
+    );
+    expect(reads, 1);
+    expect(releases, [
+      [1],
+    ]);
+  });
+
+  test(
+    'attachment picker keeps the count error without exposing platform details',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'selectAttachmentFiles');
+        throw PlatformException(
+          code: 'attachment_count_exceeded',
+          message: 'private path',
+        );
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await expectLater(
+        selectAttachmentFiles(maxBytes: null, maxCount: 1, formats: ['txt']),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'code',
+            'attachment_count_exceeded',
+          ),
+        ),
+      );
+    },
+  );
+
   test('attachment reads start only while the selection still belongs to the active view', () async {
     for (final expiredBeforeLength in [true, false]) {
       final file = _SelectedFile(const Stream.empty(), name: 'note.txt');
@@ -331,7 +452,9 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final replies = <Object?>[
       null,
-      PlatformException(code: 'picker_denied'),
+      PlatformException(code: 'picker_denied', message: 'private path'),
+      {'bytes': Uint8List(2)},
+      PlatformException(code: 'server_profile_invalid'),
       Uint8List(3),
       Uint8List.fromList([1, 2]),
     ];
@@ -345,10 +468,16 @@ void main() {
     Future<Uint8List?> pick() =>
         pickServerProfileFile(limit: 2, current: () => true);
     expect(await pick(), isNull);
+    await expectLater(pick(), throwsA(isA<SelectionFailure>()));
+    await expectLater(pick(), throwsA(isA<SelectionFailure>()));
     await expectLater(
       pick(),
       throwsA(
-        isA<PlatformException>().having((e) => e.code, 'code', 'picker_denied'),
+        isA<FormatException>().having(
+          (e) => e.message,
+          'code',
+          'server_profile_invalid',
+        ),
       ),
     );
     await expectLater(pick(), throwsFormatException);
