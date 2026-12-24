@@ -11,8 +11,9 @@ import 'host_channel.dart';
 void clearSelectedBytes(Object? files) {
   if (files is Uint8List) {
     files.fillRange(0, files.length, 0);
-  } else if (files is Map) {
-    for (final bytes in files.values.whereType<Uint8List>()) {
+  } else if (files is Map || files is List) {
+    final values = files is Map ? files.values : files as List;
+    for (final bytes in values.whereType<Uint8List>()) {
       bytes.fillRange(0, bytes.length, 0);
     }
   }

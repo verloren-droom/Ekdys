@@ -98,6 +98,7 @@ class ReviewPage extends StatelessWidget {
                               key: const ValueKey('review-save-copy'),
                               onPressed:
                                   review.busy ||
+                                      review.blocked ||
                                       review.applied.isEmpty ||
                                       review.copySaved
                                   ? null

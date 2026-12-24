@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../display_text.dart';
-import '../../platform/file_export.dart';
 import '../../platform/reviewed_file.dart';
 import 'text_patch.dart';
 
@@ -38,7 +37,7 @@ class DocumentReview extends ChangeNotifier {
   void _close() {
     _closed = true;
     document = null;
-    unawaited(_file?.close());
+    _file?.close().ignore();
     _file = null;
   }
 
@@ -60,20 +59,15 @@ class DocumentReview extends ChangeNotifier {
   Future<void> _run(Future<void> Function() work) async {
     if (_closed || busy) return;
     busy = true;
-    error = null;
+    if (!blocked) error = null;
     notifyListeners();
     try {
-      await work();
+      if (!_closed) await work();
     } on FormatException catch (e) {
       error = e.message == 'document_mismatch' ? 'mismatch' : 'format';
-    } on PlatformException catch (e) {
-      error = switch (e.code) {
-        'document_changed' => 'changed',
-        'document_exists' => 'exists',
-        'document_unknown' => 'unknown',
-        _ => 'unavailable',
-      };
-      if (error == 'unknown' || error == 'changed') blocked = true;
+    } on ReviewFailure catch (failure) {
+      error = failure.name;
+      if (failure.requiresReselection) blocked = true;
     } on Exception {
       error = 'unavailable';
     } finally {
@@ -91,6 +85,8 @@ class DocumentReview extends ChangeNotifier {
     name = null;
     applied.clear();
     skipped.clear();
+    copySaved = false;
+    error = null;
     blocked = false;
   });
 
@@ -164,28 +160,32 @@ class DocumentReview extends ChangeNotifier {
   }
 
   Future<void> saveCopy() => _run(() async {
-    if (!savesCopy || document == null || applied.isEmpty) return;
+    if (blocked ||
+        copySaved ||
+        !savesCopy ||
+        document == null ||
+        applied.isEmpty) {
+      return;
+    }
     final file = name!;
     final safeName = !file.startsWith('.') && !file.contains(RegExp(r'[/\\:]'));
     final dot = file.lastIndexOf('.');
     final suggested = dot > 0
         ? '${file.substring(0, dot)}-edited${file.substring(dot)}'
         : '$file-edited';
-    final saved = await saveSelectedFile(
+    final saved = await _file!.saveCopy(
       safeName && utf8.encode(suggested).length <= 64
           ? suggested
           : 'document-edited.txt',
-      createOnly: true,
-      read: () async => _encode(applied),
-      current: () => !_closed,
-      limit: TextPatch.maxBytes,
-      error: 'document_format',
+      TextPatch.maxBytes,
+      () => _encode(applied),
     );
     if (!_closed && saved) copySaved = true;
   });
 
   void skip(int index) {
     if (busy ||
+        blocked ||
         _closed ||
         index < 0 ||
         index >= patch.hunks.length ||

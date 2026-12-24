@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ekdys_client/platform/reviewed_file.dart';
 import 'package:ekdys_client/widgets/review/document_review.dart';
 import 'package:ekdys_client/widgets/review/text_patch.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +16,133 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
   const diff = '@@ -1 +1 @@\n-a\n+A\n@@ -2 +2 @@\n-b\n+B';
   final patch = TextPatch.parse(diff)!;
+
+  Map<String, Object> selection() => {
+    'name': 'layout.txt',
+    'data': utf8.encode('a\nb'),
+    'token': 'file',
+    'revision': 'one',
+  };
+
+  for (final response in ['missing', 'malformed', 'lost']) {
+    testWidgets(
+      'an unconfirmed $response write blocks editing until reselection',
+      (tester) async {
+        var writes = 0;
+        var releases = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'reviewedDocumentMode':
+              return 'inPlace';
+            case 'chooseReviewedDocument':
+              return selection();
+            case 'saveReviewedDocument':
+              writes++;
+              if (writes > 1) return 'next';
+              return switch (response) {
+                'missing' => null,
+                'malformed' => true,
+                _ => throw PlatformException(code: 'lost', details: 'private'),
+              };
+            case 'releaseReviewedDocument':
+              releases++;
+          }
+          return null;
+        });
+        final review = DocumentReview(diff, patch);
+        addTearDown(review.dispose);
+        await tester.pump();
+        await review.choose();
+        await review.toggle(0);
+        expect(review.error, 'unknown');
+        expect(review.blocked, isTrue);
+        expect(review.applied, isEmpty);
+        await review.toggle(0);
+        review.skip(0);
+        expect(review.skipped, isEmpty);
+        expect(review.error, 'unknown');
+        expect(writes, 1);
+        await review.resetAfterConflict();
+        expect(releases, 1);
+        await review.choose();
+        await review.toggle(1);
+        expect(review.applied, {1});
+        expect(writes, 2);
+      },
+    );
+  }
+
+  test(
+    'document retirement waits for the in-flight write and one release',
+    () async {
+      final saved = Completer<String>();
+      final saving = Completer<void>();
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'chooseReviewedDocument':
+            return selection();
+          case 'saveReviewedDocument':
+            saving.complete();
+            return saved.future;
+          case 'releaseReviewedDocument':
+            releases++;
+        }
+        return null;
+      });
+      final file = (await ReviewAccess.inPlace.choose(() => true))!;
+      final write = file.save(utf8.encode('A\nb'));
+      await saving.future;
+      await expectLater(file.save(utf8.encode('B')), throwsStateError);
+      var closed = 0;
+      final first = file.close();
+      final second = file.close();
+      first.then((_) => closed++);
+      second.then((_) => closed++);
+      await Future<void>.delayed(Duration.zero);
+      final early = closed;
+      saved.complete('two');
+      await Future.wait([write, first, second]);
+      expect(early, 0);
+      expect(closed, 2);
+      expect(releases, 1);
+      await expectLater(file.save(utf8.encode('B')), throwsStateError);
+    },
+  );
+
+  testWidgets(
+    'a malformed picker reply never binds a document or leaks its grant',
+    (tester) async {
+      final replies = <Object>[
+        [1, 2],
+        {...selection(), 'extra': true},
+        selection(),
+      ];
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'reviewedDocumentMode':
+            return 'inPlace';
+          case 'chooseReviewedDocument':
+            return replies.removeAt(0);
+          case 'releaseReviewedDocument':
+            releases++;
+        }
+        return null;
+      });
+      final review = DocumentReview(diff, patch);
+      addTearDown(review.dispose);
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        await review.choose();
+        expect(review.error, 'unavailable');
+        expect(review.document, isNull);
+      }
+      expect(releases, 1);
+      await review.choose();
+      expect(review.document, isNotNull);
+    },
+  );
 
   testWidgets(
     'review copy exports only selected hunks and preserves the original encoding',
