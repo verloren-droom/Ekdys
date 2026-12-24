@@ -22,7 +22,11 @@ final class ServerProfileChannel {
     case "available":
       result(true)
     case "cancel":
-      pending?.cancel()
+      guard let id = requestId(call.arguments) else {
+        result(FlutterError(code: "server_request_invalid", message: nil, details: nil))
+        return
+      }
+      if pending?.id == id { pending?.cancel() }
       result(nil)
     case "inspect":
       guard pending == nil else {
@@ -30,6 +34,7 @@ final class ServerProfileChannel {
         return
       }
       guard let fields = call.arguments as? [String: Any],
+            let id = requestId(fields["request"]),
             let profile = fields["profile"] as? FlutterStandardTypedData,
             let discover = fields["discoverServices"] as? Bool else {
         result(FlutterError(code: "server_request_invalid", message: nil, details: nil))
@@ -40,7 +45,7 @@ final class ServerProfileChannel {
         result(FlutterError(code: "server_origin_invalid", message: nil, details: nil))
         return
       }
-      let request = ProfileRequest()
+      let request = ProfileRequest(id: id)
       let profileBytes = profile.data
       let originBytes = Data((origin ?? "").utf8)
       pending = request
@@ -62,10 +67,20 @@ final class ServerProfileChannel {
     }
   }
 
+  // NSNumber also bridges true and 1.0 to Int. Neither identifies request 1.
+  private func requestId(_ value: Any?) -> Int? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) == CFNumberGetTypeID(),
+          !CFNumberIsFloatType(number), let id = value as? Int, id > 0 else { return nil }
+    return id
+  }
+
   deinit { pending?.cancel() }
 }
 
 private final class ProfileRequest: @unchecked Sendable {
+  let id: Int
+  init(id: Int) { self.id = id }
+
   private let lock = NSLock()
   private var ended = false
   // The worker and its synchronous callback are the sole users of this value.

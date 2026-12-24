@@ -1584,13 +1584,14 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       ),
     );
     _signInCheck = route;
+    final probe = ServerProfileCheck();
     final dismissed = navigator.push(route);
     Future<void> check() async {
       var verified = false;
       try {
         verified = await (switchTarget == null
-            ? connection.recheckConnection()
-            : connection.checkSwitchTarget(switchTarget));
+            ? connection.recheckConnection(probe: probe)
+            : connection.checkSwitchTarget(switchTarget, probe: probe));
       } on Object {
         // Connection failures use the same message as the server settings.
       }
@@ -1601,6 +1602,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
 
     unawaited(check());
     final verified = await dismissed;
+    if (verified == null) probe.cancel();
     _signInCheck = null;
     if (verified == null || !context.mounted || _endingSession) return false;
     if (!verified) {

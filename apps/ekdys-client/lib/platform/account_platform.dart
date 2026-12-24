@@ -103,15 +103,19 @@ final class AccountChannel {
 
   Future<bool> canSetUpSession() async =>
       _callbacks.owns(this) &&
-      await AccountPlatform.channel.probe<bool>('canSetUpSession') == true;
+      await AccountPlatform.channel.probe<bool>('canSetUpSession') == true &&
+      _callbacks.owns(this);
 
   Future<bool> verifySavedSession(int attempt) async =>
       _callbacks.owns(this) &&
+      owner() == attempt &&
       await AccountPlatform.channel.invokeMethod<bool>(
             'verifySavedSession',
             attempt,
           ) ==
-          true;
+          true &&
+      _callbacks.owns(this) &&
+      owner() == attempt;
 
   Future<T?> invokeMethod<T>(String method, [Object? argument]) async {
     if (!_callbacks.owns(this)) {

@@ -41,7 +41,7 @@ Future<void> main(List<String> arguments) async {
     installation,
     pluginDirectory,
     accountCapabilities,
-    nativeServerProfiles,
+    profileTransport,
     screenPrivacy,
   ) = await (
     themes,
@@ -53,7 +53,7 @@ Future<void> main(List<String> arguments) async {
           : await paths.$1?.preparePluginLibrary(),
     ),
     AccountPlatform.capabilities(),
-    ServerProfilePlatform.available(),
+    ServerProfilePlatform.detect(),
     preferences.then(
       (settings) => ScreenPrivacy.restore(settings.screenPrivacy),
     ),
@@ -64,7 +64,7 @@ Future<void> main(List<String> arguments) async {
       launcher: installation.launcher,
       verifyInstalledExecutable: true,
       executable: installation.executable,
-      nativeServerProfiles: nativeServerProfiles,
+      profileTransport: profileTransport,
     ),
   );
   runApp(

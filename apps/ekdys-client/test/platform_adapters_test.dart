@@ -94,7 +94,7 @@ void main() {
           });
         }
         expect(await windows.available(), isFalse);
-        expect(await ServerProfilePlatform.available(), isFalse);
+        expect(await ServerProfilePlatform.detect(), isNull);
         expect(await ReviewAccess.detect(), isNull);
         expect(await pluginDirectorySelection(), isNull);
         expect(await AttachmentClipboard.detect(), isNull);

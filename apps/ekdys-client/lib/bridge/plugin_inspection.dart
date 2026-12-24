@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../plugin_package.dart';
 import '../sha256.dart';
 import '../platform/bundled_cli_command.dart';
+import '../platform/cli_launcher.dart';
 import 'plugin_metadata.dart';
 
 typedef PluginInspection = ({
@@ -39,7 +39,7 @@ Future<PluginInspection> inspectBundledPlugin(
   String? expectedPackageSha256,
   String? expectedArchiveSha256,
 }) async {
-  if (!File(path).isAbsolute) {
+  if (!isAbsolutePath(path)) {
     throw const FormatException('plugin_inspection_unavailable');
   }
   final (exitCode, output, diagnostic) = await cli.run(
@@ -137,7 +137,7 @@ Future<PluginUpdateCheck> checkBundledPluginUpdate(
 ) async {
   const failure = 'plugin_update_response_invalid';
   const maxOutputBytes = 2048;
-  if (!Directory(path).isAbsolute || !isSha256Hex(expectedSha256)) {
+  if (!isAbsolutePath(path) || !isSha256Hex(expectedSha256)) {
     throw const FormatException(failure);
   }
   final (exitCode, output, diagnostic) = await cli.run(

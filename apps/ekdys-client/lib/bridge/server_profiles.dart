@@ -61,7 +61,8 @@ extension _ServerEntries on _ServerConfiguration {
 
 /// Resolves public profiles through the CLI without owning a login or preferences.
 final class _ServerProfiles {
-  _ServerProfiles(this.runtime);
+  _ServerProfiles(this.runtime, this.check);
+  final ServerProfileCheck check;
   final CliConnection runtime;
 
   Future<void> verify(_ServerSelection selection) async {
@@ -249,9 +250,11 @@ final class _ServerProfiles {
     }
     final response = await runtime.requestServerProfile(
       profile,
+      check: check,
       expectedOrigin: expectedOrigin,
       discoverServices: discoverFor != null,
     );
+    check.ensureActive();
     final address = response['origin'];
     final digest = response['connectionSha256'];
     final password = response.containsKey('passwordOnly');

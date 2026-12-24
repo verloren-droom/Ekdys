@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
+import '../cli_error.dart';
 import 'cli_process_start.dart';
 
 const runtimeChannel = MethodChannel('app.ekdys/plugin-runtime');
@@ -43,7 +44,15 @@ final class BundledCliProcess {
       _open('attach', library);
 
   static Future<BundledCliProcess> _open(String method, String? library) async {
-    final result = await runtimeChannel.invokeMethod<Object>(method, library);
+    final Object? result;
+    try {
+      result = await runtimeChannel.invokeMethod<Object>(method, library);
+    } on PlatformException catch (failure) {
+      if (failure.code == 'gui_permission_state_unavailable') {
+        throw const CliOperationError('gui_permission_state_unavailable');
+      }
+      throw const CliOperationError('gui_connection_failed');
+    }
     return switch (result) {
       [final int pid, final int lease] when pid > 0 && lease > 0 =>
         BundledCliProcess._native(pid, lease, method == 'attach'),

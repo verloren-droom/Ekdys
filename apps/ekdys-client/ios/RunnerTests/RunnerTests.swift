@@ -186,12 +186,27 @@ final class RunnerTests: XCTestCase {
     let available = await call("available")
     XCTAssertEqual(available as? Bool, true)
     let request: [String: Any] = [
+      "request": 2,
       "profile": FlutterStandardTypedData(bytes: Data("{}{}".utf8)),
       "discoverServices": false,
     ]
-    for _ in 0..<2 {
-      let value = await call("inspect", request)
+    let missing = await call("inspect")
+    XCTAssertEqual((missing as? FlutterError)?.code, "server_request_invalid")
+    for id: Any? in [nil, false, true, 0, -1, 1.0, "2"] {
+      let value = await call("cancel", id)
       XCTAssertEqual((value as? FlutterError)?.code, "server_request_invalid")
+    }
+    for id in [1, 2] {
+      // Both messages run on the main thread before the worker can deliver its reply.
+      let code: String? = await withCheckedContinuation { continuation in
+        profiles.handle(FlutterMethodCall(methodName: "inspect", arguments: request)) {
+          continuation.resume(returning: ($0 as? FlutterError)?.code)
+        }
+        profiles.handle(FlutterMethodCall(methodName: "cancel", arguments: id)) {
+          XCTAssertNil($0)
+        }
+      }
+      XCTAssertEqual(code, id == 2 ? "gui_request_cancelled" : "server_request_invalid")
     }
   }
 

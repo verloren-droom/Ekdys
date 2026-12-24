@@ -153,6 +153,8 @@ final class AccountConnection extends ChangeNotifier {
       : null;
 
   static const _publicProfileKey = 'server.public-profile';
+  // An issued preference write outlives its window. Only users of that store wait.
+  static final _profileWrites = Expando<Future<void>>();
   static const maxProfileBytes = 131072;
   static const maxOriginLength = 267;
   static final _accountId = RegExp(r'^user:[0-9a-f]{32}$');
@@ -165,7 +167,6 @@ final class AccountConnection extends ChangeNotifier {
   static bool _validProfileSize(Uint8List bytes) =>
       bytes.isNotEmpty && bytes.length <= maxProfileBytes;
   final CliConnection runtime;
-  late final _profiles = _ServerProfiles(runtime);
   late final devices = AccountDevices(this);
   final AccountPreferences _preferences;
   bool get serverAvailable => runtime.serverProfileAvailable;
@@ -180,7 +181,7 @@ final class AccountConnection extends ChangeNotifier {
   bool _signInEnded = false;
   bool _disposed = false;
   Future<void>? _closing;
-  Future<bool>? _profileTask;
+  ({Future<bool> done, ServerProfileCheck check, bool probing})? _profileTask;
   late final _history = _LoginHistory(_preferences);
   String? _submittedLoginName;
   bool _nativeBusy = false;
@@ -320,7 +321,7 @@ final class AccountConnection extends ChangeNotifier {
   Future<bool> removeRecentLogin(RecentLogin login) async {
     if (session == null || isCurrentLogin(login)) return false;
     var removed = false;
-    await _runProfile(() async {
+    await _runProfile((_) async {
       removed = await _history.remove(
         digests: {login.digest},
         account: login.account,
@@ -332,9 +333,9 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<AccountSwitchTarget?> prepareSwitch({RecentLogin? login}) =>
       _prepareSwitch(
-        () async {
+        (profiles) async {
           if (login != null) {
-            return _profiles.fromHistory(
+            return profiles.fromHistory(
               login,
               _configuration!,
               administratorAllowed: _administratorSignIn,
@@ -360,13 +361,13 @@ final class AccountConnection extends ChangeNotifier {
     }
     final bytes = Uint8List.fromList(profile);
     return _prepareSwitch(
-      () => _profiles.read(bytes, requireAccount: true),
+      (profiles) => profiles.read(bytes, requireAccount: true),
       confirm: confirm,
     );
   }
 
   Future<AccountSwitchTarget?> _prepareSwitch(
-    Future<_ServerConfiguration> Function() resolve, {
+    Future<_ServerConfiguration> Function(_ServerProfiles) resolve, {
     RecentLogin? login,
     String? prefill,
     Future<bool> Function(ServerImportPreview)? confirm,
@@ -374,42 +375,55 @@ final class AccountConnection extends ChangeNotifier {
     final owner = session;
     if (owner == null || !canCheck) return null;
     AccountSwitchTarget? result;
-    await _runProfile(() async {
-      final target = await resolve();
-      final reference = target.selection.reference;
-      if (!reference.passwordOnly ||
-          (reference.administrator && !_administratorSignIn) ||
-          session != owner) {
-        return;
-      }
-      if (confirm != null && !await confirm(target.preview())) return;
-      if (session == owner) {
-        result = AccountSwitchTarget._(
-          this,
-          owner,
-          target,
-          login: login,
-          prefill: prefill,
-        );
-      }
-    }, allowActive: true);
+    await _runProfile(
+      (profiles) async {
+        final target = await resolve(profiles);
+        profiles.check.ensureActive();
+        final reference = target.selection.reference;
+        if (!reference.passwordOnly ||
+            (reference.administrator && !_administratorSignIn) ||
+            session != owner) {
+          return;
+        }
+        if (confirm != null && !await confirm(target.preview())) return;
+        if (!profiles.check.cancelled && session == owner) {
+          result = AccountSwitchTarget._(
+            this,
+            owner,
+            target,
+            login: login,
+            prefill: prefill,
+          );
+        }
+      },
+      allowActive: true,
+      probe: ServerProfileCheck(),
+    );
     return result;
   }
 
-  Future<bool> checkSwitchTarget(AccountSwitchTarget target) async {
+  Future<bool> checkSwitchTarget(
+    AccountSwitchTarget target, {
+    ServerProfileCheck? probe,
+  }) async {
     if (!canCheck || !target._current(this)) return false;
     final configuration = target._configuration;
     final selection = configuration.selection;
-    final checked = await _runProfile(() async {
-      // A historical login already resolved its shared routes against its saved digest.
-      if (configuration.selectedEntry == ServerEntry.account &&
-          target._login == null) {
-        final verified = await _profiles.discover(configuration);
-        if (target._current(this)) target._configuration = verified;
-        return;
-      }
-      await _profiles.verify(selection);
-    }, allowActive: true);
+    final checked = await _runProfile(
+      (profiles) async {
+        // A historical login already resolved its shared routes against its saved digest.
+        if (configuration.selectedEntry == ServerEntry.account &&
+            target._login == null) {
+          final verified = await profiles.discover(configuration);
+          profiles.check.ensureActive();
+          if (target._current(this)) target._configuration = verified;
+          return;
+        }
+        await profiles.verify(selection);
+      },
+      allowActive: true,
+      probe: probe ?? ServerProfileCheck(),
+    );
     return checked && target._current(this);
   }
 
@@ -454,11 +468,12 @@ final class AccountConnection extends ChangeNotifier {
     }
     final bytes = Uint8List.fromList(profile);
     var saved = false;
-    await _runProfile(() async {
-      final configuration = await _profiles.read(
+    await _runProfile((profiles) async {
+      final configuration = await profiles.read(
         bytes,
         requireAccount: requireAccount,
       );
+      if (_disposed || session != owner) return;
       final selection = configuration.selection;
       if (origin != null && selection.reference.origin != origin) {
         throw PlatformException(code: 'server_origin_mismatch');
@@ -474,70 +489,63 @@ final class AccountConnection extends ChangeNotifier {
       if (!same) {
         // Only retire the current login once its replacement is durable.
         await _storeConfiguration(configuration);
+        if (_disposed) return;
         try {
-          if (owner != null) await _close();
+          if (owner != null && session == owner) await _close();
         } on Exception {
           throw PlatformException(code: 'server_profile_replaced_close_failed');
         } finally {
-          _applyConfiguration(configuration);
+          if (!_disposed) _applyConfiguration(configuration);
         }
       }
-      saved = true;
+      saved = !_disposed;
     }, allowActive: true);
     return saved;
   }
 
   Future<bool> restoreServer() {
     if (!canConnect) return Future.value(false);
-    return _runProfile(() async {
+    return _runProfile((profiles) async {
       late final _ServerConfiguration? configuration;
       try {
         final profile = await _preferences.getString(_publicProfileKey);
+        if (_disposed) return;
         if (profile != null && profile.length > maxProfileBytes + 64) {
           throw const FormatException('server_profile_size');
         }
         configuration = profile == null
             ? null
-            : await _profiles.read(utf8.encode(profile), restoring: true);
+            : await profiles.read(utf8.encode(profile), restoring: true);
       } on Object {
-        _profileStatus = ServerStatus.restoreFailed;
+        if (!_disposed) _profileStatus = ServerStatus.restoreFailed;
         return;
       }
-      _applyConfiguration(configuration);
+      if (!_disposed) _applyConfiguration(configuration);
     });
   }
 
-  Future<bool> recheckConnection() async {
+  Future<bool> recheckConnection({ServerProfileCheck? probe}) async {
     if (!canCheck || _selection == null) {
       return false;
     }
     if (id != null && !administrator) {
       return _recheckActiveAccount();
     }
-    final previousStatus = _profileStatus;
-    final checked = await _runProfile(
-      () async {
-        try {
-          final original = _configuration!;
-          if (original.selectedEntry != null && id == null) {
-            _configuration = await _profiles.discover(original);
-          } else {
-            await _profiles.verify(original.selection);
-          }
-          _profileStatus = ServerStatus.checked;
-        } on Object catch (error) {
-          _profileStatus =
-              error is CliOperationError &&
-                  error.code == 'gui_request_cancelled'
-              ? previousStatus
-              : ServerStatus.checkFailed;
-          rethrow;
+    return _runProfile(
+      (profiles) async {
+        final original = _configuration!;
+        if (original.selectedEntry != null && id == null) {
+          final discovered = await profiles.discover(original);
+          profiles.check.ensureActive();
+          _configuration = discovered;
+        } else {
+          await profiles.verify(original.selection);
         }
       },
+      probe: probe ?? ServerProfileCheck(),
       checking: true,
       allowActive: true,
     );
-    return checked && !_disposed;
   }
 
   Future<bool> _recheckActiveAccount() async {
@@ -560,7 +568,7 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<void> forget() async {
     if (!canForget) return;
-    await _runProfile(() async {
+    await _runProfile((_) async {
       if (supported &&
           (hasAccountProfile || _profileStatus == ServerStatus.restoreFailed)) {
         try {
@@ -569,6 +577,7 @@ final class AccountConnection extends ChangeNotifier {
           // This adapter has no persisted login.
         }
       }
+      if (_disposed) return;
       if (_selection case final selection?) {
         final digests = {
           selection.reference.digest,
@@ -582,8 +591,9 @@ final class AccountConnection extends ChangeNotifier {
           );
         });
       }
+      if (_disposed) return;
       await _writeProfile(() => _preferences.remove(_publicProfileKey));
-      _applyConfiguration(null);
+      if (!_disposed) _applyConfiguration(null);
     });
   }
 
@@ -596,37 +606,58 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<void> _writeProfile(Future<void> Function() write) async {
+    final previous = _profileWrites[_preferences];
+    final done = Completer<void>();
+    _profileWrites[_preferences] = done.future;
     try {
+      if (previous != null) await previous;
+      if (_disposed) return;
       await write();
     } on Object {
       throw PlatformException(code: 'server_profile_store_failed');
+    } finally {
+      if (identical(_profileWrites[_preferences], done.future)) {
+        _profileWrites[_preferences] = null;
+      }
+      done.complete();
     }
   }
 
   Future<bool> _runProfile(
-    Future<void> Function() operation, {
+    Future<void> Function(_ServerProfiles) operation, {
+    ServerProfileCheck? probe,
     bool checking = false,
     bool allowActive = false,
   }) {
     if (_disposed || busy || (id != null && !allowActive)) {
       return Future.value(false);
     }
+    final check = probe ?? ServerProfileCheck();
+    final previous = _profileStatus;
     final task = Future<bool>.microtask(() async {
       try {
-        if (_backgroundRead case final read?) {
-          await read.future;
-          if (_disposed) return false;
-        }
-        await operation();
+        if (_backgroundRead case final read?) await read.future;
+        if (_profileWrites[_preferences] case final write?) await write;
+        if (check.cancelled) return false;
+        await operation(_ServerProfiles(runtime, check));
+        if (check.cancelled) return false;
+        if (checking) _profileStatus = ServerStatus.checked;
         return true;
       } on CliOperationError catch (error) {
+        if (error.code == 'gui_request_cancelled') check.cancel();
+        if (check.cancelled) return false;
         throw PlatformException(code: error.code);
       } finally {
+        if (checking && _profileStatus == ServerStatus.checking) {
+          _profileStatus = check.cancelled
+              ? previous
+              : ServerStatus.checkFailed;
+        }
         _profileTask = null;
         _changed();
       }
     });
-    _profileTask = task;
+    _profileTask = (done: task, check: check, probing: probe != null);
     if (checking) _profileStatus = ServerStatus.checking;
     _changed();
     return task;
@@ -1149,20 +1180,33 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<void> close() {
     if (_closing case final pending?) return pending;
-    if (_profileTask case final task?) {
-      // Finish the in-flight profile change, then close any session it retained.
-      if (_profileStatus == ServerStatus.checking) {
-        runtime.cancelServerProfileCheck();
-      }
-      return task.then<void>(
-        (_) => close(),
-        onError: (Object error, StackTrace stack) => close(),
-      );
-    }
-    if (_active == null && !_nativeBusy) {
+    final task = _profileTask;
+    if (task == null && _active == null && !_nativeBusy) {
       return _history.settled;
     }
-    return _closing = _close();
+    // Reserve the channel before cancellation can synchronously notify listeners.
+    final closing = Completer<void>();
+    _closing = closing.future;
+    if (task != null && task.probing) task.check.cancel();
+    closing.complete(_finishClose(task?.done));
+    return closing.future;
+  }
+
+  Future<void> _finishClose(Future<bool>? profile) async {
+    try {
+      if (profile != null) {
+        try {
+          await profile;
+        } catch (_) {
+          // The initiating view receives the profile error. Still close its session.
+        }
+      }
+      if (_active != null || _nativeBusy) await _close();
+      await _history.settled;
+    } finally {
+      _closing = null;
+      _changed();
+    }
   }
 
   Future<void> _close() async {
@@ -1175,9 +1219,7 @@ final class AccountConnection extends ChangeNotifier {
     try {
       if (supported) await _platform.cancel();
     } finally {
-      _closing = null;
       if (_attempt == attempt) _nativeBusy = false;
-      _changed();
     }
   }
 
@@ -1203,7 +1245,7 @@ final class AccountConnection extends ChangeNotifier {
     _nativeBusy = false;
     _signInSelection = null;
     _wakeChannelWaiters();
-    if (_profileTask != null) runtime.cancelServerProfileCheck();
+    _profileTask?.check.cancel();
     _clearSession();
     devices.observe();
     return cancel;
