@@ -610,9 +610,14 @@ void main() {
         of: importer,
         matching: find.byType(FileDropTarget),
       );
-      final upload = tester.widget<FileDropTarget>(drop).onDropped({
-        'file': Uint8List.fromList(utf8.encode(passwordProfile)),
-      }, 'account.json');
+      final upload = tester
+          .widget<FileDropTarget>(drop)
+          .onDropped(
+            DroppedFile.bytes(
+              utf8.encode(passwordProfile),
+              name: 'account.json',
+            ),
+          );
       await tester.pump();
       await tester.pumpAndSettle();
       expect(storage.profile, configuration);

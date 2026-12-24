@@ -408,9 +408,8 @@ void main() {
       FileDropRegistration connect() => FileDropRegistration(
         region: () => region,
         highlight: (_) {},
-        onData: (_, _) => fail('incorrect delivery mode'),
-        onPath: (path, _) async {
-          delivered.add(path);
+        onDropped: (file) async {
+          delivered.add(file.path!);
           await pending.future;
         },
       );
@@ -458,6 +457,127 @@ void main() {
     },
   );
 
+  testWidgets('a hidden target cannot reclaim an old drop after returning', (
+    tester,
+  ) async {
+    const region = (
+      view: 1,
+      kind: FileDropKind.theme,
+      rect: Rect.fromLTWH(0, 0, 80, 48),
+    );
+    var visible = true;
+    var received = 0;
+    late int id;
+    messenger.setMockMethodCallHandler(drop, (call) async {
+      if (call.method == 'payload') return 'files';
+      if (call.arguments.length > 1) id = call.arguments[0] as int;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(drop, null));
+    final target = FileDropRegistration(
+      region: () => visible ? region : null,
+      highlight: (_) {},
+      onDropped: (_) {
+        received++;
+      },
+    );
+    addTearDown(target.dispose);
+    expect(await target.ready, isTrue);
+    target.update();
+    final previous = id;
+    visible = false;
+    target.update();
+    visible = true;
+    target.update();
+    await send(drop, 'drop', {
+      'id': previous,
+      'files': {'file': Uint8List(1)},
+    });
+    expect(received, 0);
+    await send(drop, 'drop', {
+      'id': id,
+      'files': {'file': Uint8List(1)},
+    });
+    expect(received, 1);
+  });
+
+  testWidgets('a highlight callback can retire a target before delivery', (
+    tester,
+  ) async {
+    late int id;
+    var received = 0;
+    messenger.setMockMethodCallHandler(drop, (call) async {
+      if (call.method == 'payload') return 'files';
+      if (call.arguments.length > 1) id = call.arguments[0] as int;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(drop, null));
+    late final FileDropRegistration target;
+    target = FileDropRegistration(
+      region: () => (
+        view: 1,
+        kind: FileDropKind.plugin,
+        rect: const Rect.fromLTWH(0, 0, 80, 48),
+      ),
+      highlight: (_) => target.dispose(),
+      onDropped: (_) {
+        received++;
+      },
+    );
+    addTearDown(target.dispose);
+    expect(await target.ready, isTrue);
+    target.update();
+    final encoded = drop.codec.encodeMethodCall(
+      MethodCall('drop', {
+        'id': id,
+        'files': {
+          'archive': Uint8List.fromList([2]),
+        },
+      }),
+    );
+    final buffer = drop.codec
+        .decodeMethodCall(encoded)
+        .arguments['files']['archive'];
+    await messenger.handlePlatformMessage(drop.name, encoded, null);
+    expect(received, 0);
+    expect(buffer, [0]);
+  });
+
+  testWidgets('highlight callbacks can remove other live regions', (
+    tester,
+  ) async {
+    final ids = <int>[];
+    messenger.setMockMethodCallHandler(drop, (call) async {
+      if (call.method == 'payload') return 'files';
+      if (call.arguments.length > 1) ids.add(call.arguments[0] as int);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(drop, null));
+    FileDropRegistration register(void Function(bool) highlight) =>
+        FileDropRegistration(
+          region: () => (
+            view: 1,
+            kind: FileDropKind.plugin,
+            rect: const Rect.fromLTWH(0, 0, 80, 48),
+          ),
+          highlight: highlight,
+          onDropped: (_) {},
+        );
+    late FileDropRegistration second;
+    final first = register((_) => second.dispose());
+    second = register((_) => fail('retired callback'));
+    final visible = <bool>[];
+    final third = register(visible.add);
+    for (final registration in [first, second, third]) {
+      addTearDown(registration.dispose);
+      expect(await registration.ready, isTrue);
+      registration.update();
+    }
+    await send(drop, 'highlights', ids);
+    expect(visible, [true]);
+    expect(second.connected, isFalse);
+  });
+
   testWidgets('rejected drops clear only their own file buffers', (
     tester,
   ) async {
@@ -477,11 +597,13 @@ void main() {
         rect: const Rect.fromLTWH(0, 0, 80, 48),
       ),
       highlight: (_) {},
-      onData: (files, _) async {
-        deliveries.add((files as Map)['archive'] as Uint8List);
-        await pending.future;
+      onDropped: (file) async {
+        final selected = localPluginDrop(file);
+        await selected.withPackage((input) async {
+          deliveries.add(input.buffers.single);
+          await pending.future;
+        }, current: () => true);
       },
-      onPath: (_, _) => fail('unexpected path'),
     );
     addTearDown(registration.dispose);
     expect(await registration.ready, isTrue);
@@ -516,10 +638,11 @@ void main() {
     expect(deliveries.single, [1, 2]);
     pending.complete();
     await accepted;
+    expect(deliveries.single, [0, 0]);
   });
 
   testWidgets(
-    'imports borrow drop buffers while attachment owners retain them',
+    'a claimed buffer outlives the callback while unclaimed buffers are cleared',
     (tester) async {
       late int target;
       messenger.setMockMethodCallHandler(drop, (call) async {
@@ -539,27 +662,40 @@ void main() {
           region: () =>
               (view: 1, kind: kind, rect: const Rect.fromLTWH(0, 0, 80, 48)),
           highlight: (_) {},
-          onData: (files, _) async {
-            received = (files as Map)['file'] as Uint8List;
+          onDropped: (file) async {
+            if (kind == FileDropKind.attachment) {
+              expect(file.takeBytes(), orderedEquals(received));
+              expect(file.takeFiles(), isNull);
+            }
             await finish.future;
           },
-          onPath: (_, _) => fail('unexpected path'),
         );
         expect(await registration.ready, isTrue);
         registration.update();
         await tester.pump();
-        final delivery = send(drop, 'drop', {
-          'id': target,
-          'files': {
-            'file': Uint8List.fromList([5, 6]),
-          },
-        });
+        final encoded = drop.codec.encodeMethodCall(
+          MethodCall('drop', {
+            'id': target,
+            'files': {
+              'file': Uint8List.fromList([5, 6]),
+            },
+          }),
+        );
+        received =
+            drop.codec.decodeMethodCall(encoded).arguments['files']['file']
+                as Uint8List;
+        final delivery = messenger.handlePlatformMessage(
+          drop.name,
+          encoded,
+          null,
+        );
         await tester.pump();
         registration.dispose();
         expect(received, [5, 6]);
         finish.complete();
         await delivery;
         expect(received, kind == FileDropKind.attachment ? [5, 6] : [0, 0]);
+        clearSelectedBytes(received);
       }
     },
   );
@@ -717,8 +853,7 @@ void main() {
       FileDropRegistration register() => FileDropRegistration(
         region: () => null,
         highlight: (_) {},
-        onData: (_, _) {},
-        onPath: (_, _) {},
+        onDropped: (_) {},
       );
       final abandoned = register()..dispose();
       final current = register();

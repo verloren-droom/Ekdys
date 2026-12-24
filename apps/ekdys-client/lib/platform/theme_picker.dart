@@ -75,15 +75,26 @@ Future<List<ThemePackage>> readThemeFiles(
   return sources;
 }
 
-Future<List<ThemePackage>> readThemePaths(
-  List<String> paths, {
+Future<List<ThemePackage>> readDroppedTheme(
+  DroppedFile file, {
   ThemeLimits limits = const ThemeLimits(),
   required bool Function() current,
-}) => readThemeFiles(
-  [for (final path in paths) XFile(path)],
-  limits: limits,
-  current: current,
-);
+}) async {
+  if (!current()) return [];
+  if (file.directory) throw const FormatException('theme_drop_invalid');
+  if (file.path case final path?) {
+    return readThemeFiles([XFile(path)], limits: limits, current: current);
+  }
+  final name = file.name;
+  if (name == null) throw const FormatException('theme_drop_invalid');
+  final bytes = file.takeBytes();
+  try {
+    final theme = await readThemeBytes(name, bytes, limits: limits);
+    return current() ? [theme] : [];
+  } finally {
+    clearSelectedBytes(bytes);
+  }
+}
 
 Future<bool> exportSelectedTheme(
   ThemeLibrary library,

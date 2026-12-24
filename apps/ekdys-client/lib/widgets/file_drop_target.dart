@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../platform/file_drop.dart';
 
-export '../platform/file_drop.dart' show FileDropKind;
+export '../platform/file_drop.dart' show DroppedFile, FileDropKind;
 
 /// Registers the visible portion of a Flutter target with the native window.
 class FileDropTarget extends StatefulWidget {
@@ -15,13 +15,11 @@ class FileDropTarget extends StatefulWidget {
     required this.onDropped,
     required this.child,
     this.highlight,
-    this.onPathDropped,
   });
 
   final FileDropKind kind;
   final bool enabled;
-  final FileDropData onDropped;
-  final FileDropPath? onPathDropped;
+  final FileDropHandler onDropped;
   final Widget child;
   final Widget? highlight;
 
@@ -35,10 +33,7 @@ class _FileDropTargetState extends State<FileDropTarget> {
   ScrollableState? _scrollable;
   bool _highlighted = false;
 
-  bool get _accepting =>
-      widget.enabled &&
-      (_route?.isCurrent ?? true) &&
-      (!_registration.paths || widget.onPathDropped != null);
+  bool get _accepting => widget.enabled && (_route?.isCurrent ?? true);
 
   @override
   void initState() {
@@ -50,8 +45,7 @@ class _FileDropTargetState extends State<FileDropTarget> {
           setState(() => _highlighted = value);
         }
       },
-      onData: (files, name) => widget.onDropped(files, name),
-      onPath: (path, directory) => widget.onPathDropped?.call(path, directory),
+      onDropped: (file) => widget.onDropped(file),
     );
     unawaited(_connect());
   }

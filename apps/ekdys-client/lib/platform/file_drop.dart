@@ -5,11 +5,12 @@ import 'package:flutter/services.dart';
 
 import 'selected_file.dart';
 
+export 'selected_file.dart' show DroppedFile;
+
 enum FileDropKind { plugin, theme, serverProfile, attachment }
 
 typedef FileDropRegion = ({int view, FileDropKind kind, Rect rect});
-typedef FileDropData = FutureOr<void> Function(Object? files, String? name);
-typedef FileDropPath = FutureOr<void> Function(String path, bool directory);
+typedef FileDropHandler = FutureOr<void> Function(DroppedFile file);
 
 /// Share capability detection and incoming messages across the views of one
 /// engine. A registration owns its region and cannot outlive its widget.
@@ -17,8 +18,7 @@ final class FileDropRegistration {
   FileDropRegistration({
     required this.region,
     required this.highlight,
-    required this.onData,
-    required this.onPath,
+    required this.onDropped,
   }) {
     // Register before the asynchronous probe. When the last view disappears
     // its pending probe must not block a subsequent window.
@@ -38,11 +38,9 @@ final class FileDropRegistration {
   bool get paths => _paths == true;
   final FileDropRegion? Function() region;
   final void Function(bool) highlight;
-  final FileDropData onData;
-  final FileDropPath onPath;
+  final FileDropHandler onDropped;
   int _id = ++_nextId;
   FileDropRegion? _visible;
-  (int, FileDropKind)? _identity;
   bool _delivering = false;
   bool _closed = false;
 
@@ -71,72 +69,85 @@ final class FileDropRegistration {
     final arguments = call.arguments;
     if (call.method == 'highlights' && arguments is List) {
       final ids = arguments.whereType<int>().toSet();
-      for (final entry in _targets.entries) {
-        entry.value.highlight(
-          ids.contains(entry.key) && entry.value._accepting,
-        );
+      for (final entry in _targets.entries.toList(growable: false)) {
+        final target = entry.value;
+        if (_targets[entry.key] != target) continue;
+        target.highlight(ids.contains(entry.key) && target._accepting);
       }
       return;
     }
     if (call.method != 'drop') throw MissingPluginException();
     if (arguments is! Map) return;
-    final target = _targets[arguments['id']];
+    final id = arguments['id'];
+    final target = id is int ? _targets[id] : null;
     if (target == null || !target._accepting) {
       clearSelectedBytes(arguments['files']);
       return;
     }
-    final kind = target._visible!.kind;
+    final file = target._decode(arguments);
+    if (file == null) {
+      clearSelectedBytes(arguments['files']);
+      return;
+    }
+    final observed = target._visible;
     target._delivering = true;
     try {
       target.highlight(false);
-      if (target.paths) {
-        if (arguments
-            case {'path': final String path, 'directory': final bool directory}
-            when arguments.length == 3 &&
-                path.isNotEmpty &&
-                path.length < 32768 &&
-                !path.contains('\u0000') &&
-                File(path).isAbsolute) {
-          await target.onPath(path, directory);
-        }
-      } else {
-        final name = arguments['name'];
-        await target.onData(arguments['files'], name is String ? name : null);
+      if (_targets[id] == target &&
+          observed == target._visible &&
+          target._current) {
+        await target.onDropped(file);
       }
     } finally {
+      file.clear();
       target._delivering = false;
-      // Imports borrow the payload for this call. Attachments and plugins
-      // can transfer it to a longer-lived snapshot or an in-flight CLI write.
-      if (target.paths ||
-          kind == FileDropKind.theme ||
-          kind == FileDropKind.serverProfile) {
-        clearSelectedBytes(arguments['files']);
-      }
     }
   }
 
-  bool get _accepting =>
-      !_closed && !_delivering && _visible != null && _visible == region();
+  DroppedFile? _decode(Map arguments) {
+    if (paths) {
+      if (arguments
+          case {'path': final String path, 'directory': final bool directory}
+          when arguments.length == 3 &&
+              path.isNotEmpty &&
+              path.length < 32768 &&
+              !path.contains('\u0000') &&
+              File(path).isAbsolute) {
+        return DroppedFile.path(path, directory: directory);
+      }
+      return null;
+    }
+    final name = arguments['name'];
+    if ((name != null && name is! String) ||
+        !arguments.keys.every(const {'id', 'name', 'files'}.contains)) {
+      return null;
+    }
+    return DroppedFile.files(arguments['files'], name: name as String?);
+  }
+
+  bool get _current => !_closed && _visible != null && _visible == region();
+  bool get _accepting => !_delivering && _current;
 
   void update() {
     if (!connected) return;
     final next = region();
-    if (_visible == next) return;
-    if (next != null) {
-      final identity = (next.view, next.kind);
-      if (_identity != null && _identity != identity) {
-        _targets.remove(_id);
-        if (_visible != null) _publish(null);
-        _id = ++_nextId;
-        _targets[_id] = this;
-        highlight(false);
-      }
-      _identity = identity;
-    } else {
-      highlight(false);
+    final previous = _visible;
+    if (previous == next) return;
+    // A delayed native read must not target a hidden and reopened surface.
+    final retired =
+        previous != null &&
+        (next == null ||
+            previous.view != next.view ||
+            previous.kind != next.kind);
+    if (retired) {
+      _publish(null);
+      _targets.remove(_id);
+      _id = ++_nextId;
+      _targets[_id] = this;
     }
     _visible = next;
-    _publish(next);
+    if (next != null) _publish(next);
+    if (retired) highlight(false);
   }
 
   void _publish(FileDropRegion? value) {

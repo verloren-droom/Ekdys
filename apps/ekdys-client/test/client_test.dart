@@ -1526,9 +1526,9 @@ void main() {
           final target = tester.widget<FileDropTarget>(
             find.descendant(of: import, matching: find.byType(FileDropTarget)),
           );
-          final drop = target.onDropped({
-            'file': Uint8List.fromList(utf8.encode(profile)),
-          }, null);
+          final drop = target.onDropped(
+            DroppedFile.bytes(utf8.encode(profile)),
+          );
           await tester.pumpAndSettle();
           // Import checks the public file locally. The live check starts after save.
           runtime.beforeCheck = () async {
@@ -2126,7 +2126,9 @@ void main() {
       final target = tester.widget<FileDropTarget>(
         find.descendant(of: import, matching: find.byType(FileDropTarget)),
       );
-      final dropping = target.onDropped({'file': utf8.encode(profile)}, null);
+      final dropping = target.onDropped(
+        DroppedFile.bytes(utf8.encode(profile)),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('server-confirm-import')));
       await tester.pumpAndSettle();
@@ -2685,9 +2687,9 @@ void main() {
         EkdysClient(bridge: ClientBridge(connection: runtime)),
       );
       await tester.pumpAndSettle();
-      final destination = regions.entries
-          .singleWhere((entry) => entry.value == 'plugin')
-          .key;
+      int pluginRegion() =>
+          regions.entries.singleWhere((entry) => entry.value == 'plugin').key;
+      final destination = pluginRegion();
 
       Future<void> highlight(List<int> ids) async {
         await messenger.handlePlatformMessage(
@@ -2710,11 +2712,13 @@ void main() {
       final bytes = Uint8List.fromList([1, 2, 3]);
       final manifest = utf8.encode('{"name":"dev.ekdys.chat-ts"}');
       for (final archive in [false, true]) {
+        final current = pluginRegion();
+        if (archive) expect(current, isNot(destination));
         final response = messenger.handlePlatformMessage(
           platform.name,
           const StandardMethodCodec().encodeMethodCall(
             MethodCall('drop', {
-              'id': destination,
+              'id': current,
               'files': archive
                   ? {'archive': bytes}
                   : {'manifest': manifest, 'source': bytes},
@@ -2723,7 +2727,7 @@ void main() {
           null,
         );
         await tester.pumpAndSettle();
-        expect(regions[destination], isNull);
+        expect(regions[current], isNull);
         final strings = ClientStrings.resolve(const Locale('en'));
         final digest = find.byKey(const ValueKey('plugin-input-sha256'));
         expect(
@@ -6015,7 +6019,9 @@ void main() {
     await tester.runAsync(() async {
       unawaited(
         Future.sync(
-          () => drop.onDropped({'file': Uint8List.fromList(image)}, 'view.png'),
+          () => drop.onDropped(
+            DroppedFile.bytes(Uint8List.fromList(image), name: 'view.png'),
+          ),
         ),
       );
       await tester.pump();
@@ -6148,9 +6154,9 @@ void main() {
         final target = tester.widget<FileDropTarget>(drop);
         unawaited(
           Future.sync(
-            () => target.onDropped({
-              'file': Uint8List.fromList(content),
-            }, fileName),
+            () => target.onDropped(
+              DroppedFile.bytes(Uint8List.fromList(content), name: fileName),
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -6250,8 +6256,9 @@ void main() {
         final region = tester.widget<FileDropTarget>(target);
         expect(region.enabled, isTrue);
         operation = IOOverrides.runZoned(
-          () =>
-              Future<void>.sync(() => region.onPathDropped!(file.path, false)),
+          () => Future<void>.sync(
+            () => region.onDropped(DroppedFile.path(file.path)),
+          ),
           createFile: (path) {
             expect(path, file.path);
             return file;

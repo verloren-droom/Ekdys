@@ -62,6 +62,90 @@ void main() {
     },
   );
 
+  test(
+    'dropped profiles enforce the picker budget and transfer bytes once',
+    () async {
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      final rejected = DroppedFile.bytes(bytes);
+      await expectLater(
+        readDroppedProfile(rejected, limit: 2, current: () => true),
+        throwsFormatException,
+      );
+      expect(bytes, [0, 0, 0]);
+      final selected = DroppedFile.bytes(Uint8List.fromList([3, 4]));
+      final data = await readDroppedProfile(
+        selected,
+        limit: 2,
+        current: () => true,
+      );
+      selected.clear();
+      expect(data, [3, 4]);
+      await expectLater(
+        readDroppedProfile(selected, limit: 2, current: () => true),
+        throwsFormatException,
+      );
+      clearSelectedBytes(data);
+    },
+  );
+
+  test('only plugin drops can open a directory', () async {
+    final directory = DroppedFile.path(Directory.current.path, directory: true);
+    await expectLater(
+      readDroppedTheme(directory, current: () => true),
+      throwsFormatException,
+    );
+    await expectLater(
+      readDroppedProfile(directory, limit: 4, current: () => true),
+      throwsFormatException,
+    );
+    await expectLater(
+      readDroppedAttachment(
+        directory,
+        maxBytes: 4,
+        formats: ['txt'],
+        current: () => true,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'attachment drops release the original grant after a short read',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var reads = 0;
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'readAttachmentSource') {
+          expect(call.arguments[0], 37);
+          return ++reads == 1 ? Uint8List.fromList([67, 68]) : null;
+        }
+        expect(call.method, 'releaseAttachmentSources');
+        expect(call.arguments, [37]);
+        releases++;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final drop = DroppedFile.files({
+        'source': 37,
+        'name': 'notes.txt',
+        'size': 2,
+      });
+      final files = await readDroppedAttachment(
+        drop,
+        maxBytes: 4,
+        formats: ['txt'],
+        current: () => true,
+      );
+      drop.clear();
+      expect(files.single.bytes, [67, 68]);
+      await files.single.clear();
+      expect(releases, 1);
+    },
+  );
+
   test('an expired theme import never opens remaining files', () async {
     var current = true;
     Stream<Uint8List> chunks() async* {

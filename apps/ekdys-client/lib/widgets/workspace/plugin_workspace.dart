@@ -15,7 +15,6 @@ import '../../local_image.dart';
 import '../../local_media.dart';
 import '../../platform/attachment_export.dart';
 import '../../platform/attachment_picker.dart';
-import '../../platform/selected_file.dart';
 import '../../presentation_preferences.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
@@ -2118,37 +2117,10 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                 !bridge.busy &&
                 !bridge.attachmentInProgress &&
                 !_choosingAttachment,
-            onDropped: (files, name) async {
-              final source = switch (files) {
-                {'source': int _} => files,
-                {'file': final Uint8List bytes} when files.length == 1 => {
-                  'bytes': bytes,
-                  'name': name,
-                },
-                _ => null,
-              };
-              if (source == null) {
-                clearSelectedBytes(files);
-                if (mounted && identical(bridge.view, view)) _attachmentError();
-                return;
-              }
-              final accepted = await _offerAttachments(
-                view,
-                (current) => readAttachmentSources(
-                  [source],
-                  current: current,
-                  maxCount: 1,
-                  maxBytes: attachments.maxBytes,
-                  formats: attachments.formats,
-                ),
-              );
-              if (!accepted) clearSelectedBytes(files);
-            },
-            onPathDropped: (path, directory) => _offerAttachments(
+            onDropped: (file) => _offerAttachments(
               view,
               (current) => readDroppedAttachment(
-                path,
-                directory: directory,
+                file,
                 current: current,
                 maxBytes: attachments.maxBytes,
                 formats: attachments.formats,

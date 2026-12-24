@@ -83,6 +83,13 @@ const _pluginFiles = XTypeGroup(
   uniformTypeIdentifiers: ['org.gnu.gnu-zip-archive', 'public.json'],
 );
 
+LocalPluginSelection localPluginDrop(DroppedFile file) {
+  if (file.path case final path?) {
+    return localPluginPath(path, directory: file.directory);
+  }
+  return localPluginFiles(file.name ?? '', file.takeFiles());
+}
+
 LocalPluginSelection localPluginPath(String path, {required bool directory}) {
   final file = File(path);
   final name = directory

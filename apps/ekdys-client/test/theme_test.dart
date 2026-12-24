@@ -223,16 +223,21 @@ void main() {
       expect(imported, findsOneWidget);
       await tester.pumpAndSettle(const Duration(seconds: 4));
       final drop = find.byType(FileDropTarget);
-      final files = {'file': utf8.encode('{"name":"Ocean"}')};
+      final invalid = utf8.encode('{"name":"Ocean"}');
       final rejected = tester
           .widget<FileDropTarget>(drop)
-          .onDropped(files, 'other.txt');
+          .onDropped(DroppedFile.bytes(invalid, name: 'other.txt'));
       await tester.pumpAndSettle();
       expect(library.themes.length, 3);
       await tester.tap(find.widgetWithText(TextButton, 'Close'));
       await tester.pumpAndSettle();
       await rejected;
-      await tester.widget<FileDropTarget>(drop).onDropped(files, 'theme.json');
+      expect(invalid, everyElement(0));
+      final bytes = utf8.encode('{"name":"Ocean"}');
+      await tester
+          .widget<FileDropTarget>(drop)
+          .onDropped(DroppedFile.bytes(bytes, name: 'theme.json'));
+      expect(bytes, everyElement(0));
       await tester.pumpAndSettle();
       expect(library.themes.last.config.name, 'Ocean');
       expect(imported, findsOneWidget);

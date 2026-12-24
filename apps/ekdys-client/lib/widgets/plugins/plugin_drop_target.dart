@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_library.dart';
 import '../../platform/plugin_file_picker.dart';
-import '../../platform/selected_file.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
 import '../file_drop_target.dart';
@@ -34,35 +33,20 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
       !widget.library.busy &&
       !widget.library.runtime.busy;
 
-  Future<void> _handle(Object? files, String? name) async {
-    if (!_accepting || !widget.library.available) {
-      clearSelectedBytes(files);
-      return;
-    }
-    await _select(() => localPluginFiles(name ?? '', files));
-  }
-
-  Future<void> _handlePath(String path, bool directory) async {
-    if (!_accepting) return;
-    await _select(() => localPluginPath(path, directory: directory));
-  }
-
-  Future<void> _select(LocalPluginSelection Function() read) async {
+  Future<void> _handle(DroppedFile file) async {
+    if (!mounted || !_accepting) return;
+    final library = widget.library;
+    final strings = widget.strings;
     final LocalPluginSelection selection;
     try {
-      selection = read();
+      selection = localPluginDrop(file);
     } on FormatException {
-      await showClientError(
+      return showClientError(
         context,
-        widget.strings,
-        widget.strings.pluginDropInvalid,
-        title: widget.strings.addPlugin,
+        strings,
+        strings.pluginDropInvalid,
+        title: strings.addPlugin,
       );
-      return;
-    }
-    if (!mounted) {
-      selection.clear();
-      return;
     }
     setState(() => _installing = true);
     try {
@@ -70,9 +54,9 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
         context: context,
         barrierDismissible: false,
         builder: (_) => AddPluginDialog(
-          library: widget.library,
-          strings: widget.strings,
-          inspector: widget.library.localInspector,
+          library: library,
+          strings: strings,
+          inspector: library.localInspector,
           selection: selection,
         ),
       );
@@ -87,7 +71,6 @@ class _PluginDropTargetState extends State<PluginDropTarget> {
     kind: FileDropKind.plugin,
     enabled: _accepting,
     onDropped: _handle,
-    onPathDropped: _handlePath,
     highlight: DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(

@@ -50,7 +50,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
   required int maxCount,
   required List<String> formats,
   required bool Function() current,
-}) async {
+}) => fileSelection(() async {
   final files = <LocalAttachment>[];
   final tokens = <int>{};
   var invalid = false;
@@ -136,7 +136,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
     await Future.wait(files.map((file) => file.clear()));
     rethrow;
   }
-}
+});
 
 final class AttachmentClipboard {
   const AttachmentClipboard._(this._limit);
@@ -181,21 +181,42 @@ final class AttachmentClipboard {
 bool _active() => true;
 
 Future<List<LocalAttachment>> readDroppedAttachment(
-  String path, {
-  required bool directory,
+  DroppedFile file, {
   required int? maxBytes,
   required List<String> formats,
   required bool Function() current,
 }) async {
-  if (directory) throw const FormatException('attachment_selection_invalid');
-  return [
-    await readAttachmentFile(
-      XFile(path),
-      current: current,
-      maxBytes: maxBytes,
-      formats: formats,
-    ),
-  ];
+  if (file.directory) {
+    throw const FormatException('attachment_selection_invalid');
+  }
+  if (file.path case final path?) {
+    return [
+      await readAttachmentFile(
+        XFile(path),
+        current: current,
+        maxBytes: maxBytes,
+        formats: formats,
+      ),
+    ];
+  }
+  final files = file.takeFiles();
+  final Object source;
+  if (files case {'source': int _}) {
+    source = files;
+  } else if (files case {'file': final Uint8List bytes}
+      when files.length == 1) {
+    source = {'bytes': bytes, 'name': file.name};
+  } else {
+    clearSelectedBytes(files);
+    throw const FormatException('attachment_selection_invalid');
+  }
+  return readAttachmentSources(
+    [source],
+    current: current,
+    maxCount: 1,
+    maxBytes: maxBytes,
+    formats: formats,
+  );
 }
 
 Future<LocalAttachment> readAttachmentFile(

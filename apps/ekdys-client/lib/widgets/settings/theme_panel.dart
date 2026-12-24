@@ -1,10 +1,7 @@
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../platform/theme_picker.dart';
 import '../../strings.dart';
-import '../../theme/theme_files.dart';
 import '../../theme/theme_library.dart';
 import '../../theme/theme_package.dart';
 import '../client_menu_item.dart';
@@ -281,22 +278,13 @@ class _ThemePanelState extends State<ThemePanel> {
               final importButton = FileDropTarget(
                 kind: FileDropKind.theme,
                 enabled: !busy,
-                onPathDropped: (path, _) => importThemes(
-                  () => readThemePaths(
-                    [path],
+                onDropped: (file) => importThemes(
+                  () => readDroppedTheme(
+                    file,
                     limits: library.limits,
                     current: current,
                   ),
                 ),
-                onDropped: (files, name) => importThemes(() async {
-                  if (files case {'file': final Uint8List bytes}
-                      when name != null && files.length == 1) {
-                    return [
-                      await readThemeBytes(name, bytes, limits: library.limits),
-                    ];
-                  }
-                  throw const FormatException('theme_drop_invalid');
-                }),
                 child: SettingsActionButton.importFile(
                   key: const ValueKey('theme-import'),
                   label: s.importTheme,

@@ -39,6 +39,37 @@ void clearSelectedBytes(Object? files) {
   }
 }
 
+/// A drop owns its inline payload until an adapter takes it. Returning from the
+/// callback releases whatever was not claimed, including a rejected delivery.
+final class DroppedFile {
+  DroppedFile.path(String this.path, {this.directory = false}) : name = null;
+  DroppedFile.files(this._files, {this.name}) : path = null, directory = false;
+  DroppedFile.bytes(Uint8List bytes, {String? name})
+    : this.files({'file': bytes}, name: name);
+
+  final String? path;
+  final bool directory;
+  final String? name;
+  Object? _files;
+
+  Object? takeFiles() {
+    final files = _files;
+    _files = null;
+    return files;
+  }
+
+  Uint8List takeBytes() {
+    final files = takeFiles();
+    if (files case {'file': final Uint8List bytes} when files.length == 1) {
+      return bytes;
+    }
+    clearSelectedBytes(files);
+    throw const FormatException('file_drop_invalid');
+  }
+
+  void clear() => clearSelectedBytes(takeFiles());
+}
+
 Future<Uint8List?> selectAccountAvatar({required bool Function() current}) =>
     selectLocalImage(allowAnimation: true, current: current);
 
@@ -83,6 +114,34 @@ Future<Uint8List?> pickServerProfileFile({
   formatError: 'server_profile_invalid',
 );
 
+Future<Uint8List?> readDroppedProfile(
+  DroppedFile file, {
+  required int limit,
+  required bool Function() current,
+}) async {
+  if (!current()) return null;
+  if (file.directory) {
+    throw const FormatException('server_profile_drop_invalid');
+  }
+  if (file.path case final path?) {
+    return readSelectedPath(
+      path,
+      limit: limit,
+      error: 'server_profile_size',
+      current: current,
+    );
+  }
+  return _checkedBytes(file.takeBytes(), limit, 'server_profile_size');
+}
+
+Uint8List _checkedBytes(Uint8List bytes, int limit, String error) {
+  if (bytes.isEmpty || bytes.length > limit) {
+    clearSelectedBytes(bytes);
+    throw FormatException(error);
+  }
+  return bytes;
+}
+
 Future<Uint8List?> pickJsonFile({
   required int limit,
   required String error,
@@ -117,11 +176,7 @@ Future<Uint8List?> pickSelectedFile({
         clearSelectedBytes(bytes);
         throw const SelectionFailure();
       }
-      if (bytes.isEmpty || bytes.length > limit) {
-        clearSelectedBytes(bytes);
-        throw FormatException(error);
-      }
-      return bytes;
+      return _checkedBytes(bytes, limit, error);
     } on MissingPluginException {
       if (!current()) return null;
     }

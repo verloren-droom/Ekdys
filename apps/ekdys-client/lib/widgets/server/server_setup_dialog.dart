@@ -264,24 +264,13 @@ class _ServerProfileImportButtonState extends State<ServerProfileImportButton> {
       return FileDropTarget(
         kind: FileDropKind.serverProfile,
         enabled: enabled,
-        onDropped: (files, _) => _import((_) async {
-          if (files case {'file': final Uint8List bytes}
-              when files.length == 1) {
-            return bytes;
-          }
-          throw const FormatException('server_profile_drop_invalid');
-        }),
-        onPathDropped: (path, directory) => _import((current) async {
-          if (directory) {
-            throw const FormatException('server_profile_drop_invalid');
-          }
-          return readSelectedPath(
-            path,
+        onDropped: (file) => _import(
+          (current) => readDroppedProfile(
+            file,
             limit: AccountConnection.maxProfileBytes,
-            error: 'server_profile_size',
             current: current,
-          );
-        }),
+          ),
+        ),
         child: SettingsActionButton(
           label: widget.strings.serverImport,
           tooltip: _selecting ? widget.strings.serverImporting : null,
