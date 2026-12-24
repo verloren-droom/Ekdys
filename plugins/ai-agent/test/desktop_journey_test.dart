@@ -3,20 +3,22 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:ekdys_client/bridge/plugin_view.dart';
-import 'package:ekdys_client/strings.dart';
-import 'package:ekdys_client/widgets/review/excerpt_picker.dart';
-import 'package:ekdys_client/theme/theme.dart';
-import 'package:ekdys_client/theme/theme_config.dart';
-import 'package:ekdys_client/widgets/workspace/plugin_workspace.dart';
-
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
+import 'package:ekdys_client/bridge/plugin_view.dart';
+import 'package:ekdys_client/platform/request_transport.dart';
+import 'package:ekdys_client/plugin_package.dart';
+import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/theme/theme_config.dart';
+import 'package:ekdys_client/widgets/review/excerpt_picker.dart';
+import 'package:ekdys_client/widgets/workspace/plugin_workspace.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../apps/ekdys-client/test/support/client_theme.dart';
 
 class _PreviewBridge extends ClientBridge {
   Completer<bool>? _submission;
@@ -70,14 +72,27 @@ class _PreviewBridge extends ClientBridge {
   }
 }
 
-class _RequestLauncher extends HttpsRequestSession {
+class _JourneyConnection extends CliConnection {
+  _JourneyConnection({required super.pluginDirectory});
+
   String? fixture;
-  final executables = <String>[];
+  int launches = 0;
 
   @override
-  Future<Process> launch(String executable) {
-    executables.add(executable);
-    return super.launch(fixture ?? executable);
+  RequestLauncher? get requestLauncher {
+    final launch = super.requestLauncher;
+    if (launch == null) return null;
+    return (current, disconnected) {
+      launches++;
+      final path = fixture;
+      if (path == null) return launch(current, disconnected);
+      return openRequestTransport(
+        path,
+        verify: false,
+        current: current,
+        disconnected: disconnected,
+      );
+    };
   }
 }
 
@@ -123,23 +138,33 @@ typedef _Pages = ({
 Future<_Pages> _installedJourney(String cli, String package) async {
   final directory = await Directory.systemTemp.createTemp('ekdys-agent-');
 
-  final adapter = _RequestLauncher();
-  final bridge = ClientBridge(
-    connection: CliConnection(pluginDirectory: '${directory.path}/library'),
-    httpsSession: adapter,
+  final adapter = _JourneyConnection(
+    pluginDirectory: '${directory.path}/library',
   );
+  final bridge = ClientBridge(connection: adapter);
   try {
     await bridge.start(cli);
     await bridge.library.installSelection(
-      await bridge.library.selectDirectory(package),
+      await bridge.library.selectPackage(PluginDirectory(package)),
       null,
     );
     expect(bridge.library.error, isNull);
     final plugin = bridge.library.items.single;
     expect(plugin.hasLogo, isTrue);
-    final png = bridge.library.logo(plugin);
+    final logo = bridge.library.logo(plugin)!;
+    final loaded = Completer<Uint8List>();
+    void observe() {
+      if (logo.value case final bytes? when !loaded.isCompleted) {
+        loaded.complete(bytes);
+      }
+    }
+
+    logo.addListener(observe);
+    final png = await loaded.future
+        .timeout(const Duration(seconds: 5))
+        .whenComplete(() => logo.removeListener(observe));
     expect(png, await File('$package/resources.bin').readAsBytes());
-    final codec = await ui.instantiateImageCodec(png!);
+    final codec = await ui.instantiateImageCodec(png);
     try {
       expect(codec.frameCount, 1);
       final frame = await codec.getNextFrame();
@@ -177,7 +202,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(bridge.view!.actions, isEmpty);
     expect(bridge.view!.input, isNull);
     expect(bridge.view!.text, contains('HTTPS'));
-    expect(adapter.executables, isEmpty);
+    expect(adapter.launches, 0);
     await bridge.stop();
     await open(allowRequests: true, review: true);
     expect(bridge.status, BridgeStatus.active, reason: bridge.error);
@@ -187,12 +212,12 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(bridge.view!.page!.notice, isNull);
     await click('back');
     await click('settings');
-    expect(adapter.executables, isEmpty);
+    expect(adapter.launches, 0);
     final settings = bridge.view!;
     await click(
       'openai',
     ); // built-in providers enter the trusted prompt directly
-    expect(adapter.executables, [cli]);
+    expect(adapter.launches, 1);
     expect(bridge.view!.input, isNull);
     expect(bridge.view!.page!.notice, contains('cancelled'));
     await click('custom');
@@ -230,9 +255,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(bridge.view!.input, isNull);
     expect(keys.single.every((byte) => byte == 0), isTrue);
     expect(bridge.excerptRecipient, isNull);
-    final fixture = File.fromUri(
-      Directory(package).uri.resolve('../../test/reply_fixture.py'),
-    );
+    final fixture = File('../../plugins/ai-agent/test/reply_fixture.py');
     adapter.fixture = (await fixture.copy('${directory.path}/reply_fixture.py'))
         .path;
     await click('previous');
@@ -277,10 +300,10 @@ Future<_Pages> _installedJourney(String cli, String package) async {
       chat.page!.composerStatus!.label,
       'Last input: 1020 / 4080 tokens (25%)',
     );
-    final beforeModels = adapter.executables.length;
+    final beforeModels = adapter.launches;
     await click('models');
     final modelMenu = bridge.view!;
-    expect(adapter.executables.length, beforeModels);
+    expect(adapter.launches, beforeModels);
     expect(modelMenu.page!.menu, isTrue);
     expect(modelMenu.input, isNull);
     expect(modelMenu.page!.selectedAction, 'select-model-0');
@@ -305,7 +328,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     await click('refresh-models');
     final refreshedMenu = bridge.view!;
     expect(refreshPrompts, 0);
-    expect(adapter.executables.length, beforeModels + 2);
+    expect(adapter.launches, beforeModels + 2);
     expect(refreshedMenu.page!.menu, isTrue);
     expect(refreshedMenu.page!.selectedAction, 'select-model-0');
     expect(refreshedMenu.page!.notice, 'Model list refreshed.');
@@ -322,7 +345,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     );
     await click('models');
     expect(bridge.view!.page!.selectedAction, 'select-model-0');
-    final beforeSearch = adapter.executables.length;
+    final beforeSearch = adapter.launches;
     await click('search-models');
     final modelSearch = bridge.view!;
     expect(modelSearch.input!.id, 'model-query');
@@ -334,7 +357,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(await bridge.submit(noModelMatches, modelQuery), isTrue);
     final modelMatches = bridge.view!;
     expect(modelLabels(modelMatches), [secondModel]);
-    expect(adapter.executables.length, beforeSearch);
+    expect(adapter.launches, beforeSearch);
     expect(bridge.excerptRecipient, same(initialDestination));
     await click('select-model-1');
     final switched = bridge.view!;
@@ -546,7 +569,12 @@ void main() {
         preview.view = page;
         final theme = clientTheme(
           brightness,
-          ClientThemeConfig(fontFamily: capture.isEmpty ? null : 'Preview'),
+          capture.isEmpty
+              ? ThemeDocument.standard
+              : ThemeDocument.read({
+                  'name': 'Preview',
+                  'fontFamily': 'Preview',
+                }),
         );
         await tester.pumpWidget(
           MaterialApp(
@@ -934,25 +962,28 @@ void main() {
       expect(attach.hitTestable(), findsOneWidget);
       expect(actionsMenu.hitTestable(), findsOneWidget);
       tester.view.resetViewInsets();
-      if (Platform.isMacOS) {
+      // The simulated document grant exercises the same UI on every desktop.
+      {
         const channel = MethodChannel('app.ekdys/client');
         const base = 'const compact = 600;\n\n// Layout\nconst gap = 8;\n';
         var disk = base, revision = 1;
         final messenger = tester.binding.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'supportsReviewedDocument') return true;
-          if (call.method == 'chooseReviewedDocument')
+          if (call.method == 'reviewedDocumentMode') return 'inPlace';
+          if (call.method == 'chooseReviewedDocument') {
             return {
               'token': 'test',
               'name': 'layout.dart',
               'revision': '$revision',
-              'data': Uint8List.fromList(utf8.encode(disk)),
+              'data': utf8.encode(disk),
             };
+          }
           if (call.method == 'saveReviewedDocument') {
             final args = call.arguments as Map;
             expect(args['token'], 'test');
-            if (args['revision'] != '$revision')
+            if (args['revision'] != '$revision') {
               throw PlatformException(code: 'document_changed');
+            }
             disk = utf8.decode(args['data'] as Uint8List);
             return '${++revision}';
           }

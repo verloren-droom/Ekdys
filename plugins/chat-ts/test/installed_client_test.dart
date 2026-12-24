@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:ekdys_client/app.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -120,7 +121,7 @@ void main() {
           await bridge.start(cli);
           final runtimePid = bridge.runtime.processId;
           await bridge.library.installSelection(
-            await bridge.library.selectDirectory(chat),
+            await bridge.library.selectPackage(const PluginDirectory(chat)),
             null,
           );
           await bridge.enable(bridge.library.items.single);

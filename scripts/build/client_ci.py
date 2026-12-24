@@ -157,7 +157,9 @@ def main():
                           'test/control_theme_test.dart', 'test/theme_variants_test.dart',
                           'test/selected_file_test.dart', 'test/file_export_test.dart', execute=partial(run, cwd=APP))
     if args.platform in ('linux', 'windows'):
-        run_flutter_tests(flutter, '--name', 'a dropped attachment path',
+        run_flutter_tests(flutter, '--name',
+                          'a dropped attachment path|workspaces probe clipboard|returning to a recipient|'
+                          'closing a workspace retires',
                           'test/client_test.dart', execute=partial(run, cwd=APP))
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()
@@ -165,9 +167,8 @@ def main():
     if args.platform == 'macos':
         run([sys.executable, '-m', 'scripts.build.ci_dependencies'])
         run(['npm', '--prefix', 'sdk/ts', 'run', 'build:fixtures'])
-        run(['node', 'plugins/build.mjs', 'chat-ts'])
         run([sys.executable, '-m', 'scripts.checks.client', 'check', '--flutter', flutter,
-             '--chat-package', ROOT / 'plugins/chat-ts/dist/client'], timeout=1200)
+             '--with-plugins'], timeout=1200)
         run([sys.executable, '-m', 'scripts.checks.client', 'build', '--flutter', flutter], timeout=1200)
         bundle = APP / 'build/macos/Build/Products/Release/Ekdys.app'
         metadata = bundle / MACOS_BUILD_INFO

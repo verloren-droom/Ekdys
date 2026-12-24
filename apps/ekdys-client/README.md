@@ -48,7 +48,7 @@ python3 -m scripts.checks.client check --flutter /path/to/flutter/bin/flutter
 
 | 模式 | 用途 |
 | --- | --- |
-| `check`、`ui` | 完整客户端检查或仅检查界面。加 `--chat-package plugins/chat-ts/dist/client` 可测试已构建的聊天包。 |
+| `check`、`ui` | 完整客户端检查或仅检查界面。加 `--with-plugins` 自动构建并测试聊天和 AI 助手插件。 |
 | `build` | 生成 macOS 应用，位于 `apps/ekdys-client/build/macos/Build/Products/Release/Ekdys.app`。 |
 | `native`、`performance` | 在 macOS 验证实际窗口和插件，或测量启动、输入、滚动和资源占用。结束后用 `build` 恢复产品构建。 |
 | `android` | 构建 Android ARM64 APK，需传入 `--ndk /path/to/android/ndk`。 |

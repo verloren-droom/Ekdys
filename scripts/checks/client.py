@@ -26,6 +26,7 @@ from scripts.ekdys_tools.android_runtime import build_runtime as build_android_r
 
 APP = ROOT / 'apps/ekdys-client'
 CHAT_TESTS = ROOT / 'plugins/chat-ts/test'
+AGENT = ROOT / 'plugins/ai-agent'
 EVIDENCE = ROOT / CLIENT_CHECKS_DIRECTORY
 MACH_O_MAGICS = {b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca',
                  b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe'}
@@ -67,7 +68,9 @@ def main():
     parser.add_argument('--pub-hosted-url', help='Explicit package registry, if the existing cache uses a mirror')
     parser.add_argument('--offline', action='store_true', help='Use only already downloaded SDK packages')
     parser.add_argument('--workspace-windows', action='store_true', help='Run the focused native multi-window journey')
-    parser.add_argument('--chat-package', type=Path, help='Exercise this built chat client package in UI, native or account checks')
+    plugins = parser.add_mutually_exclusive_group()
+    plugins.add_argument('--with-plugins', action='store_true', help='Build and exercise the first-party client plugins')
+    plugins.add_argument('--chat-package', type=Path, help='Exercise this built chat client package in UI, native or account checks')
     parser.add_argument('--ndk', type=Path, help='Prepared Android NDK directory for Android builds')
     parser.add_argument('--android-unsigned', action='store_true', help='Build an unsigned ARM64 distribution candidate')
     parser.add_argument('--macos-signing-identity', help='Apple signing identity for the final macOS bundle')
@@ -76,6 +79,8 @@ def main():
     parser.add_argument('--macos-hardened-runtime', action='store_true',
                         help='Sign the bundle and its executables with hardened runtime and a secure timestamp')
     args = parser.parse_args()
+    if args.with_plugins and args.mode not in ('check', 'ui'):
+        parser.error('--with-plugins requires check or ui')
     if args.workspace_windows and (args.mode != 'native' or not args.chat_package):
         parser.error('--workspace-windows requires native and --chat-package')
     signing = args.macos_signing_identity
@@ -196,17 +201,24 @@ def main():
             run('rust-servers', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--test', 'servers'], selected=rust)
             run('rust-build', [cargo, 'build', '--locked', '-p', 'ekdys-cli', '-p', 'ekdys-worker'], selected=rust)
         run('dart-format', [flutter.with_name('dart'), 'format', '--output=none', '--set-exit-if-changed',
-            'lib', 'test', CHAT_TESTS/'native_journey.dart', CHAT_TESTS/'installed_client_test.dart'], APP)
+            'lib', 'test', CHAT_TESTS/'native_journey.dart', CHAT_TESTS/'installed_client_test.dart',
+            AGENT/'test/desktop_journey_test.dart'], APP)
         run('flutter-analyze', [flutter.parent / 'cache/dart-sdk/bin/dart', '--suppress-analytics',
                                'analyze', '--fatal-infos'], APP)
+        packages = {}
+        if args.with_plugins:
+            run('client-plugins', ['node', 'plugins/build.mjs', 'chat-ts', 'ai-agent'])
+            packages = {'CHAT': CHAT_TESTS.parent/'dist/client', 'AGENT': AGENT/'dist/client'}
+        elif args.chat_package:
+            packages['CHAT'] = args.chat_package
         with tempfile.TemporaryDirectory(prefix='flutter-', dir=EVIDENCE) as directory:
             report = Path(directory) / 'events.jsonl'
             tests = flutter_test_command(
                 flutter,
                 '--dart-define=EKDYS_TEST_CLI=' + str(target_root/'debug/ekdys-cli'),
                 '--dart-define=EKDYS_TEST_PACKAGE=' + str(ROOT/'tests/fixtures/plugins/widget-js'),
-                *(['--dart-define=EKDYS_TEST_CHAT_PACKAGE=' + str(args.chat_package.resolve(strict=True))]
-                  if args.chat_package else []),
+                *(f'--dart-define=EKDYS_TEST_{name}_PACKAGE={path.resolve(strict=True)}'
+                  for name, path in packages.items()),
                 report=report,
             )
             run('flutter-tests', tests, APP, test_report=report)

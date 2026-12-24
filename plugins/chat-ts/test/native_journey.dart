@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/client_notice.dart';
 import 'package:ekdys_client/widgets/navigation/navigation_entry.dart';
@@ -185,9 +186,11 @@ Future<bool> runChatJourney(
         },
       ],
     });
-    final selection = await bridge.library.selectFiles(
-      Uint8List.fromList(utf8.encode(jsonEncode(manifest))),
-      await File('${fixture.path}/plugin.js').readAsBytes(),
+    final selection = await bridge.library.selectPackage(
+      PluginFiles(
+        utf8.encode(jsonEncode(manifest)),
+        await File('${fixture.path}/plugin.js').readAsBytes(),
+      ),
     );
     await bridge.library.installSelection(selection, null);
     await frames();
