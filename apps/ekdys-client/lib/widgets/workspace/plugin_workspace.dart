@@ -15,6 +15,7 @@ import '../../local_image.dart';
 import '../../local_media.dart';
 import '../../platform/attachment_export.dart';
 import '../../platform/attachment_picker.dart';
+import '../../platform/selected_file.dart' show SelectionFailure;
 import '../../presentation_preferences.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
@@ -47,6 +48,40 @@ typedef _Conversation = ({
   String? input,
 });
 typedef _AttachmentSelection = ({_Conversation owner, PluginListItem item});
+
+/// Validity changes immediately, even while Flutter is removing the workspace.
+/// Dialogs and previews on other routes may rebuild once that frame unwinds.
+final class _AttachmentOffer extends ChangeNotifier {
+  _AttachmentOffer(this._owner, this._matches) {
+    _owner.addListener(_check);
+  }
+
+  final Listenable _owner;
+  bool Function()? _matches;
+
+  bool current() => _matches?.call() ?? false;
+
+  void _check() {
+    if (!current()) retire();
+  }
+
+  void retire() {
+    if (_matches == null) return;
+    _matches = null;
+    _owner.removeListener(_check);
+    if (!hasListeners) return;
+    scheduleMicrotask(() {
+      if (hasListeners) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    retire();
+    super.dispose();
+  }
+}
+
 typedef _ExpandedAttachment = ({
   _AttachmentSelection selection,
   ConversationAttachmentPreview content,
@@ -93,14 +128,24 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     with WidgetsBindingObserver {
   ClientBridge get bridge => widget.bridge;
   AttachmentClipboard? _clipboard;
+  bool _clipboardChecked = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    AttachmentClipboard.detect().then((clipboard) {
-      if (mounted && clipboard != null) setState(() => _clipboard = clipboard);
-    });
+  }
+
+  Future<void> _checkClipboard() async {
+    _clipboardChecked = true;
+    final clipboard = await AttachmentClipboard.detect();
+    if (mounted && clipboard != null) setState(() => _clipboard = clipboard);
+  }
+
+  @override
+  void didUpdateWidget(PluginWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(bridge, oldWidget.bridge)) _attachmentOffer?.retire();
   }
 
   (ClientBridge, int, String)? _opened;
@@ -121,7 +166,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
 
   ({String input, LocalExcerpt value})? _excerptDraft;
   bool _choosingExcerpt = false;
-  bool _choosingAttachment = false;
+  _AttachmentOffer? _attachmentOffer;
+  bool get _choosingAttachment => _attachmentOffer != null;
   ({
     _Conversation owner,
     List<AttachmentCandidate> files,
@@ -145,43 +191,45 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     PluginView observed,
     Future<List<LocalAttachment>> Function(bool Function() current) acquire,
   ) async {
+    if (!mounted) return true;
     final bridge = widget.bridge;
     final attachments = observed.attachments;
-    final owner = bridge.widgetGeneration;
-    final selected = observed.navigation?.selected;
+    final owner = _conversation(observed);
     final recipient = observed.navigation?.items
-        .where((entry) => entry.id == selected)
+        .where((entry) => entry.id == owner.selected)
         .firstOrNull
         ?.label;
-    bool current() {
-      final current = bridge.view;
-      final policy = current?.attachments;
-      return mounted &&
-          identical(widget.bridge, bridge) &&
-          bridge.widgetGeneration == owner &&
-          bridge.status == BridgeStatus.active &&
-          current?.navigation?.id == observed.navigation?.id &&
-          current?.navigation?.selected == selected &&
-          policy?.send == attachments?.send &&
-          policy?.pageTransfer == attachments?.pageTransfer &&
-          policy?.read == attachments?.read &&
-          policy?.maxBytes == attachments?.maxBytes &&
-          policy?.maxCount == attachments?.maxCount &&
-          listEquals(policy?.formats, attachments?.formats);
-    }
-
     if (attachments == null ||
         recipient == null ||
         _choosingAttachment ||
         bridge.attachmentInProgress ||
         bridge.busy ||
-        !current()) {
-      return false;
+        bridge.status != BridgeStatus.active ||
+        !identical(bridge.view, observed)) {
+      return true;
     }
-    setState(() => _choosingAttachment = true);
+    // Observe every change. A recipient or policy can change and change back
+    // between frames while a native picker or a paused upload is outstanding.
+    final offer = _AttachmentOffer(bridge, () {
+      final view = bridge.view;
+      final policy = view?.attachments;
+      return mounted &&
+          bridge.status == BridgeStatus.active &&
+          view != null &&
+          _conversation(view) == owner &&
+          policy != null &&
+          policy.send == attachments.send &&
+          policy.pageTransfer == attachments.pageTransfer &&
+          policy.read == attachments.read &&
+          policy.maxBytes == attachments.maxBytes &&
+          policy.maxCount == attachments.maxCount &&
+          listEquals(policy.formats, attachments.formats);
+    });
+    final current = offer.current;
+    setState(() => _attachmentOffer = offer);
     var sources = <LocalAttachment>[];
     final candidates = <AttachmentCandidate>[];
-    Future<void> releaseCandidates() async {
+    Future<void> closeCandidates() async {
       final closing = <Future<void>>[];
       for (final file in candidates) {
         file.thumbnail?.dispose();
@@ -191,9 +239,12 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       await Future.wait(closing);
     }
 
+    Future<void>? releasing;
+    Future<void> releaseCandidates() => releasing ??= closeCandidates();
+
     try {
       sources = await acquire(current);
-      if (sources.isEmpty) return false;
+      if (sources.isEmpty) return !current();
       if (sources.length > attachments.maxCount) {
         throw const FormatException('attachment_count_exceeded');
       }
@@ -207,25 +258,23 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       }
       if (!mounted || !current()) return true;
       if (candidates.isEmpty) return true;
+      final strings = widget.strings;
       final confirmed = await showDialog<List<AttachmentCandidate>>(
         context: context,
         builder: (_) => PluginAttachmentConfirmation(
           files: candidates,
           recipient: recipient,
-          strings: widget.strings,
-          owner: bridge,
+          strings: strings,
+          owner: offer,
           current: current,
-          onInvalidated: releaseCandidates,
+          onInvalidated: () => releaseCandidates().ignore(),
         ),
       );
       if (confirmed == null || !current()) return true;
       final control = AttachmentTransferControl();
+      offer.addListener(control.cancel);
       setState(
-        () => _upload = (
-          owner: _conversation(observed),
-          files: confirmed,
-          control: control,
-        ),
+        () => _upload = (owner: owner, files: confirmed, control: control),
       );
       bool accepted;
       try {
@@ -240,6 +289,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           control: control,
         );
       } finally {
+        offer.removeListener(control.cancel);
         if (mounted && _upload?.control == control) {
           setState(() => _upload = null);
         }
@@ -254,6 +304,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       }
       return true;
     } catch (error) {
+      if (error == SelectionFailure.cancelled) return true;
       final code = error is FormatException ? error.message : null;
       if (current()) {
         _attachmentError(switch (code) {
@@ -271,12 +322,14 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       }
       return true;
     } finally {
-      for (final source in sources) {
-        await source.clear();
-      }
-      await releaseCandidates();
-      if (mounted) {
-        setState(() => _choosingAttachment = false);
+      offer.dispose();
+      try {
+        await Future.wait([
+          for (final source in sources) source.clear(),
+          releaseCandidates(),
+        ]);
+      } finally {
+        if (mounted) setState(() => _attachmentOffer = null);
       }
     }
   }
@@ -286,18 +339,19 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     PluginAttachments policy,
   ) async {
     final name = source.name;
-    final label = name ?? widget.strings.pluginImage;
+    final strings = widget.strings;
+    final label = name ?? strings.pluginImage;
     final imageFormat = attachmentImageFormat(name);
     String? error;
     try {
       if (policy.maxBytes != null && source.size > policy.maxBytes!) {
-        error = widget.strings.attachmentSizeLimit(
-          widget.strings.storageSize(policy.maxBytes!),
+        error = strings.attachmentSizeLimit(
+          strings.storageSize(policy.maxBytes!),
         );
       } else if (!policy.formats.contains(
         imageFormat?.name ?? attachmentExtension(name!),
       )) {
-        error = widget.strings.attachmentFormatDisabled;
+        error = strings.attachmentFormatDisabled;
       } else if (validAttachmentLength(source.size)) {
         if (name != null) checkedAttachmentName(name);
         ui.Image? thumbnail;
@@ -344,7 +398,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       size: source.size,
       content: null,
       thumbnail: null,
-      error: error ?? widget.strings.attachmentUnavailable,
+      error: error ?? strings.attachmentUnavailable,
     );
   }
 
@@ -938,6 +992,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   }
 
   void _back() => setState(() {
+    _attachmentOffer?.retire();
     _opened = null;
     _locating = null;
     _clearExpandedAttachments();
@@ -1046,7 +1101,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     WidgetsBinding.instance.removeObserver(this);
     _workspaceClosed.value = true;
     _workspaceClosed.dispose();
-    _upload?.control.cancel();
+    _attachmentOffer?.retire();
     _download?.control.cancel();
     _viewerTransfer.dispose();
     _highlightTimer?.cancel();
@@ -1141,7 +1196,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       _cachePaused = false;
       _collapsedAttachments.clear();
       _checkedCachedAttachments.clear();
-      _upload?.control.cancel();
+      _attachmentOffer?.retire();
     }
     for (final id in _expandedAttachments.keys.toList()) {
       final selection = _expandedAttachments[id]!.selection;
@@ -1169,6 +1224,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       _quoteDraft = null;
       _locating = null;
       return const SizedBox.shrink();
+    }
+    if (!_clipboardChecked && view.attachments?.formats.isNotEmpty == true) {
+      unawaited(_checkClipboard());
     }
     final menu = view.page?.menu == true;
     final anchoredMenu = menu && _backgroundView?.page?.composerAction != null;

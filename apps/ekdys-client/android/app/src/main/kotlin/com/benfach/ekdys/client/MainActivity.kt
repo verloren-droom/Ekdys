@@ -5,13 +5,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.PersistableBundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,6 +17,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val attachmentSources by lazy { AttachmentSources(applicationContext.contentResolver) }
+    private val attachmentClipboard by lazy { AttachmentClipboard(this, attachmentSources) }
     private val documents by lazy { DocumentPicker(this, attachmentSources) }
     private val attachmentExport = AttachmentExport(this)
     private val updateInstaller = ClientUpdateInstaller(this)
@@ -47,7 +44,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var pendingAttachmentPaste: MethodChannel.Result? = null
     private var pluginRuntime: PluginRuntime? = null
     private var account: AccountLogin? = null
     private var keyboardPresence: KeyboardPresence? = null
@@ -71,6 +67,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ekdys/client")
             .setMethodCallHandler { call, result ->
                 if (attachmentSources.handle(call, result)) return@setMethodCallHandler
+                if (attachmentClipboard.handle(call, result)) return@setMethodCallHandler
                 if (documents.handle(call, result)) return@setMethodCallHandler
                 if (attachmentExport.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
@@ -113,19 +110,6 @@ class MainActivity : FlutterActivity() {
                             account?.screenPrivacyEnabled = enabled
                             result.success(null)
                         }
-                        return@setMethodCallHandler
-                    }
-                    "attachmentClipboardLimit" -> {
-                        result.success(clipboardAttachmentLimit)
-                        return@setMethodCallHandler
-                    }
-                    "pasteLocalAttachment" -> {
-                        if (call.arguments == null) pasteAttachment(result)
-                        else result.error("local_attachment_invalid", null, null)
-                        return@setMethodCallHandler
-                    }
-                    "copyLocalAttachment" -> {
-                        result.success(copyAttachment(call.arguments))
                         return@setMethodCallHandler
                     }
                     "installUpdate", "saveUpdate" -> updateInstaller.start(call, result)
@@ -206,78 +190,6 @@ class MainActivity : FlutterActivity() {
         return cli.path.takeIf { cli.canExecute() && worker.canExecute() }
     }
 
-    // ClipData is sent through Binder and has a separate transaction budget.
-    private val clipboardAttachmentLimit = 128 * 1024
-    private val clipboardAttachmentType = "application/vnd.ekdys.attachment"
-
-    private fun copyAttachment(arguments: Any?): Boolean {
-        if (!hasWindowFocus()) return false
-        val data = arguments as? Map<*, *> ?: return false
-        if (data.keys != setOf("bytes", "name")) return false
-        val bytes = data["bytes"] as? ByteArray ?: return false
-        val name = data["name"]?.let { it as? String ?: return false }
-        if (bytes.size !in 1..clipboardAttachmentLimit ||
-            (name != null && name.toByteArray().size !in 1..64)) return false
-        val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
-        val description = ClipDescription("Ekdys", arrayOf(clipboardAttachmentType)).apply {
-            extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        }
-        val item = Intent(clipboardAttachmentType).putExtra("bytes", bytes).putExtra("name", name)
-        return try {
-            clipboard.setPrimaryClip(ClipData(description, ClipData.Item(item)))
-            true
-        } catch (_: RuntimeException) {
-            false
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun pasteAttachment(result: MethodChannel.Result) {
-        if (!hasWindowFocus() || pendingAttachmentPaste != null) {
-            result.success(null)
-            return
-        }
-        val clipboard = getSystemService(ClipboardManager::class.java)
-        val clip = try { clipboard?.primaryClip } catch (_: SecurityException) { null }
-        if (clip?.itemCount == 1 && clip.description.hasMimeType(clipboardAttachmentType)) {
-            val data = try {
-                clip.getItemAt(0).intent?.takeIf { it.action == clipboardAttachmentType }?.let {
-                    val bytes = it.getByteArrayExtra("bytes")
-                    val name = it.getStringExtra("name")
-                    if (bytes == null || bytes.size !in 1..clipboardAttachmentLimit ||
-                        (name != null && name.toByteArray().size !in 1..64)) null
-                    else if (name == null) mapOf("bytes" to bytes)
-                    else mapOf("bytes" to bytes, "name" to name)
-                }
-            } catch (_: RuntimeException) {
-                null
-            }
-            if (data == null) result.error("local_attachment_invalid", null, null)
-            else result.success(data)
-            return
-        }
-        val uri = if (clip?.itemCount == 1) clip.getItemAt(0).uri else null
-        if (uri?.scheme != "content") {
-            result.success(null)
-            return
-        }
-        pendingAttachmentPaste = result
-        Thread {
-            val type = try { contentResolver.getType(uri) } catch (_: Exception) { null }
-            val supported = type in attachmentMimeTypes
-            val metadata = if (supported) attachmentSources.describe(uri) else null
-            runOnUiThread {
-                if (pendingAttachmentPaste === result) {
-                    pendingAttachmentPaste = null
-                    if (!hasWindowFocus() || !supported) result.success(null)
-                    else if (metadata == null) result.error("local_attachment_invalid", null, null)
-                    else result.success(attachmentSources.register(uri, metadata))
-                }
-            }
-        }.start()
-    }
-
     @Deprecated("Activity results are owned by native system prompts")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (updateInstaller.selected(requestCode, resultCode, data)) return
@@ -305,21 +217,23 @@ class MainActivity : FlutterActivity() {
                 checkedStartupNotification = true
                 notificationPermission(true)
             }
+        } else {
+            attachmentClipboard.cancel()
         }
     }
 
     override fun onStop() {
+        attachmentClipboard.cancel()
         devices?.cancel()
         super.onStop()
     }
 
     override fun onDestroy() {
+        attachmentClipboard.close()
         documents.close()
         attachmentSources.close()
         attachmentExport.close()
         updateInstaller.close()
-        pendingAttachmentPaste?.success(null)
-        pendingAttachmentPaste = null
         devices?.cancel()
         pluginRuntime?.close()
         account?.dispose()

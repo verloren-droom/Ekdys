@@ -28,15 +28,17 @@ Future<List<ThemePackage>> selectThemeFiles({
   required bool Function() current,
 }) async {
   if (!current()) return [];
-  final files = await openFiles(
-    acceptedTypeGroups: const [
-      XTypeGroup(
-        label: 'JSON / ZIP',
-        extensions: ['json', 'zip'],
-        mimeTypes: ['application/json', 'application/zip'],
-        uniformTypeIdentifiers: ['public.json', 'public.zip-archive'],
-      ),
-    ],
+  final files = await fileSelection(
+    () => openFiles(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'JSON / ZIP',
+          extensions: ['json', 'zip'],
+          mimeTypes: ['application/json', 'application/zip'],
+          uniformTypeIdentifiers: ['public.json', 'public.zip-archive'],
+        ),
+      ],
+    ),
   );
   return readThemeFiles(files, limits: limits, current: current);
 }

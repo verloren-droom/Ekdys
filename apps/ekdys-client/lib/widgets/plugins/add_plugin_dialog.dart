@@ -110,9 +110,15 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         return;
       }
       await _readLocal(selection);
-    } on SelectionFailure {
-      if (_current(library, generation)) {
-        await _reportFailure(widget.strings.addPlugin, 'package_unreadable');
+    } on SelectionFailure catch (error) {
+      if (error != SelectionFailure.cancelled &&
+          _current(library, generation)) {
+        await _reportFailure(
+          widget.strings.addPlugin,
+          error == SelectionFailure.unavailable
+              ? 'document_picker_unavailable'
+              : 'package_unreadable',
+        );
       }
     } on FormatException catch (error) {
       if (_current(library, generation)) {

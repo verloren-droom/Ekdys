@@ -6,11 +6,9 @@ import 'package:flutter/services.dart';
 import '../local_image.dart' show maxLocalImageBytes;
 import 'host_channel.dart';
 
-/// A picker was unavailable or refused access. Keep native paths and error
-/// details out of callers, and expose only the requested format error.
-final class SelectionFailure implements Exception {
-  const SelectionFailure();
-}
+/// Keep native paths and error details out of callers. Interrupted clipboard
+/// reads must not be mistaken for an empty selection and retried as text.
+enum SelectionFailure implements Exception { unavailable, cancelled, failed }
 
 Future<T> fileSelection<T>(
   Future<T> Function() action, {
@@ -19,10 +17,16 @@ Future<T> fileSelection<T>(
   try {
     return await action();
   } on PlatformException catch (error) {
+    clearSelectedBytes(error.details);
     if (error.code == formatError) throw FormatException(error.code);
-    throw const SelectionFailure();
+    throw switch (error.code) {
+      'document_picker_unavailable' => SelectionFailure.unavailable,
+      'document_picker_cancelled' ||
+      'local_attachment_cancelled' => SelectionFailure.cancelled,
+      _ => SelectionFailure.failed,
+    };
   } on MissingPluginException {
-    throw const SelectionFailure();
+    throw SelectionFailure.unavailable;
   }
 }
 
@@ -174,7 +178,7 @@ Future<Uint8List?> pickSelectedFile({
       if (bytes == null) return null;
       if (bytes is! Uint8List) {
         clearSelectedBytes(bytes);
-        throw const SelectionFailure();
+        throw SelectionFailure.failed;
       }
       return _checkedBytes(bytes, limit, error);
     } on MissingPluginException {

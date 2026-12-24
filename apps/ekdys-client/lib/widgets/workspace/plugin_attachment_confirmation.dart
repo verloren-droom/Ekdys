@@ -52,6 +52,7 @@ class _PluginAttachmentConfirmationState
   void initState() {
     super.initState();
     widget.owner.addListener(_checkOwner);
+    _checkOwner();
   }
 
   void _checkOwner() {
@@ -249,7 +250,11 @@ class _PluginAttachmentConfirmationState
             key: const ValueKey('confirm-attachment-batch'),
             onPressed: sendable.isEmpty || !widget.current()
                 ? null
-                : () => Navigator.pop(context, sendable),
+                : () {
+                    // The upload owns the selection during the closing animation.
+                    widget.owner.removeListener(_checkOwner);
+                    Navigator.pop(context, sendable);
+                  },
             child: Text(strings.sendAttachmentCount(sendable.length)),
           ),
         ),

@@ -271,6 +271,7 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
 
   final Uint8List bytes;
   final Map<String, Uint8List> attachmentBytes;
+  bool get observed => hasListeners;
   int reads = 0;
   final cached = <String>{};
   final cacheQueries = <String>{};
@@ -5734,6 +5735,185 @@ void main() {
       expect(await AttachmentClipboard.detect(), isNull);
     },
   );
+
+  testWidgets(
+    'workspaces probe clipboard support only when attachments appear',
+    (tester) async {
+      mockKeyboardPresence(false);
+      const platform = MethodChannel('app.ekdys/client');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var probes = 0;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'attachmentClipboardLimit') probes++;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      final bridge = _ImageWorkspaceBridge(Uint8List(1));
+      await tester.pumpWidget(EkdysClient(bridge: bridge));
+      await tester.pumpAndSettle();
+      expect(probes, 0);
+      const policy = (
+        read: 'read-attachment',
+        send: 'send-attachment',
+        label: 'Add attachment',
+        maxBytes: 4096,
+        maxCount: 1,
+        pageTransfer: false,
+        formats: ['txt'],
+      );
+      bridge.show('alice', attachments: policy);
+      await tester.pumpAndSettle();
+      bridge.show('bob', attachments: policy);
+      await tester.pumpAndSettle();
+      expect(probes, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('returning to a recipient cannot revive a pending paste', (
+    tester,
+  ) async {
+    mockKeyboardPresence(false);
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const platform = MethodChannel('app.ekdys/client');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    late Completer<Object?> reply;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'attachmentClipboardLimit') return 128;
+      if (call.method == 'pasteLocalAttachment') return reply.future;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    const policy = (
+      read: 'read-attachment',
+      send: 'send-attachment',
+      label: 'Add attachment',
+      maxBytes: 4096,
+      maxCount: 1,
+      pageTransfer: false,
+      formats: ['txt'],
+    );
+    final bytes = utf8.encode('test');
+    final bridge = _ImageWorkspaceBridge(bytes);
+    bridge.show('alice', attachments: policy);
+    await tester.pumpWidget(EkdysClient(bridge: bridge));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('plugin-page-alice')));
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const ValueKey('confirm-attachment-batch'));
+    Future<bool> paste() {
+      reply = Completer<Object?>();
+      return tester
+          .widget<PluginInputField>(find.byType(PluginInputField))
+          .conversationAttachment!
+          .onPaste!();
+    }
+
+    final file = {'name': 'note.txt', 'bytes': bytes};
+    final interrupted = paste();
+    await tester.pump();
+    reply.completeError(PlatformException(code: 'local_attachment_cancelled'));
+    await tester.pumpAndSettle();
+    expect(await interrupted, isTrue);
+    expect(confirm, findsNothing);
+    for (final recipientChanged in [true, false]) {
+      final pending = paste();
+      await tester.pump();
+      if (recipientChanged) {
+        bridge.show('bob', attachments: policy);
+      } else {
+        bridge.show('alice');
+      }
+      bridge.show('alice', attachments: policy);
+      reply.complete(file);
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(await pending, isTrue);
+      expect(bridge.sent, isEmpty);
+    }
+    bridge.uploadGate = Completer<void>();
+    final uploading = paste();
+    reply.complete(file);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pump();
+    bridge.show('bob', attachments: policy);
+    bridge.show('alice', attachments: policy);
+    bridge.uploadGate!.complete();
+    await tester.pumpAndSettle();
+    expect(await uploading, isTrue);
+    expect(bridge.sent, isEmpty);
+    bridge.uploadGate = null;
+
+    final valid = paste();
+    bridge.show('alice', message: 'New message', attachments: policy);
+    reply.complete(file);
+    await tester.pumpAndSettle();
+    expect(find.text('Send to Alice'), findsOneWidget);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(await valid, isTrue);
+    expect(bridge.sent.single.$1, 'alice');
+    expect(bridge.sent.single.$2, bytes);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing a workspace retires its open attachment dialog', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1150, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bridge = cachedNotes();
+    final visible = ValueNotifier(true);
+    addTearDown(bridge.dispose);
+    addTearDown(visible.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: visible,
+            builder: (_, open, _) => open
+                ? PluginWorkspace(
+                    bridge: bridge,
+                    strings: ClientStrings.resolve(const Locale('en')),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final target = tester.widget<FileDropTarget>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is FileDropTarget && widget.kind == FileDropKind.attachment,
+      ),
+    );
+    final bytes = utf8.encode('test');
+    final pending = Future<void>.sync(
+      () => target.onDropped(DroppedFile.bytes(bytes, name: 'queued.txt')),
+    );
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const ValueKey('confirm-attachment-batch'));
+    expect(find.text('queued.txt'), findsOneWidget);
+    expect(bridge.observed, isTrue);
+    visible.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(bridge.observed, isFalse);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    expect(bytes, [0, 0, 0, 0]);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(bridge.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('attachment menu quotes, copies for paste, and retracts', (
     tester,

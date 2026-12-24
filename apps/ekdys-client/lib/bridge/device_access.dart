@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../local_attachment.dart';
 import '../platform/device.dart';
 import '../platform/foreground_file_picker.dart';
+import '../platform/selected_file.dart' show SelectionFailure;
 
 const readTextFileOperation = 'client.file.read';
 const notificationOperation = 'client.notification.show';
@@ -96,7 +97,7 @@ final class DeviceAccess {
     } on TimeoutException {
       await call.cancel();
       return {'status': mayCommit ? 'unknown' : 'timeout'};
-    } on FilePickerFailure catch (error) {
+    } on SelectionFailure catch (error) {
       return {'status': error.name};
     } on FormatException {
       return {'status': 'failed'};

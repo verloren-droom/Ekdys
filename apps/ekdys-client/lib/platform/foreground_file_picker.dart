@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../local_attachment.dart';
 import 'attachment_picker.dart';
-
-enum FilePickerFailure implements Exception { unavailable, failed }
+import 'selected_file.dart';
 
 /// Own the selection until the requesting view can consume it in the foreground.
 /// The callback borrows the file only for the duration of a synchronous read.
@@ -71,9 +69,8 @@ final class ForegroundFilePicker {
     } on Exception catch (error) {
       if (_ready.isCompleted) return;
       _ready.completeError(switch (error) {
-        MissingPluginException() => FilePickerFailure.unavailable,
-        TimeoutException() => error,
-        _ => FilePickerFailure.failed,
+        SelectionFailure() || TimeoutException() => error,
+        _ => SelectionFailure.failed,
       });
     }
   }

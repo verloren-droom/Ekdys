@@ -174,6 +174,44 @@ void main() {
     expect(access.selectingFile, isNull);
   });
 
+  test(
+    'file requests distinguish absent pickers, rejection and cancellation',
+    () async {
+      const picker = MethodChannel('app.ekdys/client');
+      const fallback = MethodChannel('plugins.flutter.io/file_selector');
+      final access = DeviceAccess();
+      Future<Map<String, dynamic>> readFile() =>
+          access.perform('file', readTextFileOperation, 1000);
+      expect(await readFile(), {'status': 'unavailable'});
+
+      var fallbackCalls = 0;
+      messenger.setMockMethodCallHandler(fallback, (_) async {
+        fallbackCalls++;
+        return <String>[];
+      });
+      messenger.setMockMethodCallHandler(picker, (_) async {
+        throw PlatformException(code: 'denied', message: 'private path');
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(picker, null);
+        messenger.setMockMethodCallHandler(fallback, null);
+      });
+      expect(await readFile(), {'status': 'failed'});
+      messenger.setMockMethodCallHandler(picker, (_) async {
+        throw PlatformException(code: 'document_picker_unavailable');
+      });
+      expect(await readFile(), {'status': 'unavailable'});
+      messenger.setMockMethodCallHandler(picker, (_) async {
+        throw PlatformException(code: 'document_picker_cancelled');
+      });
+      expect(await readFile(), {'status': 'cancelled'});
+      messenger.setMockMethodCallHandler(picker, (_) async => null);
+      expect(await readFile(), {'status': 'cancelled'});
+      expect(fallbackCalls, 0);
+      expect(access.selectingFile, isNull);
+    },
+  );
+
   test('a malformed picker result still releases its native sources', () async {
     const picker = MethodChannel('app.ekdys/client');
     final access = DeviceAccess();

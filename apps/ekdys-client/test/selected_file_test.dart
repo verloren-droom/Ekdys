@@ -31,6 +31,44 @@ class _SelectedFile extends XFile {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('a rejected selection clears native error buffers', () async {
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    await expectLater(
+      fileSelection<void>(() async {
+        throw PlatformException(code: 'denied', details: {'bytes': bytes});
+      }),
+      throwsA(isA<SelectionFailure>()),
+    );
+    expect(bytes, [0, 0, 0]);
+  });
+
+  test('theme selection and clipboard copy hide platform errors', () async {
+    const client = MethodChannel('app.ekdys/client');
+    const picker = MethodChannel('plugins.flutter.io/file_selector');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Future<Object?> handle(MethodCall call) async {
+      if (call.method == 'attachmentClipboardLimit') return 128;
+      throw PlatformException(code: 'denied', message: 'private path');
+    }
+
+    messenger.setMockMethodCallHandler(client, handle);
+    messenger.setMockMethodCallHandler(picker, handle);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(client, null);
+      messenger.setMockMethodCallHandler(picker, null);
+    });
+    final clipboard = (await AttachmentClipboard.detect())!;
+    await expectLater(
+      clipboard.copy('note.txt', Uint8List(1)),
+      throwsA(isA<SelectionFailure>()),
+    );
+    await expectLater(
+      selectThemeFiles(current: () => true),
+      throwsA(isA<SelectionFailure>()),
+    );
+  });
+
   test(
     'inline files follow the same format and byte limits as streamed files',
     () async {

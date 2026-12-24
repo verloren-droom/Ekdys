@@ -109,6 +109,7 @@ Future<List<LocalAttachment>> readAttachmentSources(
             );
           } on PlatformException catch (error) {
             if (error.code != 'attachment_read_failed') rethrow;
+            clearSelectedBytes(error.details);
             files.add(LocalAttachment.metadata(name, size ?? 0));
           } on FormatException catch (error) {
             if (error.message != 'attachment_file_size') rethrow;
@@ -152,11 +153,15 @@ final class AttachmentClipboard {
   Future<bool> copy(String? name, Uint8List bytes) async {
     if (name != null) checkedAttachmentName(name);
     if (!canCopy(bytes.length)) return false;
-    return await clientChannel.invokeMethod<bool>('copyLocalAttachment', {
-          'name': name,
-          'bytes': bytes,
-        }) ==
-        true;
+    final reply = await fileSelection(
+      () => clientChannel.invokeMethod<Object>('copyLocalAttachment', {
+        'name': name,
+        'bytes': bytes,
+      }),
+    );
+    if (reply is bool) return reply;
+    clearSelectedBytes(reply);
+    return false;
   }
 
   Future<List<LocalAttachment>> paste({
