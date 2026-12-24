@@ -138,7 +138,7 @@ class _NetworkPolicyDialogState extends State<NetworkPolicyDialog> {
       }
     } catch (error) {
       if (!mounted) return;
-      if (error is PlatformException &&
+      if (error is AccountFailure &&
           const {
             'network_policy_changed',
             'network_policy_unknown',

@@ -86,7 +86,7 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
       setState(() => _state = state);
     } on Object catch (error) {
       if (!mounted || connection.session != session) return;
-      final code = error is PlatformException ? error.code : null;
+      final code = error is AccountFailure ? error.code : null;
       if (code == 'registration_mail_sender_unavailable' ||
           code == 'registration_approvals_unavailable') {
         setState(() {

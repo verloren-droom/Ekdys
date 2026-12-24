@@ -1,6 +1,6 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../account/account_failure.dart';
 import '../../display_text.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -145,7 +145,7 @@ class _ServerPluginAdministrationState
       await task();
     } catch (error) {
       if (mounted && _current) {
-        final code = error is PlatformException ? error.code : null;
+        final code = error is AccountFailure ? error.code : null;
         final s = widget.strings;
         final message = switch (code) {
           'user_directory_busy' => widget.strings.serverUsersBusy,

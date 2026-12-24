@@ -1,9 +1,7 @@
-import '../../bridge/account_connection.dart';
-import '../../bridge/cli_connection.dart';
-
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/account_connection.dart';
+import '../../bridge/cli_connection.dart';
 import '../../bridge/plugin_metadata.dart';
 import '../../bridge/plugin_progress.dart';
 import '../../bridge/server_announcement.dart';
@@ -120,26 +118,26 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       if (!mounted || widget.connection.management != management) return;
       final s = widget.strings;
       final message = switch (error) {
-        PlatformException(code: 'account_connection_failed') =>
+        AccountFailure(code: 'account_connection_failed') =>
           s.registrationMailConnectionFailed,
-        PlatformException(code: 'account_management_timeout') =>
+        AccountFailure(code: 'account_management_timeout') =>
           s.accountManagementTimeout,
-        PlatformException(code: 'account_management_unknown') =>
+        AccountFailure(code: 'account_management_unknown') =>
           s.accountManagementUnknown,
-        PlatformException(code: 'announcement_schedule_elapsed') =>
+        AccountFailure(code: 'announcement_schedule_elapsed') =>
           s.announcementFuture,
-        PlatformException(code: 'announcement_capacity') =>
+        AccountFailure(code: 'announcement_capacity') =>
           s.announcementRuleLimit,
-        PlatformException(code: 'announcement_busy') => s.announcementRuleBusy,
-        PlatformException(code: 'announcement_missing') =>
+        AccountFailure(code: 'announcement_busy') => s.announcementRuleBusy,
+        AccountFailure(code: 'announcement_missing') =>
           s.announcementRuleMissing,
-        PlatformException(
+        AccountFailure(
           code: 'maintenance_changed' || 'maintenance_rule_in_use',
         ) =>
           s.operationChanged,
-        PlatformException(code: 'announcement_recipient_unavailable') =>
+        AccountFailure(code: 'announcement_recipient_unavailable') =>
           s.announcementRecipientUnavailable,
-        PlatformException(
+        AccountFailure(
           code: 'management_plan_unavailable' ||
               'management_plan_mismatch' ||
               'management_stop_required',
@@ -899,11 +897,11 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
     } on Object catch (error) {
       if (!mounted || !current()) return;
       setState(() => _pluginPermissionStage = null);
-      final code = error is PlatformException
+      final code = error is AccountFailure
           ? error.code
           : 'account_response_invalid';
-      final completed = error is PlatformException ? error.details : null;
-      final message = completed is int && completed > 0
+      final completed = error is AccountFailure ? error.completed : null;
+      final message = completed != null && completed > 0
           ? s.serverPluginPartial(completed)
           : code == 'account_management_unknown'
           ? s.accountManagementUnknown
@@ -1142,7 +1140,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
         server: true,
         read: (clear, revision) async {
           if (connection.session != session) {
-            throw PlatformException(code: 'management_plugin_changed');
+            throw const AccountFailure(code: 'management_plugin_changed');
           }
           if (status?['state'] != 'ready') {
             return PluginStorageUsage(
@@ -1155,7 +1153,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           }
           final management = connection.management;
           if (management == null) {
-            throw PlatformException(code: 'management_plugin_changed');
+            throw const AccountFailure(code: 'management_plugin_changed');
           }
           return management.pluginStorage(
             role,
@@ -1166,14 +1164,14 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
           );
         },
         errorMessage: (error, clear) => switch (error) {
-          PlatformException(code: 'plugin_storage_in_use_or_changed') ||
-          PlatformException(
+          AccountFailure(code: 'plugin_storage_in_use_or_changed') ||
+          AccountFailure(
             code: 'storage_revision_conflict',
           ) => s.serverPluginStorageInUse,
-          PlatformException(code: 'storage_event_history_retained') =>
+          AccountFailure(code: 'storage_event_history_retained') =>
             s.serverPluginStorageRetained,
-          PlatformException(code: 'management_plugin_changed') ||
-          PlatformException(
+          AccountFailure(code: 'management_plugin_changed') ||
+          AccountFailure(
             code: 'management_service_stopped',
           ) => s.serverPluginStorageChanged,
           _ =>

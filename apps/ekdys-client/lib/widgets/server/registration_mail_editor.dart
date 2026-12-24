@@ -83,7 +83,7 @@ class _RegistrationMailEditorState extends State<RegistrationMailEditor> {
       );
       if (!mounted || connection.session != session) return;
       if (receipt == null) {
-        throw PlatformException(code: 'registration_approval_busy');
+        throw const AccountFailure(code: 'registration_approval_busy');
       }
       setState(() {
         _saved = receipt;
@@ -94,7 +94,7 @@ class _RegistrationMailEditorState extends State<RegistrationMailEditor> {
     } on Object catch (error) {
       if (!mounted || connection.session != session) return;
       final s = widget.strings;
-      final code = error is PlatformException ? error.code : null;
+      final code = error is AccountFailure ? error.code : null;
       setState(() {
         _reloadRequired =
             _reloadRequired ||

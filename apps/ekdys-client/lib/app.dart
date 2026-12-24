@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' show AppExitResponse, FlutterView;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account/account_action.dart';
@@ -1630,7 +1630,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       }
       changed = true;
       message = s.accountPasswordChanged;
-    } on PlatformException catch (error) {
+    } on AccountFailure catch (error) {
       message = switch (error.code) {
         'account_password_rejected' => s.accountPasswordRejected,
         'account_storage_failed' => s.accountSessionStorageUnavailable,

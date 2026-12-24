@@ -39,7 +39,7 @@ extension ServerRegistration on ServerManagement {
                 state.revision > update.revision + 1 ||
                 state.custom != (update.template != null) ||
                 state.active != (update.template ?? state.defaults))) {
-          throw PlatformException(code: 'account_management_unknown');
+          throw const AccountFailure(code: 'account_management_unknown');
         }
         return state;
       },
@@ -80,7 +80,7 @@ extension ServerRegistration on ServerManagement {
                   receipt['configured'] != true ||
                   revision < update.revision ||
                   revision > update.revision + 1)) {
-            throw PlatformException(code: 'account_management_unknown');
+            throw const AccountFailure(code: 'account_management_unknown');
           }
           return (
             revision: revision,
@@ -93,7 +93,7 @@ extension ServerRegistration on ServerManagement {
       },
     );
     if (state == null) {
-      throw PlatformException(
+      throw AccountFailure(
         code: _connection.busy
             ? 'registration_approval_busy'
             : 'account_connection_failed',

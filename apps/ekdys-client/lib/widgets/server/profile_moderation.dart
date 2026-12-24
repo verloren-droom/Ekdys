@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../account/account_avatar.dart';
@@ -66,14 +65,14 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
   Future<void> _report(Object error, {String? partial}) {
     final s = widget.strings;
     final message = switch (error) {
-      PlatformException(
+      AccountFailure(
         code: 'profile_submission_changed' || 'profile_policy_changed',
       ) =>
         s.profileModerationChanged,
-      PlatformException(code: 'account_busy') => s.profileModerationBusy,
-      PlatformException(code: 'account_management_timeout') =>
+      AccountFailure(code: 'account_busy') => s.profileModerationBusy,
+      AccountFailure(code: 'account_management_timeout') =>
         s.accountManagementTimeout,
-      PlatformException(code: 'account_management_unknown') =>
+      AccountFailure(code: 'account_management_unknown') =>
         s.accountManagementRechecking,
       FormatException(message: 'words') => s.nicknameWordsInvalid,
       _ => s.accountManagementFailed,
@@ -104,7 +103,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     try {
       final policy = await _management!.profileModerationPolicy(update: update);
       if (_current && policy != null) setState(() => _settings = policy);
-    } on PlatformException catch (error) {
+    } on AccountFailure catch (error) {
       if (!_current) return;
       if (!save ||
           (error.code != 'profile_policy_changed' &&
@@ -163,7 +162,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
           approve: decision,
         );
         if (!_current) return;
-        if (!confirmed) throw PlatformException(code: 'account_busy');
+        if (!confirmed) throw const AccountFailure(code: 'account_busy');
         completed++;
         setState(() {
           _selected.remove(row.id);
@@ -174,7 +173,7 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     } catch (error) {
       if (!_current) return;
       final stale =
-          error is PlatformException &&
+          error is AccountFailure &&
           (error.code == 'profile_submission_changed' ||
               error.code == 'account_management_unknown');
       if (!stale && completed == 0) rethrow;

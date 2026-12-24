@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -66,7 +65,7 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
         return;
       }
       throw const FormatException('account_response_invalid');
-    } on PlatformException catch (error) {
+    } on AccountFailure catch (error) {
       if (!mounted) return;
       setState(
         () => _status = error.code == 'update_release_asset_missing'
@@ -108,7 +107,7 @@ class _ServerNativeUpdatePanelState extends State<ServerNativeUpdatePanel> {
               : s.serverUpdateInstalled,
         );
       }
-    } on PlatformException catch (error) {
+    } on AccountFailure catch (error) {
       if (mounted) {
         setState(
           () => _status = error.code == 'account_management_unknown'

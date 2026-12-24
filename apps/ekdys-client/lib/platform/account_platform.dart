@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 import '../account/account_capability.dart';
+import '../account/account_failure.dart';
 import '../bounded_json.dart';
 import 'host_channel.dart';
 
@@ -23,6 +25,23 @@ abstract final class AccountPlatform {
       AccountCapability.values.where((value) => values.contains(value.name)),
     );
   }
+}
+
+/// Operations that return public account fields or an empty acknowledgement.
+enum AccountOperation {
+  signIn,
+  signInAdministrator,
+  resume,
+  resumeAdministrator,
+  manageAdministrator,
+  signOut,
+  checkSession,
+  announcement,
+  setAvatar,
+  setNickname,
+  withdrawAvatar,
+  forgetLogin,
+  forgetRecentLogin,
 }
 
 /// Desktop Rust adapters return public JSON and a separate binary avatar.
@@ -90,6 +109,8 @@ final class AccountChannel {
       await AccountPlatform.channel.invokeMethod<void>('cancel');
     } on MissingPluginException {
       // A missing native owner cannot keep an authenticated session.
+    } on PlatformException {
+      throw _unavailable;
     } finally {
       _cancelling = null;
     }
@@ -109,7 +130,7 @@ final class AccountChannel {
   Future<bool> verifySavedSession(int attempt) async =>
       _callbacks.owns(this) &&
       owner() == attempt &&
-      await AccountPlatform.channel.invokeMethod<bool>(
+      await AccountPlatform.channel.probe<bool>(
             'verifySavedSession',
             attempt,
           ) ==
@@ -117,62 +138,172 @@ final class AccountChannel {
       _callbacks.owns(this) &&
       owner() == attempt;
 
-  Future<T?> invokeMethod<T>(String method, [Object? argument]) async {
-    if (!_callbacks.owns(this)) {
-      throw PlatformException(code: 'account_connection_failed');
+  static const _unavailable = AccountFailure(code: 'account_connection_failed');
+  static const _invalid = FormatException('account_response_invalid');
+  bool get _json => capabilities.contains(AccountCapability.jsonPayloads);
+
+  Future<Object?> _call(String method, [Object? argument]) async {
+    if (!_callbacks.owns(this)) throw _unavailable;
+    try {
+      return await AccountPlatform.channel.invokeMethod<Object>(
+        method,
+        argument,
+      );
+    } on MissingPluginException {
+      if (method == 'forgetLogin') return null;
+      throw _unavailable;
+    } on PlatformException catch (error) {
+      if (!_callbacks.owns(this)) return null;
+      // Transport diagnostics, platform details and stack traces are private.
+      // Rejections from the server travel in the validated business receipt.
+      throw switch ((method, error.code)) {
+        (
+          _,
+          'account_connection_failed' ||
+              'account_security_required' ||
+              'account_storage_failed',
+        ) ||
+        ('signIn', 'account_email_unknown') ||
+        (
+          'changePassword',
+          'account_password_rejected' || 'account_password_change_unknown',
+        ) ||
+        (
+          'manageAdministrator' || 'signOut',
+          'account_management_unknown' || 'account_management_timeout',
+        ) ||
+        (
+          'workspace',
+          'account_workspace_unknown' ||
+              'account_workspace_unavailable' ||
+              'gui_permission_state_unavailable',
+        ) ||
+        (
+          'setAvatar' || 'withdrawAvatar',
+          'account_avatar_unknown' || 'account_profile_invalid',
+        ) ||
+        (
+          'setNickname',
+          'account_nickname_unknown',
+        ) => AccountFailure(code: error.code),
+        ('manageAdministrator' || 'changePassword', _) => _invalid,
+        _ => _unavailable,
+      };
     }
-    const channel = AccountPlatform.channel;
-    if (!capabilities.contains(AccountCapability.jsonPayloads)) {
-      return channel.invokeMethod<T>(method, argument);
+  }
+
+  static Map<String, dynamic> _decode(String json, {int maxBytes = 4096}) {
+    try {
+      return decodeBoundedObject(json, maxBytes: maxBytes);
+    } on FormatException {
+      // JSON parser failures can include a copy of the original input.
+      throw _invalid;
     }
+  }
+
+  Future<Map?> request(AccountOperation operation, [Object? argument]) async {
+    final fields = _json ? _desktopFields(operation, argument) : argument;
+    final reply = await _call(operation.name, fields);
+    if (!_callbacks.owns(this) || reply == null) return null;
+    if (!_json) {
+      if (reply is! Map) throw _invalid;
+      return reply;
+    }
+    if (reply is! String) throw _invalid;
+    if (operation == AccountOperation.announcement && reply == 'null') {
+      return null;
+    }
+    // The administrator sign-in receipt wraps the status and identity.
+    final administrator =
+        operation == AccountOperation.signInAdministrator ||
+        operation == AccountOperation.resumeAdministrator ||
+        (operation == AccountOperation.signIn &&
+            argument is Map &&
+            argument['management'] != null);
+    return _decode(reply, maxBytes: administrator ? 4352 : 4096);
+  }
+
+  Object? _desktopFields(AccountOperation operation, Object? argument) {
     final route = argument is Map ? argument['management'] : null;
-    final fields = switch (method) {
-      'signIn' when route is Map => {
+    return switch (operation) {
+      AccountOperation.signIn when route is Map => {
         for (final entry in (argument as Map).entries)
           if (entry.key != 'management') entry.key: entry.value,
         'managementProfile': route['profile'],
         'managementDigest': route['digest'],
         'managementSelectors': jsonEncode(route['selectors']),
       },
-      'manageAdministrator' => {
+      AccountOperation.manageAdministrator => {
         'attempt': owner(),
         'connectionSha256': (argument as Map)['connectionSha256'],
         'argument': jsonEncode(argument['action']),
       },
-      'signOut' when argument is Map => {
+      AccountOperation.signOut when argument is Map => {
         'attempt': owner(),
         'connectionSha256': argument['connectionSha256'],
       },
-      'workspace' => {
-        'attempt': (argument as Map)['attempt'],
-        'argument': jsonEncode(argument['request']),
+      AccountOperation.announcement => {
+        'attempt': owner(),
+        'argument': jsonEncode(argument),
       },
-      'announcement' => {'attempt': owner(), 'argument': jsonEncode(argument)},
-      'setAvatar' => {'attempt': owner(), 'pixels': argument},
-      'setNickname' ||
-      'withdrawAvatar' => {'attempt': owner(), 'argument': argument},
-      'profile' || 'signOut' || 'checkSession' => {'attempt': owner()},
+      AccountOperation.setAvatar => {'attempt': owner(), 'pixels': argument},
+      AccountOperation.setNickname || AccountOperation.withdrawAvatar => {
+        'attempt': owner(),
+        'argument': argument,
+      },
+      AccountOperation.signOut ||
+      AccountOperation.checkSession => {'attempt': owner()},
       _ => argument,
     };
-    final reply = await channel.invokeMethod<Object>(method, fields);
-    if (reply == null || method == 'workspace') return reply as T?;
-    if (method == 'changePassword' && reply == 'true') return true as T;
-    if (method == 'announcement' && reply == 'null') return null;
-    if (reply case [final String json, final Uint8List? pixels]
-        when method == 'profile') {
-      return (decodeBoundedObject(json, maxBytes: 4096)..['pixels'] = pixels)
-          as T;
+  }
+
+  Future<String?> workspace(int attempt, Map<String, Object?> request) async {
+    final reply = await _call('workspace', {
+      'attempt': attempt,
+      if (_json) 'argument': jsonEncode(request) else 'request': request,
+    });
+    if (!_callbacks.owns(this) || owner() != attempt) return null;
+    if (reply is! String) throw _invalid;
+    return reply;
+  }
+
+  Future<bool> changePassword(int attempt, Map<String, String> labels) async {
+    try {
+      final reply = await _call('changePassword', {
+        ...labels,
+        'attempt': attempt,
+      });
+      // The native session may have ended as part of a successful rotation.
+      if (!_callbacks.owns(this) || reply == null) return false;
+      if (reply != (_json ? 'true' : true)) throw _invalid;
+      return true;
+    } on FormatException {
+      throw const AccountFailure(code: 'account_password_change_unknown');
     }
-    if (reply is String) {
-      // A sign-in result wraps the status frame with the authenticated identity.
-      final limit =
-          method == 'signInAdministrator' ||
-              method == 'resumeAdministrator' ||
-              route != null
-          ? 4352
-          : 4096;
-      return decodeBoundedObject(reply, maxBytes: limit) as T;
+  }
+
+  /// The codec lends a view of the reply buffer. Release it after decoding,
+  /// including malformed receipts and requests overtaken by session changes.
+  Future<T?> withProfile<T>(FutureOr<T> Function(Map profile) read) async {
+    final attempt = owner();
+    if (attempt == null) return null;
+    final reply = await _call('profile', _json ? {'attempt': attempt} : null);
+    final pixels = switch (reply) {
+      {'pixels': final Uint8List bytes} ||
+      [_, final Uint8List bytes, ...] => bytes,
+      _ => null,
+    };
+    try {
+      if (!_callbacks.owns(this) || owner() != attempt) return null;
+      if (!_json && reply is Map) return await read(reply);
+      if (reply case [final String json, Uint8List? _] when _json) {
+        final profile = _decode(json);
+        if (profile.containsKey('pixels')) throw _invalid;
+        return await read(profile..['pixels'] = pixels);
+      }
+      throw _invalid;
+    } finally {
+      pixels?.fillRange(0, pixels.length, 0);
     }
-    throw const FormatException('account_response_invalid');
   }
 }

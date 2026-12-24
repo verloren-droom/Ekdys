@@ -283,7 +283,7 @@ final class _ServerProfiles {
       throw const FormatException('server_profile_response_invalid');
     }
     if (requireAccount && !password) {
-      throw PlatformException(code: 'account_profile_required');
+      throw const AccountFailure(code: 'account_profile_required');
     }
     return (
       reference: (

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -15,7 +14,7 @@ Future<void> reloadAdminPanel({
   unawaited(notice);
   try {
     await read();
-  } on PlatformException {
+  } on AccountFailure {
     return;
   } on FormatException {
     return;

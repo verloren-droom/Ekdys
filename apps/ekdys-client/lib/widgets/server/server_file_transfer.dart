@@ -39,9 +39,9 @@ Future<void> editServerFileLimit(
   } catch (error) {
     if (context.mounted && connection.session == session) {
       await showClientError(context, s, switch (error) {
-        PlatformException(code: 'file_transfer_policy_changed') =>
+        AccountFailure(code: 'file_transfer_policy_changed') =>
           s.serverFilePolicyChanged,
-        PlatformException(code: 'account_management_unknown') =>
+        AccountFailure(code: 'account_management_unknown') =>
           s.accountManagementUnknown,
         _ => s.operationFailed,
       }, presentation: ErrorPresentation.timedToast);

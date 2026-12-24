@@ -124,14 +124,14 @@ final class ServerManagement {
       if (!current()) return null;
       try {
         final reply = await _connection._platform
-            .invokeMethod<Object>('manageAdministrator', {
+            .request(AccountOperation.manageAdministrator, {
               'connectionSha256': selection.reference.digest,
               'publicProfile': selection.profile,
               'action': action,
             })
             .timeout(AccountConnection._nativeReplyTimeout);
         if (!current()) return null;
-        if (reply is! Map || reply.keys.any((key) => key is! String)) {
+        if (reply == null || reply.keys.any((key) => key is! String)) {
           throw const FormatException('account_response_invalid');
         }
         if (reply['state'] == 'rejected' && reply.length == 2) {
@@ -139,12 +139,12 @@ final class ServerManagement {
           if (rejectionCodes != null && !rejectionCodes.contains(code)) {
             throw const FormatException('account_response_invalid');
           }
-          throw PlatformException(code: code);
+          throw AccountFailure(code: code);
         }
         return accept(Map<String, Object?>.from(reply));
       } on TimeoutException {
         if (!current()) return null;
-        throw PlatformException(
+        throw AccountFailure(
           code: mayCommit
               ? 'account_management_unknown'
               : 'account_management_timeout',
@@ -152,10 +152,10 @@ final class ServerManagement {
       } on FormatException {
         if (!current()) return null;
         if (mayCommit) {
-          throw PlatformException(code: 'account_management_unknown');
+          throw const AccountFailure(code: 'account_management_unknown');
         }
         rethrow;
-      } on PlatformException {
+      } on AccountFailure {
         if (!current()) return null;
         rethrow;
       }
@@ -190,7 +190,7 @@ extension ServerService on ServerManagement {
             (result['state'] != 'native-update-applied' ||
                 result['current'] != selection.candidate ||
                 result['restartRequired'] != true)) {
-          throw PlatformException(code: 'account_management_unknown');
+          throw const AccountFailure(code: 'account_management_unknown');
         }
         return result;
       },

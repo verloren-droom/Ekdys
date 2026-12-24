@@ -85,7 +85,7 @@ Future<AccountSwitchTarget?> showAccountSwitchProfile(
 
 String _serverError(ClientStrings s, Object error, String fallback) {
   final code = switch (error) {
-    PlatformException(:final code) => code,
+    AccountFailure(:final code) || PlatformException(:final code) => code,
     FormatException(:final message) => message,
     _ => null,
   };
@@ -368,8 +368,7 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
       await submit();
     } catch (error) {
       if (mounted &&
-          (error is! PlatformException ||
-              error.code != 'gui_request_cancelled')) {
+          (error is! AccountFailure || error.code != 'gui_request_cancelled')) {
         await showClientError(
           context,
           s,
@@ -572,7 +571,9 @@ class _ServerSetupDialogState extends State<ServerSetupDialog> {
                 onPressed: !busy && connection.canCheck
                     ? () => _run(() async {
                         if (!await connection.recheckConnection()) {
-                          throw PlatformException(code: 'server_check_failed');
+                          throw const AccountFailure(
+                            code: 'server_check_failed',
+                          );
                         }
                       })
                     : null,

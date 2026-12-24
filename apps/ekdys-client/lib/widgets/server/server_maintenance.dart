@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -126,17 +125,16 @@ Future<OperationDecision?> confirmServerOperation(
 }
 
 String maintenanceError(ClientStrings s, Object error) => switch (error) {
-  PlatformException(code: 'maintenance_lifetime') => s.operationLifetime,
-  PlatformException(code: 'maintenance_changed' || 'maintenance_rule_in_use') =>
+  AccountFailure(code: 'maintenance_lifetime') => s.operationLifetime,
+  AccountFailure(code: 'maintenance_changed' || 'maintenance_rule_in_use') =>
     s.operationChanged,
-  PlatformException(code: 'announcement_recipient_unavailable') =>
+  AccountFailure(code: 'announcement_recipient_unavailable') =>
     s.announcementRecipientUnavailable,
-  PlatformException(code: 'announcement_schedule_elapsed') =>
-    s.announcementFuture,
-  PlatformException(code: 'announcement_capacity') => s.announcementRuleLimit,
-  PlatformException(code: 'account_management_unknown') =>
+  AccountFailure(code: 'announcement_schedule_elapsed') => s.announcementFuture,
+  AccountFailure(code: 'announcement_capacity') => s.announcementRuleLimit,
+  AccountFailure(code: 'account_management_unknown') =>
     s.accountManagementUnknown,
-  PlatformException(:final code) => '${s.accountManagementFailed} ($code)',
+  AccountFailure(:final code) => '${s.accountManagementFailed} ($code)',
   _ => s.accountManagementFailed,
 };
 

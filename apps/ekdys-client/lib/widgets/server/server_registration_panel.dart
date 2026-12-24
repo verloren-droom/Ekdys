@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -103,7 +102,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
     } on Object catch (error) {
       if (!mounted || !_current) return;
       final s = widget.strings;
-      final code = error is PlatformException ? error.code : null;
+      final code = error is AccountFailure ? error.code : null;
       final notice = showClientError(
         context,
         s,
@@ -154,7 +153,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         return;
       }
       if (current == null) {
-        throw PlatformException(code: 'registration_approval_busy');
+        throw const AccountFailure(code: 'registration_approval_busy');
       }
       setState(() => _loading = false);
       var input = current.join('\n');
@@ -211,7 +210,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         update: domains,
       );
       if (receipt == null && connection.session == session) {
-        throw PlatformException(code: 'registration_approval_busy');
+        throw const AccountFailure(code: 'registration_approval_busy');
       }
       if (mounted && _current) {
         showClientSuccess(context, s.registrationMailDomainsSaved);
@@ -220,11 +219,11 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
       if (mounted && _current) {
         setState(() => _loading = false);
         await showClientError(context, s, switch (error) {
-          PlatformException(code: 'registration_mail_domains_invalid') =>
+          AccountFailure(code: 'registration_mail_domains_invalid') =>
             s.registrationMailDomainsInvalid,
-          PlatformException(code: 'registration_approval_busy') =>
+          AccountFailure(code: 'registration_approval_busy') =>
             s.registrationMailBusy,
-          PlatformException(code: 'account_management_unknown') =>
+          AccountFailure(code: 'account_management_unknown') =>
             s.accountManagementUnknown,
           _ => s.accountManagementFailed,
         });

@@ -36,7 +36,7 @@ extension ServerPluginManagement on ServerManagement {
     if ((!logo && _status['state'] != 'ready') ||
         _status['generation'] != generation ||
         !_hasPackage(role, package.sha256, includeTarget: logo)) {
-      throw PlatformException(code: 'management_plugin_changed');
+      throw const AccountFailure(code: 'management_plugin_changed');
     }
     final target = {
       'role': role.name,
@@ -175,7 +175,7 @@ extension ServerPluginManagement on ServerManagement {
       },
     );
     if (usage == null) {
-      throw PlatformException(code: 'management_plugin_changed');
+      throw const AccountFailure(code: 'management_plugin_changed');
     }
     return usage;
   }
@@ -206,7 +206,7 @@ extension ServerPluginManagement on ServerManagement {
             when result.length == 4 &&
                 completed >= 0 &&
                 (result['state'] == 'partial') == (completed > 0)) {
-          throw PlatformException(code: cliErrorCode(code), details: completed);
+          throw AccountFailure(code: cliErrorCode(code), completed: completed);
         }
         final next = _parseManagementStatus(result);
         if (next['generation'] != review.generation ||

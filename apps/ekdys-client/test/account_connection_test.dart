@@ -174,7 +174,7 @@ void main() {
       expect(jsonDecode(args['argument']), 'stop');
       return jsonEncode({'state': 'stopped'});
     });
-    final reply = await channel.invokeMethod<Map>('signIn', {
+    final reply = await channel.request(AccountOperation.signIn, {
       'attempt': 3,
       'management': {
         'profile': 'admin',
@@ -183,12 +183,14 @@ void main() {
       },
     });
     expect(reply?['role'], 'administrator');
-    final result = await channel.invokeMethod<Map>('manageAdministrator', {
+    final result = await channel.request(AccountOperation.manageAdministrator, {
       'connectionSha256': digest,
       'action': 'stop',
     });
     expect(result?['state'], 'stopped');
-    await channel.invokeMethod<void>('signOut', {'connectionSha256': digest});
+    await channel.request(AccountOperation.signOut, {
+      'connectionSha256': digest,
+    });
   });
 
   test(
@@ -226,29 +228,27 @@ void main() {
             throw MissingPluginException();
         }
       });
-      final profile = await channel.invokeMethod<Map>('profile');
-      expect(profile?['pixels'], isA<Uint8List>());
-      expect(profile?['pixels'], pixels);
-      final submitted = await channel.invokeMethod<Map>('setAvatar', pixels);
+      await channel.withProfile((profile) {
+        expect(profile['pixels'], isA<Uint8List>());
+        expect(profile['pixels'], pixels);
+      });
+      final submitted = await channel.request(
+        AccountOperation.setAvatar,
+        pixels,
+      );
       expect(submitted?['published'], isFalse);
       expect(
-        await channel.invokeMethod<String>('workspace', {
-          'attempt': 9,
-          'request': {'operation': 'presence'},
-        }),
+        await channel.workspace(9, {'operation': 'presence'}),
         '{"sequence":2}',
       );
       expect(
-        await channel.invokeMethod<Map>('announcement', {
+        await channel.request(AccountOperation.announcement, {
           'ack': null,
           'showing': null,
         }),
         isNull,
       );
-      expect(
-        await channel.invokeMethod<bool>('changePassword', {'attempt': 9}),
-        isTrue,
-      );
+      expect(await channel.changePassword(9, {}), isTrue);
     },
   );
 
@@ -302,7 +302,7 @@ void main() {
     storage.writeErrors.add(Exception('storage'));
     await expectLater(
       connection.saveServer(null, next, confirm: (_) async => true),
-      throwsA(isA<PlatformException>()),
+      throwsA(isA<AccountFailure>()),
     );
     expect(storage.profile, old);
     expect(connection.session, owner);
@@ -512,7 +512,7 @@ void main() {
       final pending = expectLater(
         connection.management?.service(ServerManagementAction.status),
         throwsA(
-          isA<PlatformException>().having(
+          isA<AccountFailure>().having(
             (e) => e.code,
             'code',
             'account_management_timeout',
@@ -700,7 +700,7 @@ void main() {
     outcome = 'invalid';
     await expectLater(
       connection.signIn(labels, switchTarget: target),
-      throwsA(isA<PlatformException>()),
+      throwsA(isA<AccountFailure>()),
     );
     expect(connection.session, active);
     expect(connection.id, id);
@@ -1403,7 +1403,7 @@ void main() {
         throw PlatformException(code: 'account_connection_failed');
       });
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
-      await expectLater(before.signIn({}), throwsA(isA<PlatformException>()));
+      await expectLater(before.signIn({}), throwsA(isA<AccountFailure>()));
       expect(before.id, isNull);
       expect(
         await storage.getString('account.recent-id'),
@@ -1625,7 +1625,7 @@ void main() {
       runtime.errorCode = 'server_probe_failed';
       await expectLater(
         connection.recheckConnection(),
-        throwsA(isA<PlatformException>()),
+        throwsA(isA<AccountFailure>()),
       );
       expect(connection.profileStatus, ServerStatus.checkFailed);
       await connection.signIn({});
@@ -1718,7 +1718,7 @@ void main() {
       await expectLater(
         first.saveServer('https://other.example', utf8.encode('{}')),
         throwsA(
-          isA<PlatformException>().having(
+          isA<AccountFailure>().having(
             (error) => error.code,
             'code',
             'server_origin_mismatch',
@@ -1728,7 +1728,7 @@ void main() {
       storage.writeErrors.add(StateError('write failed'));
       await expectLater(
         first.saveServer(origin, utf8.encode('{}')),
-        throwsA(isA<PlatformException>()),
+        throwsA(isA<AccountFailure>()),
       );
       expect(storage.profile, credential);
       expect(first.origin, origin);

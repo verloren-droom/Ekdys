@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -105,11 +104,11 @@ class _DirectoryState extends State<_Directory> {
         context,
         s,
         switch (error) {
-          PlatformException(code: 'user_directory_unavailable') =>
+          AccountFailure(code: 'user_directory_unavailable') =>
             s.serverUsersUnavailable,
-          PlatformException(code: 'account_connection_failed') =>
+          AccountFailure(code: 'account_connection_failed') =>
             s.registrationMailConnectionFailed,
-          PlatformException(code: 'account_management_timeout') =>
+          AccountFailure(code: 'account_management_timeout') =>
             s.accountManagementTimeout,
           _ => s.accountManagementFailed,
         },

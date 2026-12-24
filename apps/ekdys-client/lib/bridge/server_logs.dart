@@ -75,7 +75,7 @@ extension ServerLogQueries on ServerManagement {
               when reply.length == 3 &&
                   removed >= 0 &&
                   removed < review.count) {
-            throw PlatformException(code: 'management_log_cleanup_unknown');
+            throw const AccountFailure(code: 'management_log_cleanup_unknown');
           }
           if (reply['state'] != 'logs-cleared' ||
               reply['removed'] != review.count ||
@@ -110,9 +110,9 @@ extension ServerLogQueries on ServerManagement {
             'retryAfterMs': final int wait,
           }
           when reply.length == 3 && wait > 0) {
-        throw PlatformException(
+        throw AccountFailure(
           code: 'management_rate_limited',
-          details: Duration(milliseconds: wait),
+          retryAfter: Duration(milliseconds: wait),
         );
       }
       if (current != null &&

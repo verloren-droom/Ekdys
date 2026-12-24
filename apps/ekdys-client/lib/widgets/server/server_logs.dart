@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -152,10 +151,10 @@ class _ServerLogsState extends State<ServerLogs> {
 
   String _readError(Exception error, String fallback) {
     final s = widget.strings;
-    if (error is! PlatformException) return fallback;
+    if (error is! AccountFailure) return fallback;
     switch (error.code) {
       case 'management_rate_limited':
-        if (error.details case final Duration delay) _retryAfter = delay;
+        if (error.retryAfter case final delay?) _retryAfter = delay;
         return s.logRateLimited;
       case 'management_log_expired':
         return s.logExpired;
@@ -304,7 +303,7 @@ class _ServerLogsState extends State<ServerLogs> {
       setState(() => _loading = true);
       refresh = await _management.clearLogs(filter, review) == true;
       if (!refresh) _error = s.accountManagementFailed;
-    } on PlatformException catch (error) {
+    } on AccountFailure catch (error) {
       _error = switch (error.code) {
         'management_log_changed' => s.logChanged,
         'management_log_cleanup_unknown' => s.logCleanupUnknown,

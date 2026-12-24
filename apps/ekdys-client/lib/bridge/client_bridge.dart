@@ -4,7 +4,6 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
-import 'package:flutter/services.dart' show PlatformException;
 
 import '../account/account_capability.dart';
 import '../attachment_metadata.dart';
@@ -733,8 +732,6 @@ class ClientBridge extends ChangeNotifier {
       }
       return null;
     } on CliOperationError catch (failure) {
-      return failure.code;
-    } on PlatformException catch (failure) {
       return failure.code;
     } catch (_) {
       return 'gui_permission_state_unavailable';

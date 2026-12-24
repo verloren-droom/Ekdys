@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
 import '../account/account_avatar.dart';
 import '../account/account_capability.dart';
+import '../account/account_failure.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../platform/account_platform.dart';
@@ -18,6 +18,8 @@ import 'plugin_metadata.dart';
 import 'registration_mail_template.dart';
 import 'server_announcement.dart';
 import 'server_plugin_selection.dart';
+
+export '../account/account_failure.dart';
 
 part 'account_devices.dart';
 part 'account_history.dart';
@@ -64,6 +66,7 @@ class ProfileModeration {
   final int _avatarWait, _nicknameWait;
   final String? submission;
   final _elapsed = Stopwatch()..start();
+  static final _states = ProfileReviewState.values.asNameMap();
   int get avatarWait =>
       (_avatarWait - _elapsed.elapsed.inSeconds).clamp(0, _avatarWait);
   int get nicknameWait =>
@@ -82,14 +85,15 @@ class ProfileModeration {
             aw <= 60 &&
             nw >= 0 &&
             nw <= 60 &&
-            {'none', 'published', 'rejected'}.contains(nickname) &&
+            _states.containsKey(avatar) &&
+            const {'none', 'published', 'rejected'}.contains(nickname) &&
             (avatar == 'pending'
                 ? submission is String &&
                       RegExp(r'^[0-9a-f]{32}$').hasMatch(submission)
                 : submission == null)) {
       return ProfileModeration._(
-        ProfileReviewState.values.byName(avatar),
-        ProfileReviewState.values.byName(nickname),
+        _states[avatar]!,
+        _states[nickname]!,
         aw,
         nw,
         submission as String?,
@@ -311,7 +315,7 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<void> _forgetNativeLogin(RecentLogin login) async {
     if (supported) {
-      await _platform.invokeMethod<void>('forgetRecentLogin', {
+      await _platform.request(AccountOperation.forgetRecentLogin, {
         'id': login.account,
         'digest': login.digest,
       });
@@ -476,7 +480,7 @@ final class AccountConnection extends ChangeNotifier {
       if (_disposed || session != owner) return;
       final selection = configuration.selection;
       if (origin != null && selection.reference.origin != origin) {
-        throw PlatformException(code: 'server_origin_mismatch');
+        throw const AccountFailure(code: 'server_origin_mismatch');
       }
       final same = owner != null && _configuration!.sameServer(configuration);
       if (confirm != null) {
@@ -493,7 +497,9 @@ final class AccountConnection extends ChangeNotifier {
         try {
           if (owner != null && session == owner) await _close();
         } on Exception {
-          throw PlatformException(code: 'server_profile_replaced_close_failed');
+          throw const AccountFailure(
+            code: 'server_profile_replaced_close_failed',
+          );
         } finally {
           if (!_disposed) _applyConfiguration(configuration);
         }
@@ -571,11 +577,7 @@ final class AccountConnection extends ChangeNotifier {
     await _runProfile((_) async {
       if (supported &&
           (hasAccountProfile || _profileStatus == ServerStatus.restoreFailed)) {
-        try {
-          await _platform.invokeMethod<void>('forgetLogin');
-        } on MissingPluginException {
-          // This adapter has no persisted login.
-        }
+        await _platform.request(AccountOperation.forgetLogin);
       }
       if (_disposed) return;
       if (_selection case final selection?) {
@@ -614,7 +616,7 @@ final class AccountConnection extends ChangeNotifier {
       if (_disposed) return;
       await write();
     } on Object {
-      throw PlatformException(code: 'server_profile_store_failed');
+      throw const AccountFailure(code: 'server_profile_store_failed');
     } finally {
       if (identical(_profileWrites[_preferences], done.future)) {
         _profileWrites[_preferences] = null;
@@ -646,7 +648,7 @@ final class AccountConnection extends ChangeNotifier {
       } on CliOperationError catch (error) {
         if (error.code == 'gui_request_cancelled') check.cancel();
         if (check.cancelled) return false;
-        throw PlatformException(code: error.code);
+        throw AccountFailure(code: error.code);
       } finally {
         if (checking && _profileStatus == ServerStatus.checking) {
           _profileStatus = check.cancelled
@@ -689,7 +691,9 @@ final class AccountConnection extends ChangeNotifier {
         ? configuration.entries[ServerEntry.administrator]
         : null;
     return _begin(
-      administrator ? 'signInAdministrator' : 'signIn',
+      administrator
+          ? AccountOperation.signInAdministrator
+          : AccountOperation.signIn,
       selection,
       {
         ...labels,
@@ -716,7 +720,7 @@ final class AccountConnection extends ChangeNotifier {
     if (sharedServerProfile && id == null) {
       try {
         if (!await recheckConnection()) return false;
-      } on PlatformException {
+      } on AccountFailure {
         return false;
       } on FormatException {
         return false;
@@ -731,14 +735,14 @@ final class AccountConnection extends ChangeNotifier {
     }
     try {
       return await _begin(
-        administratorProfile ? 'resumeAdministrator' : 'resume',
+        administratorProfile
+            ? AccountOperation.resumeAdministrator
+            : AccountOperation.resume,
         selection,
         labels,
         administratorProfile ? _acceptAdministrator : _acceptOrdinaryAccount,
       );
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
+    } on AccountFailure {
       return false;
     }
   }
@@ -756,7 +760,7 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<bool> _begin(
-    String method,
+    AccountOperation operation,
     _ServerSelection selection,
     Map<String, Object> fields,
     void Function(Object) accept, {
@@ -785,7 +789,7 @@ final class AccountConnection extends ChangeNotifier {
       if (_backgroundRead case final read?) await read.future;
       if (_platform.cancelling case final cancellation?) await cancellation;
       if (_disposed || _attempt != attempt || session != previous) return false;
-      final response = await _platform.invokeMethod<Object>(method, {
+      final response = await _platform.request(operation, {
         ...fields,
         'connectionSha256': selection.reference.digest,
         'publicProfile': selection.profile,
@@ -804,9 +808,7 @@ final class AccountConnection extends ChangeNotifier {
         return false;
       }
       final promoted =
-          administratorSelection != null &&
-          response is Map &&
-          response['role'] == 'administrator';
+          administratorSelection != null && response['role'] == 'administrator';
       final accepted = promoted ? administratorSelection : selection;
       if (promoted) {
         _acceptAdministrator(response);
@@ -851,7 +853,7 @@ final class AccountConnection extends ChangeNotifier {
       if (configuration.stored != previous?.stored) {
         try {
           await _storeConfiguration(configuration);
-        } on PlatformException {
+        } on AccountFailure {
           if (session == attempt) {
             _sessionStorageIssue ??= SessionStorageIssue.unavailable;
           }
@@ -921,14 +923,14 @@ final class AccountConnection extends ChangeNotifier {
     if (administrator && selection != null) {
       return _withNativeChannel(() async {
         if (session != owner) return;
-        await _platform.invokeMethod<void>('signOut', {
+        await _platform.request(AccountOperation.signOut, {
           'connectionSha256': selection.reference.digest,
           'publicProfile': selection.profile,
         });
         if (session == owner) await close();
       });
     }
-    await _ordinaryRequest('signOut', (response) {
+    await _ordinaryRequest(AccountOperation.signOut, (response) {
       _validateTraffic(response);
       _clearSession();
       return true;
@@ -940,17 +942,24 @@ final class AccountConnection extends ChangeNotifier {
     if (owner == null || administrator || busy) return false;
     final attempt = _attempt;
     return _withNativeChannel(() async {
-      final changed = await _platform.invokeMethod<bool>('changePassword', {
-        ...labels,
-        'attempt': owner,
-      });
-      // A confirmed rotation can end its own session before the method returns.
-      return _attempt == attempt && changed == true;
+      if (session != owner) return false;
+      try {
+        final changed = await _platform.changePassword(owner, labels);
+        // A confirmed rotation can end its own session before the method returns.
+        return _attempt == attempt && changed;
+      } on AccountFailure catch (error) {
+        if (_attempt != attempt) return false;
+        if (session == owner &&
+            error.code == 'account_password_change_unknown') {
+          await close();
+        }
+        rethrow;
+      }
     });
   }
 
   Future<bool> checkSession() async {
-    return await _ordinaryRequest('checkSession', (response) {
+    return await _ordinaryRequest(AccountOperation.checkSession, (response) {
           _validateTraffic(response);
           return true;
         }) ??
@@ -981,7 +990,11 @@ final class AccountConnection extends ChangeNotifier {
     final current = session;
     if (current == null || administrator || busy) return null;
     return _withNativeChannel(() async {
-      final value = await _platform.invokeMethod<Map>('announcement', request);
+      if (session != current) return null;
+      final value = await _platform.request(
+        AccountOperation.announcement,
+        request,
+      );
       return session == current ? value : null;
     });
   }
@@ -1023,30 +1036,28 @@ final class AccountConnection extends ChangeNotifier {
       if (session != owner) {
         throw const CliOperationError('account_workspace_unavailable');
       }
+      final action = operation == 'action';
       try {
         final raw = await _platform
-            .invokeMethod<String>('workspace', {
-              'attempt': owner,
-              'request': request,
-            })
+            .workspace(owner, request)
             .timeout(_nativeReplyTimeout);
         if (_disposed || session != owner || raw == null) {
-          throw const CliOperationError('account_workspace_unavailable');
+          throw AccountFailure(
+            code: action
+                ? 'account_workspace_unknown'
+                : 'account_workspace_unavailable',
+          );
         }
         return decodeBoundedObject(raw, maxBytes: 16384, maxDepth: 12);
-      } on TimeoutException {
-        throw CliOperationError(
-          request['operation'] == 'action'
-              ? 'account_workspace_unknown'
-              : 'account_workspace_transport',
-        );
-      } on PlatformException catch (error) {
-        throw CliOperationError(switch (error.code) {
-          'account_workspace_unavailable' ||
-          'account_workspace_unknown' ||
-          'gui_permission_state_unavailable' => error.code,
-          _ when request['operation'] == 'action' =>
-            'account_workspace_unknown',
+      } on Exception catch (error) {
+        throw CliOperationError(switch (error) {
+          AccountFailure(
+            code: 'account_workspace_unavailable' ||
+                'account_workspace_unknown' ||
+                'gui_permission_state_unavailable',
+          ) =>
+            error.code,
+          _ when action => 'account_workspace_unknown',
           _ => 'account_workspace_transport',
         });
       }
@@ -1054,19 +1065,24 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<T?> _ordinaryRequest<T>(
-    String method,
-    FutureOr<T> Function(Object? response) accept, {
+    AccountOperation operation,
+    T Function(Map? response) accept, {
     Object? argument,
-  }) async {
+  }) => _ordinary((owner) async {
+    final response = await _platform.request(operation, argument);
+    return session == owner ? accept(response) : null;
+  });
+
+  Future<T?> _ordinary<T>(Future<T?> Function(int owner) run) async {
     final owner = session;
     if (owner == null || administrator || busy) return null;
+    final attempt = _attempt;
     return _withNativeChannel(() async {
       if (session != owner) return null;
       try {
-        final response = await _platform.invokeMethod<Object>(method, argument);
-        if (session != owner) return null;
-        return await accept(response);
+        return await run(owner);
       } catch (_) {
+        if (_attempt != attempt) return null;
         if (session == owner) await close();
         rethrow;
       }
@@ -1074,10 +1090,11 @@ final class AccountConnection extends ChangeNotifier {
   }
 
   Future<bool> refreshProfile() async {
-    return await _ordinaryRequest('profile', _acceptProfile) ?? false;
+    return await _ordinary((_) => _platform.withProfile(_acceptProfile)) ??
+        false;
   }
 
-  Future<bool> _acceptProfile(Object? response) async {
+  Future<bool> _acceptProfile(Map response) async {
     if (response
         case {
           'nickname': final String saved,
@@ -1112,7 +1129,9 @@ final class AccountConnection extends ChangeNotifier {
     if (administrator) return null;
     AccountAvatarImage.validate(pixels);
     final owner = session;
-    final submission = await _ordinaryRequest('setAvatar', (response) {
+    final submission = await _ordinaryRequest(AccountOperation.setAvatar, (
+      response,
+    ) {
       if (response
           case {'published': final bool? published, 'traffic': final traffic}
           when response.length == 2) {
@@ -1133,15 +1152,15 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<bool> setNickname(String value) async {
     if (!validNickname(value)) return false;
-    return _editProfile('setNickname', value);
+    return _editProfile(AccountOperation.setNickname, value);
   }
 
   Future<bool> withdrawAvatar(String submission) async {
     if (moderation?.submission != submission) return false;
-    return _editProfile('withdrawAvatar', submission);
+    return _editProfile(AccountOperation.withdrawAvatar, submission);
   }
 
-  Future<bool> _editProfile(String method, String value) async {
+  Future<bool> _editProfile(AccountOperation method, String value) async {
     final owner = session;
     final accepted = await _ordinaryRequest(method, (response) {
       if (response

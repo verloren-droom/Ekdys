@@ -33,7 +33,7 @@ void main() {
       'userDirectory': true,
     };
     final unknown = throwsA(
-      isA<PlatformException>().having(
+      isA<AccountFailure>().having(
         (error) => error.code,
         'code',
         'account_management_unknown',
@@ -881,7 +881,7 @@ void main() {
         await expectLater(
           management.fileTransferPolicy(update: update),
           throwsA(
-            isA<PlatformException>().having(
+            isA<AccountFailure>().having(
               (error) => error.code,
               'code',
               'file_transfer_policy_changed',
