@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'platform/attachment_file.dart';
 import 'sha256.dart';
 
 const attachmentPartBytes = 1152;
@@ -41,7 +41,7 @@ final class AttachmentContent {
   _AttachmentSnapshot? _owned;
   _AttachmentSnapshot get _snapshot => _owned!;
   final int size;
-  RandomAccessFile? _reader;
+  AttachmentReader? _reader;
   Future<void>? _closing;
   bool get isOpen => _closing == null;
   int _readers = 0;
@@ -72,14 +72,16 @@ final class AttachmentContent {
     required bool Function() current,
   }) async {
     if (!current()) throw const FormatException('attachment_expired');
-    if (length != null && (length < 1 || (limit != null && length > limit))) {
+    if ((limit != null && limit < 1) ||
+        (length != null && (length < 1 || (limit != null && length > limit)))) {
       throw const FormatException('attachment_file_size');
     }
     final hash = Sha256Accumulator();
     _EncryptedBlocks? storage;
     var total = 0;
     var used = 0;
-    final buffer = Uint8List(min(length ?? blockBytes, blockBytes));
+    final capacity = min(length ?? limit ?? blockBytes, blockBytes);
+    var buffer = Uint8List(length == null ? 0 : capacity);
     var retained = false;
     try {
       await for (final chunk in chunks) {
@@ -89,11 +91,18 @@ final class AttachmentContent {
           throw const FormatException('attachment_file_size');
         }
         total += chunk.length;
+        // Unknown lengths grow with the input, up to a single transfer block.
+        if (buffer.length < capacity && total > buffer.length) {
+          final next = Uint8List(min(capacity, max(total, buffer.length * 2)));
+          next.setRange(0, used, buffer);
+          buffer.fillRange(0, used, 0);
+          buffer = next;
+        }
         var offset = 0;
         while (offset < chunk.length) {
           if (used == buffer.length) {
             storage ??= await _EncryptedBlocks.create();
-            await storage.append(buffer);
+            await storage.append(buffer, current);
             if (!current()) throw const FormatException('attachment_expired');
             used = 0;
           }
@@ -110,17 +119,17 @@ final class AttachmentContent {
       }
       final digest = hash.finish();
       if (storage == null) {
-        retained = true;
+        retained = used == buffer.length;
         return AttachmentContent._(
           _AttachmentSnapshot(
-            Uint8List.sublistView(buffer, 0, used),
+            retained ? buffer : buffer.sublist(0, used),
             null,
             total,
             digest,
           ),
         );
       }
-      await storage.append(Uint8List.sublistView(buffer, 0, used));
+      await storage.append(Uint8List.sublistView(buffer, 0, used), current);
       await storage.seal();
       if (!current()) throw const FormatException('attachment_expired');
       return AttachmentContent._(
@@ -157,7 +166,7 @@ final class AttachmentContent {
         return;
       }
       final storage = _snapshot.storage!;
-      final reader = await storage.file.open();
+      final reader = await storage.file.openReader();
       try {
         for (var offset = 0; offset < size; offset += blockBytes) {
           if (!isOpen) throw StateError('attachment_closed');
@@ -206,11 +215,13 @@ final class AttachmentContent {
       if (!isOpen) throw const FormatException('attachment_expired');
       if (_lastOffset != offset) {
         final storage = _snapshot.storage!;
-        final reader = _reader ??= await storage.file.open();
-        final block = await storage.readAt(
+        final reader = _reader ??= await storage.file.openReader();
+        if (!isOpen) throw const FormatException('attachment_expired');
+        final block = await storage.read(
           reader,
           offset,
           min(blockBytes, size - offset),
+          seek: true,
         );
         if (!isOpen) {
           block.fillRange(0, block.length, 0);
@@ -275,29 +286,19 @@ final class AttachmentContent {
 
 /// One ephemeral key per snapshot. No names, digests or key material on disk.
 final class _EncryptedBlocks {
-  _EncryptedBlocks(this.file, this._key, this._writer);
+  _EncryptedBlocks(this.file, this._key);
 
   static final _cipher = Xchacha20.poly1305Aead();
-  final File file;
+  final AttachmentFile file;
   final SecretKey _key;
-  RandomAccessFile? _writer;
   int _offset = 0;
 
   static Future<_EncryptedBlocks> create() async {
     final key = await _cipher.newSecretKey();
-    Directory? directory;
     try {
-      directory = await Directory.systemTemp.createTemp('ekdys-attachment-');
-      final file = File('${directory.path}/blocks');
-      await file.create(exclusive: true);
-      return _EncryptedBlocks(
-        file,
-        key,
-        await file.open(mode: FileMode.writeOnlyAppend),
-      );
+      return _EncryptedBlocks(await AttachmentFile.create(), key);
     } catch (_) {
       key.destroy();
-      await directory?.delete(recursive: true);
       rethrow;
     }
   }
@@ -305,46 +306,35 @@ final class _EncryptedBlocks {
   Uint8List _position(int offset) =>
       (ByteData(8)..setUint64(0, offset)).buffer.asUint8List();
 
-  Future<void> append(Uint8List bytes) async {
+  Future<void> append(Uint8List bytes, bool Function() current) async {
+    if (!current()) throw const FormatException('attachment_expired');
     final box = await _cipher.encrypt(
       bytes,
       secretKey: _key,
       aad: _position(_offset),
     );
-    await _writer!.writeFrom(box.concatenation());
+    if (!current()) throw const FormatException('attachment_expired');
+    await file.append(box.concatenation());
     _offset += bytes.length;
   }
 
-  Future<void> seal() async {
-    final writer = _writer;
-    _writer = null;
-    await writer?.close();
-  }
-
-  Future<Uint8List> readAt(
-    RandomAccessFile reader,
-    int offset,
-    int length,
-  ) async {
-    final overhead = _cipher.nonceLength + _cipher.macAlgorithm.macLength;
-    await reader.setPosition(
-      offset + offset ~/ AttachmentContent.blockBytes * overhead,
-    );
-    return read(reader, offset, length);
-  }
+  Future<void> seal() => file.seal();
 
   Future<Uint8List> read(
-    RandomAccessFile reader,
+    AttachmentReader reader,
     int offset,
-    int length,
-  ) async {
+    int length, {
+    bool seek = false,
+  }) async {
     final nonce = _cipher.nonceLength;
     final mac = _cipher.macAlgorithm.macLength;
-    final expected = nonce + length + mac;
-    final data = await reader.read(expected);
-    if (data.length != expected) {
-      throw const FormatException('attachment_incomplete');
-    }
+    final overhead = nonce + mac;
+    final data = await reader.read(
+      length + overhead,
+      position: seek
+          ? offset + offset ~/ AttachmentContent.blockBytes * overhead
+          : null,
+    );
     final box = SecretBox.fromConcatenation(
       data,
       nonceLength: nonce,
@@ -361,10 +351,6 @@ final class _EncryptedBlocks {
 
   Future<void> close() async {
     _key.destroy();
-    try {
-      await seal();
-    } finally {
-      await file.parent.delete(recursive: true);
-    }
+    await file.close();
   }
 }

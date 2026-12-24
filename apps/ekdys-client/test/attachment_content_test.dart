@@ -44,6 +44,59 @@ void main() {
   );
 
   test(
+    'unknown length keeps only the received bytes and wipes them on release',
+    () async {
+      for (final limit in [null, 13, block * 2]) {
+        final content = await capture(
+          Stream.fromIterable([fixture(2), fixture(7)]),
+          limit: limit,
+        );
+        final view = content.bytes!;
+        try {
+          expect(view, [...fixture(2), ...fixture(7)]);
+          expect(view.buffer.lengthInBytes, content.size);
+          expect(temp.listSync(), isEmpty);
+        } finally {
+          await content.close();
+        }
+        expect(view, everyElement(0));
+      }
+    },
+  );
+
+  test(
+    'an empty allowance rejects the selection before reading the source',
+    () async {
+      var reads = 0;
+      Stream<Uint8List> input() async* {
+        reads++;
+        yield fixture(1);
+      }
+
+      for (final limit in [0, -1]) {
+        await expectLater(
+          capture(input(), limit: limit),
+          throwsFormatException,
+        );
+      }
+      expect(reads, 0);
+    },
+  );
+
+  test('eviction before a read rejects the lost source and still closes the snapshot', () async {
+    final content = await capture(Stream.value(fixture(block + 1)));
+    await temp.listSync().single.delete(recursive: true);
+    try {
+      await expectLater(content.readAt(0, 1), throwsFormatException);
+      await expectLater(content.blocks().drain<void>(), throwsFormatException);
+    } finally {
+      await content.close();
+    }
+    expect(content.isOpen, isFalse);
+    expect(temp.listSync(), isEmpty);
+  });
+
+  test(
     'memory blocks borrow just the selected range and stay read-only',
     () async {
       final bytes = fixture(2 * block + 12);

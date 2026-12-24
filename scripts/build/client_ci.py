@@ -150,7 +150,7 @@ def main():
         run_flutter_tests(flutter, 'test/bundled_cli_process_test.dart', 'test/platform_adapters_test.dart',
                           'test/server_profile_test.dart', 'test/account_channel_test.dart',
                           'test/https_request_test.dart', 'test/device_channel_test.dart',
-                          'test/release_transport_test.dart',
+                          'test/release_transport_test.dart', 'test/attachment_content_test.dart',
                           'test/control_theme_test.dart', 'test/theme_variants_test.dart',
                           'test/selected_file_test.dart', 'test/file_export_test.dart', execute=partial(run, cwd=APP))
     if args.platform in ('linux', 'windows'):
