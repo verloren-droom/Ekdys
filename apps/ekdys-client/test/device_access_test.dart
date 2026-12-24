@@ -291,7 +291,7 @@ globalThis.handle = ({event, granted}) => {
       addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
       final cancelled = access.perform('a', readTextFileOperation, 1000);
       await tester.pump();
-      expect(await access.cancel('a'), isTrue);
+      expect(await access.cancel(), isTrue);
       expect(await cancelled, {'status': 'cancelled'});
       reply.complete(choice);
       await tester.pump();

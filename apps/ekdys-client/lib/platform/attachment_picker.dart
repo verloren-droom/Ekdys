@@ -22,11 +22,14 @@ const _fileTypes = {
 
 Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
   while (current()) {
-    final bytes = await clientChannel.invokeMethod<Uint8List>(
+    final bytes = await clientChannel.invokeMethod<Object>(
       'readAttachmentSource',
       [source, AttachmentContent.blockBytes],
     );
     if (bytes == null) return;
+    if (bytes is! Uint8List) {
+      throw const FormatException('attachment_file_invalid');
+    }
     try {
       if (!current()) return;
       if (bytes.isEmpty) throw const FormatException('attachment_file_invalid');
@@ -38,7 +41,7 @@ Stream<Uint8List> _sourceBlocks(int source, bool Function() current) async* {
 }
 
 Future<List<LocalAttachment>> readAttachmentSources(
-  List<Object> results, {
+  List<Object?> results, {
   required int? maxBytes,
   required int maxCount,
   required List<String> formats,
@@ -71,7 +74,11 @@ Future<List<LocalAttachment>> readAttachmentSources(
           'name': final String name,
           'source': final int token,
         }) {
-          final size = (result as Map)['size'] as int?;
+          final size = switch ((result as Map)['size']) {
+            null => null,
+            final int value => value,
+            _ => throw const FormatException('attachment_selection_invalid'),
+          };
           try {
             files.add(
               await _captureSelection(
@@ -255,10 +262,10 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
   };
   if (supported.isEmpty) return [];
   final mimeTypes = supported.values.map((type) => type.$1).toSet().toList();
-  List<Object>? results;
+  Object? results;
   var native = true;
   try {
-    results = await clientChannel.invokeListMethod<Object>(
+    results = await clientChannel.invokeMethod<Object>(
       'selectAttachmentFiles',
       {'types': mimeTypes, 'maxCount': maxCount},
     );
@@ -266,8 +273,12 @@ Future<List<LocalAttachment>> selectAttachmentFiles({
     native = false;
   }
   if (native) {
+    if (results == null) return [];
+    if (results is! List) {
+      throw const FormatException('attachment_selection_invalid');
+    }
     return readAttachmentSources(
-      results ?? const [],
+      results,
       maxBytes: maxBytes,
       maxCount: maxCount,
       formats: imagesOnly

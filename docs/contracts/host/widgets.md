@@ -113,7 +113,7 @@
 
 会话视图可在一次同步回执中声明 `notificationAction`，引用当前 `actions` 中专用于 `client.notification.show` 的动作。客户端仅在已登录的当前工作区且用户授予该可选权限时，尝试交付这次提示。自动提示只复用已有系统许可，走相同的 CLI 请求、修订、有效期及执行复核。通知使用宿主固定提示。会话插件据同步结果识别新活动及免打扰，结果未知也消费本次提示。
 
-worker 从原按钮的 `event.deviceResult` 读取结果。成功时 `status` 为 `ok`，各项字段见下表。拒绝、取消、不可用、超时或失败时只有 `status`，依次为 `denied`、`cancelled`、`unavailable`、`timeout`、`failed`。剪贴板写入和系统通知还可能返回 `unknown`，插件不得自动重试。缺少插件授权由宿主在界面上提示。结果仅交给当前插件的 worker；插件保存或发送内容需另外取得对应权限。
+worker 从原按钮的 `event.deviceResult` 读取结果。成功时 `status` 为 `ok`，各项字段见下表。拒绝、取消、不可用、超时或失败时只有 `status`，依次为 `denied`、`cancelled`、`unavailable`、`timeout`、`failed`。发起剪贴板写入或系统通知后无法确认结果时返回 `unknown`，包括回执缺失或格式错误，插件不得自动重试。取消只针对本工作区持有的请求，重复取消共用一次清理。缺少插件授权由宿主在界面上提示。结果仅交给当前插件的 worker；插件保存或发送内容需另外取得对应权限。
 
 | 能力 | 成功结果及边界 |
 | --- | --- |

@@ -5,9 +5,9 @@ const clientChannel = MethodChannel('app.ekdys/client');
 /// Capability checks can fail closed. Commands and user selections must keep
 /// cancellation, missing methods and failures distinguishable.
 extension HostCapabilities on MethodChannel {
-  Future<T?> probe<T extends Object>(String method) async {
+  Future<T?> probe<T extends Object>(String method, [Object? argument]) async {
     try {
-      final result = await invokeMethod<Object>(method);
+      final result = await invokeMethod<Object>(method, argument);
       return result is T ? result : null;
     } on MissingPluginException {
       return null;

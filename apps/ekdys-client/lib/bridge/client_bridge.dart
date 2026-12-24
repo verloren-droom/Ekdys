@@ -12,6 +12,7 @@ import '../bounded_json.dart';
 import 'account_connection.dart';
 import 'cli_connection.dart';
 import 'device_access.dart';
+import 'device_request.dart';
 import 'https_request.dart';
 import 'plugin_attachments.dart';
 import 'plugin_library.dart';
@@ -71,7 +72,6 @@ class ClientBridge extends ChangeNotifier {
   )?
   confirmDevice;
   List<String> Function()? notificationLabels;
-  String? _deviceRequest;
   int _deviceGeneration = 0;
 
   int _httpsGeneration = 0;
@@ -83,12 +83,10 @@ class ClientBridge extends ChangeNotifier {
   void cancelDevice() {
     ++_deviceGeneration;
     cancelHttpsRequest();
-    final request = _deviceRequest;
-    _deviceRequest = null;
-    if (request != null) {
+    if (_devices.cancel() case final cleanup?) {
       final generation = _generation;
       unawaited(
-        _devices.cancel(request).then((finished) {
+        cleanup.then((finished) {
           if (!finished && !_disposed && _generation == generation) {
             error = 'device_cleanup_unconfirmed';
             _changed();
@@ -1518,8 +1516,6 @@ class ClientBridge extends ChangeNotifier {
     LocalExcerpt? excerpt,
     required void Function(bool) onInputResult,
   }) async {
-    final request = response['request'];
-    final limit = response['timeoutMs'];
     final https = capability == httpsRequestOperation;
     final control = arguments['action'];
     final argument = view?.input?.id == control
@@ -1530,46 +1526,19 @@ class ClientBridge extends ChangeNotifier {
         : capability == 'client.clipboard.write'
         ? view?.text
         : null;
-    final package = response['package'];
-    if (https &&
-        (text == null ||
-            package is! String ||
-            !RegExp(r'^[a-f0-9]{64}$').hasMatch(package))) {
-      throw const FormatException('device_request_invalid');
-    }
-    if (request is! String ||
-        !RegExp(r'^[a-f0-9]{32}$').hasMatch(request) ||
-        limit is! int ||
-        limit < 0 ||
-        limit > 45000 ||
-        response['text'] != text ||
-        response['widgetId'] != arguments['widgetId'] ||
-        response['revision'] != arguments['revision'] ||
-        response['capability'] != capability ||
-        !exactFields(response, {
-          'sequence',
-          'status',
-          'widgetId',
-          'revision',
-          'request',
-          'capability',
-          'timeoutMs',
-          if (text != null) 'text',
-          if (https) 'package',
-        })) {
-      throw const FormatException('device_request_invalid');
-    }
+    final request = DeviceRequest.read(
+      arguments,
+      response,
+      capability,
+      text,
+      elapsed,
+    );
     final confirm = confirmDevice;
     bool current() =>
         generation == _generation &&
         foreground == (https ? _httpsGeneration : _deviceGeneration);
     Future<Map<String, dynamic>> send(Map<String, dynamic> result) async {
-      final reply = await _request('action', {
-        for (final entry in arguments.entries)
-          if (entry.key != 'value' && entry.key != 'quote')
-            entry.key: entry.value,
-        'device': {'request': request, 'result': result},
-      });
+      final reply = await _request('action', request.reply(result));
       if (https &&
           arguments.containsKey('value') &&
           reply['status'] == 'view') {
@@ -1598,101 +1567,78 @@ class ClientBridge extends ChangeNotifier {
       bool authorize = false,
     }) async {
       if (!current()) return {'status': 'cancelled'};
-      if (remaining <= 0) return {'status': 'timeout'};
-      _deviceRequest = request;
-      try {
-        final result = await _devices.perform(
-          request,
-          capability,
-          remaining,
-          authorize: authorize,
-          passive: passive,
-          text: authorize ? null : text,
-          notification: !authorize && capability == notificationOperation
-              ? notificationLabels?.call()
-              : null,
-        );
-        if (!current()) {
-          return {
-            'status': !authorize && mayCommitDeviceOperation(capability)
-                ? 'unknown'
-                : 'cancelled',
-          };
-        }
-        return result;
-      } finally {
-        if (_deviceRequest == request) _deviceRequest = null;
+      final result = await _devices.perform(
+        request.id,
+        capability,
+        remaining,
+        authorize: authorize,
+        passive: passive,
+        text: authorize ? null : text,
+        notification: !authorize && capability == notificationOperation
+            ? notificationLabels?.call()
+            : null,
+      );
+      if (!current()) {
+        return {
+          'status': !authorize && mayCommitDeviceOperation(capability)
+              ? 'unknown'
+              : 'cancelled',
+        };
       }
+      return result;
     }
 
-    Duration remainingTime() => Duration(milliseconds: limit) - elapsed.elapsed;
-    final call = https ? _httpsSession.begin(remainingTime) : null;
+    const receiptReserve = Duration(milliseconds: 150);
+    Duration deviceTime() => request.remaining() - receiptReserve;
+
+    Future<Map<String, dynamic>> authorize() async {
+      final time = deviceTime();
+      if (time.inMilliseconds <= 0) return {'status': 'timeout'};
+      final available = await _devices
+          .available(capability)
+          .timeout(time, onTimeout: () => false);
+      if (!current()) return {'status': 'cancelled'};
+      final promptTime = deviceTime();
+      if (promptTime.inMilliseconds <= 0) return {'status': 'timeout'};
+      if (!available) return {'status': 'unavailable'};
+      if (!passive &&
+          (confirm == null ||
+              !await confirm(plugin, capability, text, promptTime))) {
+        return {'status': 'cancelled'};
+      }
+      return native(deviceTime().inMilliseconds, authorize: true);
+    }
+
+    final call = https ? _httpsSession.begin(request.remaining) : null;
     try {
       Map<String, dynamic> result = {'status': 'cancelled'};
-      if (call != null) {
-        if (current()) {
-          result = await call.prepare(
-            runtime.requestLauncher,
-            package as String,
-            text!,
-            arguments['value'] as String?,
-            httpsCredential,
-            excerpt,
-          );
-        }
-        if (!current()) result = call.interrupted;
-      } else if (current() && !await _devices.available(capability)) {
-        result = {'status': 'unavailable'};
-      } else if (current() &&
-          (passive ||
-              confirm != null &&
-                  await confirm(
-                    plugin,
-                    capability,
-                    text,
-                    Duration(
-                      milliseconds: (limit - elapsed.elapsedMilliseconds).clamp(
-                        0,
-                        limit,
-                      ),
-                    ),
-                  ))) {
-        result = await native(
-          limit - elapsed.elapsedMilliseconds - 150,
-          authorize: true,
-        );
+      if (current()) {
+        result = call == null
+            ? await authorize()
+            : await call.prepare(
+                runtime.requestLauncher,
+                request.package!,
+                text!,
+                arguments['value'] as String?,
+                httpsCredential,
+                excerpt,
+              );
       }
+      if (!current()) result = {'status': 'cancelled'};
       if (generation != _generation) return null;
       final timer = Stopwatch()..start();
       final ready = await send(result);
       if (generation != _generation) return null;
       if (ready['status'] != 'device_ready') return ready;
-      final remaining = ready['timeoutMs'];
-      if (result['status'] != 'authorized' ||
-          ready['request'] != request ||
-          ready['widgetId'] != arguments['widgetId'] ||
-          ready['revision'] != arguments['revision'] ||
-          remaining is! int ||
-          remaining < 0 ||
-          remaining > limit ||
-          !exactFields(ready, {
-            'sequence',
-            'status',
-            'widgetId',
-            'revision',
-            'request',
-            'timeoutMs',
-          })) {
+      if (result['status'] != 'authorized') {
         throw const FormatException('device_request_invalid');
       }
-      final authorized = Duration(milliseconds: remaining) - timer.elapsed;
+      final authorized = request.executionTime(ready, timer.elapsed);
       if (call != null) {
         result = current() ? await call.perform(authorized) : call.interrupted;
         if (!current()) result = call.interrupted;
       } else {
-        result = await native(
-          min(remainingTime().inMilliseconds, authorized.inMilliseconds) - 150,
-        );
+        result = await native((authorized - receiptReserve).inMilliseconds);
       }
       if (generation != _generation) return null;
       final completed = await send(result);
@@ -1833,7 +1779,11 @@ class ClientBridge extends ChangeNotifier {
 
   /// Leaving a workspace releases its Host without restarting the idle CLI.
   Future<void> stop() async {
-    await Future.wait<void>([?_httpsSession.closeActive(), _stopWorkspace()]);
+    await Future.wait<void>([
+      ?_httpsSession.closeActive(),
+      ?_devices.draining,
+      _stopWorkspace(),
+    ]);
   }
 
   Future<void> _stopWorkspace() async {
@@ -1951,7 +1901,11 @@ class ClientBridge extends ChangeNotifier {
         await stop();
       }
     } finally {
-      await Future.wait<void>([?_httpsSession.closeActive(), runtime.close()]);
+      await Future.wait<void>([
+        ?_httpsSession.closeActive(),
+        ?_devices.draining,
+        runtime.close(),
+      ]);
     }
   }
 
