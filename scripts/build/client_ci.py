@@ -173,9 +173,6 @@ def main():
         run([sys.executable, '-m', 'scripts.checks.client', 'android', '--flutter', flutter,
              '--ndk', str(args.ndk.resolve(strict=True)),
              *(['--android-unsigned'] if args.android_unsigned else [])], timeout=1200)
-        if not args.android_unsigned:
-            run(['./gradlew', ':app:testReleaseUnitTest', '-Ptarget-platform=android-arm64',
-                 '-Ptree-shake-icons=true'], cwd=APP / 'android')
         if args.android_unsigned:
             package = json.loads((ROOT / CLIENT_CHECKS_DIRECTORY / 'android-package.json').read_text())
             artifact = output / 'unsigned.apk'
@@ -188,6 +185,10 @@ def main():
             del receipt['apk']
             (output / 'candidate.json').write_text(json.dumps(receipt, indent=2) + '\n')
             return
+        # AGP 9 creates unit tests only for the tested build type (debug) by
+        # default. Enable the release task for this invocation and reuse the APK build.
+        run(['./gradlew', ':app:testReleaseUnitTest', '-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false',
+             '-Ptarget-platform=android-arm64', '-Ptree-shake-icons=true'], cwd=APP / 'android')
         artifact = output / PREVIEW_ASSETS['android']
         shutil.copy2(APP / 'build/app/outputs/flutter-apk/app-release.apk', artifact)
     else:

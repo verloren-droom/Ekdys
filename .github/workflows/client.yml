@@ -88,6 +88,7 @@ jobs:
             client-build.log
             .cache/client-checks/*.log
             .cache/client-checks/*.json
+            apps/ekdys-client/build/app/test-results/testReleaseUnitTest/TEST-*.xml
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
