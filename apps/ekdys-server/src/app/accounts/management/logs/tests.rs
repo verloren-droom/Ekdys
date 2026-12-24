@@ -33,6 +33,24 @@ fn event(generation: u64) -> Value {
            "code":"management_service_stopped","at":1797600000000_u64})
 }
 
+// Each query, preview or commit is a separate management request.
+fn request_deadline() -> Instant {
+    Instant::now() + std::time::Duration::from_secs(5)
+}
+
+fn query_logs(journal: &Journal, request: LogPage) -> Value {
+    let reply = journal.query(request, request_deadline());
+    assert_eq!(reply["state"], "logs", "{}", reply["code"]);
+    reply
+}
+
+fn preview_cleanup(journal: &mut Journal, filter: &management::LogFilter, count: usize) -> String {
+    let reply = journal.cleanup(filter, None, request_deadline(), &|| Ok(()));
+    assert_eq!(reply["state"], "log-cleanup-review", "{}", reply["code"]);
+    assert_eq!(reply["count"], count);
+    reply["review"].as_str().unwrap().to_owned()
+}
+
 #[test]
 fn an_oversized_event_never_creates_an_unreadable_page_or_sequence_gap() {
     let fixture = Fixture::new("oversized");
@@ -53,13 +71,7 @@ fn pages_survive_restart_and_remain_stable_during_new_writes() {
     let fixture = Fixture::new("restart");
     let mut journal = fixture.open(10);
     let latest = LogPage::default();
-    assert_eq!(
-        journal.query(
-            latest.clone(),
-            Instant::now() + std::time::Duration::from_secs(5)
-        )["page"],
-        0
-    );
+    assert_eq!(query_logs(&journal, latest.clone())["page"], 0);
     for i in 1..=90 {
         journal.append(event(i)).unwrap();
     }
@@ -78,7 +90,7 @@ fn pages_survive_restart_and_remain_stable_during_new_writes() {
     let mut query = latest;
     let mut generations = Vec::new();
     loop {
-        let reply = journal.query(query, Instant::now() + std::time::Duration::from_secs(5));
+        let reply = query_logs(&journal, query);
         management::response(&[0; 32], &reply, MAX_BYTES).unwrap();
         generations.extend(
             reply["entries"]
@@ -124,7 +136,7 @@ fn rotation_expires_cursors_and_damaged_pages_are_preserved() {
         ..Default::default()
     };
     assert_eq!(
-        journal.query(expired, Instant::now() + std::time::Duration::from_secs(5))["code"],
+        journal.query(expired, request_deadline())["code"],
         "management_log_expired"
     );
     let path = dir.join(format!("{}.enc", journal.last));
@@ -135,10 +147,7 @@ fn rotation_expires_cursors_and_damaged_pages_are_preserved() {
     journal.record(event(101));
     assert!(journal.write_failed);
     assert_eq!(
-        journal.query(
-            LogPage::default(),
-            Instant::now() + std::time::Duration::from_secs(5)
-        )["code"],
+        journal.query(LogPage::default(), request_deadline())["code"],
         UNAVAILABLE
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), sealed);
@@ -172,7 +181,6 @@ fn rotation_recovers_after_the_oldest_page_becomes_readable_again() {
 fn cleanup_matches_time_and_level_rechecks_preview_and_never_reuses_ids() {
     let fixture = Fixture::new("cleanup");
     let mut journal = fixture.open(10);
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let mut info = event(0);
     info["level"] = "info".into();
     journal.append(info).unwrap();
@@ -186,35 +194,34 @@ fn cleanup_matches_time_and_level_rechecks_preview_and_never_reuses_ids() {
         level: Some(management::LogLevel::Warn),
         query: "RESTART".into(),
     };
-    let first = journal.cleanup(&filter, None, deadline, &|| Ok(()));
-    assert_eq!(first["count"], 1);
+    let first = preview_cleanup(&mut journal, &filter, 1);
     journal.append(event(3)).unwrap();
-    let apply = |journal: &mut Journal, review: &Value| {
-        journal.cleanup(&filter, review["review"].as_str(), deadline, &|| Ok(()))
-    };
     assert_eq!(
-        apply(&mut journal, &first)["code"],
+        journal.cleanup(&filter, Some(&first), request_deadline(), &|| Ok(()))["code"],
         "management_log_changed"
     );
-    let latest = journal.cleanup(&filter, None, deadline, &|| Ok(()));
+    let latest = preview_cleanup(&mut journal, &filter, 2);
     let watch = LogPage {
         revision: Some(journal.revision),
         ..Default::default()
     };
     assert_eq!(
-        journal.query(watch.clone(), deadline),
+        journal.query(watch.clone(), request_deadline()),
         json!({"state":"logs-current"})
     );
     let mut different = filter.clone();
     different.query.clear();
     assert_eq!(
-        journal.cleanup(&different, latest["review"].as_str(), deadline, &|| Ok(()))["code"],
+        journal.cleanup(&different, Some(&latest), request_deadline(), &|| Ok(()))["code"],
         "management_log_changed"
     );
-    assert_eq!(apply(&mut journal, &latest)["removed"], 2);
-    assert_eq!(journal.query(watch, deadline)["state"], "logs");
+    assert_eq!(
+        journal.cleanup(&filter, Some(&latest), request_deadline(), &|| Ok(()))["removed"],
+        2
+    );
+    assert_eq!(journal.query(watch, request_deadline())["state"], "logs");
     journal.append(event(4)).unwrap();
-    let rows = journal.query(LogPage::default(), deadline);
+    let rows = query_logs(&journal, LogPage::default());
     assert_eq!(rows["entries"][0]["id"], "1.5");
     assert_eq!(rows["entries"].as_array().unwrap().len(), 3);
     assert_eq!(rows["entries"][1]["generation"], 2);
@@ -222,38 +229,59 @@ fn cleanup_matches_time_and_level_rechecks_preview_and_never_reuses_ids() {
 }
 
 #[test]
+fn expired_requests_leave_the_journal_and_cleanup_preview_unchanged() {
+    let fixture = Fixture::new("deadline");
+    let mut journal = fixture.open(2);
+    journal.append(event(1)).unwrap();
+    let request = LogPage::default();
+    let filter = &request.filter;
+    let before = query_logs(&journal, request.clone());
+    let review = preview_cleanup(&mut journal, filter, 1);
+
+    let expired = Instant::now();
+    let rejected = json!({"state":"rejected","code":"management_deadline"});
+    assert_eq!(journal.query(request.clone(), expired), rejected);
+    assert_eq!(journal.cleanup(filter, None, expired, &|| Ok(())), rejected);
+    assert_eq!(
+        journal.cleanup(filter, Some(&review), expired, &|| Ok(())),
+        rejected
+    );
+    assert_eq!(query_logs(&journal, request.clone()), before);
+    assert_eq!(
+        journal.cleanup(filter, Some(&review), request_deadline(), &|| Ok(())),
+        json!({"state":"logs-cleared","removed":1})
+    );
+}
+
+#[test]
 fn exact_search_and_full_cleanup_preserve_the_last_sequence() {
     let fixture = Fixture::new("exact");
     let mut journal = fixture.open(10);
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
     for i in 1..=60 {
         journal.append(event(i)).unwrap();
     }
     let mut request = LogPage::default();
     request.filter.query = "#1.1".into();
-    let result = journal.query(request.clone(), deadline);
+    let result = query_logs(&journal, request.clone());
     assert_eq!(result["entries"].as_array().unwrap().len(), 1);
     assert_eq!(result["entries"][0]["id"], "1.1");
     assert_eq!(result["more"], false);
     request.filter.query = format!("#{}.1", journal.last);
-    assert_eq!(journal.query(request.clone(), deadline)["more"], false);
+    assert_eq!(query_logs(&journal, request.clone())["more"], false);
     request.filter.query = "#".into();
-    assert_eq!(
-        journal.cleanup(&request.filter, None, deadline, &|| Ok(()))["count"],
-        0
-    );
+    preview_cleanup(&mut journal, &request.filter, 0);
     let all = management::LogFilter::default();
-    let review = journal.cleanup(&all, None, deadline, &|| Ok(()));
+    let review = preview_cleanup(&mut journal, &all, 60);
     let next = journal.read(journal.last).unwrap().1.sequence + 1;
     assert_eq!(
-        journal.cleanup(&all, review["review"].as_str(), deadline, &|| Ok(()))["removed"],
+        journal.cleanup(&all, Some(&review), request_deadline(), &|| Ok(()))["removed"],
         60
     );
     assert_eq!(journal.first, journal.last);
     journal.close().unwrap();
     let mut reopened = fixture.open(10);
     reopened.append(event(61)).unwrap();
-    let reply = reopened.query(LogPage::default(), deadline);
+    let reply = query_logs(&reopened, LogPage::default());
     assert_eq!(
         reply["entries"][0]["id"],
         format!("{}.{next}", journal.last)
@@ -296,12 +324,11 @@ fn interrupted_cleanup_reports_only_confirmed_removals() {
     for i in 1..=60 {
         journal.append(event(i)).unwrap();
     }
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let filter = management::LogFilter::default();
-    let review = journal.cleanup(&filter, None, deadline, &|| Ok(()));
+    let review = preview_cleanup(&mut journal, &filter, 60);
     let first_count = journal.read(1).unwrap().1.entries.len();
     let authorized = std::cell::Cell::new(true);
-    let result = journal.cleanup(&filter, review["review"].as_str(), deadline, &|| {
+    let result = journal.cleanup(&filter, Some(&review), request_deadline(), &|| {
         authorized
             .replace(false)
             .then_some(())
@@ -311,8 +338,5 @@ fn interrupted_cleanup_reports_only_confirmed_removals() {
     assert_eq!(result["removed"], first_count);
     journal.close().unwrap();
     let mut reopened = fixture.open(10);
-    assert_eq!(
-        reopened.cleanup(&filter, None, deadline, &|| Ok(()))["count"],
-        60 - first_count
-    );
+    preview_cleanup(&mut reopened, &filter, 60 - first_count);
 }
