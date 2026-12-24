@@ -1,7 +1,6 @@
 package com.benfach.ekdys.client
 
 import android.Manifest
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,22 +10,18 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
-import java.io.ByteArrayOutputStream
 import java.io.File
-import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private val attachmentSources by lazy { AttachmentSources(applicationContext.contentResolver) }
+    private val documents by lazy { DocumentPicker(this, attachmentSources) }
     private val attachmentExport = AttachmentExport(this)
     private val updateInstaller = ClientUpdateInstaller(this)
     private var devices: DeviceAccess? = null
@@ -52,22 +47,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private enum class Document(val mime: String, val limit: Int) {
-        PLUGIN_FILE("*/*", 10 * 1024 * 1024),
-        SERVER_PROFILE("application/json", 128 * 1024),
-        LOCAL_IMAGE("image/*", 2 * 1024 * 1024),
-        ATTACHMENT_FILE("*/*", 0),
-        PLUGIN_FOLDER("*/*", 0),
-        REVIEW("*/*", reviewedDocumentLimit),
-    }
-
-    private data class DocumentSelection(
-        val document: Document,
-        val result: MethodChannel.Result,
-        val maxCount: Int,
-        val selectedManifest: Uri?,
-    )
-    private var pendingDocument: DocumentSelection? = null
     private var pendingAttachmentPaste: MethodChannel.Result? = null
     private var pluginRuntime: PluginRuntime? = null
     private var account: AccountLogin? = null
@@ -92,6 +71,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ekdys/client")
             .setMethodCallHandler { call, result ->
                 if (attachmentSources.handle(call, result)) return@setMethodCallHandler
+                if (documents.handle(call, result)) return@setMethodCallHandler
                 if (attachmentExport.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "notificationPermission" -> {
@@ -135,34 +115,6 @@ class MainActivity : FlutterActivity() {
                         }
                         return@setMethodCallHandler
                     }
-                    "pluginDirectorySelection" -> {
-                        result.success("folder")
-                        return@setMethodCallHandler
-                    }
-                    "selectLocalPlugin", "selectLocalPluginFolder" -> {
-                        selectDocument(if (call.method == "selectLocalPlugin") Document.PLUGIN_FILE else Document.PLUGIN_FOLDER, result)
-                        return@setMethodCallHandler
-                    }
-                    "reviewedDocumentMode" -> return@setMethodCallHandler result.success("copy")
-                    "chooseReviewedDocument" -> return@setMethodCallHandler selectDocument(Document.REVIEW, result)
-                    "selectServerProfile" -> {
-                        selectDocument(Document.SERVER_PROFILE, result)
-                        return@setMethodCallHandler
-                    }
-                    "selectAttachmentFiles" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val mimeTypes = args?.get("types") as? List<*>
-                        val types = mimeTypes?.filterIsInstance<String>()
-                        val maxCount = args?.get("maxCount") as? Int
-                        if (args?.size == 2 && !types.isNullOrEmpty() &&
-                            types.size == mimeTypes.size && types.distinct().size == types.size &&
-                            types.all { it in attachmentTypes || it == "image/png" || it == "image/jpeg" } &&
-                            maxCount != null && maxCount in 1..4) {
-                            selectDocument(Document.ATTACHMENT_FILE, result, fileTypes = types.toTypedArray(),
-                                maxCount = maxCount)
-                        } else result.error("local_attachment_invalid", null, null)
-                        return@setMethodCallHandler
-                    }
                     "attachmentClipboardLimit" -> {
                         result.success(clipboardAttachmentLimit)
                         return@setMethodCallHandler
@@ -174,15 +126,6 @@ class MainActivity : FlutterActivity() {
                     }
                     "copyLocalAttachment" -> {
                         result.success(copyAttachment(call.arguments))
-                        return@setMethodCallHandler
-                    }
-                    "selectLocalImage" -> {
-                        val animation = call.arguments as? Boolean
-                        if (animation == null) {
-                            result.error("document_picker_invalid", null, null)
-                        } else {
-                            selectDocument(Document.LOCAL_IMAGE, result, animation)
-                        }
                         return@setMethodCallHandler
                     }
                     "installUpdate", "saveUpdate" -> updateInstaller.start(call, result)
@@ -322,13 +265,12 @@ class MainActivity : FlutterActivity() {
         pendingAttachmentPaste = result
         Thread {
             val type = try { contentResolver.getType(uri) } catch (_: Exception) { null }
-            val image = type == "image/png" || type == "image/jpeg"
-            val file = attachmentTypes.contains(type)
-            val metadata = if (image || file) attachmentSources.describe(uri) else null
+            val supported = type in attachmentMimeTypes
+            val metadata = if (supported) attachmentSources.describe(uri) else null
             runOnUiThread {
                 if (pendingAttachmentPaste === result) {
                     pendingAttachmentPaste = null
-                    if (!hasWindowFocus() || (!image && !file)) result.success(null)
+                    if (!hasWindowFocus() || !supported) result.success(null)
                     else if (metadata == null) result.error("local_attachment_invalid", null, null)
                     else result.success(attachmentSources.register(uri, metadata))
                 }
@@ -336,225 +278,12 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
-    private val attachmentTypes = arrayOf("text/plain", "text/csv", "application/json", "application/pdf", "audio/mp4", "video/mp4")
-
-    private fun displayName(uri: Uri): String? = try {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0)?.takeIf { name -> name.length in 1..64 } else null
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun readDocumentBytes(uri: Uri, limit: Int): ByteArray? {
-        return try {
-            contentResolver.openAssetFileDescriptor(uri, "r")?.use { file ->
-                val length = file.length
-                if (length < 0) {
-                    return@use file.createInputStream().use { input ->
-                        val output = ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            require(count > 0 && count <= limit - output.size())
-                            output.write(buffer, 0, count)
-                        }
-                        require(output.size() > 0)
-                        output.toByteArray()
-                    }
-                }
-                require(length in 1..limit.toLong())
-                file.createInputStream().use { input ->
-                    val output = ByteArray(length.toInt())
-                    var offset = 0
-                    while (offset < output.size) {
-                        val count = input.read(output, offset, output.size - offset)
-                        require(count > 0)
-                        offset += count
-                    }
-                    require(input.read() == -1)
-                    output
-                }
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun selectDocument(
-        document: Document,
-        result: MethodChannel.Result,
-        allowAnimation: Boolean = false,
-        fileTypes: Array<String> = emptyArray(),
-        maxCount: Int = 1,
-        selectedManifest: Uri? = null,
-    ) {
-        if (pendingDocument != null) {
-            result.error("document_picker_busy", null, null)
-            return
-        }
-        pendingDocument = DocumentSelection(document, result, maxCount, selectedManifest)
-        try {
-            val intent = if (document == Document.PLUGIN_FOLDER) {
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).also {
-                    if (selectedManifest != null && Build.VERSION.SDK_INT >= 26) {
-                        it.putExtra(DocumentsContract.EXTRA_INITIAL_URI, selectedManifest)
-                    }
-                }
-            } else Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(document.mime)
-            if (document == Document.PLUGIN_FILE) {
-                intent.putExtra(Intent.EXTRA_MIME_TYPES,
-                    arrayOf("application/gzip", "application/x-gzip", "application/json", "application/octet-stream"))
-            }
-            if (document == Document.LOCAL_IMAGE) {
-                val types = if (allowAnimation) arrayOf("image/png", "image/jpeg", "image/gif")
-                    else arrayOf("image/png", "image/jpeg")
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, types)
-            }
-            if (document == Document.ATTACHMENT_FILE) {
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, fileTypes)
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxCount > 1)
-            }
-            startActivityForResult(intent, ActivityRequest.SELECT_DOCUMENT.code)
-        } catch (_: Exception) {
-            pendingDocument = null
-            result.error("document_picker_unavailable", null, null)
-        }
-    }
-
     @Deprecated("Activity results are owned by native system prompts")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (updateInstaller.selected(requestCode, resultCode, data)) return
         if (attachmentExport.selected(requestCode, resultCode, data)) return
-        if (requestCode == ActivityRequest.SELECT_DOCUMENT.code) {
-            val selection = pendingDocument ?: return
-            val (document, pending) = selection
-            if (resultCode != Activity.RESULT_OK) {
-                pendingDocument = null
-                pending.success(null)
-                return
-            }
-            if (document == Document.ATTACHMENT_FILE) {
-                val clip = data?.clipData
-                if (clip != null && clip.itemCount > selection.maxCount) {
-                    pendingDocument = null
-                    pending.error("attachment_count_exceeded", null, null)
-                    return
-                }
-                val uris = if (clip == null) listOfNotNull(data?.data)
-                    else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
-                if (uris.isEmpty() || (clip != null && uris.size != clip.itemCount) ||
-                    uris.any { it.scheme != "content" } || uris.distinct().size != uris.size) {
-                    pendingDocument = null
-                    pending.error("local_attachment_invalid", null, null)
-                    return
-                }
-                Thread {
-                    val files = uris.map { attachmentSources.describe(it) }
-                    runOnUiThread {
-                        if (pendingDocument !== selection) return@runOnUiThread
-                        pendingDocument = null
-                        if (files.any { it == null }) pending.error("local_attachment_invalid", null, null)
-                        else pending.success(uris.mapIndexed { index, uri ->
-                            attachmentSources.register(uri, files[index]!!)
-                        })
-                    }
-                }.start()
-                return
-            }
-            val uri = data?.data
-            if (uri?.scheme != "content") {
-                pendingDocument = null
-                pending.success(null)
-                return
-            }
-            Thread {
-                if (document == Document.PLUGIN_FILE || document == Document.PLUGIN_FOLDER) {
-                    val name = if (document == Document.PLUGIN_FILE) displayName(uri) else "plugin.json"
-                    val files = when {
-                        document == Document.PLUGIN_FOLDER -> readPluginFolder(uri, selection.selectedManifest)
-                        name?.endsWith(".tar.gz", ignoreCase = true) == true ||
-                            name?.endsWith(".tgz", ignoreCase = true) == true ->
-                            readDocumentBytes(uri, document.limit)?.let { mapOf("archive" to it) }
-                        else -> null
-                    }
-                    runOnUiThread {
-                        if (pendingDocument === selection) {
-                            pendingDocument = null
-                            when {
-                                document == Document.PLUGIN_FILE && name == "plugin.json" ->
-                                    selectDocument(Document.PLUGIN_FOLDER, pending, selectedManifest = uri)
-                                files != null -> pending.success(mapOf("name" to name, "files" to files))
-                                else -> pending.error("package_unreadable", null, null)
-                            }
-                        }
-                    }
-                    return@Thread
-                }
-                val bytes = readDocumentBytes(uri, document.limit)
-                val name = if (document == Document.REVIEW) displayName(uri) else null
-                runOnUiThread {
-                    if (pendingDocument === selection) {
-                        pendingDocument = null
-                        when {
-                            document == Document.REVIEW -> {
-                                try {
-                                    if (bytes == null) pending.error("document_unavailable", null, null)
-                                    else pending.success(mapOf("name" to name, "data" to bytes))
-                                } finally {
-                                    bytes?.fill(0)
-                                }
-                            }
-                            bytes != null -> pending.success(bytes)
-                            document == Document.LOCAL_IMAGE ->
-                                pending.error("local_image_invalid", null, null)
-                            else -> pending.error("server_profile_invalid", null, null)
-                        }
-                    } else bytes?.fill(0)
-                }
-            }.start()
-            return
-        }
+        if (documents.selected(requestCode, resultCode, data)) return
         super.onActivityResult(requestCode, resultCode, data)
-    }
-
-    private fun readPluginFolder(uri: Uri, selectedManifest: Uri?): Map<String, ByteArray>? {
-        return try {
-            val document = DocumentsContract.getTreeDocumentId(uri)
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, document)
-            val names = arrayOf("plugin.json", "plugin.js", "plugin.lua", "resources.bin")
-            val files = mutableMapOf<String, Uri>()
-            val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE)
-            contentResolver.query(children, columns, null, null, null)?.use { rows ->
-                while (rows.moveToNext()) {
-                    val name = rows.getString(0)
-                    if (name !in names) continue
-                    if (rows.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR || files.containsKey(name)) return null
-                    files[name] = DocumentsContract.buildDocumentUriUsingTree(uri, rows.getString(1))
-                }
-            } ?: return null
-            val manifestUri = files["plugin.json"] ?: return null
-            if (selectedManifest != null &&
-                (manifestUri.authority != selectedManifest.authority ||
-                    DocumentsContract.getDocumentId(manifestUri) != DocumentsContract.getDocumentId(selectedManifest))) {
-                return null
-            }
-            val manifest = readDocumentBytes(manifestUri, 16 * 1024) ?: return null
-            val main = JSONObject(manifest.decodeToString(throwOnInvalidSequence = true)).optString("main")
-            if (main != "plugin.js" && main != "plugin.lua") return null
-            val source = files[main]?.let { readDocumentBytes(it, 1024 * 1024) } ?: return null
-            buildMap {
-                put("manifest", manifest)
-                put("source", source)
-                files["resources.bin"]?.let { put("resources", readDocumentBytes(it, 8 * 1024 * 1024) ?: return null) }
-            }
-        } catch (_: Exception) {
-            null
-        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -585,6 +314,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        documents.close()
         attachmentSources.close()
         attachmentExport.close()
         updateInstaller.close()
@@ -596,8 +326,6 @@ class MainActivity : FlutterActivity() {
         account = null
         keyboardPresence?.dispose()
         keyboardPresence = null
-        pendingDocument?.result?.error("document_picker_cancelled", null, null)
-        pendingDocument = null
         pendingNotificationPermission?.success(false)
         pendingNotificationPermission = null
         notificationManager.cancel(NotificationKind.ANNOUNCEMENT.id)

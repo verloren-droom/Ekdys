@@ -11,6 +11,11 @@ import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinPool
 
+internal val attachmentMimeTypes = setOf(
+    "image/png", "image/jpeg", "text/plain", "text/csv", "application/json",
+    "application/pdf", "audio/mp4", "video/mp4",
+)
+
 /** The activity keeps document grants. Only a selection token leaves this adapter. */
 internal class AttachmentSources(private val resolver: ContentResolver) {
     private class Source(val uri: Uri) {
@@ -56,10 +61,10 @@ internal class AttachmentSources(private val resolver: ContentResolver) {
     private val sources = mutableMapOf<Long, Source>()
     private var sequence = 0L
 
-    fun describe(uri: Uri): Map<String, Any>? {
+    fun describe(uri: Uri, signal: CancellationSignal? = null): Map<String, Any>? {
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return try {
-            resolver.query(uri, columns, null, null, null)?.use {
+            resolver.query(uri, columns, null, null, null, signal)?.use {
                 if (!it.moveToFirst()) return null
                 val name = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) ?: return null
                 val size = it.getColumnIndex(OpenableColumns.SIZE)
