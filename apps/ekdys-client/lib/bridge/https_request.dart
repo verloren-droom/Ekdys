@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import '../bounded_json.dart';
-import '../platform/cli_process_start.dart';
-import 'frames.dart';
+import '../platform/request_transport.dart';
 
 const httpsRequestOperation = 'client.https.request';
 typedef HttpsTarget = ({
@@ -32,6 +30,7 @@ final _requestPath = RegExp(
   r'^/[a-zA-Z0-9._~:/-]*(?:\{object\}[a-zA-Z0-9._~:/-]*)?$',
 );
 final _targetLabel = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$');
+final _requestError = RegExp(r'^[a-z_]{1,64}$');
 
 bool _containsKey(String text, Uint8List key) {
   for (var offset = 0; offset <= text.length - key.length; offset++) {
@@ -78,15 +77,14 @@ class HttpsRequestSession {
   ExcerptDestination? get excerptRecipient => _excerptRecipient;
   HttpsRequestCall? _active;
 
-  Future<Process> launch(String executable) =>
-      startCliProcess(executable, const ['request']);
-
-  HttpsRequestCall begin() {
+  HttpsRequestCall begin(Duration Function() remaining) {
     _active?.cancel();
-    return _active = HttpsRequestCall._(this);
+    return _active = HttpsRequestCall._(this, remaining);
   }
 
   void cancel() => _active?.cancel();
+  Future<void>? closeActive() => _active?.close();
+
   void clear() {
     cancel();
     _key?.fillRange(0, _key!.length, 0);
@@ -98,14 +96,17 @@ class HttpsRequestSession {
   }
 }
 
-class HttpsRequestCall {
-  HttpsRequestCall._(this.owner);
+enum _Phase { initial, preparing, authorized, performing, confirmed, finished }
+
+final class HttpsRequestCall {
+  HttpsRequestCall._(this.owner, this._remaining);
   final HttpsRequestSession owner;
+  final Duration Function() _remaining;
   final _cancelled = Completer<void>();
-  Future<void>? _opening;
-  Future<void>? _stderrClosed;
-  Process? _process;
-  FrameReader? _reader;
+  Future<RequestTransport?>? _opening;
+  RequestTransport? _transport;
+  Future<void>? _closing;
+  _Phase _phase = _Phase.initial;
   String? _mode;
   HttpsTarget? _profile;
   _CredentialBinding? _binding;
@@ -114,67 +115,98 @@ class HttpsRequestCall {
   bool _excerpts = false;
   LocalExcerpt? _excerpt;
 
+  // Leave time for the host's authorization and final receipt on the same clock.
+  static const _prepareReserve = Duration(milliseconds: 350);
+  static const _resultReserve = Duration(milliseconds: 200);
+  Duration get _prepareTime => _remaining() - _prepareReserve;
   bool get current => !_cancelled.isCompleted;
-  bool get mayHaveSent => _committed;
+  Map<String, dynamic> get interrupted => {
+    'status': _committed ? 'unknown' : 'cancelled',
+  };
 
   void cancel() {
     if (!current) return;
     _cancelled.complete();
     _candidate?.fillRange(0, _candidate!.length, 0);
     _candidate = null;
-    _process?.kill(ProcessSignal.sigkill);
+    _excerpt = null;
+    _transport?.cancel();
   }
 
-  Future<void> _open(String executable) async {
-    final child = await launchCliCommand(owner.launch(executable));
-    if (!current) {
-      await discardCliCommand(child);
-      return;
-    }
-    _process = child;
-    child.stdin.done.ignore();
-    _stderrClosed = child.stderr.drain<void>().catchError((Object _) {
-      cancel();
-    });
-    _reader = FrameReader(child.stdout);
-  }
+  Future<void> close() => _closing ??= _close();
 
-  Future<void> close() async {
+  Future<void> _close() async {
     cancel();
     try {
+      final RequestTransport? transport;
       try {
-        await _opening;
-      } on ProcessException {
-        // prepare reports launch errors.
-      } on TimeoutException {
-        // The launch still owns any late process.
+        transport = await _opening;
+      } on Exception {
+        // The launcher owns failed and late starts. prepare reports the error.
+        return;
       }
-      final child = _process;
-      if (child != null) {
-        await (
-          child.stdin.close().catchError((Object _) {}),
-          _reader!.close(),
-          _stderrClosed!,
-          child.exitCode,
-        ).wait.timeout(const Duration(seconds: 2));
-      }
+      await transport?.close();
     } finally {
       if (identical(owner._active, this)) owner._active = null;
     }
   }
 
+  Map<String, dynamic> _timeout() {
+    cancel();
+    return {'status': _committed ? 'unknown' : 'timeout'};
+  }
+
+  Future<Map<String, dynamic>> _run(
+    Duration budget,
+    Future<Map<String, dynamic>> Function() work,
+  ) async {
+    if (!current) return interrupted;
+    // Check before invoking work. Future.timeout alone starts a synchronous write.
+    if (budget.inMilliseconds <= 0) return _timeout();
+    try {
+      final result = await Future.any([
+        work(),
+        _cancelled.future.then((_) => interrupted),
+      ]).timeout(budget);
+      return current ? result : interrupted;
+    } on TimeoutException {
+      return _timeout();
+    } on Exception {
+      if (!current) return interrupted;
+      if (_phase == _Phase.preparing) {
+        return {'status': 'failed', 'code': 'https_prepare_failed'};
+      }
+      return {'status': _committed ? 'unknown' : 'failed'};
+    }
+  }
+
   Future<Map<String, dynamic>> prepare(
-    String? executable,
+    RequestLauncher? launch,
     String package,
     String argument,
     String? value,
-    Duration remaining,
     HttpsCredentialPrompt? prompt, [
     LocalExcerpt? excerpt,
   ]) async {
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(package) ||
-        executable == null ||
-        !File(executable).isAbsolute) {
+    if (_phase != _Phase.initial) throw StateError('https_request_started');
+    _phase = _Phase.preparing;
+    final result = await _run(
+      _prepareTime,
+      () => _prepare(launch, package, argument, value, prompt, excerpt),
+    );
+    if (result['status'] == 'authorized') _phase = _Phase.authorized;
+    return result;
+  }
+
+  Future<Map<String, dynamic>> _prepare(
+    RequestLauncher? launch,
+    String package,
+    String argument,
+    String? value,
+    HttpsCredentialPrompt? prompt,
+    LocalExcerpt? excerpt,
+  ) async {
+    if (launch == null || !RegExp(r'^[a-f0-9]{64}$').hasMatch(package)) {
       return {'status': 'unavailable'};
     }
     if (excerpt != null &&
@@ -183,27 +215,19 @@ class HttpsRequestCall {
       return {'status': 'cancelled'};
     }
     _excerpt = excerpt;
-    // The executable is the one used by the current authenticated CLI connection.
-    if (await FileSystemEntity.type(executable, followLinks: false) !=
-            FileSystemEntityType.file ||
-        !current) {
-      return {'status': 'unavailable'};
-    }
-    _opening = _open(executable);
-    await _opening;
-    if (!current) return {'status': 'cancelled'};
-    final process = _process!;
-    final reader = _reader!;
-    process.stdin.add(
-      encodeFrame({
-        'argument': argument,
-        'value': ?value,
-        if (excerpt != null) 'excerpt': true,
-        'timeoutMs': remaining.inMilliseconds,
-      }, maxBytes: 8192),
-    );
-    await process.stdin.flush();
-    final preview = await reader.read();
+    _opening = launch(() => current && _prepareTime.inMilliseconds > 0, cancel);
+    final transport = _transport = await _opening;
+    if (!current) return interrupted;
+    if (_prepareTime.inMilliseconds <= 0) throw TimeoutException('prepare');
+    if (transport == null) return {'status': 'unavailable'};
+    final preview = await transport.preview({
+      'argument': argument,
+      'value': ?value,
+      if (excerpt != null) 'excerpt': true,
+      'timeoutMs': _remaining().inMilliseconds,
+    });
+    if (!current) return interrupted;
+    if (_prepareTime.inMilliseconds <= 0) throw TimeoutException('prepare');
     final mode = _mode = preview['mode'] as String?;
     _excerpts = preview['excerpts'] == true;
     if (!((mode == 'configure' || mode == 'read' || mode == 'select') &&
@@ -223,7 +247,6 @@ class HttpsRequestCall {
         (mode == 'configure' && preview['credentialCheck'] != true)) {
       throw const FormatException('https_preview_invalid');
     }
-    if (!current) return {'status': 'cancelled'};
     final scope = boundedText(preview['scope'], 96);
     final recipient = boundedText(preview['recipient'], 512);
     final uri = Uri.tryParse(recipient);
@@ -258,7 +281,6 @@ class HttpsRequestCall {
       path: requestPath,
       authentication: authentication,
     );
-    if (!current) return {'status': 'cancelled'};
     if (excerpt != null &&
         (mode != 'send' ||
             !_excerpts ||
@@ -277,13 +299,17 @@ class HttpsRequestCall {
     }
     final candidate = await prompt?.call(
       profile,
-      remaining,
+      _prepareTime,
       _cancelled.future,
       '${uri.origin}$requestPath',
     );
     if (candidate == null) return {'status': 'cancelled'};
-    if (!current ||
-        candidate.isEmpty ||
+    if (!current || _prepareTime.inMilliseconds <= 0) {
+      candidate.fillRange(0, candidate.length, 0);
+      if (current) throw TimeoutException('prepare');
+      return interrupted;
+    }
+    if (candidate.isEmpty ||
         candidate.length > 1024 ||
         candidate.any((b) => b < 33 || b > 126)) {
       candidate.fillRange(0, candidate.length, 0);
@@ -293,12 +319,22 @@ class HttpsRequestCall {
     return {'status': 'authorized'};
   }
 
-  Future<Map<String, dynamic>> perform() async {
-    if (!current) return {'status': 'cancelled'};
+  Future<Map<String, dynamic>> perform(Duration authorized) async {
+    if (!current) return interrupted;
+    if (_phase != _Phase.authorized) throw StateError('https_not_authorized');
+    _phase = _Phase.performing;
+    final remaining = _remaining();
+    final budget = authorized < remaining ? authorized : remaining;
+    final result = await _run(budget - _resultReserve, _perform);
+    if (result['status'] == 'ok') _phase = _Phase.confirmed;
+    return result;
+  }
+
+  Future<Map<String, dynamic>> _perform() async {
+    final transport = _transport!;
     if (_mode == 'select') {
-      return await _process!.exitCode == 0
-          ? {'status': 'ok'}
-          : {'status': 'failed'};
+      await transport.waitForSuccess();
+      return {'status': 'ok'};
     }
     final bound = owner._binding == _binding;
     final bytes = switch (_mode) {
@@ -310,44 +346,48 @@ class HttpsRequestCall {
     };
     if ((_excerpt != null &&
             !identical(owner.excerptRecipient, _excerpt!.recipient)) ||
-        bytes == null ||
-        _reader == null) {
+        bytes == null) {
       return {'status': 'failed', 'code': 'https_credential_needed'};
     }
     final input = ByteData(4)..setUint32(0, bytes.length);
-    final process = _process!;
-    _committed = _mode == 'send';
-    process.stdin.add(input.buffer.asUint8List());
-    process.stdin.add(bytes);
+    final blocks = [input.buffer.asUint8List(), bytes];
+    Uint8List? content;
     if (_excerpt case final excerpt?) {
-      final content = utf8.encode(excerpt.text);
+      content = utf8.encode(excerpt.text);
       final meta = ByteData(8)
         ..setUint32(0, excerpt.firstLine)
         ..setUint32(4, content.length);
-      process.stdin.add(meta.buffer.asUint8List());
-      process.stdin.add(content);
+      blocks.addAll([meta.buffer.asUint8List(), content]);
     }
-    await process.stdin.close();
-    final result = await _reader!.read();
-    if (await process.exitCode != 0) {
-      return {'status': _committed ? 'unknown' : 'failed'};
+    final Map<String, dynamic> result;
+    try {
+      _committed = _mode == 'send';
+      result = await transport.submit(blocks);
+    } finally {
+      content?.fillRange(0, content.length, 0);
     }
-    if ((_mode == 'configure' || _mode == 'read') && result['status'] == 'ok') {
-      final text = result['text'];
-      if (!current ||
-          !exactFields(result, {'status', 'text'}) ||
-          text is! String ||
-          utf8.encode(text).length > 4096 ||
-          _containsKey(text, bytes)) {
-        return {'status': 'failed', 'code': 'https_confirmation_invalid'};
-      }
-    }
-    return result;
+    if (!current) return interrupted;
+    return switch (result) {
+      {'status': 'ok', 'text': final String text}
+          when result.length == 2 &&
+              text.trim().isNotEmpty &&
+              utf8.encode(text).length <= 4096 &&
+              !_containsKey(text, bytes) =>
+        result,
+      {'status': 'failed', 'code': final String code}
+          when result.length == 2 &&
+              _requestError.hasMatch(code) &&
+              !_containsKey(code, bytes) =>
+        result,
+      _ when _committed => interrupted,
+      _ => {'status': 'failed', 'code': 'https_confirmation_invalid'},
+    };
   }
 
   /// Finalize local state only after the CLI has accepted the current action.
   void accept() {
-    if (!current) return;
+    if (!current || _phase != _Phase.confirmed) return;
+    _phase = _Phase.finished;
     if (_mode == 'configure' && _candidate != null) {
       owner._key?.fillRange(0, owner._key!.length, 0);
       owner._key = _candidate;

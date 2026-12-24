@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../bounded_json.dart';
+import 'bounded_json.dart';
 
 /// One paused stream consumer; no unbounded frame queue or text log.
 final class FrameReader {

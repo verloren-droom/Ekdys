@@ -3,6 +3,15 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 
+const cliIdentityTimeout = Duration(seconds: 5);
+
+Future<bool> isRegularCliFile(String path) async =>
+    await FileSystemEntity.type(path, followLinks: false).timeout(
+      cliIdentityTimeout,
+      onTimeout: () => FileSystemEntityType.notFound,
+    ) ==
+    FileSystemEntityType.file;
+
 /// Don't inherit the caller's environment. The Windows launcher requires a
 /// nonempty environment block even for a direct launch.
 Future<Process> startCliProcess(String executable, List<String> arguments) =>

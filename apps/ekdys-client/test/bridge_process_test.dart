@@ -7,7 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
-import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/cli_frames.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/plugin_package.dart';
 import 'package:flutter_test/flutter_test.dart';

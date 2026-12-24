@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ekdys_client/bridge/cli_connection.dart';
-import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/cli_frames.dart';
 import 'package:ekdys_client/platform/bundled_cli_process.dart';
 import 'package:ekdys_client/platform/cli_launcher.dart';
 import 'package:ekdys_client/plugin_package.dart';

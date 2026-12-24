@@ -1625,34 +1625,22 @@ class ClientBridge extends ChangeNotifier {
       }
     }
 
-    final call = https ? _httpsSession.begin() : null;
-    final prepareTime = Duration(
-      milliseconds: (limit - elapsed.elapsedMilliseconds - 350).clamp(0, limit),
-    );
-    final timerLimit = call == null ? null : Timer(prepareTime, call.cancel);
+    Duration remainingTime() => Duration(milliseconds: limit) - elapsed.elapsed;
+    final call = https ? _httpsSession.begin(remainingTime) : null;
     try {
       Map<String, dynamic> result = {'status': 'cancelled'};
       if (call != null) {
-        if (current() && prepareTime > Duration.zero) {
-          try {
-            result = await call
-                .prepare(
-                  runtime.activeExecutable,
-                  package as String,
-                  text!,
-                  arguments['value'] as String?,
-                  prepareTime,
-                  httpsCredential,
-                  excerpt,
-                )
-                .timeout(prepareTime);
-          } on TimeoutException {
-            result = {'status': 'timeout'};
-          } on Exception {
-            result = {'status': 'failed', 'code': 'https_prepare_failed'};
-          }
+        if (current()) {
+          result = await call.prepare(
+            runtime.requestLauncher,
+            package as String,
+            text!,
+            arguments['value'] as String?,
+            httpsCredential,
+            excerpt,
+          );
         }
-        if (!current() || !call.current) result = {'status': 'cancelled'};
+        if (!current()) result = call.interrupted;
       } else if (current() && !await _devices.available(capability)) {
         result = {'status': 'unavailable'};
       } else if (current() &&
@@ -1697,24 +1685,14 @@ class ClientBridge extends ChangeNotifier {
           })) {
         throw const FormatException('device_request_invalid');
       }
+      final authorized = Duration(milliseconds: remaining) - timer.elapsed;
       if (call != null) {
-        try {
-          result = current() && call.current
-              ? await call.perform().timeout(
-                  Duration(
-                    milliseconds: (remaining - timer.elapsedMilliseconds - 200)
-                        .clamp(0, remaining),
-                  ),
-                )
-              : {'status': 'cancelled'};
-        } on Exception {
-          result = {'status': call.mayHaveSent ? 'unknown' : 'failed'};
-        }
-        if (!current() || !call.current) {
-          result = {'status': call.mayHaveSent ? 'unknown' : 'cancelled'};
-        }
+        result = current() ? await call.perform(authorized) : call.interrupted;
+        if (!current()) result = call.interrupted;
       } else {
-        result = await native(remaining - timer.elapsedMilliseconds - 150);
+        result = await native(
+          min(remainingTime().inMilliseconds, authorized.inMilliseconds) - 150,
+        );
       }
       if (generation != _generation) return null;
       final completed = await send(result);
@@ -1725,7 +1703,6 @@ class ClientBridge extends ChangeNotifier {
       }
       return completed;
     } finally {
-      timerLimit?.cancel();
       await call?.close();
     }
   }
@@ -1856,6 +1833,10 @@ class ClientBridge extends ChangeNotifier {
 
   /// Leaving a workspace releases its Host without restarting the idle CLI.
   Future<void> stop() async {
+    await Future.wait<void>([?_httpsSession.closeActive(), _stopWorkspace()]);
+  }
+
+  Future<void> _stopWorkspace() async {
     if (_widgetId == null &&
         status != BridgeStatus.connecting &&
         view == null) {
@@ -1963,12 +1944,15 @@ class ClientBridge extends ChangeNotifier {
   }
 
   Future<void> close() async {
-    if (_workspace == null) {
-      _clear();
-    } else {
-      await stop();
+    try {
+      if (_workspace == null) {
+        _clear();
+      } else {
+        await stop();
+      }
+    } finally {
+      await Future.wait<void>([?_httpsSession.closeActive(), runtime.close()]);
     }
-    await runtime.close();
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'bundled_cli_process.dart';
+import 'cli_process_start.dart';
 
 /// Only the launcher supplied by the installed runner can start a protected
 /// session. Missing native support never grants permission to launch directly.
@@ -76,8 +77,5 @@ Future<String?> locateSiblingCli([Directory? directory]) async {
   final root = directory ?? File(Platform.resolvedExecutable).parent;
   final name = Platform.isWindows ? 'ekdys-cli.exe' : 'ekdys-cli';
   final path = File.fromUri(root.uri.resolve(name)).path;
-  return await FileSystemEntity.type(path, followLinks: false) ==
-          FileSystemEntityType.file
-      ? path
-      : null;
+  return await isRegularCliFile(path) ? path : null;
 }

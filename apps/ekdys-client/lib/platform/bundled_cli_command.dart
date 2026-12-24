@@ -25,7 +25,6 @@ final class CliCommandCancellation {
 final class BundledCliCommand {
   const BundledCliCommand._(this._executable, this._expected);
 
-  static const _identityTimeout = Duration(seconds: 5);
   static const _maxExecutableBytes = 32 * 1024 * 1024;
   final File _executable;
   final String _expected;
@@ -34,11 +33,11 @@ final class BundledCliCommand {
     final executable = File(installedPath);
     if (!executable.isAbsolute) return null;
     try {
-      final info = await loadClientBuildInfo().timeout(_identityTimeout);
+      final info = await loadClientBuildInfo().timeout(cliIdentityTimeout);
       final expected = info.cli?.sha256['ekdys-cli'];
       if (expected != null &&
           isSha256Hex(expected) &&
-          await _ordinaryFile(installedPath)) {
+          await isRegularCliFile(installedPath)) {
         return BundledCliCommand._(executable, expected);
       }
     } on Exception {
@@ -46,13 +45,6 @@ final class BundledCliCommand {
     }
     return null;
   }
-
-  static Future<bool> _ordinaryFile(String path) async =>
-      await FileSystemEntity.type(
-        path,
-        followLinks: false,
-      ).timeout(_identityTimeout) ==
-      FileSystemEntityType.file;
 
   Future<CliCommandResult> run(
     List<String> arguments, {
@@ -78,17 +70,17 @@ final class BundledCliCommand {
 
   Future<void> verify(String unavailable) async {
     try {
-      if (!await _ordinaryFile(_executable.path)) {
+      if (!await isRegularCliFile(_executable.path)) {
         throw FormatException(unavailable);
       }
-      final size = await _executable.length().timeout(_identityTimeout);
+      final size = await _executable.length().timeout(cliIdentityTimeout);
       if (size < 1 || size > _maxExecutableBytes) {
         throw FormatException(unavailable);
       }
       final measured = await sha256
           .bind(_executable.openRead(0, size + 1))
           .single
-          .timeout(_identityTimeout);
+          .timeout(cliIdentityTimeout);
       if (measured.toString() != _expected) {
         throw FormatException(unavailable);
       }

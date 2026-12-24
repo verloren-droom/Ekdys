@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:ekdys_client/bridge/frames.dart';
+import 'package:ekdys_client/cli_frames.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

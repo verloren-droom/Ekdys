@@ -4,12 +4,13 @@ import 'package:flutter/foundation.dart';
 
 import '../bounded_json.dart';
 import '../cli_error.dart';
+import '../cli_frames.dart';
 import '../platform/bundled_cli_command.dart';
 import '../platform/bundled_cli_process.dart';
 import '../platform/cli_launcher.dart';
 import '../platform/cli_process_start.dart';
+import '../platform/request_transport.dart';
 import '../platform/server_profile_platform.dart';
-import 'frames.dart';
 import 'plugin_inspection.dart';
 import 'plugin_progress.dart';
 
@@ -59,7 +60,21 @@ class CliConnection extends ChangeNotifier {
 
   BundledCliProcess? _process;
   String? _activeExecutable;
-  String? get activeExecutable => _activeExecutable;
+  RequestLauncher? get requestLauncher {
+    final path = _activeExecutable;
+    if (path == null || status != RuntimeStatus.ready) return null;
+    final generation = _generation;
+    return (current, disconnected) => openRequestTransport(
+      path,
+      verify: verifyInstalledExecutable,
+      current: () =>
+          generation == _generation &&
+          status == RuntimeStatus.ready &&
+          current(),
+      disconnected: disconnected,
+    );
+  }
+
   Future<BundledCliProcess>? _launch;
   FrameReader? _reader;
   Future<void>? _stderrClosed;
