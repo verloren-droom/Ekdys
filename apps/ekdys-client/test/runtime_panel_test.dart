@@ -1082,7 +1082,8 @@ void main() {
         expect(call.method, 'launch');
         expect(call.arguments['url'], 'https://git.example.org/team/plugin');
         expect(call.arguments['useWebView'], isFalse);
-        opened++;
+        expect(call.arguments['useSafariVC'], isFalse);
+        if (++opened == 2) throw PlatformException(code: 'denied');
         return true;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
@@ -1092,6 +1093,15 @@ void main() {
       expect(opened, 1);
       expect(find.textContaining('branch='), findsNothing);
       expect(find.textContaining('path='), findsNothing);
+      await tester.tap(repository);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Could not open the source repository.'),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.tap(find.widgetWithText(TextButton, 'Close').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('plugin-about-close')));
       await tester.pumpAndSettle();
 
@@ -1110,6 +1120,13 @@ void main() {
         await tester.tap(option);
         await tester.pumpAndSettle();
       }
+
+      runtime.repository = 'https://git.example.org/team/../other';
+      await showDetails('about');
+      expect(repository, findsNothing);
+      expect(opened, 2);
+      await tester.tap(find.byKey(const ValueKey('plugin-about-close')));
+      await tester.pumpAndSettle();
 
       runtime
         ..repository = null
@@ -1398,7 +1415,7 @@ class _PermissionDetailsConnection extends CliConnection {
   String? revokedDigest;
   String? aboutDigest;
   String? author = 'Example Team';
-  String? repository = 'https://git.example.org/team/plugin';
+  String? repository = 'https://git.example.org/team/plugin#release=widget';
   bool unsupportedRepository = false;
   String? checkedDigest;
   String? updatedDigest;

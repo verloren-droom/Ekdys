@@ -2,51 +2,16 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/cli_connection.dart';
 import '../../bridge/plugin_metadata.dart';
 import '../../bridge/server_plugin_selection.dart';
 import '../../display_text.dart';
+import '../../repository.dart';
 import '../../strings.dart';
-import '../client_notice.dart';
 import '../navigation/navigation_entry.dart';
+import '../repository_link.dart';
 import 'plugin_package_dialogs.dart';
-
-Uri? _repositoryHomepage(String repository) {
-  final homepage = repository.split('#').first;
-  final uri = Uri.tryParse(homepage);
-  return uri != null &&
-          uri.scheme == 'https' &&
-          uri.host.isNotEmpty &&
-          uri.userInfo.isEmpty &&
-          !uri.hasPort &&
-          !uri.hasQuery &&
-          !uri.pathSegments.contains('..') &&
-          RegExp(r'^https://[A-Za-z0-9._/-]+$').hasMatch(homepage)
-      ? uri
-      : null;
-}
-
-Future<void> _openRepository(
-  BuildContext context,
-  ClientStrings strings,
-  Uri uri,
-) async {
-  try {
-    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-  } on Exception {
-    // Report platform launcher failures in the same notice as a false result.
-  }
-  if (context.mounted) {
-    await showClientError(
-      context,
-      strings,
-      strings.sourceRepositoryOpenFailed,
-      title: strings.sourceRepository,
-    );
-  }
-}
 
 Future<void> showPluginAbout(
   BuildContext context, {
@@ -99,10 +64,7 @@ Future<void> showPluginAbout(
                       )
                     : const LinearProgressIndicator();
               }
-              final repository = about.repository;
-              final homepage = repository == null
-                  ? null
-                  : _repositoryHomepage(repository);
+              final homepage = RepositoryHomepage.fromPlugin(about.repository);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -183,10 +145,13 @@ Future<void> showPluginAbout(
                                   vertical: 4,
                                 ),
                               ),
-                              onPressed: () =>
-                                  _openRepository(context, strings, homepage),
+                              onPressed: () => openRepositoryLink(
+                                context,
+                                strings,
+                                homepage,
+                              ),
                               child: Text(
-                                homepage.toString(),
+                                homepage.uri.toString(),
                                 style: const TextStyle(
                                   decoration: TextDecoration.underline,
                                 ),

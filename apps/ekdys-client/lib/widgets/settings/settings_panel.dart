@@ -1,18 +1,18 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../build_info.dart';
 import '../../platform/client_installation.dart';
 import '../../platform/screen_privacy.dart';
 import '../../presentation_preferences.dart';
+import '../../repository.dart';
 import '../../strings.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_library.dart';
 import '../../updates/client_updates.dart';
-import '../client_notice.dart';
 import '../page_layout.dart';
+import '../repository_link.dart';
 import '../server/server_settings_row.dart';
 import 'device_visibility.dart';
 import 'keyboard_shortcuts_panel.dart';
@@ -57,28 +57,6 @@ class SettingsPanel extends StatelessWidget {
   final Key? serverKey;
   final VoidCallback? onRegistrationApplications;
   final VoidCallback? onAccountUpgrade;
-
-  Future<void> _openSourceRepository(BuildContext context) async {
-    try {
-      if (await launchUrl(
-        Uri.https('github.com', '/$clientRepository'),
-        mode: LaunchMode.externalApplication,
-      )) {
-        return;
-      }
-    } on Exception {
-      // An unavailable launcher and an OS refusal use the same message.
-    }
-    if (context.mounted) {
-      await showClientError(
-        context,
-        strings,
-        strings.sourceRepositoryOpenFailed,
-        title: strings.sourceRepository,
-        presentation: ErrorPresentation.timedToast,
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -258,7 +236,8 @@ class SettingsPanel extends StatelessWidget {
             label: Text(s.sourceRepository),
             control: SettingsActionButton(
               key: const ValueKey('open-source-repository'),
-              onPressed: () => _openSourceRepository(context),
+              onPressed: () =>
+                  openRepositoryLink(context, s, RepositoryHomepage.client),
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               label: 'GitHub',
               tooltip: '${s.sourceRepository} · GitHub',

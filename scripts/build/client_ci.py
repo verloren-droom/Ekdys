@@ -148,6 +148,7 @@ def main():
             analyze = [sys.executable, Path(__file__).with_name('linux_analyzer.py'), *analyze]
         run(analyze, APP)
         run_flutter_tests(flutter, 'test/bundled_cli_process_test.dart', 'test/platform_adapters_test.dart',
+                          'test/platform_boundaries_test.dart',
                           'test/server_profile_test.dart', 'test/account_channel_test.dart',
                           'test/https_request_test.dart', 'test/device_channel_test.dart',
                           'test/release_transport_test.dart', 'test/attachment_content_test.dart',

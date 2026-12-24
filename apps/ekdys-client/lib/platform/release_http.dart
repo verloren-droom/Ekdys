@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../repository.dart';
 import '../updates/release_asset.dart';
 
 Uri githubAssetRedirect(String location) {

@@ -16,6 +16,7 @@ import 'package:ekdys_client/platform/selected_file.dart';
 import 'package:ekdys_client/platform/server_profile_platform.dart';
 import 'package:ekdys_client/platform/sidebar_titlebar.dart';
 import 'package:ekdys_client/platform/workspace_window.dart';
+import 'package:ekdys_client/repository.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,32 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const sidebar = MethodChannel('app.ekdys/sidebar');
   const drop = MethodChannel('app.ekdys/file-drop');
+
+  test('repository links keep the original HTTPS path and remove release selectors', () {
+    const home = 'https://git.example.org/team/Backend_ui-1.2';
+    for (final address in [home, '$home#release=ui-1']) {
+      expect(RepositoryHomepage.fromPlugin(address)?.uri.toString(), home);
+    }
+    expect(
+      RepositoryHomepage.client.uri.toString(),
+      'https://github.com/verloren-droom/Ekdys',
+    );
+    for (final value in [
+      null,
+      'file:///tmp/plugin',
+      'http://git.example.org/team/plugin',
+      'https://git.example.org',
+      'https://git.example.org:443/team/plugin',
+      'https://user@git.example.org/team/plugin',
+      'https://git.example.org/team/../plugin',
+      'https://git.example.org/team/%2e%2e/plugin',
+      'https://git.example.org/team//plugin',
+      'https://git.example.org/team/plugin?name=other',
+      r'https://git.example.org/team\plugin',
+    ]) {
+      expect(RepositoryHomepage.fromPlugin(value), isNull, reason: value);
+    }
+  });
 
   test(
     'build metadata binds the client and bundled CLI to the installed target',
