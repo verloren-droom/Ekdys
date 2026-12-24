@@ -12,8 +12,12 @@ typedef RecentLogin = ({
 
 /// Stores public hints only. Adapter capabilities filter the picker, never a write.
 final class _LoginHistory {
-  _LoginHistory(this._preferences);
+  factory _LoginHistory(AccountPreferences storage) =>
+      _stores[storage] ??= _LoginHistory._(storage);
 
+  _LoginHistory._(this._preferences);
+
+  static final _stores = Expando<_LoginHistory>();
   final AccountPreferences _preferences;
   static const _recentAccountKey = 'account.recent-id';
   static const _recentLoginsKey = 'account.recent-logins';
@@ -22,13 +26,20 @@ final class _LoginHistory {
 
   Future<void> get settled => _pending;
 
-  // Native submissions and successful logins may arrive in separate callbacks.
-  Future<void> _enqueue(Future<void> Function() write) =>
-      _pending = _pending.then((_) => write()).catchError((Object _) {
-        // A failed hint write cannot undo authentication or block later writes.
-      });
+  // A preference write can outlive its window. The queue always advances,
+  // but a failed removal must still be reported to its caller.
+  Future<T> _enqueue<T>(Future<T> Function() write) {
+    final result = _pending.then((_) => write());
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
-  Future<void> submit(String digest, String account) => _enqueue(
+  Future<void> _hint(Future<void> Function() write) {
+    _enqueue(write);
+    return _pending;
+  }
+
+  Future<void> submit(String digest, String account) => _hint(
     () => _preferences.setString(_recentAccountKey, '$digest:$account'),
   );
 
@@ -50,6 +61,11 @@ final class _LoginHistory {
   }
 
   Future<List<RecentLogin>> read() async {
+    await _pending;
+    return _read();
+  }
+
+  Future<List<RecentLogin>> _read() async {
     final entries = await _preferences.getStringList(_recentLoginsKey);
     return [
       for (final entry in (entries ?? const <String>[]).take(_recentLoginLimit))
@@ -120,10 +136,10 @@ final class _LoginHistory {
     String account,
     String? loginName, {
     required bool Function() current,
-  }) => _enqueue(() async {
+  }) => _hint(() async {
     final selection = configuration.selection;
     final reference = selection.reference;
-    final logins = await read();
+    final logins = await _read();
     if (!current()) return;
     bool matches(RecentLogin login) =>
         login.account == account && login.digest == reference.digest;
@@ -148,14 +164,16 @@ final class _LoginHistory {
     required Set<String> digests,
     String? account,
     required Future<void> Function(RecentLogin) forgetNative,
-  }) async {
-    await _pending;
-    final logins = await read();
+  }) => _enqueue(() async {
+    final logins = await _read();
     bool matches(RecentLogin login) =>
         digests.contains(login.digest) &&
         (account == null || login.account == account);
     final removed = logins.where(matches).toList();
     if (account != null && removed.isEmpty) return false;
+    for (final login in removed) {
+      await forgetNative(login);
+    }
     final prefill = await _preferences.getString(_recentAccountKey);
     if (prefill != null &&
         (account == null
@@ -167,12 +185,9 @@ final class _LoginHistory {
               ))) {
       await _preferences.remove(_recentAccountKey);
     }
-    for (final login in removed) {
-      await forgetNative(login);
-    }
     if (removed.isNotEmpty) {
       await _writeRecentLogins(logins.where((login) => !matches(login)));
     }
     return removed.isNotEmpty;
-  }
+  });
 }

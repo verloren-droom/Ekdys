@@ -123,6 +123,44 @@ void main() {
     expect(next.session, owner);
   });
 
+  test('a delayed login write cannot replace a newer window history', () async {
+    final storage = _HeldHistory();
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    AccountConnection connect() {
+      final account = AccountConnection(
+        capabilities: testAccountCapabilities,
+        runtime: runtime,
+        storage: storage,
+      );
+      addTearDown(account.dispose);
+      return account;
+    }
+
+    const second = 'user:abcdef1234567890abcdef1234567890';
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'signIn') return null;
+      return ++attempts == 1 ? login : {...login, 'id': second};
+    });
+    final previous = connect();
+    await previous.saveServer(runtime.origin, utf8.encode('{}'));
+    final first = previous.signIn({});
+    await storage.writing.future;
+    final next = connect();
+    await next.restoreServer();
+    final history = next.recentLogins();
+    final signingIn = next.signIn({});
+    await Future<void>.delayed(Duration.zero);
+    storage.resume.complete();
+    expect(await first, isFalse);
+    expect(await signingIn, isTrue);
+    expect((await history).map((entry) => entry.account), [login['id']]);
+    expect((await next.recentLogins()).map((entry) => entry.account), [
+      second,
+      login['id'],
+    ]);
+  });
+
   test('confirmed rotation survives its own ended event', () async {
     final account = await open();
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -228,5 +266,19 @@ void main() {
         expect(buffer.any((byte) => byte != 0), isFalse);
       });
     }
+  }
+}
+
+class _HeldHistory extends TestServerPreferences {
+  final writing = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<void> setStringList(String key, List<String> value) async {
+    if (!writing.isCompleted) {
+      writing.complete();
+      await resume.future;
+    }
+    await super.setStringList(key, value);
   }
 }
