@@ -30,7 +30,7 @@ SDK 先校验源码清单，再为预览生成权限为空的临时清单。默�
 
 SDK 启动本机桌面客户端 `--plugin-preview`。该进程仅创建独立工作区窗口，使用私有标准流，不参与主窗口的单实例、托盘、账号和插件库。它启动随包 `ekdys-cli gui-preview`，复用上述帧和序号，握手能力为 `widget.echo` 和 `widget.preview`。该连接仅允许 `preview`、`preview_command`、普通 `action`、`close` 和 `shutdown`。正式 GUI 拒绝预览请求。
 
-客户端就绪后输出一行 `ekdys-preview-v2`。SDK 每次发送三个大端 uint32 长度及对应的清单、脚本、资源字节，长度限制同 `open_selected`。三个长度均为零代表构建失败。窗口等当前操作完成后转交 CLI，成功时输出一行 `preview-ready`，构建失败或拒绝时输出 `preview-error`。SDK 在收到回执前合并后续保存。窗口只保留最后一次构建供手动重置。源码目录由 SDK 独占，窗口无需项目文件访问权限。
+客户端就绪后输出一行 `ekdys-preview-v2`。SDK 每次发送三个大端 uint32 长度及对应的清单、脚本、资源字节，长度限制同 `open_selected`。三个长度均为零代表构建失败。窗口等当前操作完成后转交 CLI，成功时输出一行 `preview-ready`，构建失败或拒绝时输出 `preview-error`。管理页只接受本次实例的加载回执。连接关闭时丢弃未交付的帧，结束等待并关闭预览运行时。SDK 在收到回执前合并后续保存。窗口只保留最后一次构建供手动重置。源码目录由 SDK 独占，窗口无需项目文件访问权限。
 
 `preview` 携带与 `open_selected` 相同的包长度和正文，另有布尔值 `reset` 和界面语言 `locale`。CLI 校验客户端包和导航入口，仅授予内部绘制能力。需要外部权限的插件拒绝挂载。候选实例按[重绘契约](widgets.md)使用同一 ID、目标、来源和权限范围的有效合成状态。重置、身份切换或过期时从初始状态挂载。完整响应通过帧大小检查后返回普通视图及 `plugin`、`lifetimeSeconds`、`resumed`，使用新 `widgetId`。仅 `resumed` 为真时窗口沿用同一输入对象的草稿。失败保留仍有效的旧实例。预览内容通过内存传递。关闭窗口或终端中断时结束会话，释放文件监听和子进程。
 

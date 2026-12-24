@@ -6,6 +6,45 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'closing a reader discards buffered frames before the next read',
+    () async {
+      final first = encodeFrame({'sequence': 1});
+      final second = encodeFrame({'sequence': 2});
+      final reader = FrameReader(Stream.value([...first, ...second]));
+      expect(await reader.read(), {'sequence': 1});
+      expect(reader.atFrameBoundary, isFalse);
+      await reader.close();
+      await expectLater(reader.read(), throwsFormatException);
+      expect(await reader.readBytes(12, allowEnd: true), isEmpty);
+      expect(reader.atFrameBoundary, isTrue);
+    },
+  );
+
+  test(
+    'concurrent reader shutdown waits for one pending stream cancellation',
+    () async {
+      final release = Completer<void>();
+      final source = StreamController<List<int>>(
+        onCancel: () => release.future,
+      );
+      final reader = FrameReader(source.stream);
+      final pending = reader.readBytes(12, allowEnd: true);
+      final first = reader.close();
+      final second = reader.close();
+      var closed = false;
+      second.then((_) => closed = true);
+      await Future<void>.delayed(Duration.zero);
+      final early = closed;
+      release.complete();
+      await Future.wait([first, second]);
+      await source.close();
+      expect(await pending, isEmpty);
+      expect(early, isFalse);
+      expect(closed, isTrue);
+    },
+  );
+
+  test(
     'split headers and coalesced frames preserve boundaries and UTF-8',
     () async {
       final a = encodeFrame({'text': '你好'});

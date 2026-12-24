@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:ekdys_client/bridge/client_bridge.dart';
+import 'package:ekdys_client/bridge/preview_session.dart';
 import 'package:ekdys_client/cli_frames.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/preview.dart';
@@ -9,6 +10,19 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'retiring a preview discards coalesced builds still in the input buffer',
+    () async {
+      final reader = FrameReader(Stream.value(Uint8List(24)));
+      var builds = 0;
+      await for (final _ in previewPackages(reader)) {
+        builds++;
+        await reader.close();
+      }
+      expect(builds, 1);
+    },
+  );
 
   test('preview accepts split frames and reports a failed build separately from EOF', () async {
     final header = ByteData(12)

@@ -3,9 +3,11 @@ import 'package:flutter/widgets.dart';
 import 'app.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
+import 'bridge/preview_session.dart';
 import 'platform/account_platform.dart';
 import 'platform/cli_launcher.dart';
 import 'platform/client_installation.dart';
+import 'platform/preview_process.dart';
 import 'platform/screen_privacy.dart';
 import 'platform/server_profile_platform.dart';
 import 'platform/system_preferences.dart';
@@ -17,15 +19,15 @@ Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (arguments case ['--plugin-preview'] when CliLauncher.supportsPreview) {
     final cli = await CliLauncher.discover(preview: true);
-    await runPluginPreview(
-      CliConnection(
-        preview: true,
-        launcher: cli.launcher,
-        executable: cli.executable,
-        verifyInstalledExecutable: true,
-      ),
+    final runtime = CliConnection(
+      preview: true,
+      launcher: cli.launcher,
+      executable: cli.executable,
+      verifyInstalledExecutable: true,
     );
-    return;
+    await runPreviewProcess(
+      (transport) => runPluginPreview(PreviewSession(runtime, transport)),
+    );
   }
   final storage = SystemPreferences();
   final support = ClientDirectories.locate();

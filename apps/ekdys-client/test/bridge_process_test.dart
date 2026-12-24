@@ -9,6 +9,7 @@ import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/cli_frames.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:ekdys_client/bridge/preview_session.dart';
 import 'package:ekdys_client/plugin_package.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,60 @@ void main() {
       ? false
       : 'Requires explicitly selected CLI and built test package.';
 
+  Future<Map<String, dynamic>> previewManifest() async {
+    final manifest = jsonDecode(
+      await File('$package/plugin.json').readAsString(),
+    ) as Map<String, dynamic>;
+    manifest['target'] = 'client';
+    manifest['permissions'] = [];
+    manifest['contributions'] = [
+      {'type': 'ui.navigation', 'label': 'Counter'},
+    ];
+    return manifest;
+  }
+
+  test('the SDK preview stream recovers through the real CLI after a failed build and rejected source', () async {
+    final manifest = utf8.encode(jsonEncode(await previewManifest()));
+    final script = await File('$package/plugin.js').readAsBytes();
+    List<int> frame(Uint8List source) {
+      final header = ByteData(12)
+        ..setUint32(0, manifest.length)
+        ..setUint32(4, source.length);
+      return [...header.buffer.asUint8List(), ...manifest, ...source];
+    }
+
+    final runtime = CliConnection(preview: true, executable: cli);
+    final output = <String>[];
+    final errors = <String>[];
+    final views = <String?>[];
+    final preview = PreviewSession(runtime, (
+      input: Stream.fromIterable([
+        frame(script),
+        Uint8List(12),
+        frame(utf8.encode('invalid syntax')),
+        frame(script),
+      ]),
+      send: (line) async => output.add(line),
+      report: errors.add,
+    ));
+    final result = await preview.run(
+      showWindow: () async {},
+      locale: () => 'en',
+      endOfFrame: () async => views.add(preview.bridge.view?.text),
+    );
+    expect(result, 0);
+    expect(output, [
+      'ekdys-preview-v2',
+      'preview-ready',
+      'preview-error',
+      'preview-error',
+      'preview-ready',
+    ]);
+    expect(errors, ['script_execution']);
+    expect(views, List.filled(4, 'Count: 0'));
+    expect(runtime.processId, isNull);
+  }, skip: skip);
+
   test('preview serializes saves with actions and keeps the last accepted instance', () async {
     final runtime = CliConnection(preview: true);
     final bridge = ClientBridge(connection: runtime);
@@ -33,13 +88,7 @@ void main() {
     });
     await runtime.connect(cli);
     expect(runtime.capabilities, {'widget.echo', 'widget.preview'});
-    final manifest =
-        jsonDecode(await File('$package/plugin.json').readAsString()) as Map;
-    manifest['target'] = 'client';
-    manifest['permissions'] = [];
-    manifest['contributions'] = [
-      {'type': 'ui.navigation', 'label': 'Counter'},
-    ];
+    final manifest = await previewManifest();
     final script = await File('$package/plugin.js').readAsString();
     Future<void> save(String source, {bool reset = false}) => bridge.preview(
       (

@@ -8,6 +8,7 @@ import 'bounded_json.dart';
 final class FrameReader {
   FrameReader(Stream<List<int>> stream) : _chunks = StreamIterator(stream);
   final StreamIterator<List<int>> _chunks;
+  Future<void>? _closing;
   List<int> _chunk = const [];
   int _offset = 0;
   bool get atFrameBoundary => _offset == _chunk.length;
@@ -17,7 +18,7 @@ final class FrameReader {
     var filled = 0;
     while (filled < length) {
       if (_offset == _chunk.length) {
-        if (!await _chunks.moveNext()) {
+        if (!await _chunks.moveNext() || _closing != null) {
           if (allowEnd && filled == 0) return Uint8List(0);
           throw const FormatException('gui_channel_closed');
         }
@@ -47,7 +48,12 @@ final class FrameReader {
     );
   }
 
-  Future<void> close() => _chunks.cancel();
+  Future<void> close() {
+    // A pipe read may have also delivered the beginning of the next frame.
+    _chunk = const [];
+    _offset = 0;
+    return _closing ??= _chunks.cancel();
+  }
 }
 
 Uint8List encodeFrame(Map<String, dynamic> value, {int? maxBytes}) {
