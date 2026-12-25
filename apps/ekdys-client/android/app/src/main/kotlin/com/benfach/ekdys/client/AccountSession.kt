@@ -1,5 +1,7 @@
 package com.benfach.ekdys.client
 
+import android.os.MessageQueue
+import android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_ERROR
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -19,7 +21,11 @@ import org.json.JSONObject
 internal object AccountTransport {
     val available = runCatching { System.loadLibrary("ekdys_account") }.isSuccess
     external fun protectInput(): Boolean
-    external fun spawn(cli: String, selection: String, mode: Int, input: Int, output: Int, keeper: Int): Int
+    fun spawn(cli: String, selection: String, mode: Int, input: Int, output: Int, keeper: Int): Int {
+        val temporary = System.getProperty("java.io.tmpdir")?.takeIf { it.startsWith('/') } ?: return -1
+        return startChild(cli, selection, mode, input, output, keeper, "TMPDIR=$temporary")
+    }
+    private external fun startChild(cli: String, selection: String, mode: Int, input: Int, output: Int, keeper: Int, temporary: String): Int
     external fun awaitExit(pid: Int): Boolean
     /** Reap the direct child. Signal exits use shell status; -1 marks a wait failure. */
     external fun collectExit(pid: Int): Int
@@ -45,10 +51,27 @@ internal fun decodeHex(text: CharSequence, bytes: Int): ByteArray? {
     return result
 }
 
-/** Owns an anonymous same-UID socketpair and a direct CLI child. */
 internal enum class AccountOperation(val mode: Int) { ACCOUNT(0), REGISTRATION(1), MANAGEMENT(3) }
 internal enum class RegistrationCodePrompt { SENT, DELIVERY_UNKNOWN, RETRY }
 
+/** Each main-loop registration expires independently, even when a switch restores the same session. */
+internal class AccountExitWatch(private val unregister: () -> Unit, onExit: () -> Unit) : AutoCloseable {
+    private var callback: (() -> Unit)? = onExit
+
+    override fun close() {
+        if (callback == null) return
+        callback = null
+        unregister()
+    }
+
+    fun disconnected() {
+        val notify = callback ?: return
+        close()
+        notify()
+    }
+}
+
+/** Owns an anonymous same-UID socketpair and a direct CLI child. */
 internal class AndroidAccountSession(cli: String, digest: String, operation: AccountOperation, keeper: ParcelFileDescriptor? = null) {
     companion object {
         private const val AVATAR_FRAME = 2 + 64 * 64 * 4
@@ -88,6 +111,17 @@ internal class AndroidAccountSession(cli: String, digest: String, operation: Acc
     @Synchronized
     fun cancel() {
         if (!finished) runCatching { Os.shutdown(socket.fileDescriptor, OsConstants.SHUT_RDWR) }
+    }
+
+    fun watchExit(queue: MessageQueue, onExit: () -> Unit): AccountExitWatch {
+        val fd = socket.fileDescriptor
+        val watch = AccountExitWatch({ queue.removeOnFileDescriptorEventListener(fd) }, onExit)
+        // The I/O executor alone reads replies and reaps the child.
+        queue.addOnFileDescriptorEventListener(fd, EVENT_ERROR) { _, _ ->
+            watch.disconnected()
+            0
+        }
+        return watch
     }
 
     @Synchronized

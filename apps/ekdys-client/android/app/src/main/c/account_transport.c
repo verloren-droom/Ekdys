@@ -19,23 +19,24 @@ Java_com_benfach_ekdys_client_AccountTransport_protectInput(JNIEnv *env, jobject
 
 /* The trusted adapter owns every descriptor. No passwords or keys enter argv. */
 JNIEXPORT jint JNICALL
-Java_com_benfach_ekdys_client_AccountTransport_spawn(
+Java_com_benfach_ekdys_client_AccountTransport_startChild(
         JNIEnv *env, jobject self, jstring executable, jstring selection, jint mode,
-        jint input, jint output, jint keeper) {
+        jint input, jint output, jint keeper, jstring temporary) {
     (void)self;
     if (mode < 0 || mode > 3 || input < 3 || (output >= 0 && output < 3) ||
         (keeper >= 0 && keeper < 3) || ((mode == 1 || mode == 3) && keeper >= 0)) return -1;
     const char *program = (*env)->GetStringUTFChars(env, executable, NULL);
     if (program == NULL) return -1;
     const char *parameter = (*env)->GetStringUTFChars(env, selection, NULL);
+    const char *scratch = parameter ? (*env)->GetStringUTFChars(env, temporary, NULL) : NULL;
     int discard = open("/dev/null", O_WRONLY | O_CLOEXEC);
     pid_t child = -1;
-    if (parameter && discard >= 3) {
+    if (scratch && discard >= 3) {
         char *flag = keeper < 0 ? NULL : "--protected-approvals";
         char *gui[] = {(char *)program, "gui", (char *)parameter, flag, NULL};
         char *account[] = {(char *)program, "server", mode == 3 ? "manage-public" : mode == 1 ? "register-public" : "connect-public-account",
                            (char *)parameter, flag, NULL};
-        char *const environment[] = {"LANG=en_US.UTF-8", NULL};
+        char *const environment[] = {"LANG=en_US.UTF-8", (char *)scratch, NULL};
         pid_t parent = getpid();
         child = fork();
         if (child == 0) {
@@ -47,6 +48,7 @@ Java_com_benfach_ekdys_client_AccountTransport_spawn(
         }
     }
     if (discard >= 0) close(discard);
+    if (scratch) (*env)->ReleaseStringUTFChars(env, temporary, scratch);
     if (parameter) (*env)->ReleaseStringUTFChars(env, selection, parameter);
     (*env)->ReleaseStringUTFChars(env, executable, program);
     return child;

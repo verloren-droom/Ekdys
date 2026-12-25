@@ -79,9 +79,8 @@ internal class AccountLogin(
     private var administrator: Administrator? = null
     private var sequence = 0
     private var signInDigest: String? = null
-    private var changingPassword = false
     private var pendingRegistration: Pair<String, String>? = null
-    private var exitWatch: Runnable? = null
+    private var exitWatch: AccountExitWatch? = null
     private data class Recovery(val digest: String, val user: String, val token: String)
     private var recovery: Recovery? = null
     private val retainedAccounts = mutableListOf<Recovery>()
@@ -259,9 +258,9 @@ internal class AccountLogin(
     }
 
     private fun showPrompt(
-        builder: AlertDialog.Builder, token: Any, inputs: List<EditText>, sensitive: Boolean = false,
+        builder: AlertDialog.Builder, inputs: List<EditText>, sensitive: Boolean = false,
     ): AlertDialog {
-        val alert = builder.setOnCancelListener { complete(token) }.create()
+        val alert = builder.create()
         alert.setOnDismissListener {
             inputs.forEach { it.text.clear() }
             if (dialog === alert) dialog = null
@@ -529,18 +528,21 @@ internal class AccountLogin(
             }
         }
 
+        var visible = false
         var approvalPoll: Runnable? = null
         var approvalScheduled = false
         var approvalDelay = 8000L
-        fun render() {
-            approvalPoll?.let { poll ->
-                if (checkingApproval() && canRequest()) {
-                    if (!approvalScheduled) approvalScheduled = ui.postDelayed(poll, approvalDelay)
-                } else if (approvalScheduled) {
-                    ui.removeCallbacks(poll)
-                    approvalScheduled = false
-                }
+        fun updateApprovalTimer() {
+            val poll = approvalPoll ?: return
+            if (visible && checkingApproval() && canRequest()) {
+                if (!approvalScheduled) approvalScheduled = ui.postDelayed(poll, approvalDelay)
+            } else if (approvalScheduled) {
+                ui.removeCallbacks(poll)
+                approvalScheduled = false
             }
+        }
+        fun render() {
+            updateApprovalTimer()
             loginRows.forEach { it.visibility = if (page == AccountPage.LOGIN) View.VISIBLE else View.GONE }
             emailRows.forEach {
                 it.visibility = if (page != AccountPage.LOGIN) View.VISIBLE else View.GONE
@@ -599,13 +601,36 @@ internal class AccountLogin(
             (layout.parent as? ScrollView)?.scrollTo(0, 0)
         }
 
+        val updateCooldown = object : Runnable {
+            override fun run() {
+                if (!visible || generation != token) return
+                if (remainingSeconds() > 0) {
+                    updateSendTitle()
+                    ui.postDelayed(this, 1000)
+                } else {
+                    codeReply?.complete(null)
+                    codeReply = null
+                    render()
+                }
+            }
+        }
         render()
-        val scroll = ScrollView(context).apply {
+        val scroll = object : ScrollView(context) {
+            override fun onVisibilityAggregated(isVisible: Boolean) {
+                super.onVisibilityAggregated(isVisible)
+                if (visible == isVisible) return
+                visible = isVisible
+                updateApprovalTimer()
+                // The I/O request keeps the original deadline while the form is hidden.
+                if (!visible) ui.removeCallbacks(updateCooldown)
+                else if (cooldownUntil != 0L) updateCooldown.run()
+            }
+        }.apply {
             isFillViewport = true
             addView(layout)
         }
         builder.setView(scroll)
-        val alert = showPrompt(builder, token, inputs)
+        val alert = showPrompt(builder, inputs)
         alert.window?.let { window ->
             window.setBackgroundDrawable(accountShape(colors.surface, 22))
             window.setDimAmount(.58f)
@@ -617,19 +642,6 @@ internal class AccountLogin(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
             )
-        }
-        val updateCooldown = object : Runnable {
-            override fun run() {
-                if (dialog !== alert) return
-                if (remainingSeconds() > 0) {
-                    updateSendTitle()
-                    ui.postDelayed(this, 1000)
-                } else {
-                    codeReply?.complete(null)
-                    codeReply = null
-                    render()
-                }
-            }
         }
         layout.requestFocus()
         tabs.forEachIndexed { index, tab ->
@@ -689,7 +701,7 @@ internal class AccountLogin(
                                     })
                                     message.text = if (prompt == RegistrationCodePrompt.RETRY) "" else promptMessage
                                     render()
-                                    ui.postDelayed(updateCooldown, 1000)
+                                    if (visible) ui.postDelayed(updateCooldown, 1000)
                                     if (prompt == RegistrationCodePrompt.RETRY) {
                                         showAccountError(call, promptMessage, code)
                                     } else code.requestFocus()
@@ -803,13 +815,12 @@ internal class AccountLogin(
         }
         approvalPoll = Runnable {
             approvalScheduled = false
-            if (dialog === alert && generation == token && checkingApproval()) {
-                if (layout.isShown && layout.windowVisibility == View.VISIBLE) requestMail(true) else render()
-            }
+            if (visible && dialog === alert && generation == token && checkingApproval()) requestMail(true)
         }
         send.setOnClickListener { requestMail(false) }
         var signingIn = false
         alert.setOnDismissListener {
+            visible = false
             approvalPoll?.let(ui::removeCallbacks)
             approvalPoll = null
             ui.removeCallbacks(updateCooldown)
@@ -818,7 +829,7 @@ internal class AccountLogin(
             inputs.forEach { it.text.clear() }
             if (dialog === alert) {
                 dialog = null
-                if (busy) cancel()
+                if (generation == token && busy) cancel()
                 else if (!signingIn) complete(token)
             }
         }
@@ -927,7 +938,7 @@ internal class AccountLogin(
             signIn(call, result, management = management)
             return
         }
-        check(from == attempt && previousAccount == null && pending == null && !changingPassword
+        check(from == attempt && previousAccount == null && pending == null
             && (administrator != null || user != null))
         val digest = call.digest("connectionSha256")
         val restoreUser = call.argument<String>("restoreUser")
@@ -935,8 +946,7 @@ internal class AccountLogin(
         val previous = PreviousAccount(from, generation, session, user, directory, sequence,
             signInDigest, administrator, participant, recovery)
         previousAccount = previous
-        exitWatch?.let(ui::removeCallbacks)
-        exitWatch = null
+        stopWatchingExit()
         attempt = null
         session = null
         user = null
@@ -1130,6 +1140,7 @@ internal class AccountLogin(
                                 if (generation == token) channel.invokeMethod("sessionStorageUnavailable", nativeAttempt)
                             }
                         }
+                        check(!owner.hasEnded())
                         subject to traffic
                     } catch (error: Exception) {
                         release(owner)
@@ -1140,7 +1151,7 @@ internal class AccountLogin(
                     if (generation != token) return@post
                     val authenticated = outcome.getOrNull()
                     val active = session
-                    if (authenticated == null || active == null || active.hasEnded()) {
+                    if (authenticated == null || active == null) {
                         complete(token, error = if (restoring) null else "account_connection_failed")
                         if (generation == token) cancel()
                     } else {
@@ -1299,12 +1310,14 @@ internal class AccountLogin(
         builder.setTitle(call.field("title")).setView(ScrollView(context).apply { addView(layout) })
             .setPositiveButton(call.field("submit"), null).setNegativeButton(call.field("cancel"), null)
         pending = result
-        val alert = showPrompt(builder, token, inputs)
+        builder.setOnCancelListener { if (pending === result) complete(token) }
+        val alert = showPrompt(builder, inputs)
         alert.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-            complete(token)
+            if (pending === result) complete(token)
             alert.dismiss()
         }
         alert.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!alert.isShowing || pending !== result) return@setOnClickListener
             val current = currentPassword.text.toString()
             if (!validUserPassword(current)) {
                 showAccountError(call, call.field("invalidPassword"), currentPassword)
@@ -1313,7 +1326,7 @@ internal class AccountLogin(
             val proposed = validatedPassword(call, password, repeated, call.field("invalidPassword"), call.field("passwordMismatch"))
                 ?: return@setOnClickListener
             alert.dismiss()
-            changingPassword = true
+            stopWatchingExit()
             val next = ++sequence
             io.execute {
                 val outcome = runCatching {
@@ -1336,8 +1349,8 @@ internal class AccountLogin(
                 }.getOrDefault(false)
                 ui.post {
                     if (generation != token) return@post
-                    changingPassword = false
                     if (!ending) {
+                        watchExit(active, token)
                         complete(token, error = "account_password_rejected")
                         return@post
                     }
@@ -1493,15 +1506,14 @@ internal class AccountLogin(
     }
 
     private fun watchExit(active: AndroidAccountSession, token: Any) {
-        val watch = object : Runnable {
-            override fun run() {
-                if (generation != token || session !== active) return
-                if (active.hasEnded() && !changingPassword) cancel()
-                else ui.postDelayed(this, 1000)
-            }
+        exitWatch = active.watchExit(ui.looper.queue) {
+            if (generation == token && session === active) cancel()
         }
-        exitWatch = watch
-        ui.postDelayed(watch, 1000)
+    }
+
+    private fun stopWatchingExit() {
+        exitWatch?.close()
+        exitWatch = null
     }
 
     private enum class AccountCommand(val operation: String, val state: String) {
@@ -1527,11 +1539,10 @@ internal class AccountLogin(
         val token = generation
         val next = ++sequence
         pending = result
+        stopWatchingExit()
         val logout = command == AccountCommand.LOGOUT
         if (logout) {
             retainedAccounts.removeAll { it.user == who && it.digest == signInDigest }
-            exitWatch?.let(ui::removeCallbacks)
-            exitWatch = null
         }
         io.execute {
             var logoutAcknowledged = false
@@ -1602,6 +1613,8 @@ internal class AccountLogin(
                         directory = null
                         sequence = 0
                         if (ended != null && !logout) channel.invokeMethod("ended", ended)
+                    } else {
+                        watchExit(active, token)
                     }
                     complete(token, outcome.getOrNull(), if (failed) "account_connection_failed" else null)
                 }
@@ -1610,21 +1623,18 @@ internal class AccountLogin(
     }
 
     private fun cancel(result: MethodChannel.Result? = null) {
-        generation = Any()
+        val token = Any()
+        generation = token
+        stopWatchingExit()
         retireParticipant()
         administrator = null
         recovery = null
         signInDigest = null
-        changingPassword = false
-        exitWatch?.let(ui::removeCallbacks)
-        exitWatch = null
         val ended = attempt
         attempt = null
         user = null
         directory = null
         sequence = 0
-        pending?.success(null)
-        pending = null
         errorDialog?.dismiss()
         dialog?.dismiss()
         val retiring = session
@@ -1632,6 +1642,8 @@ internal class AccountLogin(
         io.execute {
             if (retiring != null && session === retiring) release(retiring)
             ui.post {
+                // Completing a cancelled switch can synchronously restore the previous session.
+                complete(token)
                 if (ended != null) channel.invokeMethod("ended", ended)
                 result?.success(null)
             }
