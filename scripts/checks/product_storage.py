@@ -16,6 +16,7 @@ import time
 from scripts import ROOT
 from scripts.ekdys_tools.check_process import CheckProcess
 from scripts.ekdys_tools.processes import exit_on_signal
+from scripts.ekdys_tools.rust_toolchain import cargo_executable
 from scripts.ekdys_tools.sqlcipher import digest, storage_environment
 from scripts.ekdys_tools.validation import require
 from scripts.ekdys_tools.storage_file_failure import run_file_failure
@@ -142,14 +143,15 @@ def acceptance_commands(environment, target):
         [environment["CARGO"], "build", "-p", "ekdys-worker", "--locked", "--offline",
          "--target-dir", str(target), "--message-format=json"],
         [environment["CARGO"], "clippy", *server, "--all-targets", "--", "-D", "warnings"],
-        # Library and startup fixtures have independent state and listeners.
-        # Bound parallelism while keeping the Store crash harness serial.
+        # Library fixtures use independent state and listeners.
         [environment["CARGO"], "test", *server, "--lib", "--message-format=json", "--",
          "--test-threads=2", "--nocapture", "--format=terse"],
         [environment["CARGO"], "test", *server, "--bin", "ekdys-server", "--message-format=json", "--",
          "--test-threads=1"],
+        # Each startup fixture launches its own process tree. Avoid competing
+        # with another fixture inside the real worker's execution deadline.
         [environment["CARGO"], "test", *server, "--test", "startup", "--message-format=json", "--",
-         "--test-threads=2", "--nocapture"],
+         "--test-threads=1", "--nocapture"],
     ]
 
 
@@ -162,6 +164,24 @@ def preparation_command(command):
         if "--no-run" not in prepared:
             prepared.append("--no-run")
     return prepared
+
+
+def storage_worker(exported, target):
+    """Bind execution to this build without starting a worker during preparation."""
+    expected = digest(exported)
+    selected = exported
+    if sys.platform == "darwin":
+        # Cargo can replace even a fresh export with a new file on macOS.
+        # Keep the same executable across stages, including concurrent prepares.
+        selected = target / "acceptance-workers" / expected / "ekdys-worker"
+        selected.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            selected.hardlink_to(exported)
+        except FileExistsError:
+            pass
+        require(digest(selected) == expected, "product_storage_worker_changed")
+    require(os.access(selected, os.X_OK), "product_storage_worker_not_executable")
+    return selected, expected
 
 
 def run_stage(command, environment, timeout, stage, purpose):
@@ -211,16 +231,20 @@ def main():
     environment.update(CARGO_BUILD_JOBS="2", CARGO_INCREMENTAL="0")
     target = ROOT / "target/product-storage"
     commands = acceptance_commands(environment, target)
+    worker_sha256 = None
     if arguments.prepare_only:
         records = []
         for stage, command in enumerate(commands, 1):
             prepared = preparation_command(command)
             code, output, seconds = run_stage(prepared, environment, 600, stage, "compile")
             require(code == 0, "product_storage_compile_failed")
+            if "ekdys-worker" in command:
+                path = cargo_executable(output["stdout"].decode(), "ekdys-worker", test=False)
+                _, worker_sha256 = storage_worker(Path(path), target)
             records.append({"command": prepared, "exit_code": code, "seconds": seconds,
                             "output_sha256": {name: hashlib.sha256(value).hexdigest()
                                               for name, value in output.items()}})
-        print(json.dumps({"prepared": True, "accepted": False, "native": native,
+        print(json.dumps({"prepared": True, "accepted": False, "native": native, "worker_sha256": worker_sha256,
                           "stages": records}, sort_keys=True))
         return
     started = time.monotonic()
@@ -268,9 +292,11 @@ def main():
                                  "ekdys_server_startup", "ekdys_server_service",
                                  "ekdys_worker", "ekdys_key_provider"}
                         and name not in test_binaries, "product_storage_test_executable")
-                test_binaries[name] = Path(item["executable"])
+                binary = Path(item["executable"])
                 if name == "ekdys_worker":
-                    environment["EKDYS_STORAGE_TEST_WORKER"] = item["executable"]
+                    binary, worker_sha256 = storage_worker(binary, target)
+                    environment["EKDYS_STORAGE_TEST_WORKER"] = str(binary)
+                test_binaries[name] = binary
     require(set(test_binaries) == {"ekdys_storage", "records", "copy", "handoff", "key_handoff",
                                    "ekdys_server_lib", "ekdys_server_bin",
                                    "ekdys_server_startup", "ekdys_server_service",
@@ -299,13 +325,15 @@ def main():
                ROOT / "scripts/ekdys_tools/processes.py",
                ROOT / "scripts/ekdys_tools/rust_toolchain.py",
                ROOT / "scripts/ekdys_tools/validation.py"]
+    hashes = {str(path.relative_to(ROOT)): digest(path) for path in test_binaries.values()}
+    require(hashes[str(test_binaries["ekdys_worker"].relative_to(ROOT))] == worker_sha256,
+            "product_storage_worker_changed")
     print(json.dumps({"passed": True, "native": native, "stages": records,
                       "sources_sha256": {str(path.relative_to(ROOT)): digest(path) for path in sources},
                       "key_handoff": handoff,
                       "process_crash": process_crash,
                       "file_write_failure": file_failure,
-                      "test_binaries_sha256": {str(path.relative_to(ROOT)): digest(path)
-                                               for path in test_binaries.values()},
+                      "test_binaries_sha256": hashes,
                       "seconds": round(time.monotonic() - started, 3),
                       "budget_seconds": ACCEPTANCE_SECONDS,
                       "scope": "explicit SQLCipher feature, synthetic bounded records and original Engine Host; "

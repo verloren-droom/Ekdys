@@ -28,6 +28,59 @@ class ProductStorageTests(unittest.TestCase):
         stream.seek(0)
         return stream.read()
 
+    def test_startup_fixtures_have_exclusive_worker_time_without_filtering_tests(self):
+        commands = product.acceptance_commands({"CARGO": "cargo"}, self.root)
+        startup, = [command for command in commands if "startup" in command]
+        self.assertEqual(startup[startup.index("--") + 1:], ["--test-threads=1", "--nocapture"])
+
+    def test_identical_worker_exports_retain_identity_and_changed_builds_stay_separate(self):
+        exported = self.root / "ekdys-worker"
+
+        def build(content):
+            replacement = self.root / "export"
+            replacement.write_bytes(content)
+            replacement.chmod(0o700)
+            replacement.replace(exported)
+            return product.storage_worker(exported, self.root)
+
+        with patch.object(product.sys, "platform", "darwin"):
+            worker, expected = build(b"first")
+            self.assertTrue(worker.samefile(exported))
+            self.assertEqual(build(b"first"), (worker, expected))
+            self.assertFalse(worker.samefile(exported))
+            other, changed = build(b"second")
+            self.assertNotEqual(expected, changed)
+            self.assertNotEqual(worker, other)
+            self.assertEqual(worker.read_bytes(), b"first")
+            self.assertEqual(other.read_bytes(), b"second")
+            worker.write_bytes(b"damaged")
+            with self.assertRaisesRegex(RuntimeError, "product_storage_worker_changed"):
+                build(b"first")
+            self.assertEqual(worker.read_bytes(), b"damaged")
+
+    def test_worker_selection_rejects_a_link_instead_of_executing_it(self):
+        exported = self.root / "ekdys-worker"
+        exported.write_bytes(b"worker")
+        exported.chmod(0o700)
+        with patch.object(product.sys, "platform", "darwin"):
+            worker, _ = product.storage_worker(exported, self.root)
+            worker.unlink()
+            worker.symlink_to(exported)
+            with self.assertRaisesRegex(RuntimeError, "storage_check_file_type"):
+                product.storage_worker(exported, self.root)
+
+    def test_other_hosts_use_the_current_executable_directly(self):
+        exported = self.root / "ekdys-worker"
+        exported.write_bytes(b"worker")
+        with patch.object(product.sys, "platform", "linux"):
+            with self.assertRaisesRegex(RuntimeError, "product_storage_worker_not_executable"):
+                product.storage_worker(exported, self.root)
+            exported.chmod(0o700)
+            selected, checksum = product.storage_worker(exported, self.root)
+        self.assertEqual(selected, exported)
+        self.assertEqual(checksum, product.digest(exported))
+        self.assertFalse((self.root / "acceptance-workers").exists())
+
     def test_prepare_only_compiles_exact_selections_and_never_claims_acceptance(self):
         cargo = self.root / "cargo"
         log = self.root / "commands.jsonl"
@@ -39,12 +92,18 @@ with Path(os.environ["EKDYS_TEST_COMMANDS"]).open("a") as log:
     log.write(json.dumps(args) + "\\n")
 if args[0] == "test" and ("--no-run" not in args or "--" in args):
     raise SystemExit(19)
+if args[0] == "build":
+    worker = Path(__file__).with_name("ekdys-worker")
+    worker.write_bytes(b"compiled worker")
+    worker.chmod(0o700)
+    print(json.dumps({"reason": "compiler-artifact", "target": {"name": "ekdys-worker"},
+                      "profile": {"test": False}, "executable": str(worker)}))
 ''')
         cargo.chmod(0o700)
         environment = {**os.environ, "CARGO": str(cargo), "EKDYS_TEST_COMMANDS": str(log)}
-        original = product.acceptance_commands(environment, product.ROOT / "target/product-storage")
+        original = product.acceptance_commands(environment, self.root / "target/product-storage")
         arguments = ["check_product_storage.py", "--sqlcipher-prefix", str(self.root), "--prepare-only"]
-        with patch.object(sys, "argv", arguments), \
+        with patch.object(sys, "argv", arguments), patch.object(product, "ROOT", self.root), \
                 patch.object(product, "storage_environment", return_value=(environment, {})), \
                 patch.object(product.resource, "setrlimit"), patch.object(product.signal, "signal"), \
                 patch.object(product, "key_handoff") as handoff, \
@@ -63,10 +122,12 @@ if args[0] == "test" and ("--no-run" not in args or "--" in args):
                 self.assertEqual(compiled.count("--no-run"), 1)
             else:
                 self.assertEqual(compiled, accepted[1:])
-        receipt = json.loads(self.read(self.stdout))
+        artifact, receipt = map(json.loads, self.read(self.stdout).splitlines())
+        self.assertEqual(artifact["target"]["name"], "ekdys-worker")
         self.assertTrue(receipt["prepared"])
         self.assertFalse(receipt["accepted"])
         self.assertNotIn("passed", receipt)
+        self.assertEqual(receipt["worker_sha256"], product.digest(self.root / "ekdys-worker"))
 
     def test_stage_failure_retains_diagnostics_reaps_owner_then_recovers(self):
         original_child = product.CheckProcess
