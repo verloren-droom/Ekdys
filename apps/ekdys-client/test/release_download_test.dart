@@ -49,6 +49,44 @@ void main() {
   });
   tearDown(() => directory.delete(recursive: true));
 
+  testWidgets('unobserved downloads do not wake for progress', (tester) async {
+    final temporary = Completer<Directory>();
+    final transfer = ClientUpdateTransfer(
+      files: UpdateFiles(temporaryDirectory: () => temporary.future),
+    );
+    addTearDown(transfer.dispose);
+    var ticks = 0;
+    final started = runZoned(
+      () => transfer.start(
+        ReleaseAsset(
+          id: 42,
+          name: 'ekdys-0.2.0-macos-arm64.dmg',
+          bytes: bytes.length,
+          sha256: asset.sha256,
+        ),
+      ),
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, delay, callback) =>
+            parent.createPeriodicTimer(zone, delay, (timer) {
+              ticks++;
+              callback(timer);
+            }),
+        createTimer: (self, parent, zone, delay, callback) =>
+            parent.createTimer(zone, delay, () {
+              ticks++;
+              callback();
+            }),
+      ),
+    );
+    await tester.pump(const Duration(minutes: 1));
+    expect(transfer.stage, UpdateTransferStage.downloading);
+    final cancelled = transfer.cancel();
+    temporary.complete(directory);
+    await cancelled;
+    await started;
+    expect(ticks, 0);
+  });
+
   for (final quit in [false, true]) {
     testWidgets(
       'tray waits for transfer cleanup before ${quit ? "quit" : "suspension"}',
@@ -171,6 +209,8 @@ void main() {
         ]),
       );
       final themes = ThemeLibrary();
+      final stages = <UpdateTransferStage>[];
+      transfer.addListener(() => stages.add(transfer.stage));
       final preferences = PresentationPreferences();
       addTearDown(updates.dispose);
       addTearDown(themes.dispose);
@@ -262,6 +302,7 @@ void main() {
       }
 
       await waitFor(() => transfer.received == 16 * 1024 * 1024);
+      expect(stages, [UpdateTransferStage.downloading]);
       expect(find.byType(AlertDialog), findsNothing);
       expect(check, findsOneWidget);
       final progress = find.byKey(const ValueKey('client-update-transfer'));
@@ -295,10 +336,11 @@ void main() {
       );
 
       await tester.tap(toggle);
-      await waitFor(() => transfer.bytesPerSecond > 0);
+      await tester.pumpAndSettle();
       expect(details, findsOneWidget);
       expect(find.text('64% · 16.0 / 25.0 MiB'), findsOneWidget);
-      expect(find.textContaining(RegExp(r'MiB/s$')), findsOneWidget);
+      expect(find.text('0 B/s'), findsOneWidget);
+      expect(stages, [UpdateTransferStage.downloading]);
       expect(tester.getRect(cancel).left - tester.getRect(pause).right, 4);
       expect(tester.getSize(pause).width, greaterThanOrEqualTo(44));
       expect(tester.getSize(cancel).width, greaterThanOrEqualTo(44));
@@ -333,7 +375,7 @@ void main() {
       expect(find.text(strings.downloadPausedShort), findsOneWidget);
       final resume = find.byTooltip(strings.resumeUpdateDownload);
       expect(tester.getRect(cancel).left - tester.getRect(resume).right, 4);
-      expect(transfer.bytesPerSecond, 0);
+      expect(find.textContaining(RegExp(r'B/s$')), findsNothing);
       await captureWidgetScreenshot(
         tester,
         screenshot,
@@ -350,6 +392,13 @@ void main() {
         ),
       );
       await waitFor(() => transfer.notice == UpdateTransferNotice.cancelled);
+      expect(stages, [
+        UpdateTransferStage.downloading,
+        UpdateTransferStage.paused,
+        UpdateTransferStage.downloading,
+        UpdateTransferStage.cancelling,
+        UpdateTransferStage.idle,
+      ]);
       expect(check, findsOneWidget);
       expect(progress, findsNothing);
       expect(find.byType(SnackBar), findsNothing);
@@ -591,7 +640,9 @@ void main() {
     );
     addTearDown(transfer.dispose);
     late Future<void> cancellation;
+    final stages = <UpdateTransferStage>[];
     transfer.addListener(() {
+      stages.add(transfer.stage);
       if (transfer.stage == UpdateTransferStage.ready) {
         cancellation = transfer.cancel();
       }
@@ -609,6 +660,13 @@ void main() {
           TestReleaseClient([TestReleaseResponse(200, Stream.value(bytes))]),
     );
     await cancellation;
+    expect(stages, [
+      UpdateTransferStage.downloading,
+      UpdateTransferStage.verifying,
+      UpdateTransferStage.ready,
+      UpdateTransferStage.cancelling,
+      UpdateTransferStage.idle,
+    ]);
     expect(notifications, 0);
     expect(transfer.notice, UpdateTransferNotice.cancelled);
     expect(transfer.active, isFalse);

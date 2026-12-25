@@ -33,6 +33,18 @@ enum UpdateTransferNotice {
   saveFailed,
 }
 
+/// Only the visible progress control needs byte updates. The tray and the
+/// version panel listen to [ClientUpdateTransfer] for changes of stage.
+final class _DownloadProgress extends ChangeNotifier {
+  int received = 0;
+
+  void record(int bytes) {
+    if (bytes == received) return;
+    received = bytes;
+    notifyListeners();
+  }
+}
+
 /// One verified package at a time for the client and its bundled CLI.
 class ClientUpdateTransfer extends ChangeNotifier {
   ClientUpdateTransfer({this._files = const UpdateFiles()});
@@ -41,10 +53,7 @@ class ClientUpdateTransfer extends ChangeNotifier {
   UpdateTransferStage _stage = UpdateTransferStage.idle;
   UpdateTransferNotice? _notice;
   ReleaseAsset? _asset;
-  int _received = 0;
-  final _rateClock = Stopwatch();
-  Timer? _rateTimer;
-  int _bytesPerSecond = 0;
+  final _progress = _DownloadProgress();
   bool _closed = false;
   ReleaseDownload? _download;
   UpdateCandidate? _candidate;
@@ -53,13 +62,12 @@ class ClientUpdateTransfer extends ChangeNotifier {
   UpdateTransferStage get stage => _stage;
   UpdateTransferNotice? get notice => _notice;
   ReleaseAsset? get asset => _asset;
-  int get received => _received;
-  int get bytesPerSecond => _bytesPerSecond;
+  Listenable get progress => _progress;
+  int get received => _progress.received;
   bool get active => _stage != UpdateTransferStage.idle;
   bool supportsInstall(ReleaseAsset asset) => _files.supportsInstall(asset);
 
   void _update(UpdateTransferStage stage, [UpdateTransferNotice? notice]) {
-    if (stage != UpdateTransferStage.downloading) _stopRate();
     _stage = stage;
     _notice = notice;
     if (!_closed) notifyListeners();
@@ -69,39 +77,10 @@ class ClientUpdateTransfer extends ChangeNotifier {
     if (!active && _notice != null) _update(UpdateTransferStage.idle);
   }
 
-  void _startRate() {
-    var previousBytes = _received;
-    _rateClock
-      ..reset()
-      ..start();
-    _rateTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final elapsed = _rateClock.elapsedMicroseconds;
-      final bytes = _received;
-      final rate =
-          (bytes - previousBytes) *
-          Duration.microsecondsPerSecond ~/
-          (elapsed > 0 ? elapsed : 1);
-      previousBytes = bytes;
-      _rateClock.reset();
-      if (_bytesPerSecond == rate) return;
-      _bytesPerSecond = rate;
-      notifyListeners();
-    });
-  }
-
-  void _stopRate() {
-    _rateTimer?.cancel();
-    _rateTimer = null;
-    _rateClock.stop();
-    _bytesPerSecond = 0;
-  }
-
   Future<void> start(ReleaseAsset asset, {VoidCallback? onVerified}) async {
     if (_closed || active) return;
     final download = _download = ReleaseDownload();
     _asset = asset;
-    _received = 0;
-    _startRate();
     _update(UpdateTransferStage.downloading);
     late final UpdateCandidate candidate;
     try {
@@ -110,20 +89,11 @@ class ClientUpdateTransfer extends ChangeNotifier {
           asset,
           download.checkActive,
         );
-        final clock = Stopwatch()..start();
         await candidate.write(input, (bytes) {
-          final firstChunk = _received == 0;
-          _received = bytes;
-          if (_stage == UpdateTransferStage.paused) return;
-          if (firstChunk ||
-              bytes == asset.bytes ||
-              clock.elapsedMilliseconds >= 100) {
-            clock.reset();
-            _update(
-              bytes == asset.bytes
-                  ? UpdateTransferStage.verifying
-                  : UpdateTransferStage.downloading,
-            );
+          _progress.record(bytes);
+          if (bytes == asset.bytes &&
+              _stage == UpdateTransferStage.downloading) {
+            _update(UpdateTransferStage.verifying);
           }
         }, download.checkActive);
       });
@@ -158,9 +128,8 @@ class ClientUpdateTransfer extends ChangeNotifier {
   void resume() {
     if (_stage != UpdateTransferStage.paused) return;
     _download?.resume();
-    if (_received != _asset?.bytes) _startRate();
     _update(
-      _received == _asset?.bytes
+      received == _asset?.bytes
           ? UpdateTransferStage.verifying
           : UpdateTransferStage.downloading,
     );
@@ -273,7 +242,7 @@ class ClientUpdateTransfer extends ChangeNotifier {
       notice = UpdateTransferNotice.cleanupFailed;
     }
     _asset = null;
-    _received = 0;
+    _progress.received = 0;
     _releasing = null;
     _update(UpdateTransferStage.idle, notice);
     released.complete();
@@ -281,13 +250,13 @@ class ClientUpdateTransfer extends ChangeNotifier {
 
   Future<void> close() {
     _closed = true;
-    _stopRate();
     return cancel();
   }
 
   @override
   void dispose() {
     unawaited(close());
+    _progress.dispose();
     super.dispose();
   }
 }

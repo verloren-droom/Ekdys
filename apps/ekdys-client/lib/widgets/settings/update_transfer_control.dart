@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:flutter/rendering.dart'
+    show MatrixUtils, RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import '../../strings.dart';
@@ -33,10 +37,179 @@ class UpdateTransferControl extends StatefulWidget {
   State<UpdateTransferControl> createState() => _UpdateTransferControlState();
 }
 
-class _UpdateTransferControlState extends State<UpdateTransferControl> {
+class _UpdateTransferControlState extends State<UpdateTransferControl>
+    with WidgetsBindingObserver {
   bool _expanded = false;
   ClientUpdateTransfer get transfer => widget.transfer;
   ClientStrings get strings => widget.strings;
+  late final _rateLabel = GlobalKey();
+  late final _refreshClock = WidgetsBinding.instance.samplingClock.stopwatch();
+  late final _rateClock = WidgetsBinding.instance.samplingClock.stopwatch();
+  ScrollPosition? _scroll;
+  ClientUpdateTransfer? _observed;
+  Timer? _refreshTimer;
+  Timer? _rateTimer;
+  int? _previousBytes;
+  int _speed = 0;
+  late int _displayed = transfer.received;
+  bool _routeActive = false;
+  bool _checkPending = false;
+
+  bool get _canObserve =>
+      _routeActive &&
+      transfer.stage == UpdateTransferStage.downloading &&
+      switch (WidgetsBinding.instance.lifecycleState) {
+        null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+        _ => false,
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeActive =
+        ModalRoute.isCurrentOf(context) != false &&
+        TickerMode.valuesOf(context).enabled;
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _scroll) {
+      _scroll?.removeListener(_checkVisibility);
+      _scroll = position?..addListener(_checkVisibility);
+    }
+    _checkVisibility();
+  }
+
+  @override
+  void didUpdateWidget(UpdateTransferControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.transfer != transfer) {
+      _stopObserving();
+      _expanded = false;
+      _displayed = transfer.received;
+    }
+    _checkVisibility();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _checkVisibility();
+
+  @override
+  void didChangeMetrics() => _checkVisibility();
+
+  bool _inView(BuildContext? target) {
+    final box = target?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return true;
+    final bounds = MatrixUtils.transformRect(
+      box.getTransformTo(viewport),
+      box.paintBounds,
+    );
+    return viewport.paintBounds.overlaps(bounds);
+  }
+
+  void _checkVisibility() {
+    // Hidden applications may never produce another frame.
+    if (!_canObserve) {
+      _stopObserving();
+      return;
+    }
+    if (_checkPending) return;
+    _checkPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkPending = false;
+      if (!mounted || !_canObserve) return;
+      if (!_inView(context)) {
+        _stopObserving();
+        return;
+      }
+      if (_observed == null) {
+        // A pause followed by a resume can occur before the next build.
+        _observed = transfer;
+        transfer.addListener(_stopObserving);
+        transfer.progress.addListener(_onBytes);
+        if (_displayed != transfer.received) _refresh();
+      }
+      if (_expanded && _inView(_rateLabel.currentContext)) {
+        if (_previousBytes == null) {
+          _previousBytes = transfer.received;
+          if (_speed != 0) setState(() => _speed = 0);
+        }
+      } else {
+        _stopRate();
+      }
+    });
+  }
+
+  void _onBytes() {
+    if (_refreshTimer == null) {
+      final wait = const Duration(milliseconds: 100) - _refreshClock.elapsed;
+      if (!_refreshClock.isRunning || wait <= Duration.zero) {
+        _refresh();
+      } else {
+        _refreshTimer = Timer(wait, _refresh);
+      }
+    }
+    if (_previousBytes != null && _rateTimer == null) _scheduleRate();
+  }
+
+  void _refresh() {
+    _refreshTimer = null;
+    if (!_canObserve) return;
+    _refreshClock
+      ..reset()
+      ..start();
+    setState(() => _displayed = transfer.received);
+  }
+
+  void _scheduleRate() {
+    _rateClock
+      ..reset()
+      ..start();
+    _rateTimer = Timer(const Duration(seconds: 1), () {
+      _rateTimer = null;
+      if (!_canObserve) return;
+      final bytes = transfer.received;
+      final delta = bytes - _previousBytes!;
+      _previousBytes = bytes;
+      final elapsed = _rateClock.elapsedMicroseconds;
+      final speed = delta * Duration.microsecondsPerSecond ~/ elapsed;
+      if (_speed != speed) setState(() => _speed = speed);
+      // Show zero once when the stream stalls, then wait for another chunk.
+      if (delta > 0) _scheduleRate();
+    });
+  }
+
+  void _stopRate() {
+    _rateTimer?.cancel();
+    _rateTimer = null;
+    _previousBytes = null;
+  }
+
+  void _stopObserving() {
+    final observed = _observed;
+    if (observed == null) return;
+    observed.removeListener(_stopObserving);
+    observed.progress.removeListener(_onBytes);
+    _observed = null;
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    _refreshClock.stop();
+    _stopRate();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scroll?.removeListener(_checkVisibility);
+    _stopObserving();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -78,10 +251,9 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
     final paused = stage == UpdateTransferStage.paused;
     final determinate = stage == UpdateTransferStage.downloading || paused;
     final total = transfer.asset?.bytes ?? 1;
-    final percent = '${transfer.received * 100 ~/ total}%';
-    final amount =
-        '${formatUpdateBytes(transfer.received, total, includeUnit: false)} / ${formatUpdateBytes(total, total)}';
-    final speed = transfer.bytesPerSecond;
+    final received = paused ? transfer.received : _displayed;
+    final percent = '${received * 100 ~/ total}%';
+    final speed = _previousBytes == null ? 0 : _speed;
     final toggle = _expanded
         ? strings.hideDownloadDetails
         : strings.showDownloadDetails;
@@ -98,12 +270,15 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
             excludeFromSemantics: true,
             child: InkWell(
               key: const ValueKey('update-progress-toggle'),
-              onTap: () => setState(() => _expanded = !_expanded),
+              onTap: () {
+                setState(() => _expanded = !_expanded);
+                _checkVisibility();
+              },
               borderRadius: BorderRadius.circular(8),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 13),
                 child: LinearProgressIndicator(
-                  value: determinate ? transfer.received / total : null,
+                  value: determinate ? received / total : null,
                   color: paused ? colors.onSurfaceVariant : null,
                   backgroundColor: colors.surfaceContainerHighest,
                   minHeight: 6,
@@ -126,7 +301,8 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
                   children: [
                     if (determinate) ...[
                       Text(
-                        '$percent · $amount',
+                        '$percent · ${formatUpdateBytes(received, total, includeUnit: false)}'
+                        ' / ${formatUpdateBytes(total, total)}',
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
@@ -135,6 +311,7 @@ class _UpdateTransferControlState extends State<UpdateTransferControl> {
                         paused
                             ? strings.downloadPausedShort
                             : '${formatUpdateBytes(speed, speed)}/s',
+                        key: _rateLabel,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
