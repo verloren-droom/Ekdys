@@ -20,7 +20,13 @@ Future<Process> startCliProcess(String executable, List<String> arguments) =>
       arguments,
       workingDirectory: File(executable).parent.path,
       includeParentEnvironment: false,
-      environment: const {'LANG': 'en_US.UTF-8'},
+      environment: {
+        'LANG': 'en_US.UTF-8',
+        if (Platform.isWindows)
+          'TEMP': Directory.systemTemp.path
+        else
+          'TMPDIR': Directory.systemTemp.path,
+      },
     );
 
 /// All observers, including close(), wait on the same bounded future. A child

@@ -5,6 +5,7 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <cstdlib>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -19,6 +20,8 @@ int main() {
   if (probe != INVALID_SOCKET) closesocket(probe);
   WSACleanup();
   if (probe == INVALID_SOCKET) return 3;
+  // The private CLI spills large plugin inputs in the current user's temp area.
+  if (GetEnvironmentVariableW(L"TEMP", nullptr, 0) <= 1) return 4;
   const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -44,6 +47,8 @@ int main() {
   CloseHandle(event);
   return ready ? 0 : 1;
 #else
+  const char* temp = std::getenv("TMPDIR");
+  if (!temp || temp[0] != '/') return 4;
   ssize_t read;
   do {
     read = recv(STDIN_FILENO, &byte, 1, 0);

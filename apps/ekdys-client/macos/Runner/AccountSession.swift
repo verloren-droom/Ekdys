@@ -25,13 +25,10 @@ final class AccountSession {
     defer { try? child.close() }
     channel = AccountChannel(handle: parent, profile: binding, root: root)
     exchange = AccountExchange(channel: channel)
-    process = Process()
-    process.executableURL = cli
-    process.arguments = ["server", operation.rawValue, publicBinding] + (approvalChannel == nil ? [] : ["--protected-approvals"])
-    process.environment = ["LANG": "en_US.UTF-8"]
+    process = BundledCLI.process(cli, arguments: ["server", operation.rawValue, publicBinding],
+                                 approvals: approvalChannel)
     process.standardInput = child
     process.standardOutput = FileHandle.nullDevice
-    process.standardError = approvalChannel ?? FileHandle.nullDevice
     try process.run()
     do {
       try channel.initialize(root)

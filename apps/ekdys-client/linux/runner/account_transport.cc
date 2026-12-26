@@ -112,6 +112,9 @@ std::unique_ptr<AccountTransport> AccountTransport::Open(
   gchar lang[] = "LANG=en_US.UTF-8";
   gchar* environment[] = {lang, nullptr};
   g_subprocess_launcher_set_environ(launcher, environment);
+  const gchar* temp = g_get_tmp_dir();
+  if (!g_path_is_absolute(temp)) return nullptr;
+  g_subprocess_launcher_setenv(launcher, "TMPDIR", temp, TRUE);
   const gchar* args[] = {cli.c_str(), "server", command, digest.c_str(), nullptr};
   state->child = g_subprocess_launcher_spawnv(launcher, args, nullptr);
   g_clear_object(&launcher);

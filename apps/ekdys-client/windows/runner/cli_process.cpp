@@ -206,8 +206,8 @@ CliProcess::LaunchError CliProcess::Launch(const std::filesystem::path& cli,
   startup.StartupInfo.hStdError = stdio[2];
   startup.lpAttributeList = attributes.get();
   PROCESS_INFORMATION process{};
-  // Winsock providers resolve their DLLs through SystemRoot. Build the
-  // child's environment from the OS directory, independent of the launcher.
+  // Both CLI modes need Winsock's system directory and a writable location
+  // for private, delete-on-close package snapshots. Pass only those paths.
   wchar_t windows[MAX_PATH];
   const UINT length = GetSystemWindowsDirectoryW(windows, MAX_PATH);
   if (!length) return fail("read system directory");
@@ -215,6 +215,13 @@ CliProcess::LaunchError CliProcess::Launch(const std::filesystem::path& cli,
   std::wstring environment = L"LANG=en_US.UTF-8";
   environment.push_back(L'\0');
   environment.append(L"SystemRoot=").append(windows, length);
+  std::error_code error;
+  const auto temp = std::filesystem::temp_directory_path(error);
+  if (error || !temp.is_absolute()) {
+    return {"read temporary directory", error ? static_cast<DWORD>(error.value()) : ERROR_BAD_PATHNAME};
+  }
+  environment.push_back(L'\0');
+  environment.append(L"TEMP=").append(temp.native());
   environment.push_back(L'\0');  // The string's terminator completes the block.
   if (!CreateProcessW(cli.c_str(), command.data(), nullptr, nullptr, TRUE,
                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,

@@ -123,7 +123,7 @@ final class AccountLogin {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "capabilities":
-      let available = (try? Self.cli()).map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
+      let available = BundledCLI.locate() != nil
       result(available ? [
         "ordinarySignIn", "administratorSignIn", "accountEmail", "accountWorkspace", "traySync", "sessionUpgrade",
       ] : [String]())
@@ -238,10 +238,8 @@ final class AccountLogin {
   }
 
   private static func cli() throws -> URL {
-    guard let directory = Bundle.main.executableURL?.deletingLastPathComponent() else {
-      throw AccountSessionError.invalid
-    }
-    return directory.appendingPathComponent("ekdys-cli")
+    guard let cli = BundledCLI.locate() else { throw AccountSessionError.invalid }
+    return cli
   }
 
   private struct SignInSelection {
