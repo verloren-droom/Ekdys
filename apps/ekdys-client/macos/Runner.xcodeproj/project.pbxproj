@@ -30,6 +30,7 @@
 		AD7211132044BFA00003C045 /* SidebarButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7211122044BFA00003C045 /* SidebarButton.swift */; };
 		D96A00010000000000000003 /* AttachmentPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000003 /* AttachmentPayload.swift */; };
 		BB7F00010000000000000003 /* AttachmentSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7F00020000000000000003 /* AttachmentSources.swift */; };
+		BB7F000100000000000000A3 /* ScopedInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7F000200000000000000A3 /* ScopedInput.swift */; };
 		33CC11A32044BFA00003C045 /* LocalMediaPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11A22044BFA00003C045 /* LocalMediaPlayback.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		E1D100012000000000000001 /* DesktopTray.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000001 /* DesktopTray.swift */; };
@@ -40,6 +41,7 @@
 		B85600040000000000000002 /* SavedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85600050000000000000002 /* SavedAccount.swift */; };
 		E1D100012000000000000004 /* ApprovalCustody.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000004 /* ApprovalCustody.swift */; };
 		E1D100012000000000000005 /* PluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000005 /* PluginRuntime.swift */; };
+		E1D1000120000000000000E1 /* PluginInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D1000220000000000000E1 /* PluginInputs.swift */; };
 		E1D100012000000000000006 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D100022000000000000006 /* LaunchAtLogin.swift */; };
 		E1D1000120000000000000C9 /* ReviewedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D1000220000000000000C9 /* ReviewedDocument.swift */; };
 		E1D1000120000000000000CA /* ReviewedDocumentAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D1000220000000000000CA /* ReviewedDocumentAccess.swift */; };
@@ -100,6 +102,7 @@
 		AD7211122044BFA00003C045 /* SidebarButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarButton.swift; sourceTree = "<group>"; };
 		D96A00020000000000000003 /* AttachmentPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/AttachmentPayload.swift"; sourceTree = "<group>"; };
 		BB7F00020000000000000003 /* AttachmentSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/AttachmentSources.swift"; sourceTree = "<group>"; };
+		BB7F000200000000000000A3 /* ScopedInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/ScopedInput.swift"; sourceTree = "<group>"; };
 		33CC11A22044BFA00003C045 /* LocalMediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/LocalMediaPlayback.swift"; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
@@ -118,6 +121,7 @@
 		B85600050000000000000002 /* SavedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/SavedAccount.swift"; sourceTree = "<group>"; };
 		E1D100022000000000000004 /* ApprovalCustody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCustody.swift; sourceTree = "<group>"; };
 		E1D100022000000000000005 /* PluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRuntime.swift; sourceTree = "<group>"; };
+		E1D1000220000000000000E1 /* PluginInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginInputs.swift; sourceTree = "<group>"; };
 		E1D100022000000000000006 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
 		E1D1000220000000000000C9 /* ReviewedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocument.swift; sourceTree = "<group>"; };
 		E1D1000220000000000000CA /* ReviewedDocumentAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocumentAccess.swift; sourceTree = "<group>"; };
@@ -223,6 +227,7 @@
 				AD7211122044BFA00003C045 /* SidebarButton.swift */,
 				D96A00020000000000000003 /* AttachmentPayload.swift */,
 				BB7F00020000000000000003 /* AttachmentSources.swift */,
+				BB7F000200000000000000A3 /* ScopedInput.swift */,
 				33CC11A22044BFA00003C045 /* LocalMediaPlayback.swift */,
 				E1D100022000000000000001 /* DesktopTray.swift */,
 				E1D100022000000000000006 /* LaunchAtLogin.swift */,
@@ -244,6 +249,7 @@
 				B85600050000000000000002 /* SavedAccount.swift */,
 				E1D100022000000000000004 /* ApprovalCustody.swift */,
 				E1D100022000000000000005 /* PluginRuntime.swift */,
+				E1D1000220000000000000E1 /* PluginInputs.swift */,
 				E1D1000220000000000000C9 /* ReviewedDocument.swift */,
 				E1D1000220000000000000CA /* ReviewedDocumentAccess.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -436,6 +442,7 @@
 				AD7211132044BFA00003C045 /* SidebarButton.swift in Sources */,
 				D96A00010000000000000003 /* AttachmentPayload.swift in Sources */,
 				BB7F00010000000000000003 /* AttachmentSources.swift in Sources */,
+				BB7F000100000000000000A3 /* ScopedInput.swift in Sources */,
 				33CC11A32044BFA00003C045 /* LocalMediaPlayback.swift in Sources */,
 				E1D100012000000000000001 /* DesktopTray.swift in Sources */,
 				E1D100012000000000000006 /* LaunchAtLogin.swift in Sources */,
@@ -457,6 +464,7 @@
 				B85600040000000000000002 /* SavedAccount.swift in Sources */,
 				E1D100012000000000000004 /* ApprovalCustody.swift in Sources */,
 				E1D100012000000000000005 /* PluginRuntime.swift in Sources */,
+				E1D1000120000000000000E1 /* PluginInputs.swift in Sources */,
 				E1D1000120000000000000C9 /* ReviewedDocument.swift in Sources */,
 				E1D1000120000000000000CA /* ReviewedDocumentAccess.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,

@@ -113,7 +113,7 @@ fn revocation_requires_explicit_null_and_rejects_missing_or_ambiguous_state_befo
     baseline["subjects"][0]["credentialHash"] = serde_json::Value::Null;
     let current = credentials_from_payload(&baseline.to_string()).unwrap();
     let mut invalid = Vec::new();
-    for index in 0..SUBJECT_COUNT {
+    for index in 0..HASHES.len() {
         let mut missing = baseline.clone();
         missing["subjects"][index]
             .as_object_mut()

@@ -2,10 +2,14 @@
  * call an OS/WebView API. The trusted CLI binds the current plugin and budget.
  * Declare read/write separately and normally as optional, then request on use.
  */
-import { readJson, rejectDuplicateKeys } from "./json.js";
-import { hasExactFields, utf8Bytes, validUnicode } from "./validation.js";
+import { readUniqueJson } from "./json.js";
+import { transportReply } from "./transfer.js";
+import { hasExactFields, operationOf, ownDataFields, utf8Bytes, validUnicode } from "./validation.js";
 
 export const MAX_CLIPBOARD_TEXT_BYTES = 8192;
+export type ClipboardRequestOptions =
+  | { operation: "read"; maxBytes?: number }
+  | { operation: "write"; text: string };
 export type ClipboardRequest =
   | { clipboardVersion: 1; operation: "read"; maxBytes: number }
   | { clipboardVersion: 1; operation: "write"; text: string };
@@ -13,18 +17,13 @@ export type ClipboardResult =
   | { clipboardVersion: 1; operation: "read"; text: string | null }
   | { clipboardVersion: 1; operation: "write" };
 
-export type ClipboardErrorCode =
-  | "permission_denied" | "interaction_required" | "policy_denied"
-  | "capability_undeclared" | "plugin_disabled" | "authorization_locked"
-  | "stale_ticket" | "clipboard_cancelled" | "clipboard_deadline_exceeded"
-  | "clipboard_denied" | "clipboard_empty_type" | "clipboard_too_large" | "clipboard_unavailable"
-  | "clipboard_write_unknown";
-const errors: readonly ClipboardErrorCode[] = [
+const errors = [
   "permission_denied", "interaction_required", "policy_denied", "capability_undeclared",
   "plugin_disabled", "authorization_locked", "stale_ticket", "clipboard_cancelled",
   "clipboard_deadline_exceeded", "clipboard_denied", "clipboard_empty_type", "clipboard_too_large",
   "clipboard_unavailable", "clipboard_write_unknown",
-];
+] as const;
+export type ClipboardErrorCode = typeof errors[number];
 export class ClipboardError extends Error {
   constructor(readonly code: ClipboardErrorCode) { super(code); this.name = "ClipboardError"; }
 }
@@ -39,37 +38,37 @@ export type ClipboardExchange = (
   request: ClipboardRequest, signal?: AbortSignal,
 ) => Promise<{ result: string } | { error: ClipboardErrorCode }>;
 export interface ClipboardClient {
-  getClipboardData(options?: { maxBytes?: number; signal?: AbortSignal }): Promise<string | null>;
-  setClipboardData(text: string, options?: { signal?: AbortSignal }): Promise<void>;
+  read(options?: { maxBytes?: number; signal?: AbortSignal }): Promise<string | null>;
+  write(text: string, options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 /** Bind once to the trusted client transport; plugin code then calls ordinary
- * get/set methods. The transport owns prompting; these methods never grant or
+ * read/write methods. The transport owns prompting; these methods never grant or
  * cache permissions, infer approval from OS state, or retry an operation.
  */
 export function createClipboardClient(exchange: ClipboardExchange): ClipboardClient {
   async function call(request: ClipboardRequest, signal?: AbortSignal): Promise<ClipboardResult> {
     if (signal?.aborted) throw new ClipboardError("clipboard_cancelled");
     Object.freeze(request);
-    let response: Awaited<ReturnType<ClipboardExchange>>;
     const unknown = request.operation === "write" ? "clipboard_write_unknown" : "clipboard_unavailable";
-    try { response = await exchange(request, signal); }
+    let response;
+    try { response = transportReply(await exchange(request, signal)); }
     catch { throw new ClipboardError(request.operation === "read" && signal?.aborted ? "clipboard_cancelled" : unknown); }
-    if (response !== null && typeof response === "object" && hasExactFields(response, ["error"])
-      && "error" in response && errors.includes(response.error)) throw new ClipboardError(response.error);
+    if (response && "error" in response) {
+      throw new ClipboardError(errors.find(code => code === response.error) ?? unknown);
+    }
     if (signal?.aborted) throw new ClipboardError(request.operation === "write" ? "clipboard_write_unknown" : "clipboard_cancelled");
-    if (response === null || typeof response !== "object" || !hasExactFields(response, ["result"])
-      || !("result" in response) || typeof response.result !== "string") throw new ClipboardError(unknown);
-    try { return parseClipboardResult(response.result, request); }
+    if (!response) throw new ClipboardError(unknown);
+    try { return decodeResult(response.result, request); }
     catch { throw new ClipboardError(unknown); }
   }
   return {
-    async getClipboardData(options = {}) {
+    async read(options = {}) {
       const result = await call(createClipboardRead(options.maxBytes), options.signal);
       if (result.operation !== "read") invalid();
       return result.text;
     },
-    async setClipboardData(value, options = {}) {
+    async write(value, options = {}) {
       await call(createClipboardWrite(value), options.signal);
     },
   };
@@ -85,36 +84,47 @@ function text(value: unknown, limit: number): value is string {
 }
 function object(input: string): Record<string, unknown> {
   let value: unknown;
-  try {
-    value = readJson(input, 65_536, "invalid_json");
-    rejectDuplicateKeys(input, "invalid_json");
-  } catch { return invalid(); }
+  try { value = readUniqueJson(input, 65_536); }
+  catch { return invalid(); }
   if (value === null || typeof value !== "object" || Array.isArray(value)) invalid();
   const record = value as Record<string, unknown>;
   if (record.clipboardVersion !== 1) invalid();
   return record;
 }
 /** Request one explicit paste. No polling, clipboard history or URI coercion. */
-export function createClipboardRead(maxBytes = MAX_CLIPBOARD_TEXT_BYTES): ClipboardRequest {
+function createClipboardRead(maxBytes = MAX_CLIPBOARD_TEXT_BYTES): ClipboardRequest {
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_CLIPBOARD_TEXT_BYTES) invalid();
   return { clipboardVersion: 1, operation: "read", maxBytes };
 }
 /** Request one copy. A timeout after dispatch has unknown outcome; do not retry. */
-export function createClipboardWrite(value: string): ClipboardRequest {
+function createClipboardWrite(value: unknown): ClipboardRequest {
   if (!text(value, MAX_CLIPBOARD_TEXT_BYTES)) invalid();
   return { clipboardVersion: 1, operation: "write", text: value };
 }
+export function clipboardRequest(options: ClipboardRequestOptions): ClipboardRequest {
+  if (operationOf(options) === "read") {
+    if (Object.hasOwn(options, "maxBytes")) {
+      const fields = ownDataFields(options, ["operation", "maxBytes"]);
+      if (!fields || fields.operation !== "read" || typeof fields.maxBytes !== "number") invalid();
+      return createClipboardRead(fields.maxBytes);
+    }
+    if (ownDataFields(options, ["operation"])?.operation !== "read") invalid();
+    return createClipboardRead();
+  }
+  const fields = ownDataFields(options, ["operation", "text"]);
+  if (!fields || fields.operation !== "write") invalid();
+  return createClipboardWrite(fields.text);
+}
+
 function checkedRequest(value: Record<string, unknown>): ClipboardRequest {
-  if (value.clipboardVersion !== 1) invalid();
-  if (value.operation === "read" && hasExactFields(value, ["clipboardVersion", "operation", "maxBytes"])) {
-    if (typeof value.maxBytes !== "number") invalid();
-    return createClipboardRead(value.maxBytes);
+  if (operationOf(value) === "read") {
+    const fields = ownDataFields(value, ["clipboardVersion", "operation", "maxBytes"]);
+    if (fields?.clipboardVersion !== 1 || fields.operation !== "read" || typeof fields.maxBytes !== "number") invalid();
+    return createClipboardRead(fields.maxBytes);
   }
-  if (value.operation === "write" && hasExactFields(value, ["clipboardVersion", "operation", "text"])) {
-    if (!text(value.text, MAX_CLIPBOARD_TEXT_BYTES)) invalid();
-    return createClipboardWrite(value.text);
-  }
-  return invalid();
+  const fields = ownDataFields(value, ["clipboardVersion", "operation", "text"]);
+  if (fields?.clipboardVersion !== 1 || fields.operation !== "write") invalid();
+  return createClipboardWrite(fields.text);
 }
 export function parseClipboardRequest(input: string): ClipboardRequest {
   return checkedRequest(object(input));
@@ -122,7 +132,11 @@ export function parseClipboardRequest(input: string): ClipboardRequest {
 
 /** Validate against the original request, including its smaller read budget. */
 export function parseClipboardResult(input: string, request: ClipboardRequest): ClipboardResult {
-  const checked = checkedRequest(request);
+  return decodeResult(input, checkedRequest(request));
+}
+
+/** Bound clients already own a validated, frozen request. */
+function decodeResult(input: string, checked: ClipboardRequest): ClipboardResult {
   const value = object(input);
   if (checked.operation === "read" && value.operation === "read"
     && hasExactFields(value, ["clipboardVersion", "operation", "text"])

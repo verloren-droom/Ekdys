@@ -39,6 +39,8 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
   static const _interval = Duration(seconds: 30);
   static const _backgroundInterval = Duration(minutes: 1);
   static const _toastDuration = Duration(seconds: 8);
+  final _clock = WidgetsBinding.instance.samplingClock.stopwatch()..start();
+  Duration? _lastRead;
   Timer? _readTimer;
   Timer? _toastTimer;
   int? _session;
@@ -87,6 +89,7 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
         : account.session;
     if (_session == current) return;
     _session = current;
+    _lastRead = null;
     widget.onPendingChanged?.call(false);
     _acknowledge = null;
     _notifiedOffer = null;
@@ -106,63 +109,60 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
     }
     if (state == AppLifecycleState.resumed &&
         _mode == _DeliveryMode.foreground) {
-      _scheduleForegroundRead();
+      _scheduleRead();
       return;
     }
     _updateDelivery();
-  }
-
-  void _scheduleForegroundRead() {
-    _readTimer ??= Timer.periodic(_interval, (_) => unawaited(_read()));
   }
 
   void _updateDelivery({bool reset = false}) {
     final mode = _desiredMode;
     if (mode == _mode && !reset) return;
     _mode = mode;
-    final generation = ++_deliveryGeneration;
+    _deliveryGeneration++;
     _readTimer?.cancel();
     _readTimer = null;
     if (mode != _DeliveryMode.foreground) _clearPresentation();
-    switch (mode) {
-      case _DeliveryMode.idle:
-        return;
-      case _DeliveryMode.foreground:
-        _clearNotification();
-        _scheduleForegroundRead();
-        _readNextFrame();
-      case _DeliveryMode.background:
-        if (!_pausedForNotification) unawaited(_startBackground(generation));
-    }
+    if (mode == _DeliveryMode.foreground) _clearNotification();
+    _scheduleRead();
   }
 
-  void _readNextFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _mode == _DeliveryMode.foreground) unawaited(_read());
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  Future<void> _startBackground(int generation) async {
-    if (!await widget.notifications.canPost(ClientNotification.announcement) ||
-        !mounted ||
-        generation != _deliveryGeneration) {
+  void _scheduleRead({bool defer = false}) {
+    final foreground = _mode == _DeliveryMode.foreground;
+    if (_mode == _DeliveryMode.idle ||
+        _reading ||
+        _readTimer != null ||
+        _pausedForNotification ||
+        (foreground &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.inactive)) {
       return;
     }
-    await _pollBackground(generation);
-  }
-
-  Future<void> _pollBackground(int generation) async {
-    await _read();
-    if (!mounted ||
-        generation != _deliveryGeneration ||
-        _pausedForNotification) {
-      return;
+    final interval = foreground ? _interval : _backgroundInterval;
+    final last = _lastRead;
+    final wait = defer
+        ? interval
+        : last == null
+        ? Duration.zero
+        : last + interval - _clock.elapsed;
+    if (wait > Duration.zero) {
+      _readTimer = Timer(wait, () {
+        _readTimer = null;
+        unawaited(_read());
+      });
+    } else if (foreground) {
+      final generation = _deliveryGeneration;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            generation == _deliveryGeneration &&
+            _readTimer == null) {
+          unawaited(_read());
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      unawaited(_read());
     }
-    _readTimer = Timer(_backgroundInterval, () {
-      _readTimer = null;
-      unawaited(_pollBackground(generation));
-    });
   }
 
   bool _current(int session) =>
@@ -173,26 +173,45 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
     final session = _session;
     final mode = _mode;
     final generation = _deliveryGeneration;
-    if (session == null ||
-        !_current(session) ||
-        mode == _DeliveryMode.idle ||
-        (mode == _DeliveryMode.foreground &&
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.inactive) ||
-        account.busy ||
-        _reading ||
-        (mode == _DeliveryMode.background && _pausedForNotification) ||
-        widget.canRead?.call() == false) {
-      return;
-    }
+    if (session == null || mode == _DeliveryMode.idle || _reading) return;
+    bool canRead() =>
+        _current(session) &&
+        generation == _deliveryGeneration &&
+        !account.busy &&
+        (mode == _DeliveryMode.background
+            ? !_pausedForNotification
+            : WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.inactive) &&
+        widget.canRead?.call() != false;
     _reading = true;
-    var presented = false;
+    var completed = false;
     try {
+      if (!canRead()) return;
+      do {
+        while (account.pendingAutomation != null) {
+          await account.pendingAutomation;
+          if (!canRead()) return;
+        }
+        if (mode == _DeliveryMode.foreground) break;
+        final allowed = await widget.notifications.canPost(
+          ClientNotification.announcement,
+        );
+        if (!canRead()) return;
+        if (!allowed) {
+          _pausedForNotification = true;
+          return;
+        }
+        // Another read can take the channel during the system permission check.
+      } while (account.pendingAutomation != null);
       final delivery = await account.readAnnouncement(
         showing: _showing,
         ack: _acknowledge,
       );
       if (delivery == null || !_current(session)) return;
+      completed = true;
+      // Only a fresh result without a pending offer can defer the next read.
+      // An offer still needs presentation on resume or a prompt foreground ack.
+      _lastRead = delivery.notice == null ? _clock.elapsed : null;
       _acknowledge = null;
       if (generation != _deliveryGeneration ||
           delivery.active ||
@@ -206,9 +225,9 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
         _clearPresentation();
         if (notice != null && _show(notice)) {
           _acknowledge = notice.id;
-          presented = true;
           await _notify(notice.id, session, mode, generation);
         } else {
+          _lastRead = _clock.elapsed;
           widget.onPendingChanged?.call(false);
         }
       } else if (notice != null) {
@@ -218,15 +237,8 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
       // A failed query never acknowledges the announcement.
     } finally {
       _reading = false;
-      if (mounted &&
-          _mode == _DeliveryMode.foreground &&
-          (presented || generation != _deliveryGeneration)) {
-        _readNextFrame();
-      } else if (mounted &&
-          _mode == _DeliveryMode.background &&
-          generation != _deliveryGeneration &&
-          _readTimer?.isActive == true) {
-        unawaited(_read());
+      if (mounted) {
+        _scheduleRead(defer: !completed && generation == _deliveryGeneration);
       }
     }
   }
@@ -237,13 +249,17 @@ class _ServerAnnouncementsState extends State<ServerAnnouncements>
     _DeliveryMode mode,
     int generation,
   ) async {
-    if (offer == _notifiedOffer) return;
     final notifications = widget.notifications;
-    if (await notifications.wasTrayAnnouncementNotified(offer)) {
-      if (_current(session)) _notifiedOffer = offer;
+    final foreground = mode == _DeliveryMode.foreground;
+    if (offer == _notifiedOffer ||
+        await notifications.wasTrayAnnouncementNotified(offer)) {
+      if (!_current(session)) return;
+      _notifiedOffer = offer;
+      if (!foreground && generation == _deliveryGeneration) {
+        _pausedForNotification = true;
+      }
       return;
     }
-    final foreground = mode == _DeliveryMode.foreground;
     if (foreground && !await notifications.requestPermission()) return;
     if (!_current(session) ||
         (!foreground && generation != _deliveryGeneration)) {

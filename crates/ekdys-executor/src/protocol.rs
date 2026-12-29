@@ -28,7 +28,6 @@ pub struct Request {
     pub source: String,
     pub input: JsonText,
     pub resources: Vec<PluginResource>,
-    pub resource_bytes: Vec<u8>,
 }
 
 #[cfg(any(unix, windows))]
@@ -77,9 +76,9 @@ pub(crate) fn encode_request(
         main,
         source,
         resources,
-        resource_bytes,
+        reader,
     } = program;
-    if plugin_resource_bytes(resources) != Some(resource_bytes.len()) {
+    if plugin_resource_bytes(resources).is_none() || resources.is_empty() != reader.is_none() {
         return Err(ExecutorError::Protocol);
     }
     let capacity = string_capacity_hint(source) + string_capacity_hint(input) + 96;
@@ -133,7 +132,6 @@ impl TryFrom<Object<WireRequest>> for Request {
             source: std::mem::take(&mut *wire.source),
             input,
             resources: wire.resources,
-            resource_bytes: Vec::new(),
         })
     }
 }
@@ -288,7 +286,7 @@ fn runtime_code(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Read one bounded request; a single call also requires immediate EOF.
+/// Only resource and business exchanges keep the input channel open.
 pub fn read_request(mut reader: impl Read) -> Result<Request, ExecutorError> {
     let mut header = [0_u8; 4];
     reader
@@ -301,15 +299,10 @@ pub fn read_request(mut reader: impl Read) -> Result<Request, ExecutorError> {
         .map_err(|_| ExecutorError::Protocol)?;
     let request = serde_json::from_slice::<Object<WireRequest>>(&body)
         .map_err(|_| ExecutorError::Protocol)?;
-    let mut request = Request::try_from(request)?;
+    let request = Request::try_from(request)?;
     drop(body);
-    let resource_count =
-        plugin_resource_bytes(&request.resources).ok_or(ExecutorError::Protocol)?;
-    request.resource_bytes = vec![0; resource_count];
-    reader
-        .read_exact(&mut request.resource_bytes)
-        .map_err(|_| ExecutorError::Protocol)?;
-    if request.mode == InvocationMode::Call {
+    plugin_resource_bytes(&request.resources).ok_or(ExecutorError::Protocol)?;
+    if request.mode == InvocationMode::Call && request.resources.is_empty() {
         require_eof(&mut reader)?;
     }
     Ok(request)

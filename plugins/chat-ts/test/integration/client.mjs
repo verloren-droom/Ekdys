@@ -4,7 +4,7 @@ import { openSync, readFileSync } from "node:fs";
 import { request } from "node:https";
 import { createInterface } from "node:readline/promises";
 import { ReadStream } from "node:tty";
-import { createDataRequest, parseWidgetSnapshot, parseDataResult } from "@ekdys/plugin-sdk";
+import { storage, widgets } from "@ekdys/plugin-sdk";
 
 const { origin, root, subjects, credentials } = JSON.parse(readFileSync(0, "utf8"));
 const endpoint = new URL(origin);
@@ -104,10 +104,10 @@ async function connect(index) {
             operation !== "conversation_list" && command.peer === undefined) {
           command.peer = `user:${subjects[1 - index]}`;
         }
-        const body = createDataRequest({ id, revision: snapshot.revision, inputRevision: snapshot.inputRevision, action: "chat", value: JSON.stringify(command) });
+        const body = storage.request({ id, revision: snapshot.revision, inputRevision: snapshot.inputRevision, action: "chat", value: JSON.stringify(command) });
         const received = next();
         socket.send(body);
-        const result = parseDataResult(await received);
+        const result = storage.parseResult(await received);
         assert.equal(result.id, id);
         if (typeof result.value !== "string") return result;
         // This signed-subject fixture has no account directory. The ordinary
@@ -683,7 +683,7 @@ async function recover(alice, bob) {
       ...(entry.reference.text !== undefined && { text: entry.reference.text }),
     } }),
   }));
-  parseWidgetSnapshot(JSON.stringify({
+  widgets.parseSnapshot(JSON.stringify({
     widgetVersion: 1, state: null,
     view: {
       layout: "conversation", text: "", actions: [], items,

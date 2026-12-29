@@ -125,7 +125,7 @@ impl ChatAccounts {
         material.push(1);
         material.extend(ekdys_peer::account::plugins::open_payload(
             self.package.sha256(),
-            false,
+            true,
         ));
         material.extend(local.octets());
         material.extend([0, 0]);

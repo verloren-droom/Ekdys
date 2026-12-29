@@ -185,7 +185,7 @@ fn worker_capacity_closes_excess_before_tls_and_releases_on_disconnect() {
     let fixture = Fixture::with_limits(
         from_tokens([&"1".repeat(64), &"2".repeat(64)]),
         ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
-        serde_json::from_str(r#"{"connections":{"workers":1}}"#).unwrap(),
+        serde_json::from_str(r#"{"workers":1}"#).unwrap(),
     );
     let first = TcpStream::connect(fixture.address).unwrap();
     observe(&fixture, |s| s.tcp_accepted == 1, Duration::from_secs(1));
@@ -218,8 +218,7 @@ fn deployment_login_rate_is_independent_of_tcp_accepts_and_active_sessions() {
     let fixture = Fixture::with_limits(
         from_tokens([&"1".repeat(64), &"2".repeat(64)]),
         ekdys_peer::admission::Admission::fixed(Default::default()).unwrap(),
-        serde_json::from_str(r#"{"loginsPerSecond":1,"connections":{"acceptsPerSecond":16}}"#)
-            .unwrap(),
+        serde_json::from_str(r#"{"loginsPerSecond":1,"acceptsPerSecond":16}"#).unwrap(),
     );
     let cookie = fixture.login();
     let output = fixture.request(

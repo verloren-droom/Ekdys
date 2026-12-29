@@ -1,9 +1,14 @@
 // Development helpers shared by the SDK build and its consumer checks.
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+export { compile } from "./tools/check.mjs";
+import { withCleanup } from "./tools/errors.mjs";
+import { existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
+
+// Derive the private module list from source so stale build outputs cannot enter a package.
+export const runtimeFiles = readdirSync(root + "src").filter(name => name.endsWith(".ts") && name !== "index.ts")
+  .map(name => "dist/" + name.slice(0, -3) + ".js").sort();
 
 export async function ensureSdk() {
   if (!existsSync(new URL("../../node_modules/rolldown/", import.meta.url))) {
@@ -13,20 +18,8 @@ export async function ensureSdk() {
   await buildSdk({ ifNeeded: true });
 }
 
-export function compile(project, extra = []) {
-  const result = spawnSync(process.execPath, [
-    fileURLToPath(new URL("bin/tsc", import.meta.resolve("typescript/package.json"))), "-p", project, ...extra,
-  ], { cwd: root, stdio: "inherit" });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`TypeScript failed: ${project}`);
-}
-
 export async function bundle(options, output) {
   const { rolldown } = await import("rolldown");
   const build = await rolldown(options);
-  try {
-    await build.write(output);
-  } finally {
-    await build.close();
-  }
+  return withCleanup(() => build.write(output), () => build.close());
 }

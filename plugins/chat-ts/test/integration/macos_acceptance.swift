@@ -76,7 +76,7 @@ extension AccountGuiProbe {
     }
     step = "consent"
     var response = try workspace(["operation": "consent", "widgetId": widget,
-                                  "selected": ["client.account.invoke"]])
+                                  "selected": ["client.account.invoke", "client.background.run"]])
     func action(_ id: String, _ value: String? = nil) throws {
       guard let revision = response["revision"] as? Int else { throw AccountSessionError.invalid }
       var command: [String: Any] = ["operation": "action", "widgetId": widget, "revision": revision, "action": id]
@@ -96,7 +96,8 @@ extension AccountGuiProbe {
     guard response["status"] as? String == "view",
           let connection = response["pluginConnection"] as? [String: Any]
     else { throw AccountSessionError.invalid }
-    guard let traffic = connection["traffic"] as? [String: Any],
+    guard connection["background"] as? Bool == true,
+          let traffic = connection["traffic"] as? [String: Any],
           let uploaded = traffic["uploaded"] as? Int, uploaded > 0,
           let downloaded = traffic["downloaded"] as? Int, downloaded > 0
     else { throw AccountSessionError.invalid }
@@ -104,6 +105,20 @@ extension AccountGuiProbe {
       guard let view = response["view"] as? [String: Any] else { throw AccountSessionError.invalid }
       return view
     }
+    if mode == "chat-sender" || mode == "participant-send" {
+      step = "release-foreground"
+      let released = try workspace(["operation": "release_foreground"])
+      guard released.count == 2, released["status"] as? String == "foreground_released",
+            released["sequence"] as? Int == sequence else { throw AccountSessionError.invalid }
+    }
+    step = "background-sync"
+    guard let sync = try currentView()["syncAction"] as? String,
+          let revision = response["revision"] as? Int else { throw AccountSessionError.invalid }
+    response = try workspace(["operation": "action", "widgetId": widget, "revision": revision,
+                              "action": sync, "background": true])
+    guard response["status"] as? String == "view", response["widgetId"] as? Int == widget,
+          (response["pluginConnection"] as? [String: Any])?["background"] as? Bool == true
+    else { throw AccountSessionError.invalid }
     func searchResultRow(for actionId: String) throws -> String {
       step = "find-search-result-action"
       guard let navigation = try currentView()["navigation"] as? [String: Any],

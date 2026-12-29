@@ -1,5 +1,6 @@
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/network_policy.dart';
+import 'package:ekdys_client/bridge/server_limits.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/theme/theme_config.dart';
@@ -89,10 +90,10 @@ void main() {
         '4294967296',
         '42949672951',
       ]) {
-        expect(parseServerConnectionLimit(input), isNull, reason: input);
+        expect(parseServerLimit(input), isNull, reason: input);
       }
       for (final value in [1, 8, 9, 256, 4294967295]) {
-        expect(parseServerConnectionLimit('$value'), value);
+        expect(parseServerLimit('$value'), value);
       }
       bool valid(Object? total, Object? perIp) {
         try {

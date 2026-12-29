@@ -91,7 +91,8 @@ fn accepted_burst_waits_for_reply_capacity_without_closing_a_live_reader() {
 }
 
 impl RunningActor {
-    fn new(engine: Engine, release_evaluation: SyncSender<()>) -> Self {
+    fn new(application: impl Into<Application>, release_evaluation: SyncSender<()>) -> Self {
+        let application = application.into();
         let actor_metrics = QueueMetrics::default();
         let outbound_metrics = QueueMetrics::default();
         let (input, commands) = bounded(32, actor_metrics.clone());
@@ -102,7 +103,7 @@ impl RunningActor {
         let stop = shutdown.clone();
         let owner = thread::spawn(move || {
             run(
-                engine.into(),
+                application,
                 commands,
                 controls,
                 stop,

@@ -1,6 +1,7 @@
 #include "desktop_tray.h"
 
 #ifdef EKDYS_APPINDICATOR
+#include <gmodule.h>
 #ifdef EKDYS_AYATANA
 #include <libayatana-appindicator/app-indicator.h>
 #else
@@ -13,13 +14,51 @@
 #include <map>
 #include <set>
 #include <string>
-#include <string>
 #include <utility>
 #include <vector>
 
 namespace {
 constexpr const char* kActions[] = {"plugins", "settings", "account", "quit"};
 constexpr size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
+
+#ifdef EKDYS_APPINDICATOR
+struct IndicatorApi {
+  decltype(&app_indicator_new) create;
+  decltype(&app_indicator_set_title) title;
+  decltype(&app_indicator_set_menu) menu;
+  decltype(&app_indicator_set_status) status;
+};
+
+template <typename T>
+bool Resolve(GModule* module, const char* name, T& function) {
+  gpointer symbol = nullptr;
+  if (!g_module_symbol(module, name, &symbol) || !symbol) return false;
+  function = reinterpret_cast<T>(symbol);
+  return true;
+}
+
+IndicatorApi LoadIndicator() {
+  for (const char* name : {"libayatana-appindicator3.so.1", "libappindicator3.so.1"}) {
+    GModule* module = g_module_open(name, G_MODULE_BIND_LOCAL);
+    if (!module) continue;
+    IndicatorApi api{};
+    const bool ready = Resolve(module, "app_indicator_new", api.create) &&
+                       Resolve(module, "app_indicator_set_title", api.title) &&
+                       Resolve(module, "app_indicator_set_menu", api.menu) &&
+                       Resolve(module, "app_indicator_set_status", api.status);
+    // GTK keeps its registered GTypes for the lifetime of the process.
+    if (ready) g_module_make_resident(module);
+    g_module_close(module);
+    if (ready) return api;
+  }
+  return {};
+}
+
+const IndicatorApi& Indicator() {
+  static const auto api = LoadIndicator();
+  return api;
+}
+#endif
 }  // namespace
 
 struct DesktopTray::Impl {
@@ -31,7 +70,6 @@ struct DesktopTray::Impl {
   GtkWidget* menu = nullptr;
   bool connected = false;
   bool closed_to_tray = false;
-  gulong close_handler = 0;
 #endif
 
   Impl(GtkWindow* owner, FlBinaryMessenger* messenger, const gchar* icon)
@@ -45,10 +83,12 @@ struct DesktopTray::Impl {
           static_cast<Impl*>(data)->Handle(call);
         },
         this, nullptr);
+    // GTK may destroy the window before the application releases its tray.
+    g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+      static_cast<Impl*>(data)->Detach();
+    }), this);
 #ifdef EKDYS_APPINDICATOR
-    g_object_add_weak_pointer(G_OBJECT(window),
-                              reinterpret_cast<gpointer*>(&window));
-    close_handler = g_signal_connect(
+    g_signal_connect(
         window, "delete-event",
         G_CALLBACK(+[](GtkWidget* widget, GdkEvent*, gpointer data) -> gboolean {
           auto* self = static_cast<Impl*>(data);
@@ -62,27 +102,27 @@ struct DesktopTray::Impl {
   }
 
   ~Impl() {
-    fl_method_channel_set_method_call_handler(channel, nullptr, nullptr,
-                                              nullptr);
-#ifdef EKDYS_APPINDICATOR
-    if (window) {
-      g_signal_handler_disconnect(window, close_handler);
-      g_object_remove_weak_pointer(G_OBJECT(window),
-                                   reinterpret_cast<gpointer*>(&window));
-    }
-#endif
-    Remove();
+    Detach();
     g_object_unref(channel);
+  }
+
+  void Detach() {
+    if (!window) return;
+    fl_method_channel_set_method_call_handler(channel, nullptr, nullptr, nullptr);
+    g_signal_handlers_disconnect_by_data(window, this);
+    window = nullptr;
+    Remove();
   }
 
   void Remove() {
 #ifdef EKDYS_APPINDICATOR
     if (indicator) {
       g_signal_handlers_disconnect_by_data(indicator, this);
-      app_indicator_set_status(indicator, APP_INDICATOR_STATUS_PASSIVE);
+      Indicator().status(indicator, APP_INDICATOR_STATUS_PASSIVE);
     }
     g_clear_object(&indicator);
     connected = false;
+    closed_to_tray = false;
     if (menu) {
       gtk_widget_destroy(menu);
       g_object_unref(menu);
@@ -103,7 +143,7 @@ struct DesktopTray::Impl {
     if (strcmp(method, "configure") == 0) {
       const gchar* labels[kActionCount];
       if (!arguments || fl_value_get_type(arguments) != FL_VALUE_TYPE_MAP ||
-          fl_value_get_length(arguments) != kActionCount + 6) {
+          fl_value_get_length(arguments) != kActionCount + 7) {
         fl_method_call_respond_error(call, "invalid_tray_menu", nullptr,
                                      nullptr, nullptr);
         return;
@@ -122,14 +162,15 @@ struct DesktopTray::Impl {
       FlValue* account = fl_value_lookup_string(arguments, "accountAction");
       FlValue* account_action = fl_value_lookup_string(arguments, "accountActionId");
       FlValue* switch_account = fl_value_lookup_string(arguments, "switchAccount");
+      FlValue* switch_action = fl_value_lookup_string(arguments, "switchAccountId");
       if (!account || fl_value_get_type(account) != FL_VALUE_TYPE_STRING ||
           !*fl_value_get_string(account) || strlen(fl_value_get_string(account)) > 512 ||
           !account_action || fl_value_get_type(account_action) != FL_VALUE_TYPE_STRING ||
+          !*fl_value_get_string(account_action) ||
+          !switch_action || fl_value_get_type(switch_action) != FL_VALUE_TYPE_STRING ||
           !switch_account || fl_value_get_type(switch_account) != FL_VALUE_TYPE_STRING ||
           !*fl_value_get_string(switch_account) ||
-          strlen(fl_value_get_string(switch_account)) > 512 ||
-          (strcmp(fl_value_get_string(account_action), "signIn") != 0 &&
-           strcmp(fl_value_get_string(account_action), "signOut") != 0)) {
+          strlen(fl_value_get_string(switch_account)) > 512) {
         fl_method_call_respond_error(call, "invalid_tray_menu", nullptr, nullptr, nullptr);
         return;
       }
@@ -225,10 +266,16 @@ struct DesktopTray::Impl {
       bool supported = false;
 #ifdef EKDYS_APPINDICATOR
       if (!indicator) {
-        indicator =
-            app_indicator_new(APPLICATION_ID, logo.c_str(),
-                              APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
-        app_indicator_set_title(indicator, "Ekdys");
+        if (Indicator().create) {
+          indicator = Indicator().create(APPLICATION_ID, logo.c_str(),
+                                         APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+        }
+        if (!indicator) {
+          g_autoptr(FlValue) result = fl_value_new_bool(false);
+          fl_method_call_respond_success(call, result, nullptr);
+          return;
+        }
+        Indicator().title(indicator, "Ekdys");
         if (g_signal_lookup("activate", G_OBJECT_TYPE(indicator)) != 0) {
           g_signal_connect(
               indicator, "activate",
@@ -241,11 +288,16 @@ struct DesktopTray::Impl {
             indicator, "connection-changed",
             G_CALLBACK(+[](AppIndicator*, gboolean connected, gpointer data) {
               auto* self = static_cast<Impl*>(data);
+              if (self->connected == (connected != FALSE)) return;
               self->connected = connected;
               if (!connected && self->closed_to_tray && self->window) {
                 self->closed_to_tray = false;
-                gtk_window_present(self->window);
+                if (!gtk_widget_get_visible(GTK_WIDGET(self->window)))
+                  gtk_window_present(self->window);
               }
+              g_autoptr(FlValue) ready = fl_value_new_bool(connected);
+              fl_method_channel_invoke_method(self->channel, "trayAvailabilityChanged",
+                                              ready, nullptr, nullptr, nullptr);
             }),
             this);
       }
@@ -291,8 +343,9 @@ struct DesktopTray::Impl {
                                 gtk_separator_menu_item_new());
         if (i == 2) {
           GtkWidget* submenu = gtk_menu_new();
-          if (strcmp(fl_value_get_string(account_action), "signOut") == 0) {
-            append(submenu, fl_value_get_string(switch_account), "switchAccount", "");
+          if (*fl_value_get_string(switch_action)) {
+            append(submenu, fl_value_get_string(switch_account),
+                   fl_value_get_string(switch_action), "");
           }
           append(submenu, fl_value_get_string(account),
                  fl_value_get_string(account_action), "accountAction");
@@ -304,14 +357,14 @@ struct DesktopTray::Impl {
         }
       }
       gtk_widget_show_all(next);
-      app_indicator_set_menu(indicator, GTK_MENU(next));
+      Indicator().menu(indicator, GTK_MENU(next));
       if (menu) {
         gtk_widget_destroy(menu);
         g_object_unref(menu);
       }
       menu = next;
-      app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
-      supported = true;
+      Indicator().status(indicator, APP_INDICATOR_STATUS_ACTIVE);
+      supported = connected;
 #else
       (void)labels;
       (void)entries;

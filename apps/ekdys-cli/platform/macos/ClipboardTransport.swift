@@ -19,7 +19,8 @@ enum ClipboardTransport {
             else { exit(1) }
             let request = try ClipboardJSON.object(body, limit: 1_048_576)
             guard
-                Set(request.keys) == ["protocolVersion", "source", "input"],
+                Set(request.keys) == ["protocolVersion", "mode", "source", "input"],
+                request["mode"] as? String == "call",
                 let version = request["protocolVersion"] as? NSNumber,
                 CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
                 request["source"] as? String == "ekdys.clipboard.v1",

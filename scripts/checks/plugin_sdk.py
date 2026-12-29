@@ -9,19 +9,19 @@ import tarfile
 import tempfile
 
 from scripts import ROOT
+from scripts.ekdys_tools.plugin_archive import resource_packs
 from scripts.ekdys_tools.processes import run_process_group
 
 
 PUBLIC_FILES = (
     "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs", "README.md",
+    *(f"dist/{file.stem}.js" for file in (ROOT / "sdk/ts/src").glob("*.ts") if file.name != "index.ts"),
 )
-PROBE = """import {
-  attachmentPartCount, isLocaleTag, matchLocale, utf8Bytes, type PluginHandler,
-} from "@ekdys/plugin-sdk";
+PROBE = """import { attachments, locales, utf8Bytes, type PluginHandler } from "@ekdys/plugin-sdk";
 const handle: PluginHandler = () => ({ capability: "host.echo", payload: utf8Bytes("汉") });
 const labels = { en: "Tasks", zh: "任务", "zh-Hant": "任務" };
-if (handle(null).payload !== 3 || !isLocaleTag("zh-Hant-TW") ||
-    matchLocale("zh-Hant-TW", labels) !== "任務" || attachmentPartCount(1153) !== 2) {
+if (handle(null).payload !== 3 || !locales.isTag("zh-Hant-TW") ||
+    locales.match("zh-Hant-TW", labels) !== "任務" || attachments.partCount(1153) !== 2) {
   throw new Error("SDK consumer failed");
 }
 """
@@ -58,7 +58,8 @@ def verify(archive):
         options = [arg for key, value in metadata.items() for arg in ("--" + key, value)]
         run(["node", str(tool), "init", *options], consumer)
         project = json.loads(path.read_bytes())
-        if (project["scripts"]["dev"] != "ekdys-plugin dev"
+        if (project["scripts"]["check"] != "ekdys-plugin check"
+                or project["scripts"]["dev"] != "ekdys-plugin dev"
                 or any(project[key] != value for key, value in metadata.items())):
             raise ValueError("Plugin initialization omitted the preview command or shared metadata")
         run(["node", str(tool), "init", "--target", "server", "--language", "js"], consumer)
@@ -77,10 +78,10 @@ def verify(archive):
                     or any(any((source / name).iterdir()) for name in ("resources", "i18n"))):
                 raise ValueError("plugin initialization must create an empty target")
             script = ('import { i18n } from "./i18n/messages.js";\n'
-                      'globalThis.handle = () => i18n.select("zh-Hans-CN").title;\n')
+                      'Object.assign(globalThis, { handle: () => i18n.select("zh-Hans-CN").title });\n')
             if target == "client":
                 script += ('import { resources } from "@ekdys/plugin-sdk";\n'
-                           'globalThis.message = () => resources.readText("message.txt");\n')
+                           'Object.assign(globalThis, { message: () => resources.load("message.txt", { type: "text" }) });\n')
             (source / entry).write_text(script, encoding="utf-8")
             for locale, title in (("en", "Tasks"), ("zh", "任务")):
                 folder = source / "i18n" / locale
@@ -91,12 +92,59 @@ def verify(archive):
         resource = b"hello from the exported plugin"
         (consumer / "src/client/resources/message.txt").write_bytes(resource)
         (consumer / "src/client/resources/unused.txt").write_bytes(b"unused")
+        run(["npm", "run", "check"], consumer)
+        if (consumer / "dist").exists():
+            raise ValueError("source check produced a distribution")
         run(["npm", "run", "build"], consumer)
         (consumer / "translations.mts").write_text(
-            'import { localizeWidget } from "@ekdys/plugin-sdk";\n'
+            'import { widgets, resources, type ResourceLoadOptions } from "@ekdys/plugin-sdk";\n'
+            'import { events, storage, clipboard, media, plugins, peers, type PeerClient } from "@ekdys/plugin-sdk";\n'
+            'const input = { id: 1, revision: 2, inputRevision: 1, action: "save", value: "" };\n'
+            'const request: string = storage.request(input);\n'
+            'const lookup: string = events.request({ operation: "lookup", id: 1, key: "a".repeat(32) });\n'
+            'const channel = clipboard.bind(async () => ({ error: "permission_denied" }));\n'
+            'const paste: Promise<string | null> = channel.read();\n'
+            'const copy: Promise<void> = channel.write("text");\n'
+            'const packet = peers.request({ mode: "connect", peerSha256: "a".repeat(64),\n'
+            '  scope: "dev.test.peer", data: new Uint8Array() });\n'
+            'const message = peers.decodeRequest(packet);\n'
+            'const worker = peers.bindWorker(text => text);\n'
+            'const reply: Promise<Uint8Array> = worker.exchange(message);\n'
+            'const timed = { ...message, timeoutMs: 100 };\n'
+            'const cancellable = { ...message, signal: new AbortController().signal };\n'
+            'const client = peers.bind(async request => ({ result: JSON.stringify(request) }));\n'
+            'client.exchange(timed);\n'
+            'client.exchange(cancellable);\n'
+            '// @ts-expect-error the host owns worker deadlines\n'
+            'worker.exchange(timed);\n'
+            '// @ts-expect-error the host owns worker cancellation\n'
+            'worker.exchange(cancellable);\n'
+            '// @ts-expect-error a worker cannot accept arbitrary client options\n'
+            'const ordinary: PeerClient = worker;\n'
+            'widgets.register(({ state }) => ({ state, view: { text: "Ready", actions: [] } }));\n'
+            'events.register({ id: "notify", topic: "message", handle: event => ({action: "show", value: event.topic}) });\n'
+            'plugins.register((input: string) => input);\n'
+            'media.preview({ record: "clip", revision: "1", profile: "pcm" });\n'
+            '// @ts-expect-error handlers return synchronous widget output\n'
+            'widgets.register(async () => ({ state: null, view: { text: "Ready", actions: [] } }));\n'
+            '// @ts-expect-error upload offsets must be numbers\n'
+            'storage.uploadRequest({ operation: "append", id: 1, uploadId: 2, offset: "0", value: "" });\n'
+            '// @ts-expect-error publication requires the selected view and action\n'
+            'events.request({ operation: "publish", id: 1, key: "a".repeat(32) });\n'
+            '// @ts-expect-error the clipboard accepts text only\n'
+            'channel.write(123);\n'
+            'const bytes: Uint8Array | null = resources.load("input.bin", { type: "bytes", offset: 2, length: 8 });\n'
+            'const text: string | null = resources.load("message.txt", { type: "text" });\n'
+            'const whole: Uint8Array | null = resources.load("input.bin");\n'
+            'declare const options: ResourceLoadOptions;\n'
+            'const selected: Uint8Array | string | null = resources.load("input.bin", options);\n'
+            '// @ts-expect-error unsupported format\n'
+            'resources.load("message.txt", { type: "html" });\n'
+            '// @ts-expect-error byte ranges use numbers\n'
+            'resources.load("input.bin", { offset: "2" });\n'
             'import { i18n } from "./src/client/i18n/messages.js";\n'
             'const label: string = i18n.base.count({n: 1});\n'
-            'localizeWidget(i18n, text => {\n'
+            'widgets.localize(i18n, text => {\n'
             '  // @ts-expect-error unknown widget display field\n'
             '  text("page.tilte", "title");\n'
             '  // @ts-expect-error placeholders require an explicit formatter\n'
@@ -161,11 +209,12 @@ def verify(archive):
                     or "dependencies" in built):
                 raise ValueError("The built manifest did not use the project metadata")
             with tarfile.open(exported / "release" / item["asset"], "r:gz") as package:
-                expected = ["plugin.json", "plugin.js", *(["resources.bin"] if target == "client" else [])]
+                packs = list(resource_packs(built))
+                expected = ["plugin.json", "plugin.js", *packs]
                 if package.getnames() != expected or any(
                         package.extractfile(name).read() != (directory / name).read_bytes() for name in expected):
                     raise ValueError("the archive differs from the local plugin files")
-            if target == "client" and (directory / "resources.bin").read_bytes() != resource:
+            if target == "client" and b"".join((directory / name).read_bytes() for name in packs) != resource:
                 raise ValueError("the plugin export omitted the client resource")
         script = exported / "client/plugin.js"
         run(["node", "--input-type=module", "-e",

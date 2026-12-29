@@ -1,6 +1,6 @@
 // Generated from i18n sources. Do not edit.
-// Inputs: a61d1772566ff9f4eaa2be574ab9d17a44e4c5974f150a58cf84dd54a9ab2c38
-// Body: 58fb390f5120faf0b59c41ebf6a53a200ddc721bfadd4900aa006f16f291e9e6
+// Inputs: 8fa073255c9a76df4a5cdc8bb69053bd8a5a5114bc75af952c21e1727fbda63b
+// Body: 98b385d15f6f2e016c11e57fd1c9fddb2e1e48105d0a3e08ac7955ab5375199c
 // dart format off
 // ignore_for_file: unnecessary_brace_in_string_interps
 import 'dart:ui' show Locale;
@@ -552,6 +552,8 @@ abstract base class ClientMessages {
   String get permission => const ['Plugin permissions', '插件权限'][selectedLanguage.index];
   String get permissionClientAccountInvoke => const ['Use your signed-in account', '使用已登录的账号'][selectedLanguage.index];
   String get permissionClientAccountInvokeDescription => const ['Send plugin requests to the selected server using your signed-in account and share the replies with this plugin.', '以你登录的账号向所选服务器发送插件请求，并将服务器的回复交给插件。'][selectedLanguage.index];
+  String get permissionClientBackgroundRun => const ['Allow background activity', '允许后台运行'][selectedLanguage.index];
+  String get permissionClientBackgroundRunDescription => const ['Let this plugin sync while the app is in the system tray, if the server allows it. System notifications require separate permission.', '在服务器允许时，插件可在应用收起到托盘后继续同步。显示系统通知需另行授权。'][selectedLanguage.index];
   String get permissionClientBluetoothScan => const ['Detect nearby Bluetooth broadcasts', '检测附近蓝牙广播'][selectedLanguage.index];
   String get permissionClientBluetoothScanDescription => const ['Check once for nearby Bluetooth LE advertisements. The plugin receives only yes or no.', '仅检查本次扫描能否发现低功耗蓝牙广播。插件只会收到“有”或“无”。'][selectedLanguage.index];
   String get permissionClientCameraCapture => const ['Take one photo', '拍一张照片'][selectedLanguage.index];
@@ -666,6 +668,7 @@ abstract base class ClientMessages {
   String get pluginCatalogResponseInvalid => const ['The CLI returned an invalid plugin library response. Reopen plugin management to reload the installed list.', 'CLI 返回的插件库数据格式有误。请重新打开插件管理，读取已安装列表。'][selectedLanguage.index];
   String get pluginCatalogUnknown => const ['Could not confirm the change to the installed plugins. Check the plugin list before retrying.', '未能确认插件目录的变更，请核对已安装列表后再操作。'][selectedLanguage.index];
   String get pluginChangeRefreshFailed => const ['The change was saved. Refresh the plugin list to see the result.', '插件变更已保存。请刷新插件列表查看结果。'][selectedLanguage.index];
+  String get pluginCleanupFailed => const ['Some plugin files could not be safely removed. Cleanup will retry when the plugin list refreshes or the app reopens.', '部分插件文件暂时无法安全清理，刷新插件列表或重新打开应用时会自动重试。'][selectedLanguage.index];
   String get pluginClearCache => const ['Clear cache', '清空缓存'][selectedLanguage.index];
   String get pluginClearData => const ['Delete data', '删除数据'][selectedLanguage.index];
   String pluginConfirmClearDataLabel(String id) => switch (selectedLanguage) {
@@ -685,6 +688,7 @@ abstract base class ClientMessages {
   String get pluginDirectory => const ['Plugin folder', '插件目录'][selectedLanguage.index];
   String get pluginDirectoryHint => const ['Folder containing plugin.json', '包含 plugin.json 的目录'][selectedLanguage.index];
   String get pluginDisabled => const ['Plugin is disabled', '插件未启用'][selectedLanguage.index];
+  String get pluginDiskFull => const ['There is not enough free space. Free up some space and try again.', '可用空间不足。请释放一些空间后重试。'][selectedLanguage.index];
   String get pluginDropHint => const ['Drop to add plugin', '松开以添加插件'][selectedLanguage.index];
   String get pluginDropInvalid => const ['Could not read the dropped plugin folder, manifest, or archive.', '无法读取拖入的插件目录、清单或压缩包。'][selectedLanguage.index];
   String get pluginEntries => const ['Plugin entries', '插件入口'][selectedLanguage.index];
@@ -722,7 +726,7 @@ abstract base class ClientMessages {
   String get pluginPackageName => const ['Package name', '包名'][selectedLanguage.index];
   String get pluginPackageNotSelected => const ['The client plugin package does not match the package SHA-256 selected by the server. Install the client plugin package supplied by your administrator, then reconnect.', '当前客户端插件包的 SHA-256 与服务端选定的插件包摘要不符。请安装部署方提供的客户端插件包，再重新连接。'][selectedLanguage.index];
   String get pluginPackageRejected => const ['This client cannot install a plugin with this target.', '当前客户端不支持安装此目标类型的插件。'][selectedLanguage.index];
-  String get pluginPackageTooLarge => const ['The plugin exceeds a size limit. Archives allow 10 MiB, scripts 1 MiB, and resources 4 MiB each or 8 MiB combined.', '插件包超过大小上限。压缩包最多 10 MiB，脚本最多 1 MiB，单项资源最多 4 MiB，资源合计最多 8 MiB。'][selectedLanguage.index];
+  String get pluginPackageTooLarge => const ['The manifest, script, expanded data or file length is outside the supported range.', '清单、脚本或解压后的数据超过安全范围，或文件长度无效。'][selectedLanguage.index];
   String get pluginPermissionBusy => const ['Another permission change is in progress. Try again when it finishes.', '另一项权限变更正在进行，请在完成后重试。'][selectedLanguage.index];
   String get pluginPermissionChanged => const ['The saved permissions could not be verified. Review permissions before enabling the plugin.', '已保存的权限未通过校验。请在启用插件前重新查看权限。'][selectedLanguage.index];
   String get pluginPermissionLimit => const ['Saved permissions have reached their limit. Remove an unused approval and try again.', '保存的权限已达到上限，请撤销不再使用的授权后重试。'][selectedLanguage.index];
@@ -1027,7 +1031,28 @@ abstract base class ClientMessages {
   String get serverProfileSaved => const ['Server configuration saved', '服务器配置已保存'][selectedLanguage.index];
   String get serverProfileStoreFailed => const ['Could not save or clear the server configuration.', '无法保存或清除服务器配置。'][selectedLanguage.index];
   String get serverReplacedCloseFailed => const ['Configuration saved. Closing the previous connection could not be confirmed. Restart the client before signing in.', '新配置已保存。旧连接关闭结果未能确认，请重新启动客户端后登录。'][selectedLanguage.index];
+  String get serverRuntimeAccepts => const ['New connections per second', '每秒新连接数'][selectedLanguage.index];
+  String get serverRuntimeActorQueue => const ['Processing queue capacity', '处理队列容量'][selectedLanguage.index];
+  String get serverRuntimeAutomatic => const ['Automatic', '自动'][selectedLanguage.index];
+  String get serverRuntimeCompute => const ['Concurrency', '并发'][selectedLanguage.index];
+  String get serverRuntimeConnections => const ['Connections', '连接'][selectedLanguage.index];
+  String get serverRuntimeHint => const ['Leave fields blank for automatic allocation. Changes take effect the next time the account plugin service starts.', '留空时由服务器自动分配。保存后在账号插件服务下次启动时生效。'][selectedLanguage.index];
+  String get serverRuntimeInboundRate => const ['Incoming bytes per second', '每秒接收字节数'][selectedLanguage.index];
+  String serverRuntimeInvalid({required int minimum, required int maximum}) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Enter a whole number from ${minimum} to ${maximum}',
+    ClientLanguage.localeZh => '请输入 ${minimum} 到 ${maximum} 之间的整数',
+  };
+  String get serverRuntimeLogins => const ['HTTP logins per second', '每秒 HTTP 登录次数'][selectedLanguage.index];
+  String get serverRuntimeMessageRate => const ['Messages per second', '每秒消息数'][selectedLanguage.index];
+  String get serverRuntimeMessages => const ['Per WebSocket connection', '单个 WebSocket 连接'][selectedLanguage.index];
+  String get serverRuntimeOutboundQueue => const ['Outgoing queue per connection', '每个连接的发送队列容量'][selectedLanguage.index];
+  String get serverRuntimePolicy => const ['Runtime limits', '运行预算'][selectedLanguage.index];
+  String get serverRuntimeQueues => const ['Queues', '队列'][selectedLanguage.index];
+  String get serverRuntimeReset => const ['Set all to automatic', '全部恢复自动'][selectedLanguage.index];
+  String get serverRuntimeSaved => const ['Limits saved. They take effect the next time the account plugin service starts.', '运行预算已保存，账号插件服务下次启动时生效。'][selectedLanguage.index];
+  String get serverRuntimeSelectionWorkers => const ['Parallel evaluations', '并行计算数'][selectedLanguage.index];
   String get serverRuntimeUnavailable => const ['Server connection is unavailable on this installation.', '当前安装包无法建立服务器连接。'][selectedLanguage.index];
+  String get serverRuntimeWorkers => const ['Connection workers', '连接工作线程数'][selectedLanguage.index];
   String get serverServiceInterruptsConnections => const ['Users connected to the application service will be disconnected.', '当前连接到应用服务的用户将断开。'][selectedLanguage.index];
   String serverUpdateAvailable(String version) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Server update available · v${version}',
@@ -1099,6 +1124,27 @@ abstract base class ClientMessages {
   String get shortcutConflict => const ['Shortcuts conflict. Change or clear duplicate bindings.', '快捷键重复，请修改或清除冲突项。'][selectedLanguage.index];
   String get shortcutDisabled => const ['Not assigned', '未设置'][selectedLanguage.index];
   String get shortcutSaveFailed => const ['Unable to save shortcuts.', '无法保存快捷键。'][selectedLanguage.index];
+  String get syncApprovalBackground => const ['Admin reviews · Background', '管理员审批 · 后台'][selectedLanguage.index];
+  String get syncApprovalForeground => const ['Admin reviews · Foreground', '管理员审批 · 前台'][selectedLanguage.index];
+  String get syncAutomatic => const ['Automatic', '自动'][selectedLanguage.index];
+  String syncAutomaticSeconds(int seconds) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Automatic · ${seconds} s',
+    ClientLanguage.localeZh => '自动 · ${seconds} 秒',
+  };
+  String syncBackgroundMinimum(int seconds) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Use at least ${seconds} seconds or leave blank.',
+    ClientLanguage.localeZh => '请填写至少 ${seconds} 秒，或留空。',
+  };
+  String get syncCustom => const ['Custom', '自定义'][selectedLanguage.index];
+  String get syncIntervalGuide => const ['Enter seconds or leave blank for automatic timing. Checks slow down under load. Background checks run no more often than foreground checks.', '以秒为单位，留空使用自动值。负载较高时会延长等待，后台检查不会比前台更频繁。'][selectedLanguage.index];
+  String syncIntervalInvalid(int maximum) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Enter a whole number from 1 to ${maximum}.',
+    ClientLanguage.localeZh => '请输入 1 到 ${maximum} 之间的整数。',
+  };
+  String get syncIntervals => const ['Sync and review intervals', '同步与审批间隔'][selectedLanguage.index];
+  String get syncReset => const ['Restore automatic timing', '恢复自动'][selectedLanguage.index];
+  String get syncWorkspaceBackground => const ['Plugin sync · Background', '插件同步 · 后台'][selectedLanguage.index];
+  String get syncWorkspaceForeground => const ['Plugin sync · Foreground', '插件同步 · 前台'][selectedLanguage.index];
   String get themeApplied => const ['Applied', '已应用'][selectedLanguage.index];
   String get themeCleanupFailed => const ['Theme saved; some unused images could not be removed.', '主题已保存，部分旧图片未能清理。'][selectedLanguage.index];
   String get themeInvalid => const ['Invalid theme or resource limits exceeded. Current appearance kept.', '主题无效或资源超过限制，当前外观未更改。'][selectedLanguage.index];

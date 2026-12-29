@@ -20,7 +20,7 @@ pub(crate) fn supports_widget(manifest: &ekdys_core::Manifest) -> bool {
             permission.capability.device_operation()
                 || matches!(
                     permission.capability,
-                    Capability::Echo | Capability::AccountInvoke
+                    Capability::Echo | Capability::AccountInvoke | Capability::BackgroundRun
                 )
         })
 }
@@ -28,7 +28,9 @@ pub(crate) fn supports_widget(manifest: &ekdys_core::Manifest) -> bool {
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_ITEM_TEXT_BYTES: usize = 512;
 const MAX_ITEMS: usize = 12;
-const ATTACHMENT_PART_CHARS: usize = 1536;
+pub(crate) const ATTACHMENT_PART_BYTES: usize = 1536 / 4 * 3;
+pub(crate) const TRANSFER_PAGE_BYTES: usize =
+    ATTACHMENT_PART_BYTES * ATTACHMENT_PAGE_PARTS as usize;
 const ATTACHMENT_PAGE_PARTS: u64 = 8;
 const MAX_ATTACHMENT_COUNT: usize = 4;
 const MAX_QUOTE_BYTES: usize = 96;
@@ -89,6 +91,12 @@ pub struct WidgetView {
         skip_serializing_if = "Option::is_none"
     )]
     attachments: Option<WidgetAttachments>,
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    media: Option<WidgetMedia>,
     #[serde(
         default,
         deserialize_with = "present_object",
@@ -1147,6 +1155,15 @@ impl WidgetSnapshot {
             return Err(INVALID);
         }
         let view = &snapshot.view;
+        if let Some(media) = &view.media
+            && (conversation
+                || view.page.is_some()
+                || view.dialog.is_some()
+                || !ekdys_core::valid_plugin_resource_name(&media.resource)
+                || super::media::MediaKind::from_name(&media.resource).is_none())
+        {
+            return Err(INVALID);
+        }
         if view.shortcut_actions.as_ref().is_some_and(|ids| {
             !(1..=4).contains(&ids.len())
                 || ids.iter().enumerate().any(|(index, id)| {
@@ -1400,7 +1417,31 @@ struct WidgetAttachments {
     formats: Vec<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WidgetMedia {
+    resource: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    bytes: Option<usize>,
+}
+
 impl WidgetView {
+    pub(crate) fn media_resource(&self) -> Option<&str> {
+        self.media.as_ref().map(|media| media.resource.as_str())
+    }
+
+    // Resolve before committing state, so a missing file cannot advance the
+    // session to a revision the client has never seen.
+    fn bind_resources(&mut self, host: &Host, plugin: &str) -> Result<(), &'static str> {
+        if let Some(media) = &mut self.media {
+            media.bytes = Some(
+                host.resource_size(plugin, &media.resource)
+                    .ok_or("package_resources_missing")?,
+            );
+        }
+        Ok(())
+    }
+
     fn attachment_part_length(&self, value: &str) -> Option<usize> {
         let (id, index) = value.split_once(':')?;
         let (index, parts) = if let Some(start) = index.strip_suffix(":page") {
@@ -1415,7 +1456,7 @@ impl WidgetView {
         if part.to_string() != index || !part.is_multiple_of(parts) {
             return None;
         }
-        let part_bytes = (ATTACHMENT_PART_CHARS / 4 * 3) as u64;
+        let part_bytes = ATTACHMENT_PART_BYTES as u64;
         let size = self
             .items
             .iter()
@@ -1458,6 +1499,10 @@ impl WidgetView {
     pub fn text(&self) -> &str {
         &self.text
     }
+    pub(crate) fn background_action(&self, id: &str) -> bool {
+        self.sync_action.as_deref() == Some(id) || self.notification_action.as_deref() == Some(id)
+    }
+
     pub fn actions(&self) -> &[WidgetAction] {
         &self.actions
     }
@@ -1593,7 +1638,8 @@ impl WidgetSession {
             .begin_call(plugin_id, Capability::Echo)
             .map_err(|e| e.code())?;
         let input = widget_input(host, plugin_id, state.unwrap_or(&Value::Null), None)?;
-        let snapshot = WidgetSnapshot::parse(&evaluate(&input)?)?;
+        let mut snapshot = WidgetSnapshot::parse(&evaluate(&input)?)?;
+        snapshot.view.bind_resources(host, plugin_id)?;
         if state.is_some_and(|old| old != snapshot.state()) {
             return Err("widget_redraw_state_changed".into());
         }
@@ -1835,7 +1881,7 @@ impl WidgetSession {
                 part.to_owned(),
             )));
         }
-        let snapshot = WidgetSnapshot::parse(&output).map_err(|error| {
+        let mut snapshot = WidgetSnapshot::parse(&output).map_err(|error| {
             let rejected = parse_json(&output).ok();
             match rejected
                 .as_ref()
@@ -1850,6 +1896,7 @@ impl WidgetSession {
                 _ => error,
             }
         })?;
+        snapshot.view.bind_resources(host, &self.plugin)?;
         self.validate_session(host)?;
         host.finish_call(&self.plugin, action.permit, Capability::Echo)
             .map_err(|e| e.code())?;

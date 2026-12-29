@@ -1,4 +1,4 @@
-import type { WidgetHandler } from "@ekdys/plugin-sdk";
+import { widgets } from "@ekdys/plugin-sdk";
 import { catalogRequest, modelRequest, readCatalog, readReply, readResponse } from "./providers.js";
 import { workspace } from "./workspace.js";
 
@@ -12,6 +12,4 @@ const online = workspace({
   },
 });
 
-const handle: WidgetHandler = input =>
-  input.granted.includes("client.https.request") ? online(input) : offline(input);
-Object.assign(globalThis, {handle});
+widgets.register(input => input.granted.includes("client.https.request") ? online(input) : offline(input));

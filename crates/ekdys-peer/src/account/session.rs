@@ -9,32 +9,6 @@ pub const SCOPE: &str = "dev.ekdys.account-session";
 const DOMAIN: &[u8] = b"Ekdys remote account device\0\x01";
 const IDENTITY: &[u8] = b"Ekdys remote account identity\0\x01";
 pub const MAX_COMMANDS: u8 = 32;
-pub const ATTACHMENT_COMMAND_BYTES: usize = 2 + size_of::<u64>();
-
-fn attachment_header(sequence: u64) -> [u8; ATTACHMENT_COMMAND_BYTES] {
-    let mut header = [0; ATTACHMENT_COMMAND_BYTES];
-    header[1..ATTACHMENT_COMMAND_BYTES - 1].copy_from_slice(&sequence.to_be_bytes());
-    header[ATTACHMENT_COMMAND_BYTES - 1] = plugins::CALL;
-    header
-}
-
-#[derive(Default)]
-pub struct AttachmentSequence(u64);
-
-impl AttachmentSequence {
-    fn next(&self) -> Result<u64, &'static str> {
-        self.0.checked_add(1).ok_or("peer_account_command_invalid")
-    }
-
-    pub fn accept(&mut self, frame: &[u8]) -> Result<(), &'static str> {
-        let next = self.next()?;
-        if !frame.starts_with(&attachment_header(next)) {
-            return Err("peer_account_command_invalid");
-        }
-        self.0 = next;
-        Ok(())
-    }
-}
 
 pub fn challenge(
     selection: &DeviceSelection,
@@ -72,50 +46,18 @@ pub fn identity(selection: &DeviceSelection) -> Result<Vec<u8>, &'static str> {
     bytes.push(1); // Fixed ordinary user; no role input or administrator command.
     Ok(bytes)
 }
-pub fn command(bytes: &[u8], sequence: u8, limit: u8, live: bool) -> Result<u8, &'static str> {
-    if sequence == 0
-        || sequence > limit
-        || bytes.len() != 2
-        || bytes[0] != sequence
-        || !(matches!(bytes[1], 1 | 2)
-            || live
-                && matches!(
-                    bytes[1],
-                    profile::READ
-                        | profile::WITHDRAW_AVATAR
-                        | profile::WRITE_NICKNAME
-                        | plugins::PROFILE
-                        | avatar::WRITE
-                        | plugins::OPEN
-                        | plugins::CHECK
-                        | plugins::CLOSE
-                        | plugins::FOREGROUND
-                        | plugins::CALL
-                        | announcement::READ
-                        | super::rotation::REPLACE
-                        | super::presence::COMMAND
-                        | super::presence::CONNECTION
-                ))
-    {
-        return Err("peer_account_command_invalid");
-    }
-    Ok(bytes[1])
-}
+mod command;
+pub use command::{CommandHeader, CommandSequence, HEADER_BYTES};
 
 /// A borrowed connection state machine; the remote directory owns authority.
 pub struct AccountSession<'a, 'b, 'c> {
     conversation: &'a mut Conversation<'b, 'c>,
     identity: Vec<u8>,
-    sequence: u8,
-    attachment_sequence: AttachmentSequence,
+    sequence: CommandSequence,
     closed: bool,
     logged_out: bool,
 }
 impl AccountSession<'_, '_, '_> {
-    pub fn supports_attachment_pages(&self) -> bool {
-        self.conversation.supports_attachment_calls()
-    }
-
     pub fn whoami(&mut self) -> Result<(), &'static str> {
         self.request(1)
     }
@@ -125,7 +67,7 @@ impl AccountSession<'_, '_, '_> {
     fn request(&mut self, operation: u8) -> Result<(), &'static str> {
         let request = self.begin(operation)?;
         let response = self.conversation.receive()?;
-        let mut expected = request.to_vec();
+        let mut expected = request.bytes().to_vec();
         if operation == 1 {
             expected.extend_from_slice(&self.identity);
         }
@@ -136,15 +78,17 @@ impl AccountSession<'_, '_, '_> {
         self.logged_out = operation == 2;
         Ok(())
     }
-    fn begin(&mut self, operation: u8) -> Result<[u8; 2], &'static str> {
-        if self.closed || self.sequence >= self.conversation.command_limit() {
+    fn begin(&mut self, operation: u8) -> Result<CommandHeader, &'static str> {
+        if self.closed {
             return Err("peer_account_session_closed");
         }
-        self.sequence += 1;
         // Any failed request retires this local handle; no replay after unknown.
         self.closed = true;
-        let request = [self.sequence, operation];
-        self.conversation.send(&request)?;
+        let request = self
+            .sequence
+            .issue(operation, self.conversation.is_live())
+            .map_err(|_| "peer_account_session_closed")?;
+        self.conversation.send(request.bytes())?;
         Ok(request)
     }
     pub fn replace_password(
@@ -189,20 +133,17 @@ impl AccountSession<'_, '_, '_> {
         if !self.conversation.is_live() {
             return Err("peer_scope_mismatch");
         }
-        if !self.conversation.supports_device_directory() {
-            return Err("account_presence_unavailable");
-        }
         let prefix = self.begin(super::presence::COMMAND)?;
         let value = serde_json::to_vec(&platform).map_err(|_| "account_presence_invalid")?;
         self.conversation.send(&value)?;
         let frame = self.conversation.receive()?;
         let body = frame
-            .strip_prefix(prefix.as_slice())
+            .strip_prefix(prefix.bytes())
             .ok_or("account_presence_invalid")?;
         let listing: super::presence::Listing =
             serde_json::from_slice(body).map_err(|_| "account_presence_invalid")?;
         listing.validate()?;
-        if listing.connection_status.is_some() != self.conversation.supports_device_connections() {
+        if listing.connection_status.is_none() {
             return Err("account_presence_invalid");
         }
         self.closed = false;
@@ -213,7 +154,7 @@ impl AccountSession<'_, '_, '_> {
         &mut self,
         request: &super::presence::ConnectionRequest,
     ) -> Result<Option<super::presence::Connection>, &'static str> {
-        if !self.conversation.supports_device_connections() {
+        if !self.conversation.is_live() {
             return Err("account_device_connection_unavailable");
         }
         request.validate()?;
@@ -222,7 +163,7 @@ impl AccountSession<'_, '_, '_> {
         self.conversation.send(&payload)?;
         let frame = self.conversation.receive()?;
         let body = frame
-            .strip_prefix(prefix.as_slice())
+            .strip_prefix(prefix.bytes())
             .ok_or("account_connection_invalid")?;
         let connection: Option<super::presence::Connection> =
             serde_json::from_slice(body).map_err(|_| "account_connection_invalid")?;
@@ -281,7 +222,7 @@ impl AccountSession<'_, '_, '_> {
         payload.extend_from_slice(nickname.as_bytes());
         self.conversation.send(&payload).map_err(|_| unknown)?;
         let response = self.conversation.receive().map_err(|_| unknown)?;
-        let accepted = match response.strip_prefix(&prefix) {
+        let accepted = match response.strip_prefix(prefix.bytes()) {
             Some([0]) => false,
             Some([1]) => true,
             _ => return Err(unknown),
@@ -296,14 +237,14 @@ impl AccountSession<'_, '_, '_> {
             return Err("peer_scope_mismatch");
         }
         avatar::validate(pixels)?;
-        let [sequence, operation] = self.begin(avatar::WRITE)?;
+        let prefix = self.begin(avatar::WRITE)?;
         avatar::send(self.conversation, pixels, &|| Ok(()))
             .map_err(|_| "account_avatar_unknown")?;
         let reply = self
             .conversation
             .receive()
             .map_err(|_| "account_avatar_unknown")?;
-        let published = match reply.strip_prefix(&[sequence, operation]) {
+        let published = match reply.strip_prefix(prefix.bytes()) {
             Some([0]) => None,
             Some([1]) => Some(true),
             Some([2]) => Some(false),
@@ -321,7 +262,7 @@ impl AccountSession<'_, '_, '_> {
         let unknown = "account_avatar_unknown";
         self.conversation.send(id).map_err(|_| unknown)?;
         let reply = self.conversation.receive().map_err(|_| unknown)?;
-        let result = match reply.strip_prefix(&prefix) {
+        let result = match reply.strip_prefix(prefix.bytes()) {
             Some([1]) => true,
             Some([0]) => false,
             _ => return Err(unknown),
@@ -342,7 +283,9 @@ impl AccountSession<'_, '_, '_> {
         let prefix = self.begin(announcement::READ)?;
         self.conversation.send(&body)?;
         let frame = self.conversation.receive()?;
-        let payload = frame.strip_prefix(&prefix).ok_or("peer_account_protocol")?;
+        let payload = frame
+            .strip_prefix(prefix.bytes())
+            .ok_or("peer_account_protocol")?;
         let value = announcement::parse(payload)?;
         self.closed = false;
         Ok(value)
@@ -355,17 +298,11 @@ impl AccountSession<'_, '_, '_> {
     ) -> Result<plugins::OpenReply<Zeroizing<plugins::SessionId>>, &'static str> {
         let (prefix, response) =
             self.plugin_exchange(plugins::OPEN, &plugins::open_payload(package, background))?;
-        let result = match response.as_slice() {
-            [s, op, plugins::OPEN_DENIED] if [*s, *op] == prefix => plugins::OpenReply::Denied,
-            [s, op, plugins::OPEN_PACKAGE_NOT_SELECTED] if [*s, *op] == prefix => {
-                plugins::OpenReply::PackageNotSelected
-            }
-            [s, op, plugins::OPEN_SERVICE_UNAVAILABLE] if [*s, *op] == prefix => {
-                plugins::OpenReply::ServiceUnavailable
-            }
-            [s, op, plugins::OPENED, id @ ..]
-                if [*s, *op] == prefix && id.len() == 32 && id != [0; 32] =>
-            {
+        let result = match response.strip_prefix(prefix.bytes()) {
+            Some([plugins::OPEN_DENIED]) => plugins::OpenReply::Denied,
+            Some([plugins::OPEN_PACKAGE_NOT_SELECTED]) => plugins::OpenReply::PackageNotSelected,
+            Some([plugins::OPEN_SERVICE_UNAVAILABLE]) => plugins::OpenReply::ServiceUnavailable,
+            Some([plugins::OPENED, id @ ..]) if id.len() == 32 && id != [0; 32] => {
                 plugins::OpenReply::Opened(Zeroizing::new(
                     id.try_into().expect("checked session ID length"),
                 ))
@@ -407,22 +344,7 @@ impl AccountSession<'_, '_, '_> {
         id: &plugins::SessionId,
         value: &str,
     ) -> Result<plugins::CallReply, &'static str> {
-        let body = plugins::call_payload(&[], package, id, value)?;
-        if !self.conversation.is_live() {
-            return Err("peer_scope_mismatch");
-        }
-        let prefix = self.begin(plugins::CALL)?;
-        self.conversation
-            .send(&body)
-            .map_err(|_| "account_plugin_call_unknown")?;
-        let reply = self
-            .conversation
-            .receive()
-            .map_err(|_| "account_plugin_call_unknown")?;
-        let result =
-            plugins::CallReply::parse(&reply, prefix).map_err(|_| "account_plugin_call_unknown")?;
-        self.closed = false;
-        Ok(result)
+        self.invoke_plugin(package, id, value, false)
     }
 
     pub fn call_attachment(
@@ -431,26 +353,29 @@ impl AccountSession<'_, '_, '_> {
         id: &plugins::SessionId,
         value: &str,
     ) -> Result<plugins::CallReply, &'static str> {
+        self.invoke_plugin(package, id, value, true)
+    }
+
+    fn invoke_plugin(
+        &mut self,
+        package: &plugins::PackageDigest,
+        id: &plugins::SessionId,
+        value: &str,
+        attachment: bool,
+    ) -> Result<plugins::CallReply, &'static str> {
+        if !self.conversation.is_live() {
+            return Err("peer_scope_mismatch");
+        }
         if self.closed {
             return Err("peer_account_session_closed");
         }
-        if !self.conversation.supports_attachment_calls() {
-            if value.len() > plugins::MAX_CALL_BYTES
-                || self.sequence + 4 >= self.conversation.command_limit()
-                || !self.conversation.can_send_regular_call()
-            {
-                return Ok(plugins::CallReply::Rejected);
-            }
-            return self.call_plugin(package, id, value);
-        }
-        let sequence = self.attachment_sequence.next()?;
-        let header = attachment_header(sequence);
-        let request = plugins::call_payload(&header, package, id, value)?;
-        self.attachment_sequence.0 = sequence;
+        let (header, request) =
+            plugins::call_payload(&mut self.sequence, attachment, package, id, value)?;
+        // No replay once the request could have reached the application.
         self.closed = true;
         let reply = self
             .conversation
-            .exchange_attachment(&request)
+            .exchange_plugin(header, &request)
             .map_err(|_| "account_plugin_call_unknown")?;
         let result =
             plugins::CallReply::parse(&reply, header).map_err(|_| "account_plugin_call_unknown")?;
@@ -460,8 +385,8 @@ impl AccountSession<'_, '_, '_> {
 
     fn plugin_ack(&mut self, opcode: u8, body: &[u8]) -> Result<bool, &'static str> {
         let (prefix, response) = self.plugin_exchange(opcode, body)?;
-        let accepted = match response.as_slice() {
-            [s, op, flag] if [*s, *op] == prefix => plugins::flag(*flag)?,
+        let accepted = match response.strip_prefix(prefix.bytes()) {
+            Some([flag]) => plugins::flag(*flag)?,
             _ => return Err("account_plugin_protocol"),
         };
         self.closed = false;
@@ -472,7 +397,7 @@ impl AccountSession<'_, '_, '_> {
         &mut self,
         opcode: u8,
         body: &[u8],
-    ) -> Result<([u8; 2], zeroize::Zeroizing<Vec<u8>>), &'static str> {
+    ) -> Result<(CommandHeader, Zeroizing<Vec<u8>>), &'static str> {
         if !self.conversation.is_live() {
             return Err("peer_scope_mismatch");
         }
@@ -510,8 +435,7 @@ pub(super) fn authenticated<T>(
     let mut session = AccountSession {
         conversation,
         identity,
-        sequence: 0,
-        attachment_sequence: AttachmentSequence::default(),
+        sequence: CommandSequence::default(),
         closed: false,
         logged_out: false,
     };
@@ -520,32 +444,4 @@ pub(super) fn authenticated<T>(
         return Err("peer_account_logout_required");
     }
     Ok(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attachment_requests_and_replies_match_across_sequence_boundaries() {
-        let mut received = AttachmentSequence::default();
-        for sequence in 1..=65_537 {
-            received.accept(&attachment_header(sequence)).unwrap();
-        }
-        let header = attachment_header(65_538);
-        assert_eq!(header, [0, 0, 0, 0, 0, 0, 1, 0, 2, plugins::CALL]);
-        assert!(received.accept(&attachment_header(65_537)).is_err());
-        assert!(received.accept(&attachment_header(65_539)).is_err());
-        assert!(received.accept(&header[..9]).is_err());
-        let mut invalid = header;
-        invalid[9] = plugins::CLOSE;
-        assert!(received.accept(&invalid).is_err());
-        received.accept(&header).unwrap();
-        let reply = plugins::CallReply::Read(Zeroizing::new("part".into()))
-            .encode(header)
-            .unwrap();
-        assert!(plugins::CallReply::parse(&reply, header).is_ok());
-        assert!(plugins::CallReply::parse(&reply, attachment_header(2)).is_err());
-        assert!(AttachmentSequence(u64::MAX).next().is_err());
-    }
 }

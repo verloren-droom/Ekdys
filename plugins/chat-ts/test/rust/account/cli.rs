@@ -389,10 +389,15 @@ fn exercise_workspace(paged: bool) {
                 let widget = request(open(&digest))["workspace"]["widgetId"]
                     .as_u64()
                     .unwrap();
-                let view =
-                    request(mount(widget, &["client.account.invoke"]))["workspace"]
-                        .clone();
+                let selected = ["client.account.invoke", "client.background.run"];
+                let view = request(mount(widget, &selected))["workspace"].clone();
                 assert_eq!(view["status"], "view");
+                assert_eq!(view["pluginConnection"]["background"], false);
+                let hidden = request(json!({"operation":"workspace","request":{
+                    "operation":"action", "widgetId":widget,"revision":1,
+                    "action":view["view"]["syncAction"],"background":true,
+                }}));
+                assert_eq!(hidden["workspace"]["code"], "gui_background_denied");
                 assert!(view["pluginConnection"]["traffic"]["uploaded"].as_u64().unwrap() > 0);
                 assert!(view["pluginConnection"]["traffic"]["downloaded"].as_u64().unwrap() > 0);
                 let entries = view["view"]["navigation"]["items"].as_array().unwrap();
@@ -435,12 +440,30 @@ fn exercise_workspace(paged: bool) {
                 assert_eq!(sent["view"]["items"][1]["side"], "outgoing");
                 assert_eq!(sent["view"]["items"][1]["quote"]["text"], "Synthetic");
                 assert_eq!(request(send_reply())["workspace"]["status"], "rejected");
-                let updated = request(json!({"operation":"workspace","request":{
+                let mut updated = request(json!({"operation":"workspace","request":{
                     "operation":"action","widgetId":widget,"revision":3,"action":sent["view"]["syncAction"],
                 }}))["workspace"].clone();
                 assert_eq!(updated["status"], "view", "sync failed with {}", updated["code"]);
                 assert_eq!(updated["view"]["items"][1]["text"], "Synthetic reply");
                 assert_eq!(updated["view"]["items"][1]["quote"]["text"], "Synthetic");
+                assert_eq!(updated["pluginConnection"]["background"], false);
+                if !paged {
+                    // Keep synchronizing beyond the former session command budget,
+                    // then continue with foreground release and actual user actions.
+                    for _ in 0..130 {
+                        updated = request(json!({"operation":"workspace","request":{
+                            "operation":"action","widgetId":widget,"revision":updated["revision"],
+                            "action":updated["view"]["syncAction"],
+                        }}))["workspace"].clone();
+                        assert_eq!(updated["status"], "view", "sync failed with {}", updated["code"]);
+                    }
+                }
+                let released = request(json!({"operation":"workspace",
+                    "request":{"operation":"release_foreground"}}));
+                assert_eq!(released["workspace"], json!({
+                    "status":"foreground_released","sequence":released["sequence"],
+                }));
+                assert!(lock.try_lock().is_err());
                 let mut act = |revision: &Value, action: &str, value: Option<&str>| {
                     let mut command = json!({"operation":"action","widgetId":widget,
                         "revision":revision,"action":action});
@@ -453,9 +476,14 @@ fn exercise_workspace(paged: bool) {
                 assert!(conversation["view"].get("badge").is_none());
                 let menu = act(&updated["revision"], "conversation-options", None);
                 assert_eq!(menu["status"], "view");
+                assert_eq!(menu["widgetId"], widget);
+                assert!(menu.get("pluginConnection").is_none());
                 let search = act(&menu["revision"], "search-history", None);
                 assert_eq!(search["view"]["input"]["id"], "search-text");
+                assert!(search.get("pluginConnection").is_none());
                 let matches = act(&search["revision"], "search-text", Some("reply"));
+                assert_eq!(matches["widgetId"], widget);
+                assert_eq!(matches["pluginConnection"]["background"], false);
                 assert_eq!(matches["view"]["navigation"]["items"][0]["id"], "m2");
                 let found = act(&matches["revision"], "search-match", Some("m2"));
                 assert_eq!(found["view"]["items"][1]["menuAction"]["id"], "retract");
@@ -574,7 +602,7 @@ fn exercise_workspace(paged: bool) {
                 assert_eq!(direct["state"], "plugin-mode-conflict");
                 let review = request(json!({"operation":"workspace","request":{
                     "operation":"open","sha256":digest,"review":true}}));
-                assert_eq!(review["workspace"]["granted"], json!(["client.account.invoke"]));
+                assert_eq!(review["workspace"]["granted"], json!(selected));
                 let candidate = review["workspace"]["widgetId"].as_u64().unwrap();
                 assert_ne!(candidate, widget);
                 let close = request(json!({"operation":"workspace",

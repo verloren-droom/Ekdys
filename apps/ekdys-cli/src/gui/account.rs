@@ -1,19 +1,18 @@
 //! Runs a declarative workspace inside the owner of an authenticated account.
 use super::{
-    CallError, Capability, Package, Runtime, WIDGET_LIFETIME, WidgetAction, WidgetConsent, library,
-    optional_string,
+    CallError, Capability, MediaRead, Package, Runtime, WIDGET_LIFETIME, WidgetAction,
+    WidgetConsent, library, optional_string,
 };
-use ekdys_core::parse_json;
 use ekdys_peer::account::{
-    avatar,
-    plugins::{CallReply, DELETED_ACCOUNT_IDS, MAX_ACCOUNT_PROJECTION_REFS, validate_call},
+    avatar, live,
+    plugins::{CallReply, DELETED_ACCOUNT_IDS},
     presence,
     session::AccountSession,
 };
 use ekdys_peer::{Traffic, TrafficSample};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 use zeroize::Zeroizing;
@@ -35,6 +34,7 @@ pub enum Request {
     Separate {
         widget_id: u64,
     },
+    ReleaseForeground {},
     Open {
         #[serde(default, deserialize_with = "optional_string")]
         package: Option<String>,
@@ -44,6 +44,7 @@ pub enum Request {
     },
     Consent(WidgetConsent),
     Action(WidgetAction),
+    MediaRead(MediaRead),
     RevokePermissions {
         sha256: String,
     },
@@ -52,20 +53,29 @@ pub enum Request {
     },
 }
 
+struct PluginLease {
+    id: Lease,
+    background: bool,
+}
+
 struct Active<'a> {
     runtime: Runtime<'a>,
-    lease: Option<Zeroizing<[u8; 32]>>,
+    lease: Option<PluginLease>,
     _installation: Option<library::WorkspaceLease>,
 }
 
 #[derive(Default)]
 pub struct Workspace<'a> {
     active: Option<Active<'a>>,
-    windows: std::collections::HashMap<u64, Active<'a>>,
+    windows: HashMap<u64, Active<'a>>,
     decisions: Option<(&'a dyn Decisions, String)>,
+    next_maintenance: Option<Instant>,
 }
 
+pub type Selections = HashMap<[u8; 32], Vec<Capability>>;
+
 pub trait Decisions {
+    fn for_account(&self, scope: &str) -> Result<Selections, &'static str>;
     fn get(&self, package: &[u8; 32], scope: &str)
     -> Result<Option<Vec<Capability>>, &'static str>;
     fn update(
@@ -109,7 +119,7 @@ pub trait PluginConnection {
 
 impl PluginConnection for AccountSession<'_, '_, '_> {
     fn supports_attachment_pages(&self) -> bool {
-        AccountSession::supports_attachment_pages(self)
+        true
     }
     fn device_presence(
         &mut self,
@@ -220,19 +230,18 @@ impl Outcome {
             attachments.remove("pageTransfer");
         }
         reply["sequence"] = sequence.into();
-        if account.traffic.is_some()
-            && matches!(
-                reply["status"].as_str(),
-                Some("view" | "action_rejected" | "attachment_part" | "attachment_staged")
-            )
-        {
+        if matches!(
+            reply["status"].as_str(),
+            Some("view" | "action_rejected" | "attachment_part" | "attachment_staged")
+        ) {
             if let Some(reason) = account.plugin_denied {
                 reply["pluginConnection"] = json!({"reason": reason});
-            } else if reply["widgetId"]
+            } else if let Some(lease) = reply["widgetId"]
                 .as_u64()
-                .is_some_and(|id| workspace.connected_widget(id))
+                .and_then(|id| workspace.lease(id))
             {
-                reply["pluginConnection"] = json!({"traffic": account.sample});
+                reply["pluginConnection"] =
+                    json!({"traffic": account.sample, "background":lease.background});
             }
         }
         if reply["status"] == "view"
@@ -298,44 +307,40 @@ impl<'a> Workspace<'a> {
         scope.update(deployment.as_bytes());
         scope.update(user.as_bytes());
         Self {
-            active: None,
-            windows: Default::default(),
             decisions: Some((
                 store,
                 ekdys_core::encoding::encode_hex(scope.finish().as_ref()),
             )),
+            ..Self::default()
         }
     }
 
-    fn connected_widget(&self, id: u64) -> bool {
+    fn find(&self, id: u64) -> Option<&Active<'a>> {
         self.windows
             .get(&id)
             .or_else(|| self.active.as_ref().filter(|a| a.runtime.id == id))
-            .is_some_and(|a| a.lease.is_some())
     }
 
-    pub fn is_attachment_request(&self, request: &Request) -> bool {
-        let Request::Action(WidgetAction {
-            widget_id,
-            revision,
-            action,
-            ..
-        }) = request
-        else {
+    fn lease(&self, id: u64) -> Option<&PluginLease> {
+        self.find(id)?.lease.as_ref()
+    }
+
+    /// Only the currently authorized view can opt into attachment-sized frames.
+    pub(crate) fn is_attachment(&self, request: &Request) -> bool {
+        let Request::Action(action) = request else {
             return false;
         };
-        self.windows
-            .get(widget_id)
-            .or_else(|| self.active.as_ref().filter(|a| a.runtime.id == *widget_id))
-            .is_some_and(|active| {
-                let runtime = &active.runtime;
-                runtime.widget.as_ref().is_some_and(|widget| {
-                    widget.revision() == *revision
-                        && widget
-                            .snapshot(&runtime.host)
-                            .is_ok_and(|snapshot| snapshot.view().attachment_action(action))
-                })
-            })
+        let Some(active) = self.find(action.widget_id) else {
+            return false;
+        };
+        let runtime = &active.runtime;
+        runtime
+            .widget
+            .as_ref()
+            .filter(|widget| widget.revision() == action.revision)
+            .and_then(|widget| widget.snapshot(&runtime.host).ok())
+            .is_some_and(|snapshot| snapshot.view().attachment_action(&action.action))
+            && runtime.check_account(self.decisions.as_ref()).is_ok()
     }
 
     pub fn handle(
@@ -348,6 +353,8 @@ impl<'a> Workspace<'a> {
         (account.current)()?;
         let target = match &request {
             Request::Action(WidgetAction { widget_id, .. })
+            | Request::MediaRead(MediaRead { widget_id, .. })
+            | Request::Separate { widget_id }
             | Request::Close { widget_id }
             | Request::Consent(WidgetConsent { widget_id, .. }) => Some(*widget_id),
             Request::Open {
@@ -375,19 +382,38 @@ impl<'a> Workspace<'a> {
             self.active = main;
             return result;
         }
+        let separate = matches!(request, Request::Separate { .. });
+        let opened = matches!(request, Request::Open { .. } | Request::Consent(_));
+        let uses_widget = matches!(request, Request::Action(_) | Request::MediaRead(_));
+        if uses_widget {
+            if self
+                .active
+                .as_ref()
+                .is_none_or(|active| Some(active.runtime.id) != target)
+            {
+                return Ok(Outcome::Rejected("gui_widget_stale"));
+            }
+            if let Err(error) = self.check_current() {
+                self.close_current(account.session)?;
+                return Ok(Outcome::Rejected(error));
+            }
+        }
+        let delivers_widget = separate || opened || uses_widget;
         let result: Result<Value, CallError> = match request {
             Request::Separate { widget_id } => (|| {
-                if !self.windows.contains_key(&widget_id) {
-                    let active = self.selected(widget_id)?;
-                    if !active.runtime.installed {
-                        return Err("gui_widget_stale".into());
-                    }
-                    active.runtime.current()?;
-                    self.windows
-                        .insert(widget_id, self.active.take().expect("checked active"));
+                if !self.selected(widget_id)?.runtime.installed {
+                    return Err("gui_widget_stale".into());
                 }
                 Ok(json!({"status":"separated","widgetId":widget_id}))
             })(),
+            Request::ReleaseForeground {} => {
+                for active in self.active.iter_mut().chain(self.windows.values_mut()) {
+                    if active.lease.as_ref().is_some_and(|lease| !lease.background) {
+                        active.release(account.session)?;
+                    }
+                }
+                Ok(json!({"status":"foreground_released"}))
+            }
             Request::Presence { platform } => {
                 let listing = match account.session.device_presence(platform) {
                     Err("account_presence_unavailable") => {
@@ -473,7 +499,7 @@ impl<'a> Workspace<'a> {
                                     if let Some(lease) = lease {
                                         account
                                             .session
-                                            .close_plugin(runtime.package.sha256(), &lease)
+                                            .close_plugin(runtime.package.sha256(), &lease.id)
                                             .map_err(|_| "account_workspace_transport")?;
                                     }
                                     return Err(error);
@@ -547,24 +573,17 @@ impl<'a> Workspace<'a> {
                 }
                 result
             })(),
-            Request::Action(WidgetAction {
-                widget_id,
-                revision,
+            Request::Action(action) => self.active.as_mut().expect("checked widget").action(
                 action,
-                value,
-                quote,
-                device,
-            }) => (|| {
-                self.check_remembered()?;
-                let Active { runtime, lease, .. } = self
-                    .active
-                    .as_mut()
-                    .filter(|active| active.runtime.id == widget_id)
-                    .ok_or("gui_widget_stale")?;
-                runtime.action_with(revision, &action, value, quote, device, |runtime, input| {
-                    evaluate(runtime, input, account, lease, self.decisions.as_ref())
-                })
-            })(),
+                account,
+                self.decisions.as_ref(),
+            ),
+            Request::MediaRead(read) => self
+                .active
+                .as_mut()
+                .expect("checked widget")
+                .runtime
+                .read_media(read),
             Request::RevokePermissions { sha256 } => (|| {
                 let (_, packages) = plugins.ok_or("account_workspace_unavailable")?;
                 let (_installation, package) = packages.load(None, &sha256)?;
@@ -593,8 +612,9 @@ impl<'a> Workspace<'a> {
                 Ok(json!({"status":"closed", "widgetId":widget_id}))
             }
         };
-        if result.is_ok()
-            && let Err(error) = self.check_remembered()
+        if delivers_widget
+            && result.is_ok()
+            && let Err(error) = self.check_current()
         {
             self.close_current(account.session)?;
             return if account.committed {
@@ -612,7 +632,15 @@ impl<'a> Workspace<'a> {
             return Err("account_workspace_unknown");
         }
         match result {
-            Ok(view) => Ok(Outcome::View(view)),
+            Ok(view) => {
+                if separate {
+                    let active = self.active.take().expect("checked separation target");
+                    self.windows.insert(active.runtime.id, active);
+                } else if opened && let Some(active) = &self.active {
+                    active.schedule(&mut self.next_maintenance, Instant::now() + live::HEARTBEAT);
+                }
+                Ok(Outcome::View(view))
+            }
             Err(error) if account.must_close(error.code()) => Err(error.code()),
             Err(error) => {
                 self.expire_current(account.session)?;
@@ -628,277 +656,182 @@ impl<'a> Workspace<'a> {
             .ok_or("gui_widget_stale")
     }
 
-    fn check_remembered(&mut self) -> Result<(), &'static str> {
-        if let Some(active) = &mut self.active {
-            Self::refresh_remembered(active, self.decisions.as_ref())?;
+    fn check_current(&self) -> Result<(), &'static str> {
+        if let Some(active) = &self.active {
+            active.runtime.check_account(self.decisions.as_ref())?;
         }
         Ok(())
     }
 
-    fn refresh_remembered(
-        active: &mut Active<'a>,
-        decisions: Option<&(&'a dyn Decisions, String)>,
-    ) -> Result<(), &'static str> {
-        if active.runtime.remembered {
-            let (store, scope) = decisions.ok_or("gui_permission_state_unavailable")?;
-            let runtime = &mut active.runtime;
-            let selected = store
-                .get(runtime.package.sha256(), scope)?
-                .ok_or("gui_permission_state_changed")?;
-            if selected != runtime.selected {
-                return Err("gui_permission_state_changed");
-            }
-            if runtime.deadline <= Instant::now() + std::time::Duration::from_secs(5) {
-                runtime
-                    .grant(&selected, Instant::now() + WIDGET_LIFETIME)
-                    .map_err(|e| e.code())?;
-                runtime
-                    .widget
-                    .as_mut()
-                    .ok_or("gui_widget_unavailable")?
-                    .renew_authorization(&runtime.host)
-                    .map_err(|e| e.code())?;
-            }
+    pub(crate) fn wake_at(&self, heartbeat: Instant) -> Instant {
+        if self.active.is_none() && self.windows.is_empty() {
+            return heartbeat;
         }
-        Ok(())
+        self.next_maintenance
+            .map_or(heartbeat, |at| at.min(heartbeat))
     }
 
     pub fn expire(&mut self, session: &mut dyn PluginConnection) -> Result<(), &'static str> {
-        self.expire_current(session)?;
+        let now = Instant::now();
+        if self.next_maintenance.is_some_and(|at| now < at) {
+            return Ok(());
+        }
+        self.sweep(session, now)
+    }
+
+    pub(crate) fn sweep(
+        &mut self,
+        session: &mut dyn PluginConnection,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        self.next_maintenance = None;
+        if self.active.is_none() && self.windows.is_empty() {
+            return Ok(());
+        }
+        // Incoming commands must never postpone a pending expiry or account
+        // review. Only this sweep replaces the earliest scheduled deadline.
+        let heartbeat = now + live::HEARTBEAT;
+        // Every workspace belongs to this account and one exact package.
+        // Read the protected record once for this sweep, never across operations.
+        let mut selections = None;
+        let mut retain = |active: &Active<'_>| {
+            if active.runtime.deadline <= now {
+                return false;
+            }
+            let grant = active.runtime.check_grant(|digest| {
+                let current = selections.get_or_insert_with(|| {
+                    self.decisions
+                        .as_ref()
+                        .and_then(|(store, scope)| store.for_account(scope).ok())
+                        .unwrap_or_default()
+                });
+                Ok(current.remove(digest))
+            });
+            if grant.is_err() {
+                return false;
+            }
+            active.schedule(&mut self.next_maintenance, heartbeat);
+            true
+        };
+        let expired = self.active.as_ref().is_some_and(|active| !retain(active));
         let mut result = Ok(());
         self.windows.retain(|_, active| {
-            if Self::refresh_remembered(active, self.decisions.as_ref()).is_ok()
-                && active.runtime.current().is_ok()
-            {
+            if retain(active) {
                 return true;
             }
-            if let Some(lease) = active.lease.take() {
-                result = session
-                    .close_plugin(active.runtime.package.sha256(), &lease)
-                    .map(|_| ())
-                    .and(result);
-            }
+            result = active.release(session).and(result);
             false
         });
+        if expired {
+            result = self.close_current(session).and(result);
+        }
         result
     }
 
     fn expire_current(&mut self, session: &mut dyn PluginConnection) -> Result<(), &'static str> {
-        if self.check_remembered().is_err()
-            || self
-                .active
-                .as_ref()
-                .is_some_and(|active| active.runtime.current().is_err())
-        {
+        if self.check_current().is_err() {
             self.close_current(session)?;
         }
         Ok(())
     }
 
     pub fn close(&mut self, session: &mut dyn PluginConnection) -> Result<(), &'static str> {
+        self.next_maintenance = None;
         let mut result = self.close_current(session);
-        for (_, active) in self.windows.drain() {
-            if let Some(lease) = active.lease {
-                result = session
-                    .close_plugin(active.runtime.package.sha256(), &lease)
-                    .map(|_| ())
-                    .and(result);
-            }
+        for (_, mut active) in self.windows.drain() {
+            result = active.release(session).and(result);
         }
         result
     }
     fn close_current(&mut self, session: &mut dyn PluginConnection) -> Result<(), &'static str> {
-        if let Some(active) = self.active.take()
-            && let Some(lease) = active.lease
-        {
-            session.close_plugin(active.runtime.package.sha256(), &lease)?;
+        if let Some(mut active) = self.active.take() {
+            active.release(session)?;
         }
         Ok(())
     }
 }
 
-fn evaluate(
-    runtime: &Runtime<'_>,
-    input: &str,
-    account: &mut Account<'_>,
-    lease: &mut Option<Zeroizing<[u8; 32]>>,
-    decisions: Option<&(&dyn Decisions, String)>,
-) -> Result<String, CallError> {
-    let plugin = &runtime.package.manifest().name;
-    let Ok(ticket) = runtime.host.begin_call(plugin, Capability::AccountInvoke) else {
-        return runtime.evaluate(input);
-    };
-    let check = || -> Result<(), CallError> {
-        (account.current)()?;
-        runtime.current()?;
-        if runtime.remembered {
+impl Runtime<'_> {
+    fn check_account(
+        &self,
+        decisions: Option<&(&dyn Decisions, String)>,
+    ) -> Result<(), &'static str> {
+        self.check_grant(|digest| {
             let (store, scope) = decisions.ok_or("gui_permission_state_unavailable")?;
-            if store.get(runtime.package.sha256(), scope)?.as_deref() != Some(&runtime.selected) {
-                return Err("gui_permission_state_changed".into());
-            }
+            store.get(digest, scope)
+        })
+        .map(|_| ())
+    }
+}
+
+impl Active<'_> {
+    fn release(&mut self, session: &mut dyn PluginConnection) -> Result<(), &'static str> {
+        if let Some(lease) = self.lease.take() {
+            session.close_plugin(self.runtime.package.sha256(), &lease.id)?;
         }
-        runtime
-            .host
-            .validate_call(plugin, &ticket, Capability::AccountInvoke)
-            .map_err(|error| error.code())?;
         Ok(())
-    };
-    check()?;
-    let mut body = parse_json(input).map_err(|_| "account_workspace_input")?;
-    let mut request_id = [0; 16];
-    SystemRandom::new()
-        .fill(&mut request_id)
-        .map_err(|_| "account_workspace_random")?;
-    body["account"] =
-        json!({"id":account.user, "requestId":ekdys_core::encoding::encode_hex(&request_id)});
-    if account.attachment {
-        body["account"]["matchStagingReceipt"] = true.into();
-        body["account"]["readAttachmentPart"] = true.into();
     }
-    let output = runtime.evaluate(&Zeroizing::new(body.to_string()))?;
-    let result = parse_json(&output).map_err(|_| "account_workspace_output")?;
-    let Some(intent) = result.get("accountRequest") else {
-        check()?;
-        return Ok(output);
-    };
-    let expected = result
-        .get("stagingReceipt")
-        .map(|receipt| {
-            receipt
-                .as_str()
-                .filter(|text| account.attachment && (1..=256).contains(&text.len()))
-                .ok_or("account_workspace_request")
-        })
-        .transpose()?;
-    let read_part = result
-        .get("readPart")
-        .map(|part| {
-            part.as_u64()
-                .filter(|_| account.attachment && expected.is_none())
-                .ok_or("account_workspace_request")
-        })
-        .transpose()?;
-    let value = intent
-        .as_str()
-        .filter(|value| {
-            result.as_object().is_some_and(|fields| {
-                fields.len() == 1 + usize::from(expected.is_some() || read_part.is_some())
-            }) && validate_call(value, account.attachment).is_ok()
-                && !value.starts_with(ekdys_core::PLUGIN_API_REQUEST_PREFIX)
-        })
-        .ok_or("account_workspace_request")?;
-    check()?;
-    let digest = runtime.package.sha256();
-    if lease.is_none() {
-        match account
-            .session
-            .open_plugin(digest, false)
-            .map_err(|_| "account_workspace_transport")?
-        {
-            OpenReply::Opened(id) => *lease = Some(id),
-            OpenReply::PackageNotSelected => account.plugin_denied = Some("package_not_selected"),
-            OpenReply::ServiceUnavailable => account.plugin_denied = Some("service_unavailable"),
-            OpenReply::Denied => {}
+
+    fn schedule(&self, next: &mut Option<Instant>, heartbeat: Instant) {
+        // The account always ends before a mounted widget's grant.
+        // Only consent expiry and revocation checks can require earlier work.
+        let mut at = self.runtime.deadline;
+        if self.runtime.remembered {
+            at = at.min(heartbeat);
         }
+        *next = Some(next.map_or(at, |previous| previous.min(at)));
     }
-    check()?;
-    let mut reply = if let Some(id) = lease.as_ref() {
-        if let Some(traffic) = account.traffic {
-            traffic.restart();
-        }
-        let reply = account
-            .session
-            .call_plugin(digest, id, value, account.attachment)
-            .map_err(|code| {
-                if code == "account_plugin_call_unknown" {
-                    code
-                } else {
-                    "account_workspace_transport"
-                }
-            })?;
-        account.sample = account.traffic.map(Traffic::take_sample);
-        reply
-    } else {
-        CallReply::Denied
-    };
-    account.committed = matches!(reply, CallReply::Committed(_) | CallReply::Unknown);
-    check()?;
-    // Only the authenticated response can acknowledge this particular fragment.
-    // All other results still go through the plugin, including size-policy changes.
-    if let CallReply::Read(actual) | CallReply::Committed(actual) = &reply
-        && expected == Some(actual.as_str())
-    {
-        return Ok(r#"{"attachmentStaged":true}"#.into());
-    }
-    // The widget owner still checks the action, expected decoded length,
-    // canonical encoding and current grant before releasing this read.
-    if let (Some(part), CallReply::Read(actual)) = (read_part, &reply)
-        && let Ok(value) = parse_json(actual)
-        && value.as_object().is_some_and(|fields| fields.len() == 2)
-        && value["part"].as_u64() == Some(part)
-        && let Some(data) = value["data"].as_str()
-    {
-        return Ok(json!({"attachmentPart": data}).to_string());
-    }
-    if let CallReply::Read(value) | CallReply::Committed(value) = &mut reply
-        && (value.contains(avatar::PREVIEWS_FIELD) || value.contains(DELETED_ACCOUNT_IDS))
-        && let Ok(mut object) = parse_json(value)
-        && let Some(fields) = object.as_object_mut()
-    {
-        if let Some(ids) = fields.get(DELETED_ACCOUNT_IDS)
-            && ids.as_array().is_some_and(|ids| {
-                !ids.is_empty()
-                    && ids.len() <= MAX_ACCOUNT_PROJECTION_REFS
-                    && ids.iter().all(|id| {
-                        id.as_str()
-                            .and_then(ekdys_core::encoding::parse_user_id)
-                            .is_some()
-                    })
-            })
-        {
-            account.deleted_account_ids = Some(ids.clone());
-        }
-        if let Some(previews) = fields.remove(avatar::PREVIEWS_FIELD) {
-            if let Some(fields) = previews.as_object()
-                && !fields.is_empty()
-                && fields.len() <= avatar::MAX_PREVIEWS
-                && fields.iter().all(|(id, preview)| {
-                    ekdys_core::encoding::parse_user_id(id).is_some()
-                        && preview.as_str().is_some_and(|encoded| {
-                            encoded.len() == data_encoding::BASE64.encode_len(avatar::PREVIEW_BYTES)
-                                && data_encoding::BASE64
-                                    .decode(encoded.as_bytes())
-                                    .is_ok_and(|bytes| bytes.len() == avatar::PREVIEW_BYTES)
+
+    fn action(
+        &mut self,
+        request: WidgetAction,
+        account: &mut Account<'_>,
+        decisions: Option<&(&dyn Decisions, String)>,
+    ) -> Result<Value, CallError> {
+        let Self { runtime, lease, .. } = self;
+        let permit = if request.background {
+            if !lease.as_ref().is_some_and(|lease| lease.background)
+                || request.value.is_some()
+                || request.quote.is_some()
+                || !runtime.widget.as_ref().is_some_and(|widget| {
+                    request.revision == widget.revision()
+                        && widget.snapshot(&runtime.host).is_ok_and(|snapshot| {
+                            snapshot.view().background_action(&request.action)
                         })
                 })
             {
-                account.avatar_previews = Some(previews);
+                return Err("gui_background_denied".into());
             }
-            *value = Zeroizing::new(object.to_string());
+            Some(
+                runtime
+                    .host
+                    .begin_call(&runtime.package.manifest().name, Capability::BackgroundRun)
+                    .map_err(|_| "gui_background_denied")?,
+            )
+        } else {
+            None
+        };
+        let response = runtime.action_with(request, |runtime, input| {
+            evaluate(runtime, input, account, lease, decisions)
+        })?;
+        if let Some(permit) = permit {
+            runtime
+                .host
+                .finish_call(
+                    &runtime.package.manifest().name,
+                    permit,
+                    Capability::BackgroundRun,
+                )
+                .map_err(|_| "gui_background_denied")?;
         }
+        Ok(response)
     }
-    body["accountResult"] = match &reply {
-        CallReply::Read(value) => json!({"status":"read","value":value.as_str()}),
-        CallReply::Committed(value) => json!({"status":"committed","value":value.as_str()}),
-        CallReply::Denied => json!({"status":"denied"}),
-        CallReply::Rejected => json!({"status":"rejected"}),
-        CallReply::Unknown => return Err("account_workspace_unknown".into()),
-    };
-    if matches!(reply, CallReply::Denied) && account.plugin_denied.is_none() {
-        account.plugin_denied = Some("denied");
-    }
-    if let CallReply::Denied = reply
-        && let Some(id) = lease.take()
-    {
-        account
-            .session
-            .close_plugin(digest, &id)
-            .map_err(|_| "account_workspace_transport")?;
-    }
-    let output = runtime.evaluate(&Zeroizing::new(body.to_string()))?;
-    check()?;
-    Ok(output)
 }
+
+mod evaluation;
+use evaluation::evaluate;
 
 #[cfg(test)]
 mod device_tests;
+#[cfg(test)]
+mod maintenance_tests;

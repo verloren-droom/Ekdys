@@ -5,7 +5,7 @@ use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_package::Package;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +38,7 @@ impl Plan {
         target: &ekdys_peer::account::management::PluginTarget,
     ) -> Result<Value, &'static str> {
         use ekdys_peer::account::management::PluginRole;
-        let stale = || json!({"state":"rejected", "code":"management_plugin_changed"});
+        let mut rejection = "management_plugin_changed";
         for serve in [
             self.serve.as_deref(),
             self.publication
@@ -49,18 +49,24 @@ impl Plan {
         .into_iter()
         .flatten()
         {
-            let (app, extension) = start_packages(&mut native(serve))?.load()?;
+            let mut raw = native(serve);
+            let paths = start_packages(&mut raw)?;
             let selected = match target.role {
-                PluginRole::Application => Some(app),
-                PluginRole::Extension => extension,
+                PluginRole::Application => Some(paths.application),
+                PluginRole::Extension => paths.extension,
             };
-            if let Some(package) = selected.filter(|p| encode_hex(p.sha256()) == target.sha256) {
-                return Ok(
-                    json!({"state":"plugin_logo", "sha256":target.sha256, "png":package.logo().map(encode_hex)}),
-                );
+            let Some(path) = selected else { continue };
+            match Package::read_logo(path, &target.sha256) {
+                Ok(logo) => {
+                    return Ok(json!({
+                        "state":"plugin_logo", "sha256":target.sha256, "png":logo.as_deref().map(encode_hex)
+                    }));
+                }
+                Err("package_reference_mismatch") => continue,
+                Err(_) => rejection = "management_plugin_unavailable",
             }
         }
-        Ok(stale())
+        Ok(json!({"state":"rejected", "code":rejection}))
     }
 
     pub(super) fn parse(raw: &[u8], deployment: &[u8; 32]) -> Result<Self, &'static str> {
@@ -220,28 +226,28 @@ impl PackageSelection {
             sha256: encode_hex(&sha256),
             action: action.into(),
         });
-        let (application, extension) = start_packages(&mut raw)?.load()?;
+        let paths = start_packages(&mut raw)?;
         Ok(Self {
-            application: Some(PackageEntry::from(application)),
-            extension: extension.map(PackageEntry::from),
+            application: Some(PackageEntry::read(paths.application)?),
+            extension: paths.extension.map(PackageEntry::read).transpose()?,
             account_plugin,
         })
     }
 }
 
-impl From<Package> for PackageEntry {
-    fn from(package: Package) -> Self {
-        let manifest = package.manifest();
-        Self {
-            name: manifest.name.clone(),
-            version: manifest.version.clone(),
-            sha256: encode_hex(package.sha256()),
-            package_bytes: package.byte_len(),
-            has_logo: ekdys_package::declares_logo(manifest),
-            author: manifest.author.clone(),
-            description: manifest.description.clone(),
-            repository: manifest.repository.clone(),
-        }
+impl PackageEntry {
+    fn read(path: &Path) -> Result<Self, &'static str> {
+        let (manifest, package_bytes, sha256) = Package::read_metadata(path)?;
+        Ok(Self {
+            has_logo: ekdys_package::declares_logo(&manifest),
+            name: manifest.name,
+            version: manifest.version,
+            sha256: encode_hex(&sha256),
+            package_bytes,
+            author: manifest.author,
+            description: manifest.description,
+            repository: manifest.repository,
+        })
     }
 }
 
@@ -306,6 +312,61 @@ fn start_packages(raw: &mut Vec<OsString>) -> Result<startup::PackagePaths<'_>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_checks_only_the_requested_role_and_distinguishes_a_failed_read() {
+        use ekdys_peer::account::management::{PluginRole, PluginTarget};
+        let app =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/plugins/widget-js");
+        let mut serve = vec![
+            "--current-files".into(),
+            "a".repeat(64),
+            "1".into(),
+            "b".repeat(64),
+            "60".into(),
+            "--serve".into(),
+            "--authorization-state".into(),
+            "state".into(),
+            "c".repeat(64),
+            "cert".into(),
+            "key".into(),
+            "config".into(),
+            "checkpoint".into(),
+            "root".into(),
+            "hash".into(),
+            "worker".into(),
+            app.to_str().unwrap().into(),
+        ];
+        let selection = PackageSelection::read(Some(&serve)).unwrap();
+        let mut target = PluginTarget {
+            role: PluginRole::Application,
+            sha256: selection.application.unwrap().sha256,
+            generation: 1,
+        };
+        serve.push(app.join("missing").to_str().unwrap().into());
+        let plan = Plan {
+            serve: Some(serve),
+            publication: None,
+        };
+        assert_eq!(
+            plan.logo(&target).unwrap(),
+            json!({
+                "state": "plugin_logo", "sha256":target.sha256, "png":null
+            })
+        );
+        target.sha256 = "0".repeat(64);
+        assert_eq!(
+            plan.logo(&target).unwrap()["code"],
+            "management_plugin_changed"
+        );
+        target.role = PluginRole::Extension;
+        assert_eq!(
+            plan.logo(&target).unwrap(),
+            json!({
+                "state":"rejected", "code":"management_plugin_unavailable"
+            })
+        );
+    }
 
     #[test]
     fn account_receipt_advances_only_the_running_selection() {

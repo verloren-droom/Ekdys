@@ -1,5 +1,4 @@
 //! Scoped ownership of blocking connections. No socket waits for a busy worker.
-use serde::Deserialize;
 use std::{
     collections::VecDeque,
     num::NonZeroU32,
@@ -9,27 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     pub workers: NonZeroU32,
     pub accepts_per_second: NonZeroU32,
 }
 
-fn parallelism() -> usize {
-    thread::available_parallelism().map_or(1, |n| n.get())
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        // Most connections wait for I/O. Even one CPU should support the
-        // default admission policy without reserving resources in advance.
-        let lanes = u32::try_from(parallelism()).unwrap_or(u32::MAX);
-        Self {
-            workers: NonZeroU32::new(lanes.saturating_mul(8)).unwrap(),
-            accepts_per_second: NonZeroU32::new(8).unwrap(),
-        }
-    }
+pub(crate) fn parallelism() -> NonZeroU32 {
+    thread::available_parallelism()
+        .map(|n| NonZeroU32::try_from(n).unwrap_or(NonZeroU32::MAX))
+        .unwrap_or(NonZeroU32::MIN)
 }
 
 /// A fixed window deliberately rejects bursts instead of buffering work.
@@ -102,7 +90,7 @@ impl<T, F: Fn()> Pool<T, F> {
             }),
             ready: Condvar::new(),
             limit: limit.get() as usize,
-            keep_idle: parallelism(),
+            keep_idle: (parallelism().get() as usize).min(limit.get() as usize),
             stop,
         }
     }

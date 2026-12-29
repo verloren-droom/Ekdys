@@ -72,6 +72,22 @@ def read_frame(interaction=False):
     return json.loads(body)
 
 
+if mode in {"resource-ok", "interactive-resource-ok", "resource-no-terminal"}:
+    request = read_frame()
+    assert request["resources"][0]["bytes"] == 1
+    if mode == "interactive-resource-ok":
+        assert request["mode"] == "interactive"
+        emit_bytes(b'\x02{"request":true}')
+        assert read_frame(interaction=True) == {"reply": True}
+    emit_bytes(struct.pack(">BIQI", 3, 0, 0, 1))
+    assert sys.stdin.buffer.read(1) == b"x"
+    if mode != "resource-no-terminal":
+        emit(data="true")
+        finish_output()
+        assert sys.stdin.buffer.read(1) == b""
+    sys.exit(0)
+
+
 if mode.startswith("interactive-"):
     request = read_frame()
     assert request["protocolVersion"] == 1

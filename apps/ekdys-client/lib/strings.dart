@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'bridge/account_connection.dart';
 import 'bridge/cli_connection.dart';
-import 'bridge/plugin_metadata.dart' show isPluginName;
+import 'bridge/plugin_metadata.dart' show backgroundRunPermission, isPluginName;
 import 'bridge/plugin_progress.dart';
 import 'display_text.dart';
 import 'l10n/locale.dart';
@@ -101,6 +101,10 @@ final class ClientStrings extends ClientMessages {
         'client.account.invoke' => (
           name: permissionClientAccountInvoke,
           description: permissionClientAccountInvokeDescription,
+        ),
+        backgroundRunPermission => (
+          name: permissionClientBackgroundRun,
+          description: permissionClientBackgroundRunDescription,
         ),
         'client.bluetooth.scan' => (
           name: permissionClientBluetoothScan,
@@ -274,6 +278,7 @@ final class ClientStrings extends ClientMessages {
     'decide' => logActionDecide,
     'delete-data' => logActionDeleteData,
     'file-transfer-policy' => logActionFileTransferPolicy,
+    'runtime-policy' => serverRuntimePolicy,
     'listener-close' => logActionListenerClose,
     'maintenance' => logActionMaintenance,
     'management-transport' => logActionManagementTransport,
@@ -360,6 +365,11 @@ final class ClientStrings extends ClientMessages {
       'package_archive_reference_mismatch' => pluginArchiveMismatch,
       'package_archive_invalid' => pluginArchiveInvalid,
       'invalid_manifest' => pluginManifestInvalid,
+      'package_disk_full' => pluginDiskFull,
+      'package_storage_unavailable' => pluginStorageUnavailable,
+      'package_publication_cleanup_failed' ||
+      'plugin_library_cleanup_failed' => pluginCleanupFailed,
+      'package_length_invalid' ||
       'package_archive_too_large' ||
       'gui_package_size' => pluginPackageTooLarge,
       'package_resources_missing' => pluginResourcesMissing,

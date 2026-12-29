@@ -4,6 +4,7 @@ import '../attachment_metadata.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../l10n/locale.dart';
+import '../local_media.dart';
 import '../navigation/navigation_badge.dart';
 import '../sha256.dart';
 import 'device_access.dart';
@@ -12,6 +13,25 @@ import 'plugin_attachments.dart';
 
 typedef PluginTraffic = ({int uploaded, int downloaded, int elapsedMicros});
 const _maxHttpsArgumentBytes = 2048;
+
+typedef PluginMedia = ({String resource, int bytes, LocalMediaFormat format});
+
+final _resourceName = RegExp(r'^[a-z][a-z0-9_.-]{0,63}$');
+
+PluginMedia _parseMedia(Object? value) {
+  if (value case {'resource': final String resource, 'bytes': final int bytes}
+      when value.length == 2 &&
+          bytes > 0 &&
+          bytes <= 9007199254740991 &&
+          _resourceName.hasMatch(resource) &&
+          !resource.contains('..') &&
+          resource.contains('.')) {
+    if (localMediaFormat(resource) case final format?) {
+      return (resource: resource, bytes: bytes, format: format);
+    }
+  }
+  throw const FormatException('gui_view_invalid');
+}
 
 typedef PluginLocalization = ({
   String? text,
@@ -29,6 +49,7 @@ final class PluginView {
     this.actions, {
     this.input,
     this.attachments,
+    this.media,
     this.items = const [],
     this.navigation,
     this.trayLabel,
@@ -48,6 +69,7 @@ final class PluginView {
   final List<PluginAction> actions;
   final PluginTextInput? input;
   final PluginAttachments? attachments;
+  final PluginMedia? media;
   final List<PluginListItem> items;
   final PluginWorkspaceNavigation? navigation;
   final String? trayLabel;
@@ -115,6 +137,7 @@ final class PluginView {
           if (view.containsKey('input')) 'input',
           if (view.containsKey('items')) 'items',
           if (view.containsKey('attachments')) 'attachments',
+          if (view.containsKey('media')) 'media',
           if (view.containsKey('navigation')) 'navigation',
           if (view.containsKey('trayLabel')) 'trayLabel',
           if (view.containsKey('statusItems')) 'statusItems',
@@ -131,7 +154,12 @@ final class PluginView {
       throw const FormatException('gui_view_invalid');
     }
     final conversation = view['layout'] == 'conversation';
-    if (view.containsKey('layout') && !conversation) {
+    final media = view.containsKey('media') ? _parseMedia(view['media']) : null;
+    if ((view.containsKey('layout') && !conversation) ||
+        (media != null &&
+            (conversation ||
+                view.containsKey('dialog') ||
+                view.containsKey('page')))) {
       throw const FormatException('gui_view_invalid');
     }
     final actions = view['actions'];
@@ -413,6 +441,7 @@ final class PluginView {
       List.unmodifiable(parsed),
       input: input,
       attachments: attachments,
+      media: media,
       items: listItems,
       navigation: navigation,
       conversation: conversation,

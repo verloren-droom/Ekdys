@@ -10,27 +10,23 @@ use nix::{
     },
 };
 use std::{
-    os::{
-        fd::{AsFd, AsRawFd, BorrowedFd},
-        unix::net::UnixStream,
-    },
+    os::{fd::AsRawFd, unix::net::UnixStream},
     time::Duration,
 };
 
-pub(super) struct Readiness<'a> {
+pub(super) struct Readiness {
     queue: Kqueue,
-    socket: BorrowedFd<'a>,
     pid: usize,
     process_registered: bool,
     read: bool,
     write: bool,
     dirty: bool,
 }
-impl<'a> Readiness<'a> {
+impl Readiness {
     // Darwin queues are not inherited across fork; other callers hold the
     // descriptor-setup admission. Every queue also verifies CLOEXEC.
-    pub(super) fn new(child: &mut Child, socket: &'a UnixStream) -> Result<Self, ExecutorError> {
-        Self::new_with_registration(child, socket, |queue, event| {
+    pub(super) fn new(child: &mut Child) -> Result<Self, ExecutorError> {
+        Self::new_with_registration(child, |queue, event| {
             queue
                 .kevent(
                     &[event],
@@ -43,7 +39,6 @@ impl<'a> Readiness<'a> {
 
     fn new_with_registration(
         child: &mut Child,
-        socket: &'a UnixStream,
         register: impl FnOnce(&Kqueue, KEvent) -> Result<(), Errno>,
     ) -> Result<Self, ExecutorError> {
         let pid = child.id() as usize;
@@ -75,7 +70,6 @@ impl<'a> Readiness<'a> {
         }
         Ok(Self {
             queue,
-            socket: socket.as_fd(),
             pid,
             process_registered,
             read: false,
@@ -89,17 +83,25 @@ impl<'a> Readiness<'a> {
     /// each one-ms control turn; a fractional final turn still observes the FD.
     pub(super) fn wait(
         &mut self,
+        socket: Option<&UnixStream>,
         write: bool,
         read: bool,
         timeout: Duration,
     ) -> Result<bool, ExecutorError> {
-        self.wait_with(write, read, timeout, |queue, changes, events, timeout| {
-            queue.kevent(changes, events, Some(*TimeSpec::from(timeout).as_ref()))
-        })
+        self.wait_with(
+            socket,
+            write,
+            read,
+            timeout,
+            |queue, changes, events, timeout| {
+                queue.kevent(changes, events, Some(*TimeSpec::from(timeout).as_ref()))
+            },
+        )
     }
 
     fn wait_with(
         &mut self,
+        socket: Option<&UnixStream>,
         write: bool,
         read: bool,
         timeout: Duration,
@@ -115,24 +117,29 @@ impl<'a> Readiness<'a> {
         );
         let mut changes = [empty; 2];
         let mut count = 0;
-        for (previous, required, filter) in [
-            (self.read, read, EventFilter::EVFILT_READ),
-            (self.write, write, EventFilter::EVFILT_WRITE),
-        ] {
-            if self.dirty || previous != required {
-                changes[count] = KEvent::new(
-                    self.socket.as_raw_fd() as usize,
-                    filter,
-                    if required {
-                        EvFlags::EV_ADD | EvFlags::EV_ENABLE
-                    } else {
-                        EvFlags::EV_ADD | EvFlags::EV_DISABLE
-                    },
-                    FilterFlag::empty(),
-                    0,
-                    0,
-                );
-                count += 1;
+        // Closing our socket automatically removes its filters. Never use
+        // its old descriptor while waiting for the direct child to exit.
+        let descriptor = socket.map(|s| s.as_raw_fd() as usize);
+        if let Some(fd) = descriptor {
+            for (previous, required, filter) in [
+                (self.read, read, EventFilter::EVFILT_READ),
+                (self.write, write, EventFilter::EVFILT_WRITE),
+            ] {
+                if self.dirty || previous != required {
+                    changes[count] = KEvent::new(
+                        fd,
+                        filter,
+                        if required {
+                            EvFlags::EV_ADD | EvFlags::EV_ENABLE
+                        } else {
+                            EvFlags::EV_ADD | EvFlags::EV_DISABLE
+                        },
+                        FilterFlag::empty(),
+                        0,
+                        0,
+                    );
+                    count += 1;
+                }
             }
         }
         let mut events = [empty; 3];
@@ -161,10 +168,8 @@ impl<'a> Readiness<'a> {
                 {
                     self.process_registered = false;
                 }
-                Ok(EventFilter::EVFILT_READ)
-                    if read && event.ident() == self.socket.as_raw_fd() as usize => {}
-                Ok(EventFilter::EVFILT_WRITE)
-                    if write && event.ident() == self.socket.as_raw_fd() as usize => {}
+                Ok(EventFilter::EVFILT_READ) if read && Some(event.ident()) == descriptor => {}
+                Ok(EventFilter::EVFILT_WRITE) if write && Some(event.ident()) == descriptor => {}
                 _ => return Err(ExecutorError::Transport),
             }
         }

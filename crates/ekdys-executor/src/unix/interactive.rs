@@ -58,7 +58,7 @@ fn run(
     ekdys_core::validate_json(input).map_err(|_| ExecutorError::InvalidInput.code())?;
     let frame = protocol::encode_request(program, input, protocol::InvocationMode::Interactive)
         .map_err(ExecutorError::code)?;
-    report.request_frame_bytes = frame.len() + program.resource_bytes.len();
+    report.request_frame_bytes = frame.len();
     execution.prepared_us = Some(microseconds(started.elapsed()));
     *stage = Stage::Spawn;
     let mut worker = launch::start(
@@ -77,15 +77,10 @@ fn run(
             check_control(started, limit, cancellation, &report).map_err(ExecutorError::code)
         };
         *stage = Stage::RequestWrite;
-        write(
-            &mut channel,
-            &mut [IoSlice::new(&frame), IoSlice::new(program.resource_bytes)],
-            phase,
-            &check,
-        )?;
+        write(&mut channel, &mut [IoSlice::new(&frame)], phase, &check)?;
         drop(frame);
         *stage = Stage::RequestRead;
-        let request = read(&mut channel, phase, &check)?;
+        let request = read(&mut channel, phase, &check, program)?;
         *stage = Stage::RequestValidation;
         let interacted = request.get(4) == Some(&protocol::INTERACTION);
         let (final_frame, phase) = if interacted {
@@ -108,11 +103,13 @@ fn run(
                 &check,
             )?;
             drop(reply);
-            channel
-                .shutdown(Shutdown::Write)
-                .map_err(|_| "worker_transport")?;
+            if program.resources.is_empty() {
+                channel
+                    .shutdown(Shutdown::Write)
+                    .map_err(|_| "worker_transport")?;
+            }
             *stage = Stage::ResponseRead;
-            let final_frame = read(&mut channel, phase, &check)?;
+            let final_frame = read(&mut channel, phase, &check, program)?;
             (final_frame, phase)
         } else {
             // A worker can fail before asking the Host for anything. Its
@@ -138,7 +135,7 @@ fn run(
             let child = worker.child.as_mut().ok_or("worker_exited")?;
             #[cfg(target_os = "macos")]
             {
-                kqueue_readiness::Readiness::new(child, channel)
+                kqueue_readiness::Readiness::new(child)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -146,7 +143,7 @@ fn run(
                     Some(phase),
                     || check_control(started, phase, cancellation, &report),
                     ExecutorError::Transport,
-                    || kqueue_readiness::Readiness::new(child, channel),
+                    || kqueue_readiness::Readiness::new(child),
                 )
             }
         }
@@ -162,6 +159,7 @@ fn run(
                 Err(_) => return Err("worker_transport"),
             }
         }
+        worker.socket.take();
         execution.response_eof_us = Some(microseconds(started.elapsed()));
         *stage = Stage::WorkerExit;
         loop {
@@ -200,6 +198,7 @@ fn run(
                     ))]
                     let _ = exit
                         .wait(
+                            None,
                             false,
                             false,
                             phase
@@ -292,7 +291,7 @@ fn wait(socket: &UnixStream, writing: bool, deadline: Instant) -> Result<(), &'s
         Err(_) => Err("worker_transport"),
     }
 }
-fn write(
+pub(super) fn write(
     socket: &mut &UnixStream,
     mut parts: &mut [IoSlice<'_>],
     deadline: Instant,
@@ -312,6 +311,22 @@ fn write(
     Ok(())
 }
 fn read(
+    socket: &mut &UnixStream,
+    deadline: Instant,
+    check: &impl Fn(Instant) -> Result<(), &'static str>,
+    program: ekdys_core::PluginProgram<'_>,
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    loop {
+        let frame = read_frame(socket, deadline, check)?;
+        let Some(bytes) = crate::resource::reply(program, &frame) else {
+            return Ok(frame);
+        };
+        let bytes = bytes.map_err(ExecutorError::code)?;
+        write(socket, &mut [IoSlice::new(&bytes)], deadline, check)?;
+    }
+}
+
+fn read_frame(
     socket: &mut &UnixStream,
     deadline: Instant,
     check: &impl Fn(Instant) -> Result<(), &'static str>,

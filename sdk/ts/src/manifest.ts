@@ -1,14 +1,12 @@
 import { ValidationError, readJson, rejectDuplicateKeys } from "./json.js";
 import { validateContributions, type PluginContribution } from "./contribution.js";
 import { apiProvider, type PluginApiScope } from "./plugin-api.js";
-import { boundedText, displayTitle, dottedIdentifier, validUnicode } from "./validation.js";
+import { boundedText, displayTitle, dottedIdentifier, resourceName } from "./validation.js";
 
 export const MANIFEST_VERSION = 1 as const;
 export const API_VERSION = 1 as const;
 export const MAX_MANIFEST_BYTES = 16_384;
-export const MAX_PLUGIN_RESOURCES = 32;
-export const MAX_RESOURCE_BYTES = 4 * 1024 * 1024;
-export const MAX_RESOURCES_BYTES = 8 * 1024 * 1024;
+export const RESOURCE_BLOCK_BYTES = 64 * 1024;
 
 const clipboard = [
   "client.clipboard.read",
@@ -25,7 +23,11 @@ const optionalDevices = [
   "client.notification.show",
   "client.https.request",
 ] as const;
-const peer = ["client.peer.connect", "client.peer.listen"] as const;
+const optionalClient = [
+  "client.background.run",
+  "client.peer.connect",
+  "client.peer.listen",
+] as const;
 // Keep the frozen catalogs out of bundles that only use unrelated SDK helpers.
 export const DEVICE_OPERATIONS = /* @__PURE__ */ deviceOperations();
 function deviceOperations() {
@@ -51,7 +53,7 @@ function capabilities() {
     "host.record.write",
     "host.storage.read",
     "host.storage.write",
-    ...peer,
+    ...optionalClient,
     "client.account.invoke",
   ] as const);
 }
@@ -104,6 +106,7 @@ export interface PluginManifest {
   dependencies?: PluginDependency[];
   contributions?: PluginContribution[];
   resources?: PluginResource[];
+  resourcePacks?: { bytes: number; indexSha256: string };
 }
 
 function invalid(path: string, message: string): never {
@@ -166,7 +169,7 @@ export function parseManifest(text: string): PluginManifest {
   rejectDuplicateKeys(text, "invalid_manifest");
   exactFields(manifest, [
     "formatVersion", "name", "version", "apiVersion", "target", "main", "permissions",
-  ], "$", ["author", "description", "repository", "dependencies", "contributions", "resources"]);
+  ], "$", ["author", "description", "repository", "dependencies", "contributions", "resources", "resourcePacks"]);
   if (manifest.formatVersion !== MANIFEST_VERSION) invalid("$.formatVersion", "unsupported manifest version");
   identifier(manifest.name, "$.name");
   if (!validVersion(manifest.version)) invalid("$.version", "invalid product version");
@@ -195,14 +198,11 @@ export function parseManifest(text: string): PluginManifest {
       if (typeof permission.scope !== "string" || !permission.scope.startsWith("app:") || !permission.scope.endsWith("/main")) invalid(`${path}.scope`, "unsupported scope");
       identifier(permission.scope.slice(4, -5), `${path}.scope`);
     } else if (!crossApp && permission.scope !== "self") invalid(`${path}.scope`, "unsupported scope");
-    if (
-      !boundedText(permission.purpose, 256, true) ||
-      !validUnicode(permission.purpose)
-    ) {
+    if (!boundedText(permission.purpose, 256, true)) {
       invalid(`${path}.purpose`, "expected nonempty text of at most 256 UTF-8 bytes without controls");
     }
     if (typeof permission.required !== "boolean") invalid(`${path}.required`, "expected a boolean");
-    if (permission.required && (optionalDevices.some(name => name === capability) || peer.some(name => name === capability))) invalid(`${path}.required`, "capability requires optional access");
+    if (permission.required && (optionalDevices.some(name => name === capability) || optionalClient.some(name => name === capability))) invalid(`${path}.required`, "capability requires optional access");
     permissions.push({ capability, scope: permission.scope as PermissionRequest["scope"], purpose: permission.purpose, required: permission.required });
   }
   const result: PluginManifest = {
@@ -215,8 +215,8 @@ export function parseManifest(text: string): PluginManifest {
     permissions,
   };
   if (Object.hasOwn(manifest, "resources")) {
-    if (!Array.isArray(manifest.resources) || manifest.resources.length > MAX_PLUGIN_RESOURCES) {
-      invalid("$.resources", "expected an array of at most 32 resources");
+    if (!Array.isArray(manifest.resources)) {
+      invalid("$.resources", "expected an array of resources");
     }
     const names = new Set<string>();
     let total = 0;
@@ -225,12 +225,11 @@ export function parseManifest(text: string): PluginManifest {
       const resource = record(raw, path);
       exactFields(resource, ["name", "bytes", "sha256"], path);
       const { name, bytes, sha256 } = resource;
-      if (typeof name !== "string" || !/^[a-z]/.test(name) || name.length > 64 || /[^a-z0-9._-]/.test(name)
-          || name.endsWith(".") || name.includes("..") || names.has(name)) {
+      if (!resourceName(name) || names.has(name)) {
         invalid(`${path}.name`, "expected a unique resource name");
       }
-      if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > MAX_RESOURCE_BYTES) {
-        invalid(`${path}.bytes`, "resource must contain 1 byte to 4 MiB");
+      if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1) {
+        invalid(`${path}.bytes`, "expected a positive, exactly representable byte count");
       }
       if (typeof sha256 !== "string" || sha256.length !== 64 || /[^a-f0-9]/.test(sha256)) {
         invalid(`${path}.sha256`, "expected a lowercase SHA-256 digest");
@@ -239,7 +238,21 @@ export function parseManifest(text: string): PluginManifest {
       total += bytes;
       return { name, bytes, sha256 };
     });
-    if (total > MAX_RESOURCES_BYTES) invalid("$.resources", "resources exceed 8 MiB in total");
+    if (!Number.isSafeInteger(total)) invalid("$.resources", "resource offsets cannot be represented exactly");
+  }
+  if (result.resources?.length) {
+    const layout = record(manifest.resourcePacks, "$.resourcePacks");
+    exactFields(layout, ["bytes", "indexSha256"], "$.resourcePacks");
+    const { bytes, indexSha256 } = layout;
+    if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1 || bytes % RESOURCE_BLOCK_BYTES !== 0) {
+      invalid("$.resourcePacks.bytes", "expected a positive multiple of 64 KiB");
+    }
+    if (typeof indexSha256 !== "string" || indexSha256.length !== 64 || /[^a-f0-9]/.test(indexSha256)) {
+      invalid("$.resourcePacks.indexSha256", "expected a lowercase SHA-256 digest");
+    }
+    result.resourcePacks = { bytes, indexSha256 };
+  } else if (Object.hasOwn(manifest, "resourcePacks")) {
+    invalid("$.resourcePacks", "unexpected resource packs without resources");
   }
   if (Object.hasOwn(manifest, "repository")) {
     const url = manifest.repository;

@@ -15,12 +15,12 @@ use std::{
 
 type Outcome = Result<(), &'static str>;
 
-pub(super) fn limits(args: &[OsString]) -> Result<(Limits, &[OsString]), &'static str> {
+pub(super) fn limits(args: &[OsString]) -> Result<(Option<Limits>, &[OsString]), &'static str> {
     if !args
         .first()
         .is_some_and(|flag| flag == "--connection-limits")
     {
-        return Ok((Limits::default(), args));
+        return Ok((None, args));
     }
     let [_, workers, rate, rest @ ..] = args else {
         return Err("account_input_invalid");
@@ -33,10 +33,10 @@ pub(super) fn limits(args: &[OsString]) -> Result<(Limits, &[OsString]), &'stati
             .ok_or("account_input_invalid")
     };
     Ok((
-        Limits {
+        Some(Limits {
             workers: parse(workers)?,
             accepts_per_second: parse(rate)?,
-        },
+        }),
         rest,
     ))
 }
@@ -192,9 +192,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let tail = args("--publish-services");
-        assert_eq!(limits(&tail), Ok((Limits::default(), tail.as_slice())));
+        assert_eq!(limits(&tail), Ok((None, tail.as_slice())));
         let supplied = args("--connection-limits 4294967295 357 --publish-services");
         let (config, rest) = limits(&supplied).unwrap();
+        let config = config.unwrap();
         assert_eq!(config.workers.get(), u32::MAX);
         assert_eq!(config.accepts_per_second.get(), 357);
         assert_eq!(rest, tail);

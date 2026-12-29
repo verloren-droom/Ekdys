@@ -701,7 +701,7 @@ fn tickets_cannot_cross_hosts_or_plugins() {
 }
 
 #[test]
-fn conflicts_limits_and_invalid_grant_lifetime_preserve_existing_state() {
+fn conflicts_and_invalid_grant_lifetime_preserve_existing_state() {
     let (mut host, id) = enabled();
     assert_eq!(
         host.install(Manifest::parse(MANIFEST).unwrap()),
@@ -719,17 +719,38 @@ fn conflicts_limits_and_invalid_grant_lifetime_preserve_existing_state() {
         );
     }
     host.finish_call(&id, ticket, Capability::Echo).unwrap();
-    for index in 1..128 {
-        let mut m = Manifest::parse(MANIFEST).unwrap();
-        m.name = format!("dev.ekdys.p{index}");
-        host.install(m).unwrap();
-    }
-    let mut m = Manifest::parse(MANIFEST).unwrap();
-    m.name = "dev.ekdys.over-limit".into();
-    assert_eq!(host.install(m.clone()), Err(HostError::Capacity));
-    assert_eq!(host.plugin_count(), 128);
-    host.uninstall(&id).unwrap();
-    assert_eq!(host.plugin_count(), 127);
-    host.install(m).unwrap();
-    assert_eq!(host.plugin_count(), 128);
+}
+
+#[test]
+fn optional_plugin_budget_is_shared_by_install_paths_and_released_on_uninstall() {
+    let first = Manifest::parse(MANIFEST).unwrap();
+    let mut second = first.clone();
+    second.name = "dev.ekdys.second".into();
+    let mut blocked = Host::with_plugin_limit(0).unwrap();
+    assert_eq!(blocked.install(first.clone()), Err(HostError::Capacity));
+    assert_eq!(blocked.plugin_count(), 0);
+    assert_eq!(HostError::Capacity.code(), "plugin_limit");
+
+    let mut host = Host::with_plugin_limit(1).unwrap();
+    host.install(first.clone()).unwrap();
+    let id = &first.name;
+    host.decide(id, Capability::Echo, Consent::Allow, TTL)
+        .unwrap();
+    host.enable(id).unwrap();
+    let ticket = host.begin_call(id, Capability::Echo).unwrap();
+    let generation = host.status(id).unwrap().generation;
+    assert_eq!(host.install(first.clone()), Err(HostError::Conflict));
+    assert_eq!(
+        host.install_widget(second.clone()),
+        Err(HostError::Capacity)
+    );
+    assert_eq!(host.plugin_count(), 1);
+    host.finish_call(id, ticket, Capability::Echo).unwrap();
+    host.uninstall(id).unwrap();
+    host.install_widget(second.clone()).unwrap();
+    assert_eq!(
+        host.status(&second.name).unwrap().generation,
+        generation + 1
+    );
+    assert_eq!(host.install(first), Err(HostError::Capacity));
 }

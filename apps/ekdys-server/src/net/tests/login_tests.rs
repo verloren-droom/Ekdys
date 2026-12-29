@@ -150,8 +150,9 @@ fn trailing_login_journey(input: LoginInput) {
         let sessions = fixture.shared.sessions.lock().unwrap();
         sessions
             .slots
-            .each_ref()
+            .iter()
             .map(|slot| slot.session.as_ref().unwrap().expires)
+            .collect::<Vec<_>>()
     };
     for (index, client) in clients.iter_mut().enumerate() {
         client.send(Message::Text("before-framing".into())).unwrap();
@@ -291,8 +292,9 @@ fn truncated_split_login_remains_a_transport_failure_and_complete_body_needs_no_
         let sessions = fixture.shared.sessions.lock().unwrap();
         sessions
             .slots
-            .each_ref()
+            .iter()
             .map(|slot| slot.session.as_ref().unwrap().expires)
+            .collect::<Vec<_>>()
     };
     let truncated = login_request(&fixture, LoginInput::Truncated);
     assert_eq!(truncated.result, Err("http_body_failed"));

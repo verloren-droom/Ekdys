@@ -36,7 +36,7 @@ import Foundation
             try rejects(.invalid) { _ = try adapter.perform(input) }
             precondition(board.changeCount == before)
         }
-        let outer = #"{"protocolVersion":1,"source":"ekdys.clipboard.v1","input":"{}","input":"{}"}"#
+        let outer = #"{"protocolVersion":1,"mode":"call","source":"ekdys.clipboard.v1","input":"{}","input":"{}"}"#
         try rejects(.invalid) { _ = try ClipboardJSON.object(Data(outer.utf8)) }
         try write("escaped\":\\\n:文字🙂")
         let escaped = try read()

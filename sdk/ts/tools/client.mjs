@@ -60,6 +60,7 @@ export async function findClient(buildDirectory) {
   if (selected && !isAbsolute(selected)) throw new Error("EKDYS_CLIENT must be an absolute path.");
   const checked = new Set();
   let incompatible;
+  let cause;
   for (const location of selected ? [selected] : locations(buildDirectory)) {
     if (!isAbsolute(location) || checked.has(location)) continue;
     checked.add(location);
@@ -71,6 +72,7 @@ export async function findClient(buildDirectory) {
       if (selected) return executable;
       // Check the small build record before launching any application.
       incompatible = executable;
+      cause = undefined;
       const assets = mac ? "../Frameworks/App.framework/Resources" : "data";
       const info = join(dirname(executable), assets, "flutter_assets/assets/build-info.json");
       const metadata = await stat(info);
@@ -78,10 +80,11 @@ export async function findClient(buildDirectory) {
       const { client } = JSON.parse(await readFile(info, "utf8"));
       if (client?.pluginPreview === previewProtocol) return executable;
     } catch (error) {
+      if (selected || error instanceof SyntaxError || error.path?.endsWith("build-info.json")) cause = error;
       if (!(error instanceof SyntaxError) && !["ENOENT", "ENOTDIR", "EACCES", "ELOOP"].includes(error.code)) throw error;
     }
   }
-  if (selected) throw new Error(`Cannot run EKDYS_CLIENT at ${selected}. Check the application path and permissions.`);
-  if (incompatible) throw new Error(`Update or rebuild Ekdys for plugin preview. Incompatible client: ${incompatible}.`);
+  if (selected) throw new Error(`Cannot run EKDYS_CLIENT at ${selected}. Check the application path and permissions.`, { cause });
+  if (incompatible) throw new Error(`Update or rebuild Ekdys for plugin preview. Incompatible client: ${incompatible}.`, { cause });
   throw new Error("Install the Ekdys desktop client or set EKDYS_CLIENT to its absolute path.");
 }

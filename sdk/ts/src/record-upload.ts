@@ -1,13 +1,14 @@
 /// <reference lib="dom" />
 /** Bounded record uploads; the bound transport and Rust retain all authority. */
-import { RecordTransferDeadline, validTransferOptions } from "./record-transfer.js";
-import { validInputSelection } from "./event-input.js";
+import { recordReply, TransferDeadline, validTransferOptions, type RecordTransferOptions } from "./transfer.js";
+import { inputFields, validInputSelection, type InputSelection } from "./event-input.js";
 import { MAX_RECORD_BYTES, type DataRevision } from "./data.js";
 import { parseJsonValue } from "./json.js";
-import { errorCode, hasExactFields, recordRevision, safeInteger, utf8Bytes } from "./validation.js";
+import { errorCode, hasExactFields, operationOf, ownDataFields, recordRevision, safeInteger, utf8Bytes } from "./validation.js";
 
 export const MAX_RECORD_UPLOAD_CHUNK_BYTES = 4_096;
 const MAX_RESULT_BYTES = 1_024;
+const MAX_UPLOAD_TIMEOUT_MS = 1_000;
 
 export type RecordUploadRequest = Readonly<
   | { operation: "begin"; totalBytes: number }
@@ -27,7 +28,6 @@ export type RecordUploadExchange = (
 ) => Promise<{ id: number; receipt: string }>;
 
 export type RecordUpload = { uploadId: number; recordRevision: DataRevision };
-export type RecordUploadOptions = { signal?: AbortSignal; timeoutMs?: number };
 
 type ResultBase = { version: 1; kind: "upload_result"; id: number; uploadId: number };
 export type RecordUploadResult = ResultBase & (
@@ -57,8 +57,8 @@ export class RecordUploadError extends Error {
   readonly detailCode: string | undefined;
   readonly uploadId: number | undefined;
 
-  constructor(code: RecordUploadErrorCode, detailCode?: string, uploadId?: number) {
-    super(code);
+  constructor(code: RecordUploadErrorCode, detailCode?: string, uploadId?: number, options?: ErrorOptions) {
+    super(code, options);
     this.name = "RecordUploadError";
     this.code = code;
     this.detailCode = detailCode;
@@ -68,24 +68,28 @@ export class RecordUploadError extends Error {
 
 function invalid(code: UploadValidationErrorCode): never { throw new RecordUploadValidationError(code); }
 
-/** Build only the selector request. The caller owns business metadata and IDs. */
-export function createRecordUploadBeginRequest(
-  id: number, currentRevision: number, inputRevision: number, action: string, value: string,
-): string {
-  if (!validInputSelection({ id, revision: currentRevision, inputRevision, action, value })) {
-    invalid("invalid_upload_request");
-  }
-  return JSON.stringify({ version: 1, kind: "upload", operation: "begin", id,
-    revision: currentRevision, inputRevision, action, value });
-}
+export type UploadRequestOptions =
+  | (InputSelection & { operation: "begin" })
+  | { operation: "append"; id: number; uploadId: number; offset: number; value: string }
+  | { operation: "cancel"; id: number; uploadId: number };
 
-/** A chunk is strict padded RFC 4648 base64, including the empty value. Rust
- * additionally requires its exact length and offset for the selected total.
- */
-export function createRecordUploadAppendRequest(
-  id: number, uploadId: number, offset: number, value: string,
-): string {
+/** Build one wire request. Cancellation cannot undo a committed append. */
+export function uploadRequest(options: UploadRequestOptions): string {
+  const operation = operationOf(options);
   const code = "invalid_upload_request";
+  if (operation === "begin") {
+    const fields = ownDataFields(options, ["operation", ...inputFields]);
+    if (!fields || fields.operation !== operation || !validInputSelection(fields)) invalid(code);
+    return JSON.stringify({ version: 1, kind: "upload", ...fields });
+  }
+  if (operation === "cancel") {
+    const fields = ownDataFields(options, ["operation", "id", "uploadId"]);
+    if (!fields || fields.operation !== operation || !safeInteger(fields.id) || !safeInteger(fields.uploadId)) invalid(code);
+    return JSON.stringify({ version: 1, kind: "upload", ...fields });
+  }
+  const fields = ownDataFields(options, ["operation", "id", "uploadId", "offset", "value"]);
+  if (!fields || fields.operation !== "append") invalid(code);
+  const { id, uploadId, offset, value } = fields;
   if (!safeInteger(id) || !safeInteger(uploadId) || !safeInteger(offset, true) || offset > MAX_RECORD_BYTES ||
       typeof value !== "string" || value.length > Math.ceil(MAX_RECORD_UPLOAD_CHUNK_BYTES / 3) * 4 ||
       !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value)) invalid(code);
@@ -97,14 +101,6 @@ export function createRecordUploadAppendRequest(
     invalid(code);
   }
   return JSON.stringify({ version: 1, kind: "upload", operation: "append", id, uploadId, offset, value });
-}
-
-/** Explicit cancellation is separate from uploadRecord and never implies that
- * a previously sent final append did not commit. Reconcile an unknown outcome.
- */
-export function createRecordUploadCancelRequest(id: number, uploadId: number): string {
-  if (!safeInteger(id) || !safeInteger(uploadId)) invalid("invalid_upload_request");
-  return JSON.stringify({ version: 1, kind: "upload", operation: "cancel", id, uploadId });
 }
 
 /** Validate exact fields before any consumer can accept staged or committed. */
@@ -149,13 +145,12 @@ export function parseRecordUploadResult(source: string): RecordUploadResult {
  * copies cannot be reliably erased.
  */
 export async function uploadRecord(
-  exchange: RecordUploadExchange, bytes: Uint8Array, options: RecordUploadOptions = {},
+  exchange: RecordUploadExchange, bytes: Uint8Array, options: RecordTransferOptions = {},
 ): Promise<RecordUpload> {
   if (typeof exchange !== "function" || !(bytes instanceof Uint8Array) || bytes.byteLength > MAX_RECORD_BYTES ||
       options === null || typeof options !== "object") throw new RecordUploadError("invalid_record_upload");
-  const { signal } = options;
-  const timeoutMs = options.timeoutMs === undefined ? 1_000 : options.timeoutMs;
-  if (!validTransferOptions(timeoutMs, 1_000, signal)) {
+  const { signal, timeoutMs = MAX_UPLOAD_TIMEOUT_MS } = options;
+  if (!validTransferOptions(timeoutMs, MAX_UPLOAD_TIMEOUT_MS, signal)) {
     throw new RecordUploadError("invalid_record_upload");
   }
   if (signal?.aborted) throw new RecordUploadError("record_upload_aborted");
@@ -164,16 +159,15 @@ export async function uploadRecord(
   let uploadId: number | undefined;
   let lastId = 0;
   let finalDispatched = false;
-  const transfer = new RecordTransferDeadline(signal, timeoutMs, reason =>
+  const transfer = new TransferDeadline(signal, timeoutMs, reason =>
     new RecordUploadError(reason === "aborted" ? "record_upload_aborted" : "record_upload_timeout", undefined, uploadId));
   const exchangeResult = async (request: RecordUploadRequest, final: boolean): Promise<RecordUploadResult> => {
-    const reply = await transfer.exchange(signal => {
+    const reply = recordReply(await transfer.exchange(signal => {
       if (final) finalDispatched = true;
       return exchange(request, signal);
-    });
+    }), lastId);
     transfer.check();
-    if (reply === null || typeof reply !== "object" || !safeInteger(reply.id) || reply.id <= lastId ||
-        typeof reply.receipt !== "string") invalid("invalid_upload_result");
+    if (!reply) invalid("invalid_upload_result");
     const result = parseRecordUploadResult(reply.receipt);
     if (result.id !== reply.id || result.uploadId !== (uploadId === undefined ? reply.id : uploadId)) invalid("invalid_upload_result");
     lastId = reply.id;
@@ -209,9 +203,9 @@ export async function uploadRecord(
     const cause = transfer.failure ?? error;
     const detailCode = cause instanceof RecordUploadError || cause instanceof RecordUploadValidationError
       ? cause.code : "record_upload_failed";
-    if (finalDispatched) throw new RecordUploadError("record_upload_unknown", detailCode, uploadId);
+    if (finalDispatched) throw new RecordUploadError("record_upload_unknown", detailCode, uploadId, { cause });
     if (cause instanceof RecordUploadError || cause instanceof RecordUploadValidationError) throw cause;
-    throw new RecordUploadError("record_upload_failed", undefined, uploadId);
+    throw new RecordUploadError("record_upload_failed", undefined, uploadId, { cause });
   } finally {
     snapshot.fill(0);
     transfer.dispose();

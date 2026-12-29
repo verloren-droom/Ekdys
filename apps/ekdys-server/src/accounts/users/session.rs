@@ -273,6 +273,22 @@ impl UserDirectory {
         Ok(session)
     }
 
+    /// One authorization point for a connection that releases the directory
+    /// between stages. An invalid session cannot retire other connections.
+    pub(super) fn current_identity<'s>(
+        &mut self,
+        session: &'s mut UserSession,
+        control: &MailControl<'_>,
+    ) -> Result<&'s UserIdentity, &'static str> {
+        if session.instance.is_none() {
+            return Err("account_session_closed");
+        }
+        self.require_current(control)
+            .and_then(|()| session.validate(self.active()?))
+            .inspect_err(|_| session.close())?;
+        Ok(&session.identity)
+    }
+
     /// Trusted consumer gate. Call `current` immediately before each sensitive
     /// commit/delivery; this method also checks both sides of the operation.
     /// Callback failures cannot undo effects: consumers retain unknown semantics.

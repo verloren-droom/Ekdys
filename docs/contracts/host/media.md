@@ -8,6 +8,12 @@
 
 共享界面负责播放、暂停、定位与当前状态显示。平台适配负责选择原生视图或纹理、转换播放命令及状态、回收已失效的原生播放器。客户端呈现获准交付的有界媒体结果。认证、受控读取、权限和连接由 CLI／Rust 宿主持有。原生呈现或解码适配只接收本次获准的数据和受控参数。
 
+控件用 `media.player("intro.mp4")` 在 `view.media` 声明包内音视频。声明只含 `resource`，引用当前插件已经准入的 M4A 或 MP4 资源。普通控件可声明一个播放器，会话附件沿用附件入口。CLI 从当前快照补充 `bytes`。用户展开后，客户端发送 `media_read`，只带 `widgetId` 和 `revision`。Rust 宿主按当前声明检查容器、轨道和自包含引用，返回 `media_info`，其中 `audio` 表示是否含音频，视频另含 `width` 和 `height`。同一修订只保留校验后的轨道信息。
+
+通过校验后，在同一请求中附带 `range: {offset, length}` 可读取一页以内的原始字节。宿主拒绝越界和过期请求，在读取前及交付前复核授权。响应 `media_data` 携带原控件、修订及 Base64 字节。两种读取均不启动脚本、不改变视图修订。插件无法传入路径、URL 或原生句柄。
+
+本机附件由客户端持有。检查时，普通 GUI 连接发送 `media_inspect`，包含轨道类型 `format`、字节数 `bytes` 和可选的发送标志 `upload`。Rust 通过 `media_input` 按偏移索取有限的头部数据，返回同样的 `media_info`。附件关闭后拒绝在途请求。文件路径和原始数据不交给插件，插件预览连接不能调用此操作。
+
 五端使用每个 Flutter 引擎内固定的 `app.ekdys/media/source` 通道，`read` 参数依次为预览标识、偏移和请求长度。每次最多返回一块已认证数据。预览借用附件，关闭时立即撤销该标识并丢弃迟到的响应，其他预览继续使用各自的标识。附件由持有者关闭，最后一个持有者等待在途读取结束后释放数据。跳转后丢弃旧位置的响应。
 
 支持桌面纹理的宿主通过 `app.ekdys/media` 的 `create` 接收本次预览标识、字节长度、认证块大小 `blockBytes` 和音视频轨道类型。Linux 按该块大小配置 GStreamer 的拉取粒度。视频返回 Flutter 纹理标识，纯音频省去纹理。播放器沿用同一套状态、播放、暂停和毫秒定位命令，`dispose` 停止读取并释放解码器、纹理和控制通道。界面在创建过程中关闭时也要释放迟到的播放器。缺少系统解码器时显示预览不可用。 [附件预览](widgets.md)
@@ -91,9 +97,9 @@ Linux先取证实际文件系统／网络／进程隔离、继承FD拒绝及不�
 
 2026-11-19实施前由实现者自查，非独立审计。可选`ekdys-app/media`构建提供受信Rust入口`Engine::preview_media`，复用原Engine持有的已准入Package、Host、Store、请求号及执行器。没有第二个权限owner、Store连接、worker协议或后台任务。普通data分发、P2P和客户端插件不会因SDK存在自动获得此入口；当前消费者是可信Rust装配下的server插件选择器，不是播放器或安装端媒体API。
 
-入口消费原`createDataRequest`封套（kind=data），要求独立的原`RequestControl::with_commit`当前身份／对象检查；缺失以`request_current_unbound`在求值前拒绝。此低层入口的授权范围是整个已附加Store命名空间：可信装配必须在current中独立验证该主体对其中全部记录的预览资格，命名空间名称本身不授权用户。current不接收插件选出的record，不能把只批准单条记录的gate绑定到本入口并声称已有逐记录ACL；精确共享对象继续沿末节原账号政策消费者验证。原请求号与data／event共用，观察后即消费；原视图、输入修订、动作和512B值限制继续有效，不更新业务状态／视图修订。整个选择、读取、隔离解码及交付共用原控制与从入口起至多1秒的较早期限，不刷新阶段期限；worker仍沿原1秒／VM100ms规则。
+入口消费原`storage.request`封套（kind=data），要求独立的原`RequestControl::with_commit`当前身份／对象检查；缺失以`request_current_unbound`在求值前拒绝。此低层入口的授权范围是整个已附加Store命名空间：可信装配必须在current中独立验证该主体对其中全部记录的预览资格，命名空间名称本身不授权用户。current不接收插件选出的record，不能把只批准单条记录的gate绑定到本入口并声称已有逐记录ACL；精确共享对象继续沿末节原账号政策消费者验证。原请求号与data／event共用，观察后即消费；原视图、输入修订、动作和512B值限制继续有效，不更新业务状态／视图修订。整个选择、读取、隔离解码及交付共用原控制与从入口起至多1秒的较早期限，不刷新阶段期限；worker仍沿原1秒／VM100ms规则。
 
-原插件选择器接收既有dataVersion=1输入，返回严格JSON对象：`{"mediaVersion":1,"record":"media:synthetic","revision":"1","profile":"rgba"}`。SDK的`createMediaPreview`／`parseMediaPreview`维护对应构造与严格解析，文本最多512B；仅允许这四字段，重复／未知／null／数组根拒绝。record沿原Store合法标识1–64B，revision为1..i64::MAX规范十进制字符串，profile只能rgba或pcm。不接受路径、URL、命名空间、其他插件、可执行程序、参数、密钥或自报批准。
+原插件选择器接收既有dataVersion=1输入，返回严格JSON对象：`{"mediaVersion":1,"record":"media:synthetic","revision":"1","profile":"rgba"}`。SDK的`media.preview`／`media.parsePreview`维护对应构造与严格解析，文本最多512B；仅允许这四字段，重复／未知／null／数组根拒绝。record沿原Store合法标识1–64B，revision为1..i64::MAX规范十进制字符串，profile只能rgba或pcm。不接受路径、URL、命名空间、其他插件、可执行程序、参数、密钥或自报批准。
 
 媒体声明须optional/self，原AppHandle、StorageRead和MediaDecode分别批准。求值前保留三项原Host票据，求值后、解码途中和交付前复核原票据及同一次当前身份检查。读取和解码复用`MediaRuntime::preview_record`及原独占Store，保留精确修订、完整认证、来源复核和回收；输出仍为原单帧RGBA或短PCM，由可信Rust消费者清零持有，不把像素或原正文塞进插件state／view、日志或普通文件。SDK只产生选择，不获得字节、密钥或权限。
 

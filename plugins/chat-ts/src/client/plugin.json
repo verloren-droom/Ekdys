@@ -9,6 +9,12 @@
       "required": true
     },
     {
+      "capability": "client.background.run",
+      "scope": "self",
+      "purpose": "Sync new messages while the app is in the system tray",
+      "required": false
+    },
+    {
       "capability": "client.notification.show",
       "scope": "self",
       "purpose": "Remind you about new messages in conversations that are not muted",

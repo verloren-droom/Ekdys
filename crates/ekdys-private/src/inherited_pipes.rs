@@ -307,12 +307,15 @@ impl InheritedInput {
                     }
                 }
                 result => {
-                    unsafe {
+                    let finished = unsafe {
                         CancelIoEx(handle, &operation);
-                        GetOverlappedResult(handle, &operation, &mut count, 1);
-                    }
+                        GetOverlappedResult(handle, &operation, &mut count, 1)
+                    };
                     return match result? {
                         Completion::OwnerExited => Ok(None),
+                        // Cancellation can lose a race with completion. A
+                        // resumable idle wait must not drop consumed bytes.
+                        Completion::Timeout if finished != 0 => Ok(Some(count as usize)),
                         _ => Err(io::ErrorKind::TimedOut.into()),
                     };
                 }
@@ -321,7 +324,6 @@ impl InheritedInput {
         if Self::owner_exited(owners)? {
             return Ok(None);
         }
-        check_deadline(deadline)?;
         Ok(Some(count as usize))
     }
 }
@@ -348,6 +350,14 @@ impl InheritedPipes {
     }
 
     pub fn read(&self, bytes: &mut [u8], deadline: Option<Instant>) -> io::Result<usize> {
+        let count = self.read_idle(bytes, deadline)?;
+        check_deadline(deadline)?;
+        Ok(count)
+    }
+
+    /// Only for a wait between frames. Return every consumed prefix, even
+    /// when an idle maintenance deadline elapsed during kernel completion.
+    pub fn read_idle(&self, bytes: &mut [u8], deadline: Option<Instant>) -> io::Result<usize> {
         self.input
             .read(bytes, &[], deadline)
             .and_then(require_transfer)
@@ -356,12 +366,15 @@ impl InheritedPipes {
     pub fn write(&self, bytes: &[u8], deadline: Instant) -> io::Result<usize> {
         let handle = self.output.as_raw_handle();
         let length = bytes.len().min(u32::MAX as usize) as u32;
-        self.input
+        let count = self
+            .input
             .transfer(handle, &[], Some(deadline), |count, operation| {
                 // The buffer stays borrowed through completion or cancellation.
                 unsafe { WriteFile(handle, bytes.as_ptr(), length, count, operation) }
             })
-            .and_then(require_transfer)
+            .and_then(require_transfer)?;
+        check_deadline(Some(deadline))?;
+        Ok(count)
     }
 
     /// The single writer can defer a progress sample instead of queuing a

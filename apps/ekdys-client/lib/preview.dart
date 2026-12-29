@@ -34,7 +34,7 @@ class PluginPreview extends StatefulWidget {
     this.onSettingsLoaded,
   });
   final ClientBridge bridge;
-  final ValueNotifier<({PreviewPackage? package})?> builds;
+  final ValueNotifier<({int revision, bool built})?> builds;
   final void Function(int, bool)? onSettingsLoaded;
 
   @override
@@ -68,9 +68,8 @@ class _PluginPreviewState extends State<PluginPreview>
       home: ListenableBuilder(
         listenable: Listenable.merge([bridge, builds]),
         builder: (context, child) {
-          final package = builds.value?.package;
           final settings = bridge.administration;
-          final error = builds.value != null && package == null
+          final error = builds.value?.built == false
               ? strings.previewBuildFailed
               : bridge.error;
           return Scaffold(
@@ -82,13 +81,9 @@ class _PluginPreviewState extends State<PluginPreview>
                 IconButton(
                   tooltip: strings.previewReset,
                   icon: const Icon(Icons.restart_alt),
-                  onPressed: package == null || bridge.busy
+                  onPressed: bridge.status != BridgeStatus.active || bridge.busy
                       ? null
-                      : () => bridge.preview(
-                          package,
-                          reset: true,
-                          locale: strings.localeTag,
-                        ),
+                      : () => bridge.resetPreview(locale: strings.localeTag),
                 ),
               ],
             ),

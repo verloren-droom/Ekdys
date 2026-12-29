@@ -55,7 +55,7 @@ if(LIBSECRET_FOUND)
   target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::LIBSECRET)
 endif()
 
-# Use the desktop's tray integration when present; keep a usable window when absent.
+# Compile against the tray API without making it a startup dependency.
 pkg_check_modules(APPINDICATOR QUIET IMPORTED_TARGET ayatana-appindicator3-0.1)
 if(APPINDICATOR_FOUND)
   target_compile_definitions(${BINARY_NAME} PRIVATE EKDYS_AYATANA)
@@ -64,7 +64,9 @@ else()
 endif()
 if(APPINDICATOR_FOUND)
   target_compile_definitions(${BINARY_NAME} PRIVATE EKDYS_APPINDICATOR)
-  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)
+  target_include_directories(${BINARY_NAME} PRIVATE ${APPINDICATOR_INCLUDE_DIRS})
+  pkg_check_modules(GMODULE REQUIRED IMPORTED_TARGET gmodule-2.0)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GMODULE)
 endif()
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

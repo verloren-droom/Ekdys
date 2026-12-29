@@ -258,6 +258,7 @@ impl<'a> Profiles<'a> {
             Field::Avatar => ("avatar", Role::UserAvatar),
             Field::Nickname => ("nickname", Role::UserNickname),
             Field::Network => ("network-policy", Role::NetworkPolicy),
+            Field::Runtime => ("runtime-policy", Role::RuntimePolicy),
             Field::FileTransfer => ("file-transfer-policy", Role::FileTransferPolicy),
             Field::Policy => ("profile-policy", Role::ProfilePolicy),
         };

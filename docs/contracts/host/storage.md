@@ -136,7 +136,7 @@ Engine验证当前连接、主体、视图及声明后，将当前应用state编
 
 input／data／event／upload共用原Engine每主体的已观察请求号上界；解析前请求检查通过后，合法新号在业务检查前即消耗，后续拒绝也不回退，重复号返回`request_repeated`。该floor仅在当前进程内保存，不是数据库幂等键或重启后去重保证；SDK不另建权威计数器。数据调用不提交应用state／view、不增加公共事件revision或inputRevision、不触发扩展，也不产生快照广播；它仍可消耗请求号并计入原有执行／拒绝观测。数据记录的持久COMMIT不改变普通事件`memory_accepted`的内存含义，也不代替下节独立持久事件日志的提交确认或查询。
 
-actor继续独占Engine和唯一长期附着Store，普通`data`及独立事件发布共用至多两个纯选择任务，最终Store执行与回执按原准入顺序完成；无计算的事件查询／重复确认也保留同一顺序槽，最终读取及授权仍由actor执行。不建立连接池、额外后台消息队列或常驻worker。上传及其他应用输入保持原同步执行屏障；精确准备、完成、取消与回收边界见[数据选择的有界调度](events.md#数据选择的有界调度)。每次计算仍走版本1逐调用worker，保留新进程／新VM、请求及响应EOF、成功退出、原限额与直接child回收。默认构建对通过前置检查的数据调用返回`storage_unsupported`；只有Unix显式`sqlcipher`构建提供原生存储，未附着库时为`storage_unavailable`。公开写入明确Disabled；读取仍可透明还原受信Rust写入的压缩记录。通路不供钥、建库、发布当前选择或切换引用。TLS、Cookie、来源、连接／消息／出站容量及原权限预算继续独立执行；这不是新增HTTP数据库路由、通用不可信插件开放或完整OS沙箱资格。
+actor继续独占Engine和唯一长期附着Store，普通`data`及独立事件发布共用按可用并行度与实际主体数分配的纯选择任务预算，最终Store执行与回执按原准入顺序完成；无计算的事件查询／重复确认也保留同一顺序槽，最终读取及授权仍由actor执行。不建立连接池、额外后台消息队列或常驻worker。上传及其他应用输入保持原同步执行屏障；精确准备、完成、取消与回收边界见[数据选择的有界调度](events.md#数据选择的有界调度)。每次计算仍走版本1逐调用worker，保留新进程／新VM、请求及响应EOF、成功退出、原限额与直接child回收。默认构建对通过前置检查的数据调用返回`storage_unsupported`；只有Unix显式`sqlcipher`构建提供原生存储，未附着库时为`storage_unavailable`。公开写入明确Disabled；读取仍可透明还原受信Rust写入的压缩记录。通路不供钥、建库、发布当前选择或切换引用。TLS、Cookie、来源、连接／消息／出站容量及原权限预算继续独立执行；这不是新增HTTP数据库路由、通用不可信插件开放或完整OS沙箱资格。
 
 ### 同一记录的受控更新与结果投影
 
@@ -167,7 +167,9 @@ actor继续独占Engine和唯一长期附着Store，普通`data`及独立事件�
 
 受信Rust入口为`ReadRange::new(expected_revision,offset,length)`及`Store::begin_read_range(host,id,range)`。同一次SQL SELECT取得修订和一个有界完整编码BLOB：CASE先短路检查`typeof(value)='blob'`及真实长度10–65,546字节，失败产生NULL，沿原`storage_record_failed`退役Store；通过后只取得一次完整value。在当前row回调内借用该BLOB，以前10字节和真实长度校验编码头；RAW由Rust只复制当前请求slice至原Zeroizing结果，LZ4沿原单次有界解压后取片，最多64KiB原始正文。每次拉取都重新执行该过程，不保留明文缓存。`PendingReadRange`组合原`PendingRead`，最终复用其票据、位置和记录修订检查；错误候选的字节沿原Zeroizing释放。原SQLCipher页认证／解密工作仍计入成本，不把一次BLOB物化解释为一次物理磁盘读取或页解密，也不声称数据库只读取片段长度。没有跨消息持有的游标、快照缓存或SQL事务，也没有第二个Store；每段独立重新经过AppHandle、StorageRead及原请求寿命检查。
 
-SDK的`downloadRecord`以同一主体／连接绑定的exchange顺序请求最多八片，只在收到当前请求的完整匹配回执后拉取下一片。exchange自行分配并在发送前保留期待id，再返回该id与原文；不能从回执学习期待，也不能在下载期间热换连接／主体。断开、身份失效或重连必须拒绝当前exchange，由调用方显式重新开始。SDK不持连接、主体权限或请求号权威，无法验证一个谎报绑定的transport。
+上传、下载的传输回调抛错时，SDK 在本地错误的 `cause` 中保留原异常。回执和诊断只传递稳定错误码。
+
+SDK的`storage.download`以同一主体／连接绑定的exchange顺序请求最多八片，只在收到当前请求的完整匹配回执后拉取下一片。exchange自行分配并在发送前保留期待id，再返回该id与原文；不能从回执学习期待，也不能在下载期间热换连接／主体。断开、身份失效或重连必须拒绝当前exchange，由调用方显式重新开始。SDK不持连接、主体权限或请求号权威，无法验证一个谎报绑定的transport。
 
 SDK逐片严格核对id、revision、totalBytes、连续offset和完整预期片长；只有整个有界结果校验完成才交付Uint8Array。拒绝、截断、错序／重复、修订改变、取消和总期限到达都废弃并清零已分配的可变字节缓冲，不交付部分数据，不自动重试。JS临时字符串由运行时回收，不能承诺确定擦除。下载的本地总期限默认10秒、允许1–30,000ms整数；不合作的exchange也不能延长SDK等待，迟到回执不继续组装。每片仍有独立的服务端一秒原请求期限，不把本地总期限描述为服务器父任务或跨段原子授权；撤权无法收回此前已交付给客户端的片段。
 
@@ -193,7 +195,7 @@ begin在原AppHandle票据下运行准入处理器，传递同一`DataInput`短�
 
 record及expected沿普通StorageAction规则，totalBytes为0–65,536整数。客户端只给领域输入，记录、CAS期待及长度最终由处理器选择；`storage-js`始终从受信request.source选择记录。Engine取得原StorageWrite票据后才分配候选；同一主体同时至多一个候选，第二个begin不得静默覆盖第一个。
 
-Engine唯一拥有两个固定候选槽，每槽绑定已有连接代次、原AppHandle／StorageWrite票据、输入声明修订、短元数据和绝对父期限。正文由一次分配的Zeroizing缓冲拥有，每槽最多64KiB、两槽正文合计最多128KiB；不预先建立SQL事务、第二连接、文件暂存、worker或线程。父期限取begin入队前取得的原一秒请求deadline，后续append、首／末worker及排队都不能刷新；每条消息仍受自身请求期限、会话期限、关闭和停机控制。
+Engine 只为活跃上传分配候选，按主体索引，绑定连接代次、上传 ID、原 AppHandle／StorageWrite 票据、输入声明修订、短元数据和绝对父期限。追加、取消及其重复请求只可取走匹配的候选。旧连接或旧上传的迟到请求不得清除当前上传。每份正文由独立的 Zeroizing 缓冲一次分配，受记录格式和部署策略约束，无需提前建立 SQL 事务、第二连接、文件暂存、worker 或线程。父期限沿用 begin 入队前取得的一秒请求期限，后续分片、计算与排队都不能刷新。每条消息仍受自身请求期限、会话期限、关闭和停机控制。
 
 append的offset为当前已收字节数，value为RFC4648标准字母表及必要填充的规范base64；拒绝空白、非零padding bits及错误填充。解码后片长必须恰为`min(4096,totalBytes-offset)`；空记录使用begin后的唯一空append。64KiB需要一次begin加16次append，继续遵守原消息／字节速率及队列上限。错序、重复片、长度不符、非法编码或其他候选验证失败销毁该候选，不改变已有记录／用量。每片复核原票据与输入声明，撤权后重新批准不能复活旧上传。
 
@@ -211,7 +213,7 @@ append的offset为当前已收字节数，value为RFC4648标准字母表及必�
 
 连接替换、断连／close、会话到期及停机沿原 actor 清理候选。原循环也清理父期限、票据或输入声明失效的暂存。父期限到达后，若空闲清理已执行，追加收到 `upload_missing`。若追加先取得过期候选，则返回 `request_expired` 并销毁候选。两种调度顺序均不会写入记录，后续对同一候选的追加返回 `upload_missing`。Store 锁定、冷解锁、关闭或交接尝试先销毁候选，失败后也禁止恢复旧正文。
 
-SDK的`uploadRecord`顺序发送begin与append，每次先核对完整回执的kind／期待id／uploadId／长度和状态再发送下一片：begin须为nextOffset=0且totalBytes等于输入长度的staged，中间片须确认精确累计长度，末片须为committed。成功返回`{uploadId,recordRevision}`，未知提交以`RecordUploadError.code=record_upload_unknown`及静态detailCode保留原因。默认本地总期限一秒；选项只能收紧为1–1000ms，不能延长服务器父期限。exchange在发送前保留原请求号，并绑定同一主体／连接；begin短元数据由transport结合totalBytes构造。helper不自动重试或cancel，不交付部分成功；最后一片发出后缺失、无效、超时或取消回执，均不能认定未提交。调用方须显式按记录内容／版本读取对账，再以新用户操作和CAS决定后续行为；不重放末片，也不把已提交后的upload_missing当作未执行证明。SDK暂存及JS字符串的擦除能力与Rust、TLS内部各自有边界，不承诺抹除所有运行时副本。
+SDK的`storage.upload`顺序发送begin与append，每次先核对完整回执的kind／期待id／uploadId／长度和状态再发送下一片：begin须为nextOffset=0且totalBytes等于输入长度的staged，中间片须确认精确累计长度，末片须为committed。成功返回`{uploadId,recordRevision}`，未知提交以`RecordUploadError.code=record_upload_unknown`及静态detailCode保留原因。默认本地总期限一秒；选项只能收紧为1–1000ms，不能延长服务器父期限。exchange在发送前保留原请求号，并绑定同一主体／连接；begin短元数据由transport结合totalBytes构造。helper不自动重试或cancel，不交付部分成功；最后一片发出后缺失、无效、超时或取消回执，均不能认定未提交。调用方须显式按记录内容／版本读取对账，再以新用户操作和CAS决定后续行为；不重放末片，也不把已提交后的upload_missing当作未执行证明。SDK暂存及JS字符串的擦除能力与Rust、TLS内部各自有边界，不承诺抹除所有运行时副本。
 
 ## 持久事件发布与查询
 
@@ -244,7 +246,7 @@ publish先以当前`AppHandle`及`StorageRead`开始／最终授权读取原日�
 {"publishVersion":1,"topic":"message","payload":{"text":"example"}}
 ```
 
-`topic`满足`[a-z][a-z0-9-]{0,31}`；`payload`为合法JSON值，由Rust以实际紧凑JSON编码核对最多2,048个UTF-8字节。SDK的`parsePublishedEvent`是按JavaScript序列化长度作本地预检，不能代替宿主对最终输出的独立校验；跨语言的有限数值格式不保证逐字相同。首次执行只允许计算这个声明，不提交状态或产生扩展副作用；宿主严格校验后将原身份、原输入摘要和完整事件一起写入只追加日志。原`AppHandle`及`StorageWrite`开始／最终授权、位置规则、配额和COMMIT前请求复核均保留，关闭／到期／停机／请求期限沿共用定义判断。准入失败由原owner显式cancel／ROLLBACK，回滚／清理错误保持可见，成功COMMIT才返回首次`committed`。原最终准入通过后的内核提交不可追溯取消，成功或提交未知不因随后停止而改写为拒绝，也不用回执写入失败伪造事务回滚。
+`topic`满足`[a-z][a-z0-9-]{0,31}`；`payload`为合法JSON值，由Rust以实际紧凑JSON编码核对最多2,048个UTF-8字节。SDK的`events.parsePublished`是按JavaScript序列化长度作本地预检，不能代替宿主对最终输出的独立校验；跨语言的有限数值格式不保证逐字相同。首次执行只允许计算这个声明，不提交状态或产生扩展副作用；宿主严格校验后将原身份、原输入摘要和完整事件一起写入只追加日志。原`AppHandle`及`StorageWrite`开始／最终授权、位置规则、配额和COMMIT前请求复核均保留，关闭／到期／停机／请求期限沿共用定义判断。准入失败由原owner显式cancel／ROLLBACK，回滚／清理错误保持可见，成功COMMIT才返回首次`committed`。原最终准入通过后的内核提交不可追溯取消，成功或提交未知不因随后停止而改写为拒绝，也不用回执写入失败伪造事务回滚。
 
 持久内部地址为`!`加64位小写SHA-256：先输入独立域`Ekdys persistent event key`＋NUL＋`0x01`，再依次输入原32B包摘要、主体UTF-8字节及原16B key，各字段前加u64大端字节长度。它不属于公开record ID语法，普通读写及插件StorageAction不能访问。`EventKey`与专用Store入口是生成／读写该地址的唯一通路，写入固定create-only，不提供覆盖、更新或删除；原SQLCipher页认证之外，读取正文还须再次验证包／主体／key及请求摘要绑定，不能只凭地址命中交付。完整事件封装最多4,096字节，包含规范格式、包摘要、主体、key、请求摘要、topic及payload；字段损坏或绑定矛盾明确拒绝，不能当作missing重新初始化。
 

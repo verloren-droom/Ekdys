@@ -119,10 +119,10 @@ class DeploymentAuthorizationProvisioningTests(unittest.TestCase):
     def test_exact_reviewed_artifacts_bind_scope_purpose_and_source_without_enrolling_changes(self):
         expected = [
             {"id": "dev.ekdys.chat",
-             "packageHash": "e2b0358bd91eb704df50d61755b3b2d25bf43572af495c58c39ee8ec1f6e3481",
+             "packageHash": "e5baf5d96939e5979979af0bbd317e5bdf784bcde4406b877700bbd9dd97d9b9",
              "capabilities": ["host.app.handle"]},
             {"id": "dev.ekdys.autoreply",
-             "packageHash": "2cdce65545934df959fb754c0798621a00d7a8154f5fd04b80bcb0ef6d294a13",
+             "packageHash": "0f66cba9e10a57f7492517e0eeeb56dfc8c9abd127a4b4dd363414ea01c8d525",
              "capabilities": ["host.event.subscribe", "host.event.read", "host.app.invoke"]},
         ]
         self.assertEqual(server_fixture.reference_authorization(), expected)

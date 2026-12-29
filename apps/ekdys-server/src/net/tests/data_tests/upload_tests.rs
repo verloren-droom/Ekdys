@@ -178,9 +178,8 @@ fn authenticated_wss_uploads_keep_two_subjects_and_empty_records_independent() {
     assert_ne!(alice_upload, bob_upload);
     let result = bob.append_upload(alice_upload, 0, &[0, 255, 17]);
     rejected(&bob, &result, alice_upload, "upload_missing");
-    // A wrong association discards only Bob's candidate. Alice's original
-    // candidate still completes, and Bob can explicitly begin again.
-    let bob_upload = bob.begin_upload(Some("2"), 0);
+    // Neither candidate belongs to (Bob, Alice's upload ID). Both must
+    // complete using their original IDs, without another begin.
     alice.expect_read(Some("1"), Some(ALICE_ORIGINAL));
     bob.expect_read(Some("2"), Some(BOB_VALUE));
     let result = alice.append_upload(alice_upload, 0, &[0, 255, 17]);

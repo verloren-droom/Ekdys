@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const ALPN: &[u8] = b"ekdys-account-live/1";
 pub const SCOPE: &str = "dev.ekdys.account-live";
-pub const MAX_COMMANDS: u8 = 128;
 pub const HEARTBEAT: Duration = Duration::from_secs(25);
 pub const LIFETIME: Duration = Duration::from_secs(900);
 pub const STEP: Duration = Duration::from_secs(15);

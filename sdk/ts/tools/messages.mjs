@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { displayTitle, matchLocale } from "../dist/ekdys-sdk.js";
+import { isDisplayTitle, locales } from "../dist/ekdys-sdk.js";
 import { readCatalog } from "./catalog.mjs";
 import { writeGenerated } from "./generated.mjs";
 
@@ -10,7 +10,7 @@ function overrides({ defaultLocale, messages }) {
   // Include a regional default when it would otherwise be shadowed by a
   // broader translation on the host.
   const available = Object.fromEntries(alternatives.map(tag => [tag, true]));
-  return matchLocale(defaultLocale, available) ? tags : alternatives;
+  return locales.match(defaultLocale, available) ? tags : alternatives;
 }
 
 export function localizeNavigation(manifest, catalog) {
@@ -19,7 +19,7 @@ export function localizeNavigation(manifest, catalog) {
   if (!navigation) return;
   const title = tag => {
     const message = catalog.messages.get(tag).get("title");
-    if (!message || message.parameters.size || !displayTitle(message.parts[0])) {
+    if (!message || message.parameters.size || !isDisplayTitle(message.parts[0])) {
       throw new Error(`${catalog.directory}/${tag}: navigation requires a static title of at most 128 bytes`);
     }
     return message.parts[0];
@@ -52,7 +52,7 @@ function moduleSource(catalog) {
     const fields = Array.from(entries, ([key, message]) => `${key}:${expression(message)}`);
     tables.push(`${JSON.stringify(tag)}:lazy(() => ({${fields.join(",")}}))`);
   }
-  return `import { matchLocale } from "@ekdys/plugin-sdk";
+  return `import { locales } from "@ekdys/plugin-sdk";
 function lazy(create) {
   let messages;
   return () => messages ??= Object.freeze(create());
@@ -62,7 +62,7 @@ const defaultLocale = ${JSON.stringify(catalog.defaultLocale)};
 export const i18n = Object.freeze({
   defaultLocale,
   get base() { return translations[defaultLocale](); },
-  select: tag => (matchLocale(tag, translations) ?? translations[defaultLocale])(),
+  select: tag => (locales.match(tag, translations) ?? translations[defaultLocale])(),
   overrides(render) {
     const result = {};
     for (const tag of ${JSON.stringify(overrides(catalog))}) result[tag] = render(translations[tag]());

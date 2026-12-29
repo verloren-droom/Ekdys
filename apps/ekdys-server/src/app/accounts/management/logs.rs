@@ -72,7 +72,7 @@ pub(super) fn action_name(action: &management::Action) -> String {
             management::PluginStorageOperation::ClearCache => "clear-cache",
             management::PluginStorageOperation::DeleteData => "delete-data",
         },
-        Action::NetworkPolicy(_) | Action::FileTransferPolicy(_) => {
+        Action::NetworkPolicy(_) | Action::FileTransferPolicy(_) | Action::RuntimePolicy(_) => {
             if action.changes_state() {
                 "set"
             } else {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize, de};
 enum Kind {
     Server,
     Account,
-    Peer,
+    OptionalClient,
     Clipboard,
     Device,
 }
@@ -57,9 +57,10 @@ capabilities! {
     ClipboardRead => ("client.clipboard.read", Clipboard),
     ClipboardWrite => ("client.clipboard.write", Clipboard),
     FileRead => ("client.file.read", Device),
-    PeerConnect => ("client.peer.connect", Peer),
-    PeerListen => ("client.peer.listen", Peer),
+    PeerConnect => ("client.peer.connect", OptionalClient),
+    PeerListen => ("client.peer.listen", OptionalClient),
     AccountInvoke => ("client.account.invoke", Account),
+    BackgroundRun => ("client.background.run", OptionalClient),
     CameraCapture => ("client.camera.capture", Device),
     MicrophoneRecord => ("client.microphone.record", Device),
     BluetoothScan => ("client.bluetooth.scan", Device),
@@ -83,7 +84,7 @@ impl Capability {
         match self.kind() {
             Kind::Server => target == "server",
             Kind::Account | Kind::Clipboard => target == "client",
-            Kind::Peer | Kind::Device => target == "client" && !required,
+            Kind::OptionalClient | Kind::Device => target == "client" && !required,
         }
     }
 }

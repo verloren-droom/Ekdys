@@ -17,7 +17,6 @@ class AccountDevices extends ChangeNotifier {
   static const _platforms = {'macos', 'android', 'ios', 'linux', 'windows'};
   static final _id = RegExp(r'^[0-9a-f]{32}$');
   static const _presenceInterval = Duration(seconds: 40);
-  static const _busyInterval = Duration(seconds: 2);
   List<AccountDevice> devices = const [];
   AccountDeviceConnection? _connection;
   AccountDeviceConnection? get connection => _connection;
@@ -61,7 +60,17 @@ class AccountDevices extends ChangeNotifier {
 
   void observe() {
     final session = account.hasDeviceSession ? account.session : null;
-    if (_owner == session || _disposed) return;
+    if (_disposed) return;
+    if (_owner == session) {
+      if (_dirty &&
+          !saving &&
+          !_request &&
+          !account.busy &&
+          _timer?.isActive != true) {
+        _schedule(Duration.zero);
+      }
+      return;
+    }
     _owner = session;
     _timer?.cancel();
     _clearConnection();
@@ -80,7 +89,7 @@ class AccountDevices extends ChangeNotifier {
 
   void _scheduleNext() {
     if (_dirty) {
-      _schedule(Duration.zero);
+      if (!saving && !account.busy) _schedule(Duration.zero);
     } else if (!unavailable && (!hidden || failed || _viewers > 0)) {
       _schedule(_presenceInterval);
     } else {
@@ -132,24 +141,48 @@ class AccountDevices extends ChangeNotifier {
     final owner = _owner;
     if (_disposed || owner == null || unavailable) return;
     if (_request) {
-      _schedule(_busyInterval);
+      _dirty = true;
       return;
     }
     if (!loaded) await load();
     if (_disposed || _owner != owner || !loaded || _request) return;
+    _timer?.cancel();
     if (saving || account.busy) {
-      _schedule(_busyInterval);
+      // The writer, request owner or account listener wakes this single pending read.
+      _dirty = true;
       return;
     }
     _request = true;
-    _dirty = false;
+    try {
+      // Share one queued refresh. Read the current privacy setting only
+      // after any other automatic operation has released the channel.
+      while (account.pendingAutomation != null) {
+        await account.pendingAutomation;
+        if (_disposed || owner != _owner) return;
+        if (saving || account.busy) {
+          _dirty = true;
+          return;
+        }
+      }
+      _dirty = false;
+      await _readPresence(owner);
+    } finally {
+      _request = false;
+      if (!_disposed) {
+        notifyListeners();
+        _scheduleNext();
+      }
+    }
+  }
+
+  Future<void> _readPresence(int owner) async {
     final visible = !hidden;
     final generation = _viewGeneration;
     try {
       final result = await account.workspace(owner, {
         'operation': 'presence',
         'platform': visible ? AccountPlatform.devicePlatform : null,
-      });
+      }, automatic: true);
       if (_disposed || owner != _owner || visible == hidden) return;
       if (result['status'] == 'rejected' &&
           result['code'] == 'account_presence_unavailable') {
@@ -193,12 +226,6 @@ class AccountDevices extends ChangeNotifier {
         failed = true;
         _clearConnection();
         devices = const [];
-      }
-    } finally {
-      _request = false;
-      if (!_disposed) {
-        notifyListeners();
-        _scheduleNext();
       }
     }
   }

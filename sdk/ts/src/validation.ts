@@ -50,6 +50,12 @@ export function ownDataFields<const Fields extends readonly string[]>(
   return snapshot;
 }
 
+/** Pick a message schema without evaluating a JavaScript getter. */
+export function operationOf(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return;
+  return Object.getOwnPropertyDescriptor(value, "operation")?.value;
+}
+
 export function safeInteger(value: unknown, allowZero = false): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1);
 }
@@ -69,7 +75,7 @@ export function recordId(value: unknown): value is string {
 export function boundedText(value: unknown, maxBytes: number, nonblank = false): value is string {
   return typeof value === "string" &&
     (!nonblank || value.trim().length > 0) &&
-    !/[\u0000-\u001f\u007f-\u009f]/u.test(value) &&
+    !/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) &&
     utf8Bytes(value) <= maxBytes;
 }
 
@@ -89,6 +95,11 @@ export function shortIdentifier(value: unknown): value is string {
 export function dottedIdentifier(value: unknown): value is string {
   return typeof value === "string" && value.length <= 96 && !/[^a-z0-9.-]/u.test(value) &&
     /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/u.test(value);
+}
+
+export function resourceName(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64 && /^[a-z]/u.test(value) &&
+    !/[^a-z0-9._-]/u.test(value) && !value.endsWith(".") && !value.includes("..");
 }
 
 export function errorCode(value: unknown): value is string {

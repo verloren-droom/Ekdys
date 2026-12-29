@@ -45,6 +45,7 @@ mod manifest;
 pub use host::{
     CallTicket, Consent, ConsentRequest, Host, HostError, HostIdentity, PluginState, PluginStatus,
 };
+pub use json::MAX_SAFE_INTEGER;
 pub use json::{
     JsonError, JsonObject, MAX_JSON_BYTES, MAX_JSON_DEPTH, deserialize_objects, parse_json,
     validate_json,
@@ -52,9 +53,9 @@ pub use json::{
 pub use json_text::{JsonText, JsonTextRef};
 pub use manifest::{
     ApiExport, ApiField, ApiScope, Capability, Contribution, Dependency, MAX_CONTRIBUTIONS,
-    MAX_DEPENDENCIES, MAX_MANIFEST_BYTES, MAX_PLUGIN_RESOURCE_BYTES, MAX_PLUGIN_RESOURCES,
-    MAX_PLUGIN_RESOURCES_BYTES, Manifest, ManifestError, NavigationBadgeType,
-    PLUGIN_API_REQUEST_PREFIX, PLUGIN_RESOURCES_FILE, Permission, PluginEntry, PluginProgram,
-    PluginResource, Repository, plugin_resource_bytes, valid_display_text, valid_display_title,
-    valid_locale_tag, valid_plugin_id, valid_plugin_resource_name,
+    MAX_DEPENDENCIES, MAX_MANIFEST_BYTES, Manifest, ManifestError, NavigationBadgeType,
+    PLUGIN_API_REQUEST_PREFIX, Permission, PluginEntry, PluginProgram, PluginResource,
+    RESOURCE_BLOCK_BYTES, Repository, ResourcePacks, ResourceReader, plugin_resource_bytes,
+    valid_display_text, valid_display_title, valid_locale_tag, valid_plugin_id,
+    valid_plugin_resource_name,
 };

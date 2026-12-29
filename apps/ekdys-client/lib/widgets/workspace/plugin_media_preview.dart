@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../diagnostics.dart';
 import '../../local_media.dart';
 import '../../media_playback.dart';
 import '../../platform/media_surface.dart';
@@ -36,6 +37,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
   double _trackWidth = 0;
   Duration _retry = Duration.zero;
   PlaybackState? _playback;
+  int? _resumePosition;
   double? _scrub;
   _PlaybackRequest? _pending;
   final _queued = <_PlaybackRequest>[];
@@ -63,10 +65,20 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     _player = null;
     _retry = Duration.zero;
     _playback = null;
+    _resumePosition = null;
     _scrub = null;
     _pending = null;
     _queued.clear();
     _failed = false;
+  }
+
+  void _suspend() {
+    // Retain only the acknowledged position, never an in-flight seek or play.
+    final position = _playback?.position ?? _resumePosition ?? 0;
+    setState(() {
+      _resetPlayer();
+      _resumePosition = position;
+    });
   }
 
   @override
@@ -142,17 +154,29 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     PlaybackState? next;
     try {
       next = await player.request(command, position);
-    } on PlaybackFailure {
+    } on PlaybackFailure catch (failure, stack) {
       if (!mounted || !identical(player, _player)) return;
       setState(() {
         _resetPlayer();
         _failed = true;
       });
+      if (failure.diagnostic case final code?) reportFailure(code, stack);
       return;
     }
     if (!mounted || !identical(player, _player)) return;
     _pending = null;
-    final delay = _nextUpdate(next);
+    final resume = _resumePosition;
+    if (next != null && resume != null) {
+      final target = math.min(resume, next.duration);
+      if (command == PlaybackCommand.state && target != next.position) {
+        unawaited(_request(PlaybackCommand.seek, target));
+        return;
+      }
+      _resumePosition = null;
+    }
+    final delay = next == null || (next.playing && _queued.isEmpty)
+        ? _nextUpdate(next)
+        : null;
     if (next != _playback || command != PlaybackCommand.state) {
       setState(() {
         _playback = next;
@@ -162,7 +186,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
     if (next != null && _queued.isNotEmpty) {
       final queued = _queued.removeAt(0);
       unawaited(_request(queued.command, queued.position));
-    } else if (next == null || next.playing) {
+    } else if (delay != null) {
       _poll = Timer(delay, () => unawaited(_request(PlaybackCommand.state)));
     }
   }
@@ -195,7 +219,10 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
         (_failed ? widget.strings.attachmentPreviewUnsupported : null);
     final waiting =
         widget.loading ||
-        ((widget.media != null) && playback == null && failure == null);
+        (widget.media != null &&
+            playback == null &&
+            _resumePosition == null &&
+            failure == null);
     final playing = _playing;
     final position = (_scrub?.round() ?? playback?.position ?? 0).clamp(
       0,
@@ -206,7 +233,7 @@ class _PluginMediaPreviewState extends State<PluginMediaPreview> {
         ? MediaSurface(
             media: media,
             onConnected: _connected,
-            onSuspended: () => setState(_resetPlayer),
+            onSuspended: _suspend,
           )
         : null;
     final pendingOrError = switch (failure) {

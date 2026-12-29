@@ -35,7 +35,11 @@ final class DeviceAccess {
 
   Future<void>? get draining => _active?.finished.future;
   Future<void>? get selectingFile => _active?.picker == null ? null : draining;
-  Future<bool>? cancel() => _active?.cancel();
+  Future<bool>? cancel({bool foregroundOnly = false}) {
+    final active = _active;
+    if (active == null || (foregroundOnly && active.passive)) return null;
+    return active.cancel();
+  }
 
   Future<bool> available(String capability) async {
     if (_active != null) return false;
@@ -54,13 +58,14 @@ final class DeviceAccess {
     List<String>? notification,
   }) async {
     if (timeoutMs <= 0) return {'status': 'timeout'};
-    if (_active != null || !deviceOperations.contains(capability)) {
+    if (_active != null ||
+        !deviceOperations.contains(capability) ||
+        (passive && capability != notificationOperation)) {
       return {'status': 'unavailable'};
     }
     final file = capability == readTextFileOperation;
-    if (file && passive) return {'status': 'unavailable'};
     if (file && authorize) return {'status': 'authorized'};
-    final call = _active = _PendingDevice(request, file);
+    final call = _active = _PendingDevice(request, file, passive);
     final timeout = Duration(milliseconds: timeoutMs);
     final mayCommit = !authorize && mayCommitDeviceOperation(capability);
     try {
@@ -126,10 +131,11 @@ final class DeviceAccess {
 }
 
 final class _PendingDevice {
-  _PendingDevice(this.request, bool file)
+  _PendingDevice(this.request, bool file, this.passive)
     : picker = file ? ForegroundFilePicker() : null;
 
   final String request;
+  final bool passive;
   final ForegroundFilePicker? picker;
   final finished = Completer<void>();
   final interrupted = Completer<Map<String, dynamic>?>();

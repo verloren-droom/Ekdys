@@ -45,6 +45,35 @@ fn temporary_administrator() {
     run(&exe, &socket, parent, seconds, &mailbox, &user_mailbox);
 }
 
+fn check_runtime_policy(operator: &impl Fn(&Action) -> Value) {
+    use ekdys_peer::account::management::{RuntimePolicy, RuntimePolicyAction};
+    use std::num::NonZeroU32;
+
+    let read = Action::RuntimePolicy(RuntimePolicyAction::Read {});
+    let set =
+        |revision, limits| Action::RuntimePolicy(RuntimePolicyAction::Set { revision, limits });
+    let limits = RuntimePolicy {
+        workers: NonZeroU32::new(7),
+        selection_workers: NonZeroU32::new(3),
+        ..Default::default()
+    };
+    assert_eq!(operator(&read), json!({"revision":0,"limits":{}}));
+    let saved = operator(&set(0, limits));
+    assert_eq!(
+        saved,
+        json!({"revision":1,"limits":{"workers":7,"selectionWorkers":3}})
+    );
+    assert_eq!(
+        operator(&set(0, RuntimePolicy::default()))["code"],
+        "runtime_policy_changed"
+    );
+    assert_eq!(operator(&read), saved);
+    assert_eq!(
+        operator(&set(1, RuntimePolicy::default())),
+        json!({"revision":2,"limits":{}})
+    );
+}
+
 fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, user_mailbox: &str) {
     let local = std::env::var("EKDYS_TEST_LOCAL_ADDRESS")
         .ok()
@@ -452,6 +481,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     launch(&operator, false, &mut channel, &mut deployment, &mut supply);
     if chat.borrow().is_some() {
         if seconds < 120 {
+            check_runtime_policy(&operator);
             use ekdys_peer::admission::{Change, Rules};
             let read = Action::NetworkPolicy(Change::Read);
             let original = operator(&read);
@@ -570,7 +600,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     let mut renew_at = Instant::now() + renew_interval;
     let status = call(admin.password, &Action::Status, true).unwrap();
     assert_eq!(status["accountMailbox"], mailbox);
-    if let Some(logo) = package.logo() {
+    if let Some(logo) = package.logo().unwrap() {
         assert_eq!(status["packageSelection"]["application"]["hasLogo"], true);
         let target = PluginTarget {
             role: PluginRole::Application,
@@ -579,7 +609,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         };
         let receipt = operator(&Action::PluginLogo(target));
         assert_eq!(receipt["state"], "plugin_logo");
-        assert_eq!(receipt["png"], hex(logo));
+        assert_eq!(receipt["png"], hex(&logo));
     }
 
     if let Some(c) = chat.borrow().as_ref() {

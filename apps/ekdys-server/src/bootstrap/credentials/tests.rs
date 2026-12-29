@@ -8,8 +8,7 @@ mod updates;
 
 use super::{
     BOOTSTRAP_DOMAIN, BootstrapConfiguration, BootstrapCredentials, BootstrapTrust,
-    MAX_BOOTSTRAP_BYTES, MAX_PAYLOAD_BYTES, SUBJECT_COUNT, credential_hash, sign_bootstrap,
-    valid_subject_id,
+    MAX_BOOTSTRAP_BYTES, MAX_PAYLOAD_BYTES, credential_hash, sign_bootstrap, valid_subject_id,
 };
 use crate::encoding::{encode_hex, parse_hex};
 use ring::{
@@ -49,10 +48,13 @@ fn load_credentials(
     BootstrapConfiguration::from_json(raw, trust).map(|configuration| configuration.into_parts().0)
 }
 
-fn configuration(subjects: [(&str, &str); SUBJECT_COUNT]) -> String {
-    serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":subjects.map(|(id, credential_hash)| {
-        serde_json::json!({"id":id,"credentialHash":credential_hash})
-    })})
+fn configuration<const N: usize>(subjects: [(&str, &str); N]) -> String {
+    let subjects = subjects
+        .map(|(id, credential_hash)| serde_json::json!({"id":id,"credentialHash":credential_hash}));
+    serde_json::json!({
+        "administrator": administrator(), "authorizationState": null,
+        "authorization": [], "subjects": subjects.as_slice()
+    })
     .to_string()
 }
 
@@ -147,20 +149,37 @@ fn credentials_from_payload(payload: &str) -> Result<BootstrapCredentials, &'sta
     load_credentials(&raw, &trust)
 }
 
-pub(crate) fn from_tokens(tokens: [&str; SUBJECT_COUNT]) -> BootstrapCredentials {
+pub(crate) fn from_tokens(tokens: [&str; 2]) -> BootstrapCredentials {
     from_subject_tokens([("subject:1", tokens[0]), ("subject:2", tokens[1])])
 }
 
-pub(crate) fn from_subject_tokens(subjects: [(&str, &str); SUBJECT_COUNT]) -> BootstrapCredentials {
-    let hashes = subjects.map(|(_, token)| {
-        credential_hash(token)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    });
-    let payload = configuration([(subjects[0].0, &hashes[0]), (subjects[1].0, &hashes[1])]);
+pub(crate) fn from_subject_tokens<const N: usize>(
+    subjects: [(&str, &str); N],
+) -> BootstrapCredentials {
+    let hashes = subjects.map(|(id, token)| (id, encode_hex(&credential_hash(token))));
+    let payload = configuration(hashes.each_ref().map(|(id, hash)| (*id, hash.as_str())));
     let (raw, trust) = signed_payload(&TEST_SEED, &payload);
     load_credentials(&raw, &trust).unwrap()
+}
+
+#[test]
+fn signed_roster_accepts_one_subject_and_rejects_nonadjacent_duplicates() {
+    let single = from_subject_tokens([("subject:solo", &"1".repeat(64))]);
+    assert_eq!(single.subject_ids(), ["subject:solo"]);
+    assert_eq!(single.subject_index(&"1".repeat(64)), Some(0));
+
+    let third_hash = encode_hex(&credential_hash(&"3".repeat(64)));
+    for third in [("subject:1", third_hash.as_str()), ("subject:3", HASHES[0])] {
+        let payload = configuration([("subject:1", HASHES[0]), ("subject:2", HASHES[1]), third]);
+        assert_eq!(
+            sign_bootstrap(&TEST_SEED, &payload).err(),
+            Some("invalid_credentials")
+        );
+        assert_eq!(
+            credentials_from_payload(&payload).err(),
+            Some("invalid_credentials")
+        );
+    }
 }
 
 #[test]
@@ -312,7 +331,7 @@ fn ambiguous_legacy_and_invalid_configuration_cannot_replace_an_existing_owner()
         "{}".into(),
         format!("{{\"authorizationState\":null,\"authorization\":[],\"administrator\":{admin_json},\"subjects\":null}}"),
         serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":[]}).to_string(),
-        serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":[first]}).to_string(),
+        serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":[["subject:1", HASHES[0]]]}).to_string(),
         serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":[first,second,first]}).to_string(),
         serde_json::json!({"administrator": administrator(), "authorizationState":null,"authorization":[], "subjects":[first,first]}).to_string(),
         configuration([("subject:1", HASHES[0]), ("subject:1", HASHES[1])]),

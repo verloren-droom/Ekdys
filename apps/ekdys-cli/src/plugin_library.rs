@@ -2,12 +2,16 @@
 use crate::packages;
 use ekdys_core::encoding::{encode_hex, parse_hex};
 use ekdys_core::{JsonObject, Manifest};
-use ekdys_package::{Package, source::Origin};
-use serde_json::{Value, json};
+use ekdys_package::{Installation, Package, source::Origin};
 use std::{
+    cell::Cell,
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
+
+mod list;
+pub(crate) use list::ListCursor;
 
 #[cfg(unix)]
 #[path = "plugin_library/unix.rs"]
@@ -22,8 +26,6 @@ mod storage;
 mod storage;
 use platform::{Selection, open_private_directory, private_directory};
 
-const MAX_PACKAGES: usize = 64;
-
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum StorageKind {
@@ -33,15 +35,16 @@ pub(crate) enum StorageKind {
 
 pub(super) struct Library {
     packages: PathBuf,
-    retired: PathBuf,
+    records: PathBuf,
     selection: Selection,
+    cleanup_pending: Cell<bool>,
+    listing: Cell<Option<list::Listing>>,
 }
 
 pub(super) struct WorkspaceLease {
     _directory: platform::WorkspaceLease,
 }
 
-const MAX_CATALOG_BYTES: usize = 4608;
 const INVALID: &str = "plugin_library_invalid";
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -51,15 +54,33 @@ struct Catalog {
     packages: Vec<String>,
 }
 
+// The compact encoder writes one quoted SHA-256 and a separator per package.
+// Large indexes pay for a directory walk only when the shared JSON budget is too small.
+fn catalog_budget(packages: &Path) -> Result<usize, &'static str> {
+    let mut bytes = br#"{"version":1,"packages":[]}"#.len() - 1;
+    for entry in fs::read_dir(packages).map_err(|_| INVALID)? {
+        let entry = entry.map_err(|_| INVALID)?;
+        let name = entry.file_name();
+        let Some(digest) = name.to_str().filter(|name| parse_hex::<32>(name).is_some()) else {
+            continue;
+        };
+        if entry.file_type().map_err(|_| INVALID)?.is_dir() {
+            bytes = bytes.checked_add(digest.len() + 3).ok_or(INVALID)?;
+        }
+    }
+    Ok(bytes.max(ekdys_core::MAX_JSON_BYTES))
+}
+
 impl Catalog {
     fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
         let JsonObject(catalog): JsonObject<Self> =
             serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        let mut seen = HashSet::new();
         if catalog.version != 1
-            || catalog.packages.len() > MAX_PACKAGES
-            || catalog.packages.iter().enumerate().any(|(index, digest)| {
-                parse_hex::<32>(digest).is_none() || catalog.packages[..index].contains(digest)
-            })
+            || catalog
+                .packages
+                .iter()
+                .any(|digest| parse_hex::<32>(digest).is_none() || !seen.insert(digest))
         {
             return Err(INVALID);
         }
@@ -83,11 +104,7 @@ impl StorageKind {
     }
 }
 
-const MAX_STORAGE_FILE_BYTES: u64 = (9_007_199_254_740_991
-    - 2 * (ekdys_core::MAX_MANIFEST_BYTES as u64
-        + ekdys_package::MAX_SOURCE_BYTES as u64
-        + ekdys_core::MAX_PLUGIN_RESOURCES_BYTES as u64))
-    / 2;
+const MAX_STORAGE_FILE_BYTES: u64 = ekdys_core::MAX_SAFE_INTEGER;
 
 #[cfg(unix)]
 pub(super) fn approvals_path(root: &Path) -> Result<PathBuf, &'static str> {
@@ -121,18 +138,44 @@ impl Library {
         let mut selection = Selection::open(path)?;
         selection.lock()?;
         let packages = path.join("packages");
-        let retired = path.join("retired");
+        let records = path.join("ownership");
         private_directory(&packages)?;
-        private_directory(&retired)?;
-        Ok(Self {
+        private_directory(&records)?;
+        let library = Self {
             selection,
             packages,
-            retired,
-        })
+            records,
+            cleanup_pending: Cell::new(false),
+            listing: Cell::new(None),
+        };
+        match library.selection.read(&library.packages)? {
+            Some(raw) => library.recover(&Catalog::parse(&raw)?),
+            None => {
+                // Persist an empty selection before the first publication. Missing
+                // selection state can never authorize deletion of existing files.
+                for path in [&library.packages, &library.records] {
+                    if fs::read_dir(path)
+                        .map_err(|_| "plugin_library_unavailable")?
+                        .next()
+                        .is_some()
+                    {
+                        return Err(INVALID);
+                    }
+                }
+                let empty = Catalog {
+                    version: 1,
+                    packages: Vec::new(),
+                };
+                library
+                    .selection
+                    .create(&serde_json::to_vec(&empty).map_err(|_| INVALID)?)?;
+            }
+        }
+        Ok(library)
     }
 
     fn catalog(&self) -> Result<Catalog, &'static str> {
-        read_catalog(&self.selection)
+        read_catalog(&self.selection, &self.packages)
     }
 
     pub(super) fn lock_package_change(&self, digest: &str) -> Result<WorkspaceLease, &'static str> {
@@ -145,8 +188,7 @@ impl Library {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         let bytes = serde_json::to_vec(catalog).map_err(|_| INVALID)?;
-        // The root owner already holds the exclusive library lock. The same
-        // durable rename works for both first publication and replacement.
+        self.listing.set(None);
         self.selection.replace_checked(&bytes, check)
     }
 
@@ -160,27 +202,12 @@ impl Library {
         Origin::read_installed(&self.packages.join(digest), digest)
     }
 
-    pub(super) fn list(&self) -> Result<Value, &'static str> {
+    fn reconcile(&self) -> Result<Catalog, &'static str> {
         let catalog = self.catalog()?;
-        let mut items = Vec::with_capacity(catalog.packages.len());
-        let mut ids = std::collections::HashSet::new();
-        for digest in catalog.packages {
-            let manifest = self.selected_manifest(&digest)?;
-            if !ids.insert(manifest.name.clone()) {
-                return Err(INVALID);
-            }
-            let can_enable = crate::host::widget::supports_widget(&manifest);
-            let mut item = json!({"name":manifest.name, "version":manifest.version, "sha256":digest,
-                "canEnable":can_enable, "navigationLabel":manifest.navigation_label().filter(|_| can_enable),
-                "navigationLabels":manifest.navigation_labels().filter(|_| can_enable),
-                "badgeOrder":manifest.navigation_badge_order().filter(|_| can_enable),
-                "serverConnection":manifest.has_server_connection()});
-            if ekdys_package::declares_logo(&manifest) {
-                item["hasLogo"] = true.into();
-            }
-            items.push(item);
+        if self.cleanup_pending.get() {
+            self.recover(&catalog);
         }
-        Ok(json!({"status":"plugin_list", "plugins":items}))
+        Ok(catalog)
     }
 
     pub(super) fn installed_manifest(&self, digest: &str) -> Result<Manifest, &'static str> {
@@ -206,25 +233,90 @@ impl Library {
         Package::read_installed(&self.packages.join(digest), digest)
     }
 
-    fn publish(
+    /// Never enumerate a package's contents to infer ownership. Only a record
+    /// from a create-only publication can authorize individual removals.
+    fn recover(&self, catalog: &Catalog) {
+        let Ok(entries) = fs::read_dir(&self.records) else {
+            self.cleanup_pending.set(true);
+            return;
+        };
+        let selected: HashSet<_> = catalog.packages.iter().collect();
+        let mut pending = false;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                pending = true;
+                continue;
+            };
+            let Ok(digest) = entry.file_name().into_string() else {
+                continue;
+            };
+            if parse_hex::<32>(&digest).is_some() && !selected.contains(&digest) {
+                pending |= self.discard(&digest).is_err();
+            }
+        }
+        self.cleanup_pending.set(pending);
+    }
+
+    fn discard(&self, digest: &str) -> Result<(), &'static str> {
+        let _lease = if self
+            .packages
+            .join(digest)
+            .try_exists()
+            .map_err(|_| INVALID)?
+        {
+            Some(self.lock_package_change(digest)?)
+        } else {
+            None
+        };
+        Installation::recover(&self.packages, &self.records, digest)
+    }
+
+    fn retirement(&self, digest: &str, manifest: &Manifest) -> Result<Installation, &'static str> {
+        Installation::selected(&self.packages, &self.records, digest, manifest)
+            .map_err(|_| "plugin_library_cleanup_failed")
+    }
+
+    fn retire(&self, owner: Installation) -> Result<(), &'static str> {
+        owner.reclaim(&self.packages, &self.records).map_err(|_| {
+            self.cleanup_pending.set(true);
+            "plugin_library_cleanup_failed"
+        })
+    }
+
+    fn publish_and_select(
         &self,
         package: &Package,
         origin: &Origin,
-        digest: &str,
+        catalog: &Catalog,
         control: &packages::Control<'_>,
+        before_commit: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let directory = self.packages.join(digest);
-        if fs::symlink_metadata(&directory).is_ok() {
-            // Only an explicitly selected, byte-identical interrupted publication
-            // with the same recorded provenance can be selected on a new attempt.
-            Package::read_installed(&directory, digest)?;
-            if Origin::read_installed(&directory, digest)? != *origin {
-                return Err("package_destination_exists");
+        let digest = encode_hex(package.sha256());
+        let owner = package
+            .publish_in_library(&self.packages, &self.records, origin, &|| control.advance())
+            .inspect_err(|error| {
+                if *error == "package_publication_cleanup_failed" {
+                    self.cleanup_pending.set(true);
+                }
+            })?;
+        let result = control
+            .check()
+            .and_then(|()| before_commit())
+            .and_then(|()| self.select(catalog, &|| control.check()));
+        if let Err(error) = result {
+            // The new catalog may already be visible after a failed sync.
+            // Reconcile before retiring a version and never replay the write.
+            if error == "plugin_library_selection_unknown"
+                && !self
+                    .catalog()
+                    .is_ok_and(|selected| !selected.packages.contains(&digest))
+            {
+                self.cleanup_pending.set(true);
+                return Err(error);
             }
-            control.check()
-        } else {
-            package.publish_new(&directory, origin, digest, &|| control.check())
+            self.retire(owner)?;
         }
+        result
     }
 
     pub(super) fn install(
@@ -243,20 +335,17 @@ impl Library {
         if let Some(expected) = expected {
             package.require_sha256(expected)?;
         }
-        let mut catalog = self.catalog()?;
+        let mut catalog = self.reconcile()?;
         for digest in &catalog.packages {
+            control.check()?;
             if self.selected_manifest(digest)?.name == package.manifest().name {
                 return Err("plugin_already_installed");
             }
         }
-        if catalog.packages.len() == MAX_PACKAGES {
-            return Err("plugin_library_limit");
-        }
         let digest = encode_hex(package.sha256());
         control.stage(packages::Stage::Installing)?;
-        self.publish(package, origin, &digest, control)?;
         catalog.packages.push(digest);
-        self.select(&catalog, &|| control.check())
+        self.publish_and_select(package, origin, &catalog, control, || Ok(()))
     }
 
     pub(super) fn replace(
@@ -267,11 +356,12 @@ impl Library {
         control: &packages::Control<'_>,
         revoke: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let mut catalog = self.catalog()?;
+        let mut catalog = self.reconcile()?;
         control.stage(packages::Stage::Verifying)?;
         let index = catalog.index(previous)?;
         let old = self.selected_manifest(previous)?;
         let _change = self.lock_package_change(previous)?;
+        let owner = self.retirement(previous, &old)?;
         packages::validate_candidate(
             &old.name,
             &old.target,
@@ -283,12 +373,9 @@ impl Library {
             return Err("plugin_update_stale");
         }
         control.stage(packages::Stage::Installing)?;
-        self.publish(package, origin, &digest, control)?;
-        control.check()?;
-        revoke()?;
         catalog.packages[index] = digest;
-        self.select(&catalog, &|| control.check())?;
-        self.retire(previous, &old)
+        self.publish_and_select(package, origin, &catalog, control, revoke)?;
+        self.retire(owner)
             .map_err(|_| "plugin_update_cleanup_failed")
     }
 
@@ -297,47 +384,25 @@ impl Library {
         digest: &str,
         revoke: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let mut catalog = self.catalog()?;
+        let mut catalog = self.reconcile()?;
         let index = catalog.index(digest)?;
-        let manifest = self.selected_manifest(digest)?;
+        let old = self.selected_manifest(digest)?;
         let _change = self.lock_package_change(digest)?;
+        let owner = self.retirement(digest, &old)?;
         revoke()?;
         catalog.packages.remove(index);
-        self.select(&catalog, &|| Ok(()))?;
-        self.retire(digest, &manifest)
+        self.select(&catalog, &|| Ok(())).inspect_err(|error| {
+            if *error == "plugin_library_selection_unknown" {
+                self.cleanup_pending.set(true);
+            }
+        })?;
+        self.retire(owner)
             .map_err(|_| "plugin_uninstall_cleanup_failed")
-    }
-
-    fn retire(&self, digest: &str, manifest: &Manifest) -> Result<(), &'static str> {
-        let names = [
-            ekdys_package::PLUGIN_MANIFEST_FILE,
-            manifest.main.filename(),
-            "source.json",
-            ekdys_core::PLUGIN_RESOURCES_FILE,
-        ];
-        let names = if manifest.resources.is_empty() {
-            &names[..3]
-        } else {
-            &names
-        };
-        platform::retire(
-            &self.packages.join(digest),
-            &self.retired.join(digest),
-            names,
-        )
     }
 }
 
-fn read_catalog(target: &Selection) -> Result<Catalog, &'static str> {
-    target.read()?.map_or_else(
-        || {
-            Ok(Catalog {
-                version: 1,
-                packages: Vec::new(),
-            })
-        },
-        |raw| Catalog::parse(&raw),
-    )
+fn read_catalog(target: &Selection, packages: &Path) -> Result<Catalog, &'static str> {
+    Catalog::parse(&target.read(packages)?.ok_or(INVALID)?)
 }
 
 fn workspace_lease(
@@ -365,197 +430,10 @@ pub(super) fn open_workspace(
     let packages = root.join("packages");
     open_private_directory(&packages)?;
     let lease = workspace_lease(&packages, digest, false)?;
-    read_catalog(&target)?.index(digest)?;
+    read_catalog(&target, &packages)?.index(digest)?;
     let package = Package::read_installed(&packages.join(digest), digest)?;
     Ok((lease, package))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ring::rand::{SecureRandom, SystemRandom};
-
-    pub(super) struct TestDirectory(pub(super) PathBuf);
-
-    impl TestDirectory {
-        pub(super) fn new() -> Self {
-            let mut nonce = [0; 8];
-            SystemRandom::new().fill(&mut nonce).unwrap();
-            Self(std::env::temp_dir().join(format!("ekdys-library-{}", encode_hex(&nonce))))
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn catalog_writer_releases_its_lease_even_with_a_duplicate_descriptor() {
-        let directory = TestDirectory::new();
-        let writer = Library::open(&directory.0).unwrap();
-        let _duplicate = writer.selection.directory().try_clone().unwrap();
-        assert_eq!(
-            Library::open(&directory.0).err(),
-            Some("plugin_library_busy")
-        );
-        drop(writer);
-        assert!(Library::open(&directory.0).is_ok());
-    }
-
-    #[test]
-    fn installation_order_survives_library_reopen() {
-        let directory = TestDirectory::new();
-        let bridge = Library::open(&directory.0).unwrap();
-        assert_eq!(
-            Library::open(&directory.0).err(),
-            Some("plugin_library_busy")
-        );
-        let acquire = packages::Control::new(&|| false);
-        let source = "globalThis.handle = () => null;";
-        for id in ["dev.example.zebra", "dev.example.alpha"] {
-            let manifest = json!({
-                "formatVersion": 1, "name": id, "version": "0.1.1",
-                "apiVersion": 1, "target": "client",
-                "main": "plugin.js", "permissions": [],
-            })
-            .to_string();
-            let digest = ekdys_package::package_sha256(&manifest, source).unwrap();
-            let package = Package::from_parts(&manifest, source.to_owned()).unwrap();
-            bridge
-                .install(&package, &Origin::Local, Some(&digest), &acquire)
-                .unwrap();
-        }
-        drop(bridge);
-        let reopened = Library::open(&directory.0).unwrap();
-        let list = reopened.list().unwrap();
-        let rows = list["plugins"].as_array().unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["name"], "dev.example.zebra");
-        assert_eq!(rows[1]["name"], "dev.example.alpha");
-        let first = rows[0]["sha256"].as_str().unwrap();
-        let second = rows[1]["sha256"].as_str().unwrap();
-        let cancelled_catalog = Catalog {
-            version: 1,
-            packages: Vec::new(),
-        };
-        assert_eq!(
-            reopened.select(&cancelled_catalog, &|| Err("package_cancelled")),
-            Err("package_cancelled")
-        );
-        assert_eq!(reopened.list().unwrap(), list);
-        assert!(fs::read_dir(&directory.0).unwrap().all(|entry| {
-            !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .ends_with(".pending")
-        }));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
-            let installed_manifest = reopened
-                .packages
-                .join(first)
-                .join(ekdys_package::PLUGIN_MANIFEST_FILE);
-            fs::set_permissions(&installed_manifest, fs::Permissions::from_mode(0o600)).unwrap();
-            reopened.selected(first).unwrap();
-            assert_eq!(
-                fs::metadata(installed_manifest).unwrap().mode() & 0o777,
-                0o400
-            );
-        }
-        let old = reopened.selected(first).unwrap();
-        assert!(matches!(reopened.origin(first).unwrap(), Origin::Local));
-        assert_eq!(
-            reopened.installed_manifest(first).unwrap().name,
-            "dev.example.zebra"
-        );
-        assert_eq!(
-            reopened.installed_metadata(first).unwrap().0.name,
-            "dev.example.zebra"
-        );
-        assert!(reopened.logo(first).unwrap().is_none());
-        let mut next = old.manifest().clone();
-        next.author = Some("Example Team".into());
-        let manifest = serde_json::to_string(&next).unwrap();
-        let updated =
-            Package::from_parts(&manifest, "globalThis.handle = () => 1;".into()).unwrap();
-        let digest = encode_hex(updated.sha256());
-        let candidate = reopened.packages.join(&digest).join("plugin.json");
-        let (workspace, opened) = open_workspace(&directory.0, first).unwrap();
-        assert_eq!(opened.sha256(), old.sha256());
-        let second_workspace = open_workspace(&directory.0, first).unwrap().0;
-        let other_workspace = open_workspace(&directory.0, second).unwrap().0;
-        assert_eq!(
-            reopened.replace(first, &updated, &Origin::Local, &acquire, || panic!(
-                "busy workspace must prevent revocation"
-            )),
-            Err("plugin_library_busy")
-        );
-        assert!(!candidate.exists());
-        drop(workspace);
-        assert_eq!(
-            reopened.uninstall(first, || panic!("busy workspace must prevent revocation")),
-            Err("plugin_library_busy")
-        );
-        assert_eq!(reopened.list().unwrap(), list);
-        drop(second_workspace);
-        let change = reopened.lock_package_change(first).unwrap();
-        assert_eq!(
-            open_workspace(&directory.0, first).err(),
-            Some("plugin_library_busy")
-        );
-        assert_eq!(
-            reopened.lock_package_change(first).err(),
-            Some("plugin_library_busy")
-        );
-        assert!(open_workspace(&directory.0, second).is_ok());
-        drop(change);
-        let missing = directory.0.join("missing-library");
-        assert!(open_workspace(&missing, first).is_err());
-        assert!(!missing.exists());
-        let stop_at_selection = || candidate.exists();
-        let interrupted = packages::Control::new(&stop_at_selection);
-        assert_eq!(
-            reopened.replace(first, &updated, &Origin::Local, &interrupted, || panic!(
-                "cancelled before revocation"
-            )),
-            Err("package_cancelled")
-        );
-        assert!(reopened.selected(first).is_ok());
-        assert!(reopened.selected(&digest).is_err());
-        assert_eq!(
-            reopened.replace(first, &updated, &Origin::Local, &acquire, || Err(
-                "gui_permission_state_unavailable"
-            )),
-            Err("gui_permission_state_unavailable")
-        );
-        assert!(reopened.selected(first).is_ok());
-        assert!(reopened.selected(&digest).is_err());
-        reopened
-            .replace(first, &updated, &Origin::Local, &acquire, || Ok(()))
-            .unwrap();
-        assert!(reopened.selected(first).is_err());
-        drop(other_workspace);
-        drop(reopened);
-        let reopened = Library::open(&directory.0).unwrap();
-        assert_eq!(reopened.list().unwrap()["plugins"][0]["sha256"], digest);
-        assert_eq!(
-            reopened.list().unwrap()["plugins"][1]["name"],
-            "dev.example.alpha"
-        );
-        reopened.uninstall(&digest, || Ok(())).unwrap();
-        assert_eq!(
-            reopened.list().unwrap()["plugins"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        reopened.uninstall(second, || Ok(())).unwrap();
-        assert_eq!(reopened.list().unwrap()["plugins"], json!([]));
-    }
-}
+mod tests;

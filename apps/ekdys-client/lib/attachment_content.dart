@@ -4,11 +4,10 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'media_source.dart';
 import 'platform/attachment_file.dart';
 import 'sha256.dart';
-
-const attachmentPartBytes = 1152;
-const attachmentPageParts = 8;
+import 'transfer_page.dart';
 
 /// Sealed data shared by the preview and any authorized readers.
 final class _AttachmentSnapshot {
@@ -30,7 +29,7 @@ final class _AttachmentSnapshot {
 
 /// Each consumer closes its own handle. Blocks are borrowed until the next
 /// stream event, and random reads use a cursor private to this handle.
-final class AttachmentContent {
+final class AttachmentContent implements MediaSource {
   AttachmentContent.memory(Uint8List bytes)
     : this._(_AttachmentSnapshot(bytes, null, bytes.length));
 
@@ -40,15 +39,17 @@ final class AttachmentContent {
 
   _AttachmentSnapshot? _owned;
   _AttachmentSnapshot get _snapshot => _owned!;
+  @override
   final int size;
+  @override
+  int get blockSize => blockBytes;
   AttachmentReader? _reader;
   Future<void>? _closing;
+  @override
   bool get isOpen => _closing == null;
   int _readers = 0;
   Completer<void>? _idle;
-  Future<void>? _seek;
-  Uint8List? _lastBlock;
-  int _lastOffset = -1;
+  BlockMediaSource? _cursor;
 
   Uint8List? get bytes => !isOpen ? null : _snapshot.view;
   String get digest {
@@ -144,7 +145,7 @@ final class AttachmentContent {
   }
 
   // A multiple of both the upload page and the digest block size.
-  static const blockBytes = 8 * attachmentPageParts * attachmentPartBytes;
+  static const blockBytes = 8 * transferPageBytes;
 
   void _releaseReader() {
     if (--_readers == 0) _idle?.complete();
@@ -192,51 +193,29 @@ final class AttachmentContent {
 
   /// A seek reads at most one authenticated block. The result belongs to the
   /// caller. Adjacent decoder requests share the most recently opened block.
+  @override
   Future<Uint8List> readAt(int position, int requested) async {
     if (!isOpen || position < 0 || position >= size || requested <= 0) {
       throw const FormatException('attachment_range');
     }
-    final offset = position - position % blockBytes;
-    final available = min(size, offset + blockBytes) - position;
-    final end = position + min<int>(requested, available);
     if (_snapshot.bytes case final memory?) {
-      return memory.sublist(position, end);
+      final length = min(requested, blockBytes - position % blockBytes);
+      return memory.sublist(position, position + min(length, size - position));
     }
-    if (_lastOffset == offset) {
-      return _lastBlock!.sublist(position - offset, end - offset);
-    }
-    // Concurrent seeks share a single file cursor and one decrypted block.
-    final previous = _seek;
-    final done = Completer<void>();
-    _seek = done.future;
-    _readers++;
-    try {
-      if (previous != null) await previous;
-      if (!isOpen) throw const FormatException('attachment_expired');
-      if (_lastOffset != offset) {
-        final storage = _snapshot.storage!;
-        final reader = _reader ??= await storage.file.openReader();
-        if (!isOpen) throw const FormatException('attachment_expired');
-        final block = await storage.read(
-          reader,
-          offset,
-          min(blockBytes, size - offset),
-          seek: true,
-        );
-        if (!isOpen) {
-          block.fillRange(0, block.length, 0);
-          throw const FormatException('attachment_expired');
-        }
-        _lastBlock?.fillRange(0, _lastBlock!.length, 0);
-        _lastBlock = block;
-        _lastOffset = offset;
-      }
-      return _lastBlock!.sublist(position - offset, end - offset);
-    } finally {
-      if (identical(_seek, done.future)) _seek = null;
-      done.complete();
-      _releaseReader();
-    }
+    final cursor = _cursor ??= BlockMediaSource(
+      size: size,
+      blockSize: blockSize,
+      current: () => isOpen,
+      load: _readBlock,
+    );
+    return cursor.readAt(position, requested);
+  }
+
+  Future<Uint8List> _readBlock(int offset, int length) async {
+    final storage = _snapshot.storage!;
+    final reader = _reader ??= await storage.file.openReader();
+    if (!isOpen) throw const FormatException('attachment_expired');
+    return storage.read(reader, offset, length, seek: true);
   }
 
   /// For size-checked image and clipboard consumers that need contiguous bytes.
@@ -266,10 +245,11 @@ final class AttachmentContent {
   Future<void> close() => _closing ??= _dispose();
 
   Future<void> _dispose() async {
+    final pending = _cursor?.close();
+    _cursor = null;
     if (_readers != 0) await (_idle = Completer<void>()).future;
     _idle = null;
-    _lastBlock?.fillRange(0, _lastBlock!.length, 0);
-    _lastBlock = null;
+    if (pending != null) await pending;
     // A closed handle can remain in a widget or a completed transfer. It must
     // no longer retain the shared snapshot, its byte view or the file cursor.
     final snapshot = _snapshot;

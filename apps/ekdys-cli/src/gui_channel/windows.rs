@@ -9,8 +9,12 @@ impl Pipes {
         InheritedPipes::stdio().map(Self)
     }
 
-    pub(super) fn read_prefix(&self, prefix: &mut [u8; 4]) -> Result<usize, &'static str> {
-        self.0.read(prefix, None).map_err(io_error)
+    pub(super) fn read_prefix(
+        &self,
+        prefix: &mut [u8; 4],
+        deadline: Option<Instant>,
+    ) -> Result<usize, &'static str> {
+        self.0.read_idle(prefix, deadline).map_err(io_error)
     }
 
     pub(super) fn read(

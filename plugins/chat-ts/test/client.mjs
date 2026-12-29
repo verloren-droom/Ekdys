@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { MAX_WIDGET_ITEMS, MAX_WIDGET_LIST_VIEW_BYTES, parseWidgetSnapshot } from "@ekdys/plugin-sdk";
+import { MAX_WIDGET_ITEMS, MAX_WIDGET_LIST_VIEW_BYTES, widgets } from "@ekdys/plugin-sdk";
 import { loadHandler } from "./bundle.mjs";
 
 export function checkPreview(source) {
@@ -8,7 +8,7 @@ export function checkPreview(source) {
   function render(action, value) {
     const event = action ? { action, value } : null;
     const { payload } = JSON.parse(run({ widgetVersion: 1, state, event, granted: [] }));
-    const next = parseWidgetSnapshot(JSON.stringify(payload));
+    const next = widgets.parseSnapshot(JSON.stringify(payload));
     if (state && !event) assert.deepEqual(next.state, state);
     state = next.state;
     return next.view;
@@ -42,7 +42,7 @@ export function checkClient(source) {
   const granted = ["client.account.invoke", "client.notification.show"];
   const handle = input => run({ granted, ...input });
   function invoke(state, event) {
-    return parseWidgetSnapshot(JSON.stringify(JSON.parse(handle({ widgetVersion: 1, state, event })).payload));
+    return widgets.parseSnapshot(JSON.stringify(JSON.parse(handle({ widgetVersion: 1, state, event })).payload));
   }
   const initial = invoke(null, null);
   assert.deepEqual(initial.view.navigation.toolbarActions, []);
@@ -52,7 +52,7 @@ export function checkClient(source) {
     let input={widgetVersion:1,state:null,event:{action},account};
     let payload=JSON.parse(handle(input)).payload;
     if(payload.accountRequest) payload=JSON.parse(handle({...input,accountResult:{status:"read",value:JSON.stringify({entries:[],nextAfter:null})}})).payload;
-    assert.equal(parseWidgetSnapshot(JSON.stringify(payload)).view.dialog.blocked,false);
+    assert.equal(widgets.parseSnapshot(JSON.stringify(payload)).view.dialog.blocked,false);
   }
   const id="d".repeat(32), author="b".repeat(32), caller=account.id.slice(5);
   const entry="group:"+id;
@@ -63,7 +63,7 @@ export function checkClient(source) {
       widgetVersion: 1, state: snapshot.state, event: action ? { action, value: item } : null, account, accountResult,
     })).payload;
   }
-  const checked = payload => parseWidgetSnapshot(JSON.stringify(payload));
+  const checked = payload => widgets.parseSnapshot(JSON.stringify(payload));
   function render(state,event,value) {
     return checked(reply({ state }, event?.action, "read", value, event?.value));
   }
@@ -352,12 +352,12 @@ export function checkClient(source) {
   assert(details.view.actions.some(action => action.id === "leave-group"));
   assert.deepEqual(intent(details,"rename-group"),{actionRejected:true});
   assert.deepEqual(intent(details,"disband-group"),{actionRejected:true});
-  const leaving = parseWidgetSnapshot(JSON.stringify(intent(details,"leave-group")));
+  const leaving = widgets.parseSnapshot(JSON.stringify(intent(details,"leave-group")));
   assert.deepEqual(JSON.parse(intent(leaving,"confirm-group-exit").accountRequest),{operation:"group_leave",group:id});
   assert.equal(leaving.view.localizations.zh.labels["item.member-0"], undefined);
-  const cancelled = parseWidgetSnapshot(JSON.stringify(intent(leaving,"cancel-group-edit")));
+  const cancelled = widgets.parseSnapshot(JSON.stringify(intent(leaving,"cancel-group-edit")));
   assert.deepEqual(cancelled.view.items,details.view.items);
-  const left = parseWidgetSnapshot(JSON.stringify(JSON.parse(handle({
+  const left = widgets.parseSnapshot(JSON.stringify(JSON.parse(handle({
     widgetVersion:1,state:leaving.state,event:{action:"confirm-group-exit"},account,
     accountResult:{status:"committed",value:'{"status":"left"}'},
   })).payload));
@@ -406,14 +406,14 @@ export function checkClient(source) {
   assert.deepEqual(intent(managementPage, "more-managed-members"), { actionRejected: true });
   assert.deepEqual(checked(intent(checked(intent(firstManagementPage, "more-managed-members")),
     "previous-managed-members")), firstManagementPage);
-  const renaming = parseWidgetSnapshot(JSON.stringify(intent(owner,"rename-group")));
+  const renaming = widgets.parseSnapshot(JSON.stringify(intent(owner,"rename-group")));
   assert.deepEqual(JSON.parse(intent(renaming,"group-new-name"," New name ").accountRequest),
     {operation:"group_rename",group:id,name:"New name"});
   const renamed = render(renaming.state,{action:"group-new-name",value:"New name"},{...ownerDetails,name:"New name"});
-  const back = parseWidgetSnapshot(JSON.stringify(intent(renamed,"return-to-chat")));
+  const back = widgets.parseSnapshot(JSON.stringify(intent(renamed,"return-to-chat")));
   assert.equal(back.view.navigation.items[0].label,"New name");
   assert.equal(back.view.items[0].text,selected.view.items[0].text);
-  const disbanding = parseWidgetSnapshot(JSON.stringify(intent(renamed,"disband-group")));
+  const disbanding = widgets.parseSnapshot(JSON.stringify(intent(renamed,"disband-group")));
   assert.deepEqual(JSON.parse(intent(disbanding,"confirm-group-exit").accountRequest),{operation:"group_disband",group:id});
   const searching = checked(intent(options,"search-history"));
   const query = JSON.parse(intent(searching,"search-text","Hi").accountRequest);

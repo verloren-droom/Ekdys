@@ -65,6 +65,7 @@ final class DeviceRequest {
         'widgetId': action['widgetId'],
         'revision': action['revision'],
         'action': action['action'],
+        if (action['background'] == true) 'background': true,
       },
       Duration(milliseconds: limit),
       elapsed,

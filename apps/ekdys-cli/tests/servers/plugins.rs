@@ -53,28 +53,27 @@ fn run(lose_reply: bool) {
                 assert!(conversation.receive()?.as_slice() == password.as_bytes());
                 conversation.send(&password::identity(&received)?)?;
 
-                assert_eq!(*conversation.receive_live()?, [1, plugins::OPEN]);
+                let mut sequence = ekdys_peer::account::session::CommandSequence::default();
+                let (header, _) = sequence.accept(&conversation.receive_live()?, true)?;
+                assert_eq!(header.opcode(), plugins::OPEN);
                 assert_eq!(
                     *conversation.receive()?,
                     plugins::open_payload(digest, false)
                 );
-                let mut open = vec![1, plugins::OPEN, 1];
+                let mut open = header.status(1).to_vec();
                 open.extend(REMOTE_LEASE);
                 conversation.send(&open)?;
-                for (index, reply) in [
+                for reply in [
                     plugins::CallReply::Read(Zeroizing::new(PROJECTION.into())),
                     plugins::CallReply::Committed(Zeroizing::new("确认".into())),
                     plugins::CallReply::Rejected,
                     plugins::CallReply::Unknown,
                     plugins::CallReply::Denied,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let prefix = [2 + index as u8, plugins::CALL];
-                    assert_eq!(*conversation.receive_live()?, prefix);
-                    let body = conversation.receive()?;
-                    let (package, remote, operation) = plugins::parse_call(&body)?;
+                ] {
+                    let frame = conversation.receive_live()?;
+                    let (header, body) = sequence.accept(&frame, true)?;
+                    assert_eq!(header.opcode(), plugins::CALL);
+                    let (package, remote, operation) = plugins::parse_account_call(body, false)?;
                     assert_eq!(
                         (package, remote, operation),
                         (digest, &REMOTE_LEASE, OPERATION)
@@ -82,14 +81,16 @@ fn run(lose_reply: bool) {
                     if lose_reply {
                         return Err("synthetic_account_reply_lost");
                     }
-                    conversation.send(&reply.encode(prefix)?)?;
+                    conversation.send_plugin_reply(header, reply)?;
                 }
-                assert_eq!(*conversation.receive_live()?, [7, plugins::CLOSE]);
+                let (header, _) = sequence.accept(&conversation.receive_live()?, true)?;
+                assert_eq!(header.opcode(), plugins::CLOSE);
                 let body = conversation.receive()?;
                 assert_eq!(plugins::parse_session(&body)?, (digest, &REMOTE_LEASE));
-                conversation.send(&[7, plugins::CLOSE, 1])?;
-                assert_eq!(*conversation.receive_live()?, [8, 2]);
-                conversation.send(&[8, 2])
+                conversation.send(&header.status(1))?;
+                let (logout, _) = sequence.accept(&conversation.receive_live()?, true)?;
+                assert_eq!(logout.opcode(), 2);
+                conversation.send(logout.bytes())
             })
         });
 

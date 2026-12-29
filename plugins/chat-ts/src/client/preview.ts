@@ -1,4 +1,4 @@
-import type { WidgetHandler, WidgetInput } from "@ekdys/plugin-sdk";
+import { widgets, type WidgetInput } from "@ekdys/plugin-sdk";
 import { MESSAGE_PAGE_SIZE } from "../shared/limits.js";
 import { normalizeForMatch, searchQuery } from "../shared/text.js";
 import { appendSent, preferenceChange, withdraw } from "./connected.js";
@@ -43,7 +43,7 @@ function conversationPreview(input: WidgetInput) {
   const event = input.event;
   const rejected = { actionRejected: true as const };
   if (!event) {
-    if (state.search) return { widgetVersion: 1 as const, state, view: searchView(state.search) };
+    if (state.search) return { state, view: searchView(state.search) };
     return state.options ? optionsView(state, entry) : conversation(state);
   }
   if (state.search || event.action === startSearch) {
@@ -59,7 +59,7 @@ function conversationPreview(input: WidgetInput) {
       page = previewSearch(state.messages, search.query, search.before);
     }
     if (!page) return rejected;
-    return { widgetVersion: 1 as const, state: { ...next, search: page }, view: searchView(page) };
+    return { state: { ...next, search: page }, view: searchView(page) };
   }
   if (event.action === send && event.value?.trim()) {
     const sequence = sequenceOf(state.messages.at(-1)!) + 1;
@@ -83,5 +83,4 @@ function conversationPreview(input: WidgetInput) {
   return rejected;
 }
 
-const handle: WidgetHandler = input => ({ capability: "host.echo", payload: conversationPreview(input) });
-Object.assign(globalThis, { handle });
+widgets.register(conversationPreview);

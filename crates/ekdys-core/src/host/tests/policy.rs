@@ -24,6 +24,49 @@ fn installed_pair() -> Host {
 }
 
 #[test]
+fn large_policy_batches_follow_installed_targets_and_commit_only_after_validation() {
+    let mut host = Host::new().unwrap();
+    let ids = (0..256)
+        .map(|index| format!("dev.test.p{index}"))
+        .collect::<Vec<_>>();
+    for id in &ids {
+        host.install(policy_manifest(id)).unwrap();
+    }
+    let mut limits = ids
+        .iter()
+        .map(|id| (id.as_str(), &[Capability::Echo][..]))
+        .collect::<Vec<_>>();
+    let next = host.next_generation;
+    limits.push(("dev.test.extra", &[]));
+    assert_eq!(
+        host.restrict_capabilities(&limits),
+        Err(HostError::InvalidPolicy)
+    );
+    limits.pop();
+    let last = limits.len() - 1;
+    limits[last].0 = limits[0].0;
+    assert_eq!(
+        host.restrict_capabilities(&limits),
+        Err(HostError::InvalidPolicy)
+    );
+    assert_eq!(host.next_generation, next);
+    assert!(
+        host.plugins
+            .values()
+            .all(|plugin| plugin.allowed_capabilities.len() == 2)
+    );
+
+    limits[last].0 = &ids[last];
+    host.restrict_capabilities(&limits).unwrap();
+    for id in &ids {
+        assert_eq!(host.plugins[id].allowed_capabilities, [Capability::Echo]);
+        assert_eq!(Some(host.plugins[id].generation), next);
+    }
+    host.restrict_capabilities(&limits).unwrap();
+    assert_eq!(host.next_generation, next.map(|n| n + 1));
+}
+
+#[test]
 fn deployment_limits_validate_whole_batch_then_revoke_old_work_without_restoring_consent() {
     let mut host = installed_pair();
     let first = "dev.test.first";

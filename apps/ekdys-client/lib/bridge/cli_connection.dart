@@ -5,6 +5,10 @@ import 'package:flutter/foundation.dart';
 import '../bounded_json.dart';
 import '../cli_error.dart';
 import '../cli_frames.dart';
+import '../local_media.dart';
+import '../media_source.dart';
+import 'media_input.dart';
+import '../plugin_package.dart';
 import '../platform/bundled_cli_command.dart';
 import '../platform/bundled_cli_process.dart';
 import '../platform/cli_launcher.dart';
@@ -349,11 +353,11 @@ class CliConnection extends ChangeNotifier {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
-    // Optional image reads use the same framed pipe. Reserve the next
-    // foreground turn before waiting so another image cannot overtake it.
+    // Reserve the foreground turn before waiting for a shared pipe read.
     if (busy || status != RuntimeStatus.ready) {
       throw StateError('gui_runtime_unavailable');
     }
@@ -368,6 +372,7 @@ class CliConnection extends ChangeNotifier {
         fields,
         body,
         onProgress,
+        input: input,
         beforeSend: beforeSend,
       );
     } finally {
@@ -379,7 +384,39 @@ class CliConnection extends ChangeNotifier {
   Future<Map<String, dynamic>?> readPluginLogo(
     String sha256,
     bool Function() wanted,
-  ) async {
+  ) => _readBackground('plugin_logo', {'sha256': sha256}, wanted);
+
+  Future<Map<String, dynamic>?> readMedia(
+    Map<String, dynamic> fields,
+    bool Function() wanted,
+  ) => _readBackground('media_read', fields, wanted);
+
+  Future<LocalMedia> inspectMedia(
+    MediaSource source,
+    LocalMediaFormat format, {
+    required bool upload,
+    required bool Function() current,
+  }) async {
+    if (preview) throw const CliOperationError('gui_operation_invalid');
+    bool wanted() => source.isOpen && current();
+    final reply = await _readBackground(
+      'media_inspect',
+      {'format': format.name, 'bytes': source.size, if (upload) 'upload': true},
+      wanted,
+      media: MediaInput(source, wanted),
+    );
+    if (reply == null || !wanted()) {
+      throw const CliOperationError('gui_request_cancelled');
+    }
+    return LocalMedia.fromReply(source, format, reply);
+  }
+
+  Future<Map<String, dynamic>?> _readBackground(
+    String operation,
+    Map<String, dynamic> fields,
+    bool Function() wanted, {
+    MediaInput? media,
+  }) async {
     final generation = _generation;
     while (wanted() &&
         generation == _generation &&
@@ -393,10 +430,11 @@ class CliConnection extends ChangeNotifier {
         final pending = _backgroundRead = Completer<void>();
         try {
           return await _exchange(
-            'plugin_logo',
-            {'sha256': sha256},
+            operation,
+            fields,
             const [],
             null,
+            media: media,
           );
         } finally {
           if (identical(_backgroundRead, pending)) _backgroundRead = null;
@@ -412,6 +450,8 @@ class CliConnection extends ChangeNotifier {
     Map<String, dynamic> fields,
     List<Uint8List> body,
     void Function(PluginProgress)? onProgress, {
+    PluginPayload? input,
+    MediaInput? media,
     void Function()? beforeSend,
   }) async {
     final child = _process;
@@ -431,64 +471,179 @@ class CliConnection extends ChangeNotifier {
     final initial = onProgress == null ? null : PluginStage.initial(operation);
     PluginProgress? progress;
     if (initial != null) {
-      progress = (stage: initial, received: null, total: null);
-      onProgress!(progress);
+      onProgress!((stage: initial, received: null, total: null));
     }
-    // Waiting for a logo read or notifying progress may retire the owner.
+    // Waiting for a background read or notifying progress may retire the owner.
     // Reject before reserving a sequence. Once written, always drain the reply.
     beforeSend?.call();
     if (generation != _generation) throw StateError('gui_request_cancelled');
     final sequence = ++_sequence;
     try {
-      final response =
-          await (() async {
-            child.stdin.add(
-              encodeFrame({
-                ...fields,
-                'session': _session,
-                'sequence': sequence,
-                'operation': operation,
-                if (initial != null) 'progress': true,
-              }),
+      final transfer = const {
+        'plugin_select_local',
+        'plugin_select_files',
+        'plugin_select_archive',
+        'plugin_install_selection',
+        'plugin_install_network',
+        'plugin_update',
+        'plugin_check_update',
+        'server_plugin_check_update',
+        'plugin_enable',
+        'preview',
+        'preview_reset',
+        'open_selected',
+      }.contains(operation);
+      final timeout =
+          transfer ||
+              operation == 'server_profile' && fields['expectedOrigin'] != null
+          ? const Duration(seconds: 17)
+          : _timeout;
+      final watch = Stopwatch()..start();
+      Duration remaining() => timeout - watch.elapsed;
+      child.stdin.add(
+        encodeFrame({
+          ...fields,
+          'session': _session,
+          'sequence': sequence,
+          'operation': operation,
+          if (initial != null) 'progress': true,
+        }),
+      );
+      var inlineBytes = 0;
+      for (final bytes in body) {
+        child.stdin.add(bytes);
+        inlineBytes += bytes.length;
+      }
+      // Count native package data only after each complete write. A path
+      // has no byte count here and the CLI reads it independently.
+      final total = inlineBytes + (input?.length ?? 0);
+      void reportInput() {
+        onProgress?.call((
+          stage: PluginStage.reading,
+          received: total - (input?.remaining ?? 0),
+          total: total,
+        ));
+      }
+
+      await child.stdin.flush().timeout(remaining());
+      if (inlineBytes > 0 && operation == 'plugin_select_files') reportInput();
+      Future<void> replyWithBytes(Uint8List? bytes) async {
+        if (generation != _generation) {
+          throw StateError('gui_request_cancelled');
+        }
+        child.stdin.add(
+          (ByteData(4)..setUint32(0, bytes?.length ?? 0)).buffer.asUint8List(),
+        );
+        if (bytes != null) child.stdin.add(bytes);
+        await child.stdin.flush().timeout(remaining());
+      }
+
+      var refused = false;
+      (CliOperationError, StackTrace)? readFailure;
+      late final Map<String, dynamic> response;
+      while (true) {
+        final frame = await reader
+            .read(catalog: operation == 'plugin_list')
+            .timeout(remaining());
+        if (generation != _generation || frame['sequence'] != sequence) {
+          throw const FormatException('gui_response_stale');
+        }
+        if (frame['status'] == 'media_input') {
+          if (media == null || refused) {
+            throw const FormatException('gui_request_invalid');
+          }
+          // A malformed request is a channel failure. A local read failure
+          // declines just this block and drains the final receipt.
+          final read = media.read(frame, remaining() ~/ 2);
+          Uint8List? bytes;
+          try {
+            bytes = await read;
+          } catch (error, stack) {
+            refused = true;
+            readFailure = (
+              error is CliOperationError
+                  ? error
+                  : const CliOperationError('media_input_unavailable'),
+              stack,
             );
-            for (final bytes in body) {
-              child.stdin.add(bytes);
-            }
-            await child.stdin.flush();
-            for (var count = 0; count <= 32; count++) {
-              final frame = await reader.read(
-                catalog: operation == 'plugin_list',
-              );
-              if (generation != _generation || frame['sequence'] != sequence) {
-                throw const FormatException('gui_response_stale');
-              }
-              if (frame['status'] != 'plugin_progress') return frame;
-              final previous = progress;
-              if (previous == null || onProgress == null) {
-                throw const FormatException('gui_progress_invalid');
-              }
-              final next = parsePluginProgress(frame, operation, previous);
-              progress = next;
-              onProgress(next);
-            }
-            throw const FormatException('gui_progress_limit');
-          })().timeout(
-            const {
-                      'plugin_install_network',
-                      'plugin_check_update',
-                      'server_plugin_check_update',
-                    }.contains(operation) ||
-                    (operation == 'server_profile' &&
-                        fields['expectedOrigin'] != null)
-                ? const Duration(seconds: 17)
-                : _timeout,
-          );
+          }
+          try {
+            await replyWithBytes(bytes);
+          } finally {
+            bytes?.fillRange(0, bytes.length, 0);
+          }
+          continue;
+        }
+        if (frame['status'] == 'plugin_input') {
+          final count = frame['bytes'];
+          if (!transfer ||
+              refused ||
+              input == null ||
+              count is! int ||
+              count <= 0 ||
+              count > pluginTransferBytes ||
+              count > input.remaining ||
+              !exactFields(frame, {'sequence', 'status', 'bytes'})) {
+            throw const FormatException('gui_request_invalid');
+          }
+          Uint8List? bytes;
+          try {
+            // Leave time to refuse the block before the CLI's 15s input deadline.
+            bytes = await input.read(
+              count,
+              timeout: const Duration(seconds: 13),
+            );
+          } catch (error, stack) {
+            // Refuse the block and drain the CLI receipt before propagating
+            // the original stack. Provider messages may contain private paths.
+            refused = true;
+            readFailure = (
+              error is CliOperationError
+                  ? error
+                  : const CliOperationError('package_unreadable'),
+              stack,
+            );
+          }
+          try {
+            await replyWithBytes(bytes);
+          } finally {
+            if (bytes != null) input.releaseBlock(bytes);
+          }
+          if (bytes != null) reportInput();
+          watch.reset();
+          continue;
+        }
+        if (frame['status'] == 'plugin_active' &&
+            transfer &&
+            frame.length == 2) {
+          watch.reset();
+          continue;
+        }
+        if (frame['status'] != 'plugin_progress') {
+          if (frame['status'] != 'error' &&
+              (refused || (input?.remaining ?? 0) != 0)) {
+            throw const FormatException('gui_response_stale');
+          }
+          response = frame;
+          break;
+        }
+        if (initial == null || onProgress == null) {
+          throw const FormatException('gui_progress_invalid');
+        }
+        final next = parsePluginProgress(frame, operation, progress);
+        progress = next;
+        onProgress(next);
+      }
       if (generation != _generation) throw StateError('gui_request_cancelled');
       if (response['status'] == 'error') {
         if (!exactFields(response, {'sequence', 'status', 'code'})) {
           throw const FormatException('gui_error_invalid');
         }
-        throw CliOperationError(cliErrorCode(response['code']));
+        final code = cliErrorCode(response['code']);
+        if (readFailure case (final error, final stack)) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        throw CliOperationError(code);
       }
       return response;
     } on CliOperationError {

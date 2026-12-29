@@ -169,7 +169,8 @@ struct DataServer {
 }
 
 impl DataServer {
-    fn new(engine: Engine) -> Self {
+    fn new(application: impl Into<crate::actor::Application>) -> Self {
+        let application = application.into();
         let mut fixture = Fixture::new();
         let (_, unused) = bounded(1, QueueMetrics::default());
         let input = std::mem::replace(&mut fixture.commands, unused);
@@ -180,7 +181,7 @@ impl DataServer {
         let network_metrics = fixture.shared.metrics.clone();
         let actor = thread::spawn(move || {
             crate::actor::run(
-                engine.into(),
+                application,
                 input,
                 commands,
                 shutdown,

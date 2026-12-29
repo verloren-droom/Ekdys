@@ -4,11 +4,11 @@
 
 宿主在调用前完成自身进程／秘密保护，包括禁用并核验core dump、原生凭据及真实插件上下文的选择；只把返回的`exchange`交给该上下文。Node不能作为不可信插件沙箱，插件不得接触本模块、CLI参数、材料、配对根、批准回调或进程能力。受信装配身份不从插件自报字段学习。
 
-本模块从实际模块位置读取`../../../sdk/ts/dist/ekdys-sdk.js`。分发参考装配时保留这三个相对目录及生成的SDK文件；CLI路径和包目录必须由受信调用方显式提供绝对路径，不搜索PATH、编译时源码目录或自动下载。正式安装布局属于后续安装事务，不要求复制整个仓库。
+本模块从实际模块位置读取`../../../sdk/ts/dist/ekdys-sdk.js`。分发时保持目录结构，带上同目录的 SDK 运行模块。CLI路径和包目录必须由受信调用方显式提供绝对路径，不搜索PATH、编译时源码目录或自动下载。正式安装布局属于后续安装事务，不要求复制整个仓库。
 
 ```js
 import { createPeerBinding } from "./peer.mjs";
-import { createPeerClient } from "../../../sdk/ts/dist/ekdys-sdk.js";
+import { peers } from "../../../sdk/ts/dist/ekdys-sdk.js";
 
 // trustedSelection来自宿主自身的当前选择。精确包/对端/CRL摘要须独立确认。
 // 包含cli、packageDir、plugin、packageSha256、mode、address、serverName、
@@ -18,12 +18,16 @@ const binding = createPeerBinding({
   approve: description => trustedConsentUi.confirm(description),
   onReady: value => trustedConnectionUi.ready(value),
 });
-const peer = createPeerClient(binding.exchange);
 try {
+  const { mode, peerSha256, scope } = trustedSelection;
+  const peer = peers.bind(binding.exchange);
   const received = await peer.exchange({ mode, peerSha256, scope, data, signal });
-  // 成功数组由调用方持有，消费后清理；成功不表示远端业务提交。
-  consume(received);
-  received.fill(0);
+  // 交换成功不代表远端业务已提交。调用方负责清理接收到的字节。
+  try {
+    await consume(received);
+  } finally {
+    received.fill(0);
+  }
 } finally {
   await binding.close();
 }

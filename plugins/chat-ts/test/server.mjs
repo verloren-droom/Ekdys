@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { SMALL_WIDGET_ATTACHMENT_BYTES, WIDGET_ATTACHMENT_PART_CHARS } from "@ekdys/plugin-sdk";
 import { loadHandler } from "./bundle.mjs";
 
 function checkDirectoryPages(handle, request, caller, groupId, group) {
@@ -525,7 +526,22 @@ export function checkAccountDeletion(source) {
   assert.deepEqual(moderation.terms, ["spam"]);
 
   const small = { ...file, parts: ["YWJj"], sender: alice, token: token(5), startedAt: now };
-  assert.deepEqual(erase("attachment:" + groupKey + ":1", small), { operation: "delete" });
+  const eraseSmall = value => erase("attachment:" + groupKey + ":1", value);
+  assert.deepEqual(eraseSmall({ cancelled: true }), { operation: "keep" });
+  assert.deepEqual(eraseSmall(small), { operation: "delete" });
+  for (const invalid of [
+    { parts: undefined }, { parts: [] }, { parts: "YWJj" }, { name: "../file.txt" },
+    { sha256: "z".repeat(64) }, { extra: true },
+  ]) assert.throws(() => eraseSmall({ ...small, ...invalid }), /chat_request_invalid/u);
+  assert.throws(() => eraseSmall({ ...small, parts: ["YWJj", "YWJj"] }), /invalid_attachment_page/u);
+  const firstPart = "A".repeat(WIDGET_ATTACHMENT_PART_CHARS);
+  const partial = { ...file, bytes: WIDGET_ATTACHMENT_PART_CHARS / 4 * 3 + 1, parts: [firstPart] };
+  const withLast = last => ({ ...small, batch: { count: 2, files: [last] } });
+  assert.deepEqual(eraseSmall(withLast(partial)), { operation: "delete" });
+  assert.deepEqual(eraseSmall(withLast({ ...partial, parts: [firstPart, "AQ=="] })), { operation: "delete" });
+  assert.throws(() => eraseSmall(withLast({ ...partial, parts: [firstPart, "AB=="] })), /invalid_attachment_page/u);
+  assert.throws(() => eraseSmall(withLast({ ...partial, bytes: SMALL_WIDGET_ATTACHMENT_BYTES + 1 })), /chat_request_invalid/u);
+  assert.throws(() => eraseSmall({ ...withLast(partial), ...partial }), /chat_request_invalid/u);
   assert.deepEqual(erase("attachment:" + groupKey + ":2", { ...small, sender: bob }), { operation: "keep" });
   const pairKey = BigInt("0x" + alice + bob).toString(36);
   assert.deepEqual(erase("attachment:" + pairKey + ":1", small), { operation: "delete" });
@@ -689,6 +705,11 @@ export function checkAttachmentDelivery(source, bytes, jpeg, clips) {
   assert.throws(() => call(b, "attachment_append", { ...fields, bytes: fields.bytes - 1 }));
   assert.throws(() => call(b, "attachment_append", { ...fields, name: "../brief.json" }));
   assert.throws(() => call(b, "attachment_append", { ...fields, name: "brief.exe" }));
+  assert.throws(() => call(b, "attachment_append", { ...fields, sha256: "z".repeat(64) }));
+  assert.throws(() => call(b, "attachment_append", { ...fields, extra: true }));
+  assert.throws(() => call(b, "attachment_append", {
+    ...fields, bytes: SMALL_WIDGET_ATTACHMENT_BYTES + 1, data: "A".repeat(WIDGET_ATTACHMENT_PART_CHARS),
+  }));
   assert.equal(call(b, "attachment_append", fields).status, "staged");
   records.set("moderation", JSON.stringify({ terms: [], muted: [], formats: ["png"] }));
   assert.equal(call(b, "attachment_send", { slot: 2, token: fileToken }).status, "format_disabled");

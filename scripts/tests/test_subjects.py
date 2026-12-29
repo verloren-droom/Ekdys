@@ -235,6 +235,41 @@ class SubjectFlowTests(unittest.TestCase):
                 server.approve("approve extension read", allow=True)
         self.assertEqual(replies[-1], ("yes", "control_rejected policy_denied"))
 
+    def test_startup_roster_assigns_every_session_its_own_floor(self):
+        self.lan_address = server_fixture.default_lan_address()
+        for count in (1, 3):
+            with self.subTest(subjects=count), tempfile.TemporaryDirectory(prefix="ekdys-roster-") as temporary:
+                directory = Path(temporary)
+                server_fixture.certificates(directory, self.lan_address)
+                context = ssl.create_default_context(cafile=str(directory / "ca.pem"))
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
+                entries = [(f"subject:member-{i}", secrets.token_hex(32)) for i in range(count)]
+                configuration = self.create_configuration(entries, secrets.token_bytes(32))
+                server = self.start_server(directory, configuration)
+                process = server.process
+                try:
+                    with ExitStack() as owners:
+                        sockets = []
+                        for _, token in entries:
+                            cookie = server_client.login(server.origin, context, token)
+                            client = server_client.WebSocket(server.origin, context, cookie)
+                            owners.callback(client.close)
+                            self.assertEqual(client.snapshot["requestFloor"], 0)
+                            sockets.append(client)
+                        for index, (subject, _) in enumerate(entries):
+                            sender = sockets[index]
+                            self.send_and_observe(sender, None, subject, "synthetic roster input", 0)
+                            for other, client in enumerate(sockets):
+                                if client is not sender:
+                                    snapshot = client.receive_snapshot()
+                                    self.assertEqual(snapshot["view"], sender.snapshot["view"])
+                                self.assertEqual(client.snapshot["requestFloor"], int(other <= index))
+                    self.assertEqual(server.metrics()["accepted"], count)
+                    server.shutdown()
+                finally:
+                    server.close()
+                self.assert_stopped(server, process)
+
     def test_signed_capability_ceiling_revokes_extension_without_disrupting_sessions_and_survives_restart(self):
         for executable in (SERVER, WORKER):
             self.assertTrue(executable.is_file(), "build current workspace before this real TLS journey")
@@ -663,6 +698,9 @@ class SubjectFlowTests(unittest.TestCase):
                 for configuration, error in (
                     (changed_credential, "credential_update_not_restrictive"),
                     (changed_subject, "credential_subjects_changed"),
+                    (signed([(alice, None)]), "credential_subjects_changed"),
+                    (signed([(alice, None), (bob, bob_token), ("subject:carol", None)]),
+                     "credential_subjects_changed"),
                     (changed_administrator, "credential_administrator_changed"),
                 ):
                     publish(configuration)

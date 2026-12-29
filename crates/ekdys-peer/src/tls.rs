@@ -46,29 +46,12 @@ impl<'a, 'b> Stream<'a, 'b> {
         self.connection
             .complete_io(&mut self.socket)
             .map_err(|_| "peer_tls_rejected")?;
+        if self.connection.alpn_protocol()
+            != Some(super::transport_protocol(self.control.is_live()))
+        {
+            return Err("peer_protocol_rejected");
+        }
         self.control.check()
-    }
-    pub(super) fn live_directory(&self) -> bool {
-        matches!(
-            self.connection.alpn_protocol(),
-            Some(
-                super::password_transport::LIVE_DIRECTORY_ALPN
-                    | super::password_transport::LIVE_CONNECTIONS_ALPN
-                    | super::password_transport::LIVE_ATTACHMENTS_ALPN
-            )
-        )
-    }
-    pub(super) fn live_connections(&self) -> bool {
-        matches!(
-            self.connection.alpn_protocol(),
-            Some(
-                super::password_transport::LIVE_CONNECTIONS_ALPN
-                    | super::password_transport::LIVE_ATTACHMENTS_ALPN
-            )
-        )
-    }
-    pub(super) fn live_attachments(&self) -> bool {
-        self.connection.alpn_protocol() == Some(super::password_transport::LIVE_ATTACHMENTS_ALPN)
     }
     pub(super) fn account_binding(&self) -> Result<[u8; 32], &'static str> {
         self.connection
@@ -114,11 +97,7 @@ fn valid_transport(connection: &Connection) -> bool {
         && connection.protocol_version() == Some(ProtocolVersion::TLSv1_3)
         && matches!(
             connection.alpn_protocol(),
-            Some(
-                ALPN | super::password_transport::LIVE_DIRECTORY_ALPN
-                    | super::password_transport::LIVE_CONNECTIONS_ALPN
-                    | super::password_transport::LIVE_ATTACHMENTS_ALPN
-            )
+            Some(ALPN | super::account::live::ALPN)
         )
 }
 impl Read for Stream<'_, '_> {

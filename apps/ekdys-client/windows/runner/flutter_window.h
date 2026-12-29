@@ -42,7 +42,7 @@ class FlutterWindow final : public Win32Window, private flutter::PluginRegistry 
   std::shared_ptr<WorkspaceWindows> workspaces_;
   std::unique_ptr<SidebarButton> sidebar_;
   std::unique_ptr<AccountWindow> account_;
-  std::unique_ptr<DesktopTray> tray_;
+  std::shared_ptr<DesktopTray> tray_;
   ReviewDocument review_document_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
   std::unique_ptr<KeyboardPresence> keyboard_;

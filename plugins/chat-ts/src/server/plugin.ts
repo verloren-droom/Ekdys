@@ -1,6 +1,7 @@
 import { readAttachmentPart } from "./attachments.js";
 import {
   parseJsonValue,
+  plugins,
   utf8Bytes,
   type AppInput,
   type AppOutput,
@@ -146,4 +147,4 @@ function handle(input: AppInput | DataInput | AccountDeletionInput) {
   } satisfies AppOutput;
 }
 
-Object.assign(globalThis, { handle });
+plugins.register(handle);

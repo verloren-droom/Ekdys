@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import { API_VERSION, MANIFEST_VERSION } from "../dist/ekdys-sdk.js";
+import { checkDestination, publish } from "../tools/export.mjs";
 
 const tool = fileURLToPath(new URL("../dist/ekdys-plugin.mjs", import.meta.url));
 
@@ -30,9 +31,10 @@ test("the bundled CLI initializes, builds and packs an npm project without exter
   assert.equal(project.type, "module");
   assert.equal(project.main, metadata.main);
   assert.equal(project.scripts.dev, metadata.scripts.dev);
+  assert.equal(project.scripts.check, "ekdys-plugin check");
   assert.equal(project.scripts.build, "ekdys-plugin build --replace");
 
-  await writeFile(join(cwd, "src/client/plugin.ts"), "globalThis.handle = (): string => 'hello';");
+  await writeFile(join(cwd, "src/client/plugin.ts"), "Object.assign(globalThis, { handle: (): string => 'hello' });");
   run("build");
   const target = join(cwd, "dist/dev.example.notes-v1.2.0/client");
   const manifest = JSON.parse(await readFile(join(target, "plugin.json")));
@@ -91,6 +93,31 @@ test("the bundled CLI initializes, builds and packs an npm project without exter
   }
 });
 
+test("a late build cannot retire a concurrent output or undeclared resource pack", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "ekdys-concurrent-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const run = (...args) => execFileSync(process.execPath, [tool, ...args], { cwd, stdio: "pipe" });
+  run("init", "--name", "dev.example.race");
+  const output = join(cwd, "out");
+  const source = join(cwd, "src/client/plugin.ts");
+  await writeFile(source, "Object.assign(globalThis, { handle: () => 1 });");
+  run("build", "--output", output);
+  const first = await checkDestination(cwd, output, true);
+  await assert.rejects(publish(output, first, async () => {
+    await writeFile(source, "Object.assign(globalThis, { handle: () => 2 });");
+    run("build", "--output", output, "--replace");
+  }), /Build output changed/u);
+  const script = join(output, "client/plugin.js");
+  assert.match(await readFile(script, "utf8"), /2/u);
+
+  const second = await checkDestination(cwd, output, true);
+  const unrelated = join(output, "client/resources-999.bin");
+  await assert.rejects(publish(output, second, () => writeFile(unrelated, "user data")), /previous plugin build/u);
+  assert.equal(await readFile(unrelated, "utf8"), "user data");
+  assert.match(await readFile(script, "utf8"), /2/u);
+  assert.deepEqual((await readdir(cwd)).filter(name => name.startsWith(".ekdys-plugin-")), []);
+});
+
 test("pack compresses repetitive resources within the host expansion budget", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "ekdys-archive-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -130,43 +157,82 @@ test("production bundles preserve reflective calls and trim only statically unus
     globalThis.registered = true;
   `);
   await writeFile(join(source, "preview.js"), 'globalThis.handle = () => "preview-only";');
-  const files = ["dynamic.txt", "logo.png", "static.txt"];
+  const files = ["clip.m4a", "dynamic.txt", "intro.mp4", "logo.png", "static.txt"];
   for (const name of files) await writeFile(join(source, "resources", name), name);
   async function build(code, expected) {
     await writeFile(join(source, "plugin.js"), code);
     run("build", "--replace");
     const manifest = JSON.parse(await readFile(join(target, "plugin.json")));
     assert.deepEqual(manifest.resources.map(item => item.name), expected);
-    assert.equal(await readFile(join(target, "resources.bin"), "utf8"), expected.join(""));
+    assert.equal(await readFile(join(target, "resources-0.bin"), "utf8"), expected.join(""));
     const script = await readFile(join(target, "plugin.js"), "utf8");
     assert.doesNotMatch(script, /unused-export|preview-only|sourceMappingURL/u);
-    const context = { __ekdysResources: { readText: name => expected.includes(name) ? name : null } };
+    const context = { __ekdysResources: { load: (name, options) => options.type === "text" && expected.includes(name) ? name : null } };
     runInNewContext(script, context);
     return context;
   }
+  const widget = await build(`import { widgets } from "@ekdys/plugin-sdk";
+    widgets.register(({ state, event }) => event
+      ? { actionRejected: true }
+      : { state, view: { text: "Ready", actions: [] } });`, ["logo.png"]);
+  const input = { widgetVersion: 1, state: null, event: null, granted: [] };
+  assert.deepEqual(JSON.parse(JSON.stringify(widget.handle(input))), {
+    capability: "host.echo", payload: { widgetVersion: 1, state: null, view: { text: "Ready", actions: [] } },
+  });
+  assert.equal(widget.handle({ ...input, event: { action: "reject" } }).payload.actionRejected, true);
+  assert.throws(() => widget.handle({ ...input, widgetVersion: 0 }), /invalid_widget/u);
+  const unrelated = /peer_exchange_unknown|record_upload_unknown|clipboard_write_unknown|media_plugin_selection_invalid|invalid_manifest|__ekdysResources/u;
+  assert.doesNotMatch(await readFile(join(target, "plugin.js"), "utf8"), unrelated);
+  const storage = await build(`import { storage } from "@ekdys/plugin-sdk";
+    globalThis.request = storage.request;`, ["logo.png"]);
+  const selection = { id: 1, revision: 1, inputRevision: 1, action: "read", value: "" };
+  assert.deepEqual(JSON.parse(storage.request(selection)), { version: 1, kind: "data", ...selection });
+  const script = await readFile(join(target, "plugin.js"), "utf8");
+  assert.doesNotMatch(script, unrelated);
+  assert.doesNotMatch(script, /invalid_widget|record_download_failed|invalid_upload_request/u);
+
   const fixed = `import { resources as data } from "@ekdys/plugin-sdk";
-    globalThis.fixed = () => data.readText("static.txt");`;
+    globalThis.fixed = () => data.load("static.txt", { type: "text" });`;
+  const player = await build(`import { media, widgets } from "@ekdys/plugin-sdk";
+    widgets.register(({ state }) => ({ state, view: { text: "", actions: [], media: media.player("intro.mp4") } }));`,
+    ["intro.mp4", "logo.png"]);
+  assert.equal(player.handle(input).payload.view.media.resource, "intro.mp4");
+  assert.doesNotMatch(await readFile(join(target, "plugin.js"), "utf8"), /__ekdysResources|mediaVersion/u);
+  const playerAlias = `import { media as audio } from "@ekdys/plugin-sdk";
+    globalThis.listen = () => audio.player("clip.m4a");`;
+  await build(fixed + playerAlias, ["clip.m4a", "logo.png", "static.txt"]);
+  const serverPreview = `import { media } from "@ekdys/plugin-sdk";
+    globalThis.select = () => media.preview({ record: "clip.m4a", revision: "1", profile: "pcm" });
+    globalThis.parse = media.parsePreview;`;
+  await build(serverPreview, ["logo.png"]);
+  await build(fixed + serverPreview, ["logo.png", "static.txt"]);
+  await build(fixed + serverPreview + "const { preview: select } = media; globalThis.selectAgain = select;",
+    ["logo.png", "static.txt"]);
+  await build(playerAlias + "globalThis.dynamic = file => audio.player(file);", files);
+  await build(playerAlias + "globalThis.escaped = audio.player;", files);
   const direct = await build(fixed, ["logo.png", "static.txt"]);
   assert.equal(direct.fixed(), "static.txt");
+  await build(fixed + "globalThis.size = () => data.size('static.txt');", ["logo.png", "static.txt"]);
+  await build(fixed + "globalThis.part = file => data.load('static.txt', { length: data.size(file) ?? 1 });", files);
   const reflected = await build(fixed + `
     import { FastAction, ShowPage } from "commands";
     const handlers = { FastAction, ShowPage };
     globalThis.handle = (key, method, file) => [
-      Reflect.get(handlers, key).name, handlers.FastAction(), Reflect.get(data, method)(file)
+      Reflect.get(handlers, key).name, handlers.FastAction(), Reflect.get(data, method)(file, { type: "text" })
     ];
   `, files);
   assert.equal(reflected.registered, true);
   for (const key of ["FastAction", "ShowPage"]) {
-    assert.deepEqual([...reflected.handle(key, "readText", "dynamic.txt")], [key, "called", "dynamic.txt"]);
+    assert.deepEqual([...reflected.handle(key, "load", "dynamic.txt")], [key, "called", "dynamic.txt"]);
   }
   const dynamic = await build(fixed + `
-    globalThis.handle = async file => (await import("@ekdys/plugin-sdk")).resources.readText(file);
+    globalThis.handle = async file => (await import("@ekdys/plugin-sdk")).resources.load(file, { type: "text" });
   `, files);
   assert.equal(await dynamic.handle("dynamic.txt"), "dynamic.txt");
   await writeFile(join(source, "reader.js"), 'export { resources as reader } from "@ekdys/plugin-sdk";');
   const indirect = await build(fixed + `
     import { reader } from "./reader.js";
-    globalThis.handle = name => reader.readText(name);
+    globalThis.handle = name => reader.load(name, { type: "text" });
   `, files);
   assert.equal(indirect.handle("dynamic.txt"), "dynamic.txt");
   await build("globalThis.handle = () => true;", ["logo.png"]);

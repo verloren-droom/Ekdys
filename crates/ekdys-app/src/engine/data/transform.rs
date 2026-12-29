@@ -179,7 +179,6 @@ impl Engine {
         if limit.as_ref().map(|current| current.bytes) != pending.file_limit {
             return Err("file_transfer_policy_changed");
         }
-        let current = || control.map_or(Ok(()), RequestControl::check_commit);
         let outcome = if let Some(value) = output.value {
             let write = store.begin_write(
                 &self.host,
@@ -188,7 +187,7 @@ impl Engine {
                 value.as_bytes(),
                 ekdys_storage::Compression::Disabled,
             )?;
-            let revision = commit_write(write, &self.host, application, app_ticket, current)?;
+            let revision = commit_write(write, &self.host, application, app_ticket, control)?;
             Outcome::Committed {
                 operation: "transform",
                 revision: revision.to_string(),
@@ -198,7 +197,7 @@ impl Engine {
             self.host
                 .validate_call(application, app_ticket, Capability::AppHandle)
                 .map_err(|error| error.code())?;
-            current()?;
+            control.map_or(Ok(()), RequestControl::check_commit)?;
             Outcome::Read {
                 operation: "transform",
                 revision: pending.revision.map(|revision| revision.to_string()),

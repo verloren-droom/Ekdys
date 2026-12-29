@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { parseEventView } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { events } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 
 async function loadChatFixture() {
   const script = await readFile(new URL("../chat-ts/plugin.js", import.meta.url), "utf8");
@@ -18,7 +18,7 @@ async function loadChatFixture() {
 test("synthetic chat retains bounded state and discloses the reply identity", async () => {
   const invoke = await loadChatFixture();
   let output = invoke({eventVersion:1,state:null,event:null});
-  parseEventView(JSON.stringify(output.view));
+  events.parseView(JSON.stringify(output.view));
   assert.equal(output.view.inputBinding, "declaration", "chat explicitly declares append input independent of its list");
   for (let n=1;n<=40;n++) {
     output = invoke({eventVersion:1,state:output.state,event:{id:n,source:"subject:1",object:"main",kind:"input",action:"send",value:"synthetic",depth:0,causation:null}});
@@ -42,7 +42,7 @@ test("synthetic chat retains sixteen full escaped messages and recovers from dom
       "the real host owns public input admission; this VM fixture supplies admitted inputs");
     const next = invoke({eventVersion:1,state:output.state,event:{id:++eventId,source,
       object:"main",kind:"input",action:"send",value,depth:0,causation:null}});
-    parseEventView(JSON.stringify(next.view));
+    events.parseView(JSON.stringify(next.view));
     assert.ok(bytes(next.state) <= 20_480);
     assert.ok(bytes(next.view) <= 20_480);
     assert.ok(bytes(next) <= 45_056);

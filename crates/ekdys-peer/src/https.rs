@@ -3,8 +3,9 @@
 pub trait Control {
     fn deadline(&self) -> Instant;
     fn check(&self) -> Result<(), &'static str>;
-    /// Fixed-length payload bytes, after HTTP framing and before final EOF validation.
-    fn body_progress(&self, _received: usize, _total: usize) -> Result<(), &'static str> {
+    /// Positive reads of the selected body, before final EOF validation.
+    /// Only the consumer knows the aggregate size and reporting cadence.
+    fn body_progress(&self, _received: usize, _length: Option<usize>) -> Result<(), &'static str> {
         Ok(())
     }
     fn before_request(&self) -> Result<(), &'static str> {
@@ -33,8 +34,8 @@ use zeroize::Zeroizing;
 mod framing;
 #[cfg(test)]
 use framing::HEADER_LIMIT;
-pub use framing::read_body;
 use framing::read_response_mode;
+pub use framing::{Body, read_body};
 
 pub fn configuration(bytes: &[u8], crls: Option<&[u8]>) -> Result<Arc<ClientConfig>, &'static str> {
     if bytes.is_empty() || bytes.len() > 65536 {
@@ -399,22 +400,54 @@ pub fn github_asset_path(location: &str) -> Option<&str> {
     }
     Some(&location["https://release-assets.githubusercontent.com".len()..])
 }
-pub enum Response {
-    Body(Vec<u8>),
+pub enum Response<T = Vec<u8>> {
+    Body(T),
     Redirect(String),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Strict,
+    Json,
     GithubMetadata,
     GithubAsset,
 }
+/// Stream a fixed-length public download or a GitHub asset with a known size.
+/// Only the asset request may return a redirect. No callback observes its body.
+pub fn download<T>(
+    request: Request<'_>,
+    config: &Arc<ClientConfig>,
+    control: &dyn Control,
+    github_asset: bool,
+    receive: impl FnOnce(&mut Body<'_>) -> Result<T, &'static str>,
+) -> Result<Response<T>, &'static str> {
+    let mode = if github_asset {
+        Mode::GithubAsset
+    } else {
+        Mode::Strict
+    };
+    send_get(request, config, control, mode, |stream, max| {
+        framing::read_get(stream, max, control, mode, receive)
+    })
+}
+
 fn transfer(
     request: Request<'_>,
     config: &Arc<ClientConfig>,
     control: &dyn Control,
     mode: Mode,
 ) -> Result<Response, &'static str> {
+    send_get(request, config, control, mode, |stream, max| {
+        read_response_mode(stream, max, control, mode)
+    })
+}
+
+fn send_get<T>(
+    request: Request<'_>,
+    config: &Arc<ClientConfig>,
+    control: &dyn Control,
+    mode: Mode,
+    read: impl FnOnce(&mut dyn Read, usize) -> Result<Response<T>, &'static str>,
+) -> Result<Response<T>, &'static str> {
     let Request {
         host,
         authority,
@@ -437,7 +470,7 @@ fn transfer(
         )?;
         control.before_request()?;
         let accept = match mode {
-            Mode::Strict => "",
+            Mode::Strict | Mode::Json => "",
             Mode::GithubMetadata => "Accept: application/vnd.github+json\r\n",
             Mode::GithubAsset => "Accept: application/octet-stream\r\n",
         };
@@ -449,7 +482,7 @@ fn transfer(
             .write_all(request.as_bytes())
             .and_then(|()| stream.flush())
             .map_err(|_| "https_tls_failed")?;
-        read_response_mode(&mut stream, max, control, mode)
+        read(&mut stream, max)
     })();
     // Preserve cancellation and the original deadline as observable outcomes.
     control.check()?;

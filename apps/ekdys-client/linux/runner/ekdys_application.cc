@@ -98,7 +98,14 @@ static void ekdys_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
-  if (!self->plugin_preview) register_sidebar_button(window, view);
+  if (!self->plugin_preview) {
+    register_sidebar_button(window, view);
+    // FlView consumes delete-event when realized. A connected tray must get
+    // the first chance to hide the window and leave normal exit to Flutter.
+    delete self->tray;
+    self->tray = new DesktopTray(
+        window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);
+  }
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
@@ -121,12 +128,11 @@ static void ekdys_application_activate(GApplication* application) {
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   g_autoptr(FlMethodChannel) client = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "app.ekdys/client", FL_METHOD_CODEC(codec));
-  start_client_notifications(application);
+  start_client_notifications(window);
   register_file_drop(view);
   register_workspace_windows(window, view);
   register_attachment_clipboard(client, window, [](GtkWindow* window, FlMethodCall* call) {
-    auto* app = window ? gtk_window_get_application(window) : nullptr;
-    if (handle_client_notification(app ? G_APPLICATION(app) : nullptr, call)) return;
+    if (handle_client_notification(window, call)) return;
     if (g_str_equal(fl_method_call_get_name(call), "reviewedDocumentMode")) {
       g_autoptr(FlValue) mode = fl_value_new_string("local");
       fl_method_call_respond_success(call, mode, nullptr);
@@ -161,8 +167,6 @@ static void ekdys_application_activate(GApplication* application) {
   register_local_media(view);
 #endif
   register_device_access(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
-  delete self->tray;
-  self->tray = new DesktopTray(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)), logo);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

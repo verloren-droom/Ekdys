@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, bundle } from "./build-tools.mjs";
+import { compile, bundle, runtimeFiles } from "./build-tools.mjs";
+import { withCleanup } from "./tools/errors.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
 const cache = join(root, ".build");
 const receipt = join(cache, "sdk.sha256");
-const outputs = ["dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs"];
+const outputs = [...runtimeFiles, "dist/ekdys-sdk.js", "dist/ekdys-sdk.d.ts", "dist/ekdys-plugin.mjs"];
 
 async function fingerprint(directory, files) {
   const hash = createHash("sha256");
@@ -43,15 +44,14 @@ async function compileSdk(directory) {
   const generated = join(directory, "sdk");
   const dist = join(directory, "dist");
   await mkdir(dist);
-  compile("tsconfig.json", ["--outDir", generated]);
-  await bundle({ cwd: directory, input: join(generated, "index.js") }, {
-    file: join(dist, "ekdys-sdk.js"), format: "es", sourcemap: false, comments: { jsdoc: false },
-  });
+  // Preserve ESM namespace imports until the plugin build knows which methods are used.
+  await compile(join(root, "tsconfig.json"), { args: ["--outDir", dist, "--declarationDir", generated, "--removeComments"] });
+  await rename(join(dist, "index.js"), join(dist, "ekdys-sdk.js"));
   const declarations = join(dist, "ekdys-sdk.d.ts");
   await bundle({
     cwd: directory, input: join(generated, "index.d.ts"),
     plugins: [dts({ dtsOnly: true, generator: "oxc", tsconfig: false })],
-  }, { file: declarations, format: "es", sourcemap: false });
+  }, { file: declarations, format: "es", sourcemap: false, codeSplitting: false });
   // Declaration bundling drops the transfer APIs' AbortSignal lib directive.
   await writeFile(declarations, '/// <reference lib="dom" />\n' + await readFile(declarations, "utf8"));
   const command = join(dist, "ekdys-plugin.mjs");
@@ -69,7 +69,7 @@ export async function buildSdk({ ifNeeded = false } = {}) {
   if (ifNeeded && await current(inputs)) return;
   await mkdir(cache, { recursive: true });
   const directory = await mkdtemp(join(cache, "sdk-"));
-  try {
+  await withCleanup(async () => {
     await compileSdk(directory);
     const result = inputs + "\n" + await fingerprint(directory, outputs);
     if (inputs !== await sources()) throw new Error("SDK sources changed during compilation");
@@ -79,9 +79,7 @@ export async function buildSdk({ ifNeeded = false } = {}) {
     await writeFile(staged, result);
     await rename(staged, receipt);
     if (!await current(inputs)) throw new Error("SDK outputs changed during publication");
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  }, () => rm(directory, { recursive: true, force: true }));
 }
 
 if (import.meta.main) {

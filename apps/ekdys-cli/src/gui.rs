@@ -5,6 +5,8 @@ mod approvals;
 #[cfg(unix)]
 pub use approvals::SharedDecisions;
 mod device;
+mod media;
+use media::MediaRead;
 mod preview;
 use crate::plugin_library as library;
 pub use preview::run_preview;
@@ -22,20 +24,23 @@ use crate::{
 };
 use ekdys_core::{Capability, Consent, Host, MAX_MANIFEST_BYTES, Manifest};
 use ekdys_executor::{Cancellation, ExecutionReport, WorkerCommand};
-use ekdys_package::{MAX_ARCHIVE_BYTES, MAX_SOURCE_BYTES, Package, source::Origin};
+use ekdys_package::{HashedPayload, MAX_EXACT_BYTES, MAX_SOURCE_BYTES, Package, source::Origin};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
+const SELECTION_LIFETIME: Duration = Duration::from_secs(300);
 const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(60);
 const WIDGET_LIFETIME: Duration = Duration::from_secs(30 * 60);
+const RENEW_BEFORE: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
+const MAX_SEQUENCE: u64 = ekdys_core::MAX_SAFE_INTEGER;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -50,6 +55,8 @@ pub struct WidgetConsent {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WidgetAction {
     widget_id: u64,
+    #[serde(default)]
+    background: bool,
     revision: u64,
     action: String,
     #[serde(default, deserialize_with = "optional_string")]
@@ -72,7 +79,10 @@ enum Operation {
         manifest_bytes: usize,
         source_bytes: usize,
         resource_bytes: usize,
-        reset: bool,
+        locale: String,
+    },
+    PreviewReset {
+        widget_id: u64,
         locale: String,
     },
     PreviewCommand {
@@ -90,7 +100,10 @@ enum Operation {
         #[serde(rename = "resourceBytes", default)]
         resource_bytes: usize,
     },
-    PluginList {},
+    PluginList {
+        #[serde(default, deserialize_with = "present_object")]
+        cursor: Option<library::ListCursor>,
+    },
     PluginLogo {
         sha256: String,
     },
@@ -105,9 +118,12 @@ enum Operation {
         kind: library::StorageKind,
     },
     PluginSelectLocal {
-        directory: String,
+        path: String,
+        archive: bool,
+        sha256: Option<String>,
     },
     PluginSelectFiles {
+        sha256: Option<String>,
         manifest_bytes: usize,
         source_bytes: usize,
         #[serde(default)]
@@ -164,6 +180,8 @@ enum Operation {
     },
     Consent(WidgetConsent),
     Action(WidgetAction),
+    MediaRead(MediaRead),
+    MediaInspect(media::MediaInspect),
     Revoke {
         widget_id: u64,
     },
@@ -204,11 +222,12 @@ fn request(text: &str, session: &str, sequence: u64) -> Result<(Operation, bool)
 
 struct Runtime<'a> {
     host: Host,
-    package: Package,
+    package: Arc<Package>,
     worker: &'a Path,
     id: u64,
     deadline: Instant,
     widget: Option<WidgetSession>,
+    media: Option<(u64, crate::host::media::MediaInfo)>,
     installed: bool,
     remembered: bool,
     selected: Vec<Capability>,
@@ -246,11 +265,12 @@ fn validate_selection(manifest: &Manifest, selected: &[Capability]) -> Result<()
 
 impl<'a> Runtime<'a> {
     fn new(
-        package: Package,
+        package: impl Into<Arc<Package>>,
         worker: &'a Path,
         id: u64,
         installed: bool,
     ) -> Result<Self, CallError> {
+        let package = package.into();
         let manifest = package.manifest();
         if !supports_widget(manifest) {
             return Err("gui_widget_capabilities_unsupported".into());
@@ -265,6 +285,7 @@ impl<'a> Runtime<'a> {
             id,
             deadline: Instant::now() + CONFIRMATION_TIMEOUT,
             widget: None,
+            media: None,
             installed,
             remembered: false,
             selected: Vec::new(),
@@ -285,6 +306,64 @@ impl<'a> Runtime<'a> {
         } else {
             Ok(())
         }
+    }
+
+    fn check_grant(
+        &self,
+        read: impl FnOnce(&[u8; 32]) -> Result<Option<Vec<Capability>>, &'static str>,
+    ) -> Result<Option<Vec<Capability>>, &'static str> {
+        let selected = if self.remembered {
+            let selected = read(self.package.sha256())?;
+            if selected.as_deref() != Some(&self.selected) {
+                return Err("gui_permission_state_changed");
+            }
+            selected
+        } else {
+            None
+        };
+        // A protected read can block past the original deadline.
+        self.current().map_err(|error| error.code())?;
+        Ok(selected)
+    }
+
+    fn maintenance_at(&self) -> Instant {
+        if !self.remembered {
+            return self.deadline;
+        }
+        let renewal = self
+            .deadline
+            .checked_sub(RENEW_BEFORE)
+            .unwrap_or(self.deadline);
+        // Renewal rotates the host generation. A pending action and its device
+        // permit must finish under the original generation and deadline.
+        self.pending_device
+            .as_ref()
+            .map_or(renewal, |pending| renewal.max(pending.deadline))
+    }
+
+    fn refresh_local(
+        &mut self,
+        store: Option<&impl ApprovalStore>,
+        now: Instant,
+    ) -> Result<(), CallError> {
+        let selected = self
+            .check_grant(|digest| store.ok_or("gui_permission_state_unavailable")?.get(digest))?;
+        if let Some(selected) = selected
+            && now >= self.maintenance_at()
+        {
+            self.pending_device = None;
+            self.widget
+                .as_ref()
+                .ok_or("gui_widget_unavailable")?
+                .snapshot(&self.host)?;
+            self.current()?;
+            self.grant(&selected, Instant::now() + WIDGET_LIFETIME)?;
+            self.widget
+                .as_mut()
+                .ok_or("gui_widget_unavailable")?
+                .renew_authorization(&self.host)?;
+        }
+        Ok(())
     }
 
     fn evaluate(&self, input: &str) -> Result<String, CallError> {
@@ -309,16 +388,25 @@ impl<'a> Runtime<'a> {
 
     fn action_with(
         &mut self,
-        revision: u64,
-        action: &str,
-        value: Option<String>,
-        quote: Option<QuoteSelection>,
-        device: Option<device::Reply>,
+        request: WidgetAction,
         evaluate: impl FnOnce(&Self, &str) -> Result<String, CallError>,
     ) -> Result<Value, CallError> {
+        let WidgetAction {
+            revision,
+            action,
+            value,
+            quote,
+            device,
+            background,
+            ..
+        } = request;
+        let action = action.as_str();
         self.current()?;
         let mut widget = self.widget.take().ok_or("gui_widget_unavailable")?;
-        let pending = self.pending_device.take();
+        let pending = self
+            .pending_device
+            .take()
+            .filter(|p| p.background == background);
         let result = (|| {
             if let Some(reply) = device.as_ref().filter(|r| r.system_allowed()) {
                 widget.snapshot(&self.host)?;
@@ -404,7 +492,7 @@ impl<'a> Runtime<'a> {
                         https.map(str::to_owned)
                     };
                     return self
-                        .start_device(revision, action, capability, ticket, text)
+                        .start_device(revision, action, capability, ticket, text, background)
                         .map(Some);
                 }
             }
@@ -527,6 +615,7 @@ impl ApprovalStore for SharedDecisions<'_> {
 
 struct LocalSelection {
     sequence: u64,
+    expires: Instant,
     package: Package,
     archive: Option<String>,
 }
@@ -583,6 +672,29 @@ fn forget_package_permissions(
 }
 
 impl<D: ApprovalStore> Connection<'_, D> {
+    fn release_expired(&mut self, now: Instant) -> Option<Instant> {
+        self.approvals.retain(|_, (_, deadline)| *deadline > now);
+        self.update.take_if(|candidate| candidate.expires <= now);
+        let retain = |runtime: &mut Runtime<'_>| {
+            if now >= runtime.deadline {
+                return false;
+            }
+            if now < runtime.maintenance_at() {
+                return true;
+            }
+            runtime.refresh_local(self.remembered.as_ref(), now).is_ok()
+        };
+        self.active.take_if(|runtime| !retain(runtime));
+        self.windows.retain(|_, runtime| retain(runtime));
+        self.active
+            .iter()
+            .chain(self.windows.values())
+            .map(Runtime::maintenance_at)
+            .chain(self.update.iter().map(|candidate| candidate.expires))
+            .chain(self.approvals.values().map(|(_, deadline)| *deadline))
+            .min()
+    }
+
     fn library(&self) -> Result<&library::Library, &'static str> {
         self.library.as_ref().ok_or("plugin_library_unavailable")
     }
@@ -666,6 +778,9 @@ impl<D: ApprovalStore> Connection<'_, D> {
                 cache_bytes += candidate.package.byte_len() as u64;
             }
         }
+        if data_bytes + cache_bytes + package_bytes as u64 > ekdys_core::MAX_SAFE_INTEGER {
+            return Err("plugin_storage_invalid".into());
+        }
         Ok(
             json!({"status":"plugin_storage", "packageBytes":package_bytes,
             "dataBytes":data_bytes, "cacheBytes":cache_bytes}),
@@ -673,32 +788,8 @@ impl<D: ApprovalStore> Connection<'_, D> {
     }
 
     fn manage(&mut self, operation: Operation, sequence: u64) -> Result<Value, CallError> {
-        self.approvals
-            .retain(|_, (_, deadline)| *deadline > Instant::now());
-        if self
-            .update
-            .as_ref()
-            .is_some_and(updates::Candidate::is_expired)
-        {
-            self.update = None;
-        }
-        self.windows
-            .retain(|_, runtime| runtime.current().is_ok() || runtime.remembered);
         match operation {
-            Operation::Separate { widget_id } => {
-                if !self.windows.contains_key(&widget_id) {
-                    let current = self
-                        .active
-                        .as_ref()
-                        .filter(|r| r.id == widget_id && r.installed)
-                        .ok_or("gui_widget_stale")?;
-                    current.current()?;
-                    self.windows
-                        .insert(widget_id, self.active.take().expect("checked active"));
-                }
-                Ok(json!({"status":"separated","widgetId":widget_id}))
-            }
-            Operation::PluginList {} => Ok(self.library()?.list()?),
+            Operation::PluginList { cursor } => Ok(self.library()?.list(sequence, cursor)?),
             Operation::PluginLogo { sha256 } => {
                 let logo = self.library()?.logo(&sha256)?;
                 Ok(
@@ -822,6 +913,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
                 .as_secs()
                 .into();
             if runtime.remembered {
+                runtime.refresh_local(self.remembered.as_ref(), Instant::now())?;
                 response["remembered"] = true.into();
             }
             response
@@ -881,12 +973,7 @@ impl<D: ApprovalStore> Connection<'_, D> {
         active.remembered = remember;
         let response = active.mount()?;
         if remember {
-            self.remembered
-                .as_ref()
-                .ok_or("gui_permission_state_unavailable")?
-                .get(&digest)?
-                .filter(|granted| *granted == selected)
-                .ok_or("gui_permission_state_changed")?;
+            active.refresh_local(self.remembered.as_ref(), Instant::now())?;
         } else if active.installed {
             self.approvals.insert(digest, (selected, deadline));
         }
@@ -894,10 +981,38 @@ impl<D: ApprovalStore> Connection<'_, D> {
         Ok(response)
     }
 
+    fn check_active(&mut self) -> Result<(), CallError> {
+        let active = self.active.as_mut().ok_or("gui_widget_unavailable")?;
+        let result = active.refresh_local(self.remembered.as_ref(), Instant::now());
+        if result.is_err() {
+            self.active = None;
+        }
+        result
+    }
+
+    fn with_active(
+        &mut self,
+        operation: impl FnOnce(&mut Runtime<'_>) -> Result<Value, CallError>,
+    ) -> Result<Value, CallError> {
+        self.check_active()?;
+        let result = operation(self.active.as_mut().expect("checked active"));
+        if result.is_ok() {
+            self.check_active()?;
+        } else if result
+            .as_ref()
+            .is_err_and(|error| error.code() == "gui_permission_expired")
+        {
+            self.active = None;
+        }
+        result
+    }
+
     fn perform(&mut self, operation: Operation, sequence: u64) -> Result<Value, CallError> {
         let selected = match &operation {
             Operation::Consent(WidgetConsent { widget_id, .. })
             | Operation::Action(WidgetAction { widget_id, .. })
+            | Operation::MediaRead(MediaRead { widget_id, .. })
+            | Operation::Separate { widget_id }
             | Operation::Revoke { widget_id }
             | Operation::Close { widget_id } => Some(*widget_id),
             _ => None,
@@ -914,12 +1029,23 @@ impl<D: ApprovalStore> Connection<'_, D> {
             return result;
         }
         if let Some(id) = selected {
-            let runtime = self.active.as_ref().ok_or("gui_widget_unavailable")?;
-            if runtime.id != id {
+            let separate = matches!(operation, Operation::Separate { .. });
+            let runtime = self.active.as_ref().ok_or(if separate {
+                "gui_widget_stale"
+            } else {
+                "gui_widget_unavailable"
+            })?;
+            if runtime.id != id || (separate && !runtime.installed) {
                 return Err("gui_widget_stale".into());
             }
         }
         match operation {
+            Operation::Separate { widget_id } => {
+                self.check_active()?;
+                self.windows
+                    .insert(widget_id, self.active.take().expect("checked active"));
+                Ok(json!({"status":"separated","widgetId":widget_id}))
+            }
             Operation::Open { directory } => self.open(sequence, OpenMode::Direct, || {
                 let directory = Path::new(&directory);
                 if !directory.is_absolute() {
@@ -952,52 +1078,11 @@ impl<D: ApprovalStore> Connection<'_, D> {
             Operation::Consent(WidgetConsent {
                 selected, remember, ..
             }) => self.consent(selected, remember),
-            Operation::Action(WidgetAction {
-                revision,
-                action,
-                value,
-                quote,
-                device,
-                ..
-            }) => {
-                let active = self.active.as_mut().ok_or("gui_widget_unavailable")?;
-                if active.remembered
-                    && let Some(store) = &self.remembered
-                {
-                    let selected = store
-                        .get(active.package.sha256())?
-                        .ok_or("gui_permission_state_changed")?;
-                    if selected != active.selected {
-                        return Err("gui_permission_state_changed".into());
-                    }
-                    if active.deadline <= Instant::now() + Duration::from_secs(5) {
-                        active.grant(&selected, Instant::now() + WIDGET_LIFETIME)?;
-                        active
-                            .widget
-                            .as_mut()
-                            .ok_or("gui_widget_unavailable")?
-                            .renew_authorization(&active.host)?;
-                    }
-                }
-                let result =
-                    active.action_with(revision, &action, value, quote, device, Runtime::evaluate);
-                if active.remembered
-                    && result.is_ok()
-                    && let Some(store) = &self.remembered
-                {
-                    store
-                        .get(active.package.sha256())?
-                        .filter(|granted| *granted == active.selected)
-                        .ok_or("gui_permission_state_changed")?;
-                }
-                if result
-                    .as_ref()
-                    .is_err_and(|error| error.code() == "gui_permission_expired")
-                {
-                    self.active = None;
-                }
-                result
+            Operation::Action(request) if request.background => Err("gui_background_denied".into()),
+            Operation::Action(request) => {
+                self.with_active(|active| active.action_with(request, Runtime::evaluate))
             }
+            Operation::MediaRead(request) => self.with_active(|active| active.read_media(request)),
             _ => Err("gui_operation_invalid".into()),
         }
     }
@@ -1088,7 +1173,7 @@ fn run_gui(
         update: None,
     };
     let mut selection: Option<LocalSelection> = None;
-    let mut administration = None;
+    let mut administration: Option<preview::Administration> = None;
     for sequence in 1..=MAX_SEQUENCE {
         let Some((text, started)) = channel.receive(
             REQUEST_TIMEOUT,
@@ -1102,17 +1187,29 @@ fn run_gui(
                         .as_ref()
                         .is_some_and(device::Pending::accepts_large_result)
                 }),
+            || {
+                let now = Instant::now();
+                selection.take_if(|item| item.expires <= now);
+                administration.take_if(|item| item.deadline <= now);
+                connection
+                    .release_expired(now)
+                    .into_iter()
+                    .chain(selection.iter().map(|item| item.expires))
+                    .chain(administration.iter().map(|item| item.deadline))
+                    .min()
+            },
         )?
         else {
             return Ok(());
         };
-        let input_deadline = started + REQUEST_TIMEOUT;
         let (operation, progress) = request(&text, &session, sequence)?;
         if preview && !preview::allowed(&operation)
             || !preview
                 && matches!(
                     operation,
-                    Operation::Preview { .. } | Operation::PreviewCommand { .. }
+                    Operation::Preview { .. }
+                        | Operation::PreviewReset { .. }
+                        | Operation::PreviewCommand { .. }
                 )
         {
             return Err("gui_operation_invalid".into());
@@ -1128,10 +1225,35 @@ fn run_gui(
                     ..
                 }
         );
-        let response_deadline = if network {
-            started + packages::ACQUISITION_TIMEOUT + Duration::from_secs(1)
-        } else {
-            input_deadline
+        let package_operation = matches!(
+            operation,
+            Operation::Preview { .. }
+                | Operation::PreviewReset { .. }
+                | Operation::OpenSelected { .. }
+                | Operation::PluginSelectLocal { .. }
+                | Operation::PluginSelectArchive { .. }
+                | Operation::PluginSelectFiles { .. }
+                | Operation::PluginInstallSelection { .. }
+                | Operation::PluginUpdate { .. }
+                | Operation::PluginEnable { .. }
+        );
+        let input_deadline = started
+            + if package_operation {
+                packages::ACQUISITION_TIMEOUT
+            } else {
+                REQUEST_TIMEOUT
+            };
+        let last_activity = std::cell::Cell::new(started);
+        let activity = || {
+            let now = Instant::now();
+            if now.duration_since(last_activity.get()) >= packages::ACQUISITION_TIMEOUT / 3 {
+                channel.send(
+                    &json!({"status":"plugin_active", "sequence":sequence}),
+                    now + REQUEST_TIMEOUT,
+                )?;
+                last_activity.set(now);
+            }
+            Ok(())
         };
         let report = |stage, bytes: Option<(usize, usize)>| {
             let mut frame = json!({"status":"plugin_progress","sequence":sequence,"stage":stage});
@@ -1139,22 +1261,36 @@ fn run_gui(
                 frame["received"] = received.into();
                 frame["total"] = total.into();
             }
-            channel.send(&frame, response_deadline)
+            channel.send(&frame, Instant::now() + REQUEST_TIMEOUT)
         };
         let cancelled = || !channel.input_is_idle();
         let package_control = |deadline| {
             packages::Control::until(deadline, &cancelled)
                 .with_progress(progress.then_some(&report))
+                .with_activity(&activity)
         };
+        if matches!(
+            operation,
+            Operation::PluginSelectLocal { .. }
+                | Operation::PluginSelectArchive { .. }
+                | Operation::PluginSelectFiles { .. }
+        ) {
+            selection = None;
+        }
         let mut select = |package: Package, archive| {
             let selected = selection.insert(LocalSelection {
                 sequence,
+                expires: Instant::now() + SELECTION_LIFETIME,
                 package,
                 archive,
             });
             selected.report()
         };
         let result = match operation {
+            Operation::MediaInspect(request) => request.run(&channel, sequence, input_deadline)?,
+            Operation::PreviewReset { widget_id, locale } => {
+                connection.reset_preview(&mut administration, sequence, widget_id, locale)
+            }
             Operation::PreviewCommand { widget_id, command } => {
                 preview::command(administration.as_mut(), worker, widget_id, command)
             }
@@ -1206,65 +1342,72 @@ fn run_gui(
             } => {
                 if !(1..=MAX_MANIFEST_BYTES).contains(&manifest_bytes)
                     || !(1..=MAX_SOURCE_BYTES).contains(&source_bytes)
-                    || resource_bytes > ekdys_core::MAX_PLUGIN_RESOURCES_BYTES
+                    || resource_bytes > MAX_EXACT_BYTES
                 {
                     return Err("gui_package_size".into());
                 }
                 let manifest = channel.read_text(manifest_bytes, input_deadline)?;
                 let source = channel.read_text(source_bytes, input_deadline)?;
-                let resources = channel.read_bytes(resource_bytes, input_deadline)?;
-                if let Operation::Preview { reset, locale, .. } = operation {
-                    if !ekdys_core::valid_locale_tag(&locale) {
-                        return Err("gui_language_invalid".into());
-                    }
-                    Package::from_parts_with_resources(manifest, source, resources)
-                        .map_err(CallError::from)
-                        .and_then(|package| {
-                            if package.manifest().has_administration() {
-                                let response = preview::mount(
-                                    &mut administration,
-                                    worker,
-                                    sequence,
-                                    package,
-                                    reset,
-                                    locale,
-                                )?;
-                                connection.active = None;
-                                Ok(response)
-                            } else {
-                                let response = connection.preview(sequence, package, reset)?;
-                                administration = None;
-                                Ok(response)
+                let control = package_control(input_deadline);
+                let package = channel.receive_body(sequence, resource_bytes, |fill| {
+                    Package::read_with_resources(
+                        manifest,
+                        |_| Ok(source),
+                        |writer| {
+                            if writer.layout().total() != resource_bytes {
+                                return Err("package_resources_invalid");
                             }
-                        })
-                } else if let Operation::PluginSelectFiles { .. } = operation {
+                            for part in writer.layout().packs() {
+                                writer.receive(&part.name, part.bytes, &mut *fill)?;
+                            }
+                            Ok(())
+                        },
+                        &|| control.advance(),
+                    )
+                })?;
+                if let Operation::Preview { locale, .. } = operation {
+                    package.map_err(CallError::from).and_then(|package| {
+                        connection.present_preview(
+                            &mut administration,
+                            sequence,
+                            Arc::new(package),
+                            false,
+                            locale,
+                        )
+                    })
+                } else if let Operation::PluginSelectFiles { sha256, .. } = operation {
                     (|| {
                         connection.library()?;
-                        let package =
-                            Package::from_parts_with_resources(manifest, source, resources)?;
+                        let package = package?;
+                        if let Some(expected) = sha256 {
+                            package.require_sha256(&expected)?;
+                        }
                         Ok::<_, &'static str>(select(package, None))
                     })()
                     .map_err(CallError::from)
                 } else {
-                    connection.open(sequence, OpenMode::Direct, || {
-                        Package::from_parts_with_resources(manifest, source, resources)
-                    })
+                    connection.open(sequence, OpenMode::Direct, || package)
                 }
             }
             Operation::PluginSelectArchive {
                 archive_bytes,
                 sha256,
             } => {
-                if !(1..=MAX_ARCHIVE_BYTES).contains(&archive_bytes) {
+                if !(1..=MAX_EXACT_BYTES).contains(&archive_bytes) {
                     return Err("gui_package_size".into());
                 }
-                let archive = channel.read_bytes(archive_bytes, input_deadline)?;
                 let control = package_control(input_deadline);
+                let archive = channel.receive_body(sequence, archive_bytes, |fill| {
+                    HashedPayload::receive(archive_bytes, |chunk| {
+                        fill(chunk)?;
+                        control.advance()
+                    })
+                })?;
                 (|| {
                     connection.library()?;
                     let (package, archive_digest) =
-                        Package::load_archive_bytes(archive, sha256.as_deref(), &|| {
-                            control.check()
+                        Package::load_archive_payload(archive?, sha256.as_deref(), &|| {
+                            control.advance()
                         })?;
                     Ok::<_, &'static str>(select(
                         package,
@@ -1273,13 +1416,31 @@ fn run_gui(
                 })()
                 .map_err(CallError::from)
             }
-            Operation::PluginSelectLocal { directory } => (|| {
+            Operation::PluginSelectLocal {
+                path,
+                archive,
+                sha256,
+            } => (|| {
                 connection.library()?;
-                let directory = Path::new(&directory);
-                if !directory.is_absolute() {
+                let path = Path::new(&path);
+                if !path.is_absolute() {
                     return Err("gui_absolute_paths_required");
                 }
-                Ok(select(Package::read(directory)?, None))
+                let control = package_control(input_deadline);
+                if archive {
+                    let (package, hash) =
+                        Package::read_archive(path, sha256.as_deref(), &|| control.advance())?;
+                    Ok(select(
+                        package,
+                        Some(ekdys_core::encoding::encode_hex(&hash)),
+                    ))
+                } else {
+                    let package = Package::read_checked(path, &|| control.advance())?;
+                    if let Some(expected) = sha256 {
+                        package.require_sha256(&expected)?;
+                    }
+                    Ok(select(package, None))
+                }
             })()
             .map_err(CallError::from),
             Operation::PluginInstallSelection {
@@ -1287,15 +1448,14 @@ fn run_gui(
                 sha256,
             } => (|| {
                 let selected = selection
-                    .as_ref()
-                    .filter(|item| item.sequence == id)
+                    .take_if(|item| item.sequence == id)
+                    .filter(|item| item.expires > Instant::now())
                     .ok_or("package_selection_invalid")?;
                 let result = selected.install(
                     connection.library()?,
                     sha256.as_deref(),
                     &package_control(input_deadline),
                 )?;
-                selection = None;
                 Ok::<_, &'static str>(result)
             })()
             .map_err(CallError::from),
@@ -1372,9 +1532,18 @@ fn run_gui(
             Err(error) => json!({"status":"error","code":error.code()}),
         };
         response["sequence"] = sequence.into();
-        let output_deadline = if matches!(
+        let output_deadline = if package_operation || network {
+            Instant::now() + REQUEST_TIMEOUT
+        } else if matches!(
             response["status"].as_str(),
-            Some("view" | "action_rejected" | "device_request" | "device_ready")
+            Some(
+                "view"
+                    | "action_rejected"
+                    | "device_request"
+                    | "device_ready"
+                    | "media_info"
+                    | "media_data"
+            )
         ) {
             response["widgetId"]
                 .as_u64()
@@ -1388,7 +1557,7 @@ fn run_gui(
                     input_deadline.min(runtime.deadline)
                 })
         } else {
-            response_deadline
+            input_deadline
         };
         channel.send(&response, output_deadline)?;
         if closing {
@@ -1401,6 +1570,32 @@ fn run_gui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_list_only_accepts_a_complete_object_cursor() {
+        let parse = |request| serde_json::from_value::<Operation>(request);
+        assert!(matches!(
+            parse(json!({"operation": "plugin_list"})),
+            Ok(Operation::PluginList { cursor: None })
+        ));
+        let snapshot = "a".repeat(64);
+        assert!(matches!(
+            parse(
+                json!({"operation": "plugin_list", "cursor": {"snapshot": snapshot, "offset": 4}})
+            ),
+            Ok(Operation::PluginList { cursor: Some(_) })
+        ));
+        for cursor in [
+            Value::Null,
+            json!([snapshot, 4]),
+            json!({"offset": 4}),
+            json!({"snapshot": snapshot, "offset": -1}),
+            json!({"snapshot": snapshot, "offset": 4, "extra": false}),
+        ] {
+            assert!(parse(json!({"operation": "plugin_list", "cursor": cursor})).is_err());
+        }
+    }
+
     #[test]
     fn batch_selection_requires_every_required_permission_and_rejects_extra_items() {
         let directory =
@@ -1492,6 +1687,7 @@ mod tests {
                         widget_id: 1,
                         revision: 1,
                         action: "increment".into(),
+                        background: false,
                         value: None,
                         quote: None,
                         device: None,

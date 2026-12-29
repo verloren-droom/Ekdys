@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/bridge/preview_session.dart';
+import 'package:ekdys_client/plugin_package.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final class _Runtime extends CliConnection {
@@ -22,10 +23,13 @@ final class _Runtime extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
-    if (operation != 'preview') throw StateError('unexpected operation');
+    if (operation != 'preview' && operation != 'preview_reset') {
+      throw StateError('unexpected operation');
+    }
     locales.add(fields['locale'] as String);
     final id = ++saves;
     return {
@@ -53,13 +57,21 @@ final class _Runtime extends CliConnection {
 }
 
 void main() {
-  final header = ByteData(12)
+  final header = ByteData(16)
     ..setUint32(0, 1)
     ..setUint32(4, 1);
   final build = [...header.buffer.asUint8List(), 1, 2];
   late _Runtime runtime;
   late List<String> output;
   late List<String> errors;
+  List<FlutterErrorDetails> captureDiagnostics() {
+    final previous = FlutterError.onError;
+    final reports = <FlutterErrorDetails>[];
+    FlutterError.onError = reports.add;
+    addTearDown(() => FlutterError.onError = previous);
+    return reports;
+  }
+
   setUp(() {
     runtime = _Runtime();
     output = [];
@@ -83,10 +95,10 @@ void main() {
 
   test('only the current settings instance can acknowledge a build', () async {
     final preview = session(
-      Stream.value([...build, ...Uint8List(12), ...build]),
+      Stream.value([...build, ...Uint8List(16), ...build]),
     );
     preview.builds.addListener(() {
-      if (preview.builds.value?.package == null) return;
+      if (preview.builds.value?.built != true) return;
       final id = preview.bridge.administration!.id;
       preview.settingsLoaded(id - 1, false);
       preview.settingsLoaded(id, true);
@@ -112,13 +124,7 @@ void main() {
       preview.builds.addListener(() {
         final id = preview.bridge.administration!.id;
         if (id == 1) {
-          unawaited(
-            preview.bridge.preview(
-              preview.builds.value!.package!,
-              reset: true,
-              locale: 'zh',
-            ),
-          );
+          unawaited(preview.bridge.resetPreview(locale: 'zh'));
         } else {
           preview.settingsLoaded(1, false);
           preview.settingsLoaded(id, true);
@@ -187,11 +193,42 @@ void main() {
   test(
     'a malformed build releases the session without raw exception details',
     () async {
+      final reports = captureDiagnostics();
       expect(await run(session(Stream.value([1, 2, 3]))), 1);
+      expect(
+        reports.single.stack.toString(),
+        contains('FrameReader.readBytes'),
+      );
       expect(output, ['shown', 'ekdys-preview-v2']);
       expect(errors, ['preview_channel_failed']);
       expect(runtime.saves, 0);
       expect(runtime.released, isTrue);
+    },
+  );
+  test(
+    'preview reports primary and cleanup stacks without private details',
+    () async {
+      final reports = captureDiagnostics();
+      final input = StreamController<List<int>>(
+        onCancel: () async => throw StateError('private cleanup detail'),
+      );
+      input.add(Uint8List(16));
+      final result = await run(
+        session(input.stream),
+        endOfFrame: () async => throw StateError('private window detail'),
+      );
+      expect(result, 1);
+      expect(errors, [
+        'preview_channel_failed',
+        'preview_input_cleanup_failed',
+      ]);
+      expect(reports, hasLength(2));
+      for (final report in reports) {
+        expect(report.stack.toString(), contains('preview_session_test.dart'));
+        expect(report.toString(), isNot(contains('private')));
+      }
+      expect(runtime.released, isTrue);
+      await input.close();
     },
   );
 }

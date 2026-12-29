@@ -90,11 +90,11 @@ final class DesktopTray: NSObject {
     case "configure":
       let labelKeys = Self.actions + ["pluginEntries", "accountAction", "switchAccount"]
       guard let arguments = call.arguments as? [String: Any],
-            Set(arguments.keys) == Set(labelKeys + ["entries", "accountActionId", "shortcuts"]),
+            Set(arguments.keys) == Set(labelKeys + ["entries", "accountActionId", "switchAccountId", "shortcuts"]),
             let shortcuts = arguments["shortcuts"] as? [String: [Any]],
             Set(shortcuts.keys).isSubset(of: Self.shortcutKeys),
-            let accountActionId = arguments["accountActionId"] as? String,
-            ["signIn", "signOut"].contains(accountActionId),
+            let accountActionId = arguments["accountActionId"] as? String, !accountActionId.isEmpty,
+            let switchAccountId = arguments["switchAccountId"] as? String,
             let entries = arguments["entries"] as? [[String: String]], entries.count <= 20,
             labelKeys.allSatisfy({
               guard let label = arguments[$0] as? String else { return false }
@@ -118,7 +118,8 @@ final class DesktopTray: NSObject {
         keys[action] = shortcut
       }
       let labels = Dictionary(uniqueKeysWithValues: labelKeys.map { ($0, arguments[$0] as! String) })
-      installMenu(labels, keys: keys, entries: entries, accountActionId: accountActionId)
+      installMenu(labels, keys: keys, entries: entries,
+                  accountActionId: accountActionId, switchAccountId: switchAccountId)
       configured = isAvailable
       result(isAvailable)
       if configured && reopening {
@@ -129,7 +130,10 @@ final class DesktopTray: NSObject {
         pendingAction = nil
         accountOwner = nil
         if let action {
-          channel?.invokeMethod("restoreAction", arguments: [action, owner])
+          // A new engine uses the parked account identity, not the old
+          // engine's menu generation, to validate the restored action.
+          let command = String(action.prefix { $0 != ":" })
+          channel?.invokeMethod("restoreAction", arguments: [command, owner])
         }
       }
     case "show" where call.arguments == nil:
@@ -151,7 +155,7 @@ final class DesktopTray: NSObject {
   }
 
   private func installMenu(_ labels: [String: String], keys: [String: Shortcut],
-                           entries: [[String: String]], accountActionId: String) {
+                           entries: [[String: String]], accountActionId: String, switchAccountId: String) {
     func menuItem(_ title: String, action: String, shortcut: String) -> NSMenuItem {
       let key = keys[shortcut]
       let entry = NSMenuItem(title: title, action: #selector(selectItem(_:)), keyEquivalent: key?.key ?? "")
@@ -191,8 +195,8 @@ final class DesktopTray: NSObject {
       if action == "account" {
         let group = NSMenuItem(title: labels[action]!, action: nil, keyEquivalent: "")
         let submenu = NSMenu()
-        if accountActionId == "signOut" {
-          submenu.addItem(menuItem(labels["switchAccount"]!, action: "switchAccount", shortcut: ""))
+        if !switchAccountId.isEmpty {
+          submenu.addItem(menuItem(labels["switchAccount"]!, action: switchAccountId, shortcut: ""))
         }
         submenu.addItem(menuItem(labels["accountAction"]!, action: accountActionId, shortcut: "accountAction"))
         group.submenu = submenu
@@ -220,7 +224,9 @@ final class DesktopTray: NSObject {
   }
 
   @objc private func selectItem(_ sender: NSMenuItem) {
-    guard let action = sender.representedObject as? String else { return }
+    // Menu tracking can outlive a configuration change on the Flutter channel.
+    guard let menu, let parent = sender.menu, parent === menu || parent.supermenu === menu,
+          let action = sender.representedObject as? String else { return }
     if suspending {
       pendingAction = action
       if action != "quit" { (window as? MainFlutterWindow)?.showFromTray() }

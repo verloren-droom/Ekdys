@@ -3,13 +3,13 @@ use super::{Package, library::Library, packages};
 use ekdys_core::encoding::encode_hex;
 use ekdys_package::source::Origin;
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(super) struct Candidate {
     pub previous: String,
     pub package: Package,
     pub origin: Origin,
-    expires: Instant,
+    pub(super) expires: Instant,
 }
 
 impl Candidate {
@@ -37,7 +37,7 @@ impl Candidate {
             previous,
             package,
             origin,
-            expires: Instant::now() + Duration::from_secs(300),
+            expires: Instant::now() + super::SELECTION_LIFETIME,
         });
         Ok((response, candidate))
     }
@@ -49,6 +49,7 @@ mod tests {
     use crate::gui::{Connection, Operation, Runtime};
     use ekdys_core::Capability;
     use ring::rand::{SecureRandom, SystemRandom};
+    use std::time::Duration;
     use std::{collections::HashMap, path::Path};
 
     #[test]
@@ -94,6 +95,11 @@ mod tests {
             ]),
             update: Some(candidate()),
         };
+        assert_eq!(connection.release_expired(Instant::now()), Some(deadline));
+        connection.update.as_mut().unwrap().expires = Instant::now();
+        assert_eq!(connection.release_expired(Instant::now()), Some(deadline));
+        assert!(connection.update.is_none());
+        connection.update = Some(candidate());
         assert_eq!(
             connection
                 .update(&previous, &previous, &control)

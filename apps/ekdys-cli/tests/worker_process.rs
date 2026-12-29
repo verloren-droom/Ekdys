@@ -289,21 +289,31 @@ fn actual_worker_closes_its_response_with_a_peer_duplicate_still_open() {
         }
     }
 
-    for (source, expected_kind, expected_data) in [
-        ("globalThis.handle = input => input;", "ok", "null"),
+    let echo = "globalThis.handle = input => input;";
+    for (source, expected_kind, expected_data, resources, trailing) in [
+        (echo, "ok", "null", false, false),
         (
             "throw new Error('private diagnostic');",
             "error",
             "script_execution",
+            false,
+            false,
         ),
+        (echo, "ok", "null", true, false),
+        (echo, "ok", "null", true, true),
     ] {
-        let body = serde_json::to_vec(&serde_json::json!({
+        let mut body = serde_json::json!({
             "protocolVersion": 1,
             "mode": "call",
             "source": source,
             "input": "null",
-        }))
-        .unwrap();
+        });
+        if resources {
+            body["resources"] = serde_json::json!([
+                {"name":"logo.png","bytes":3,"sha256":"a".repeat(64)}
+            ]);
+        }
+        let body = serde_json::to_vec(&body).unwrap();
         let mut request = (body.len() as u32).to_be_bytes().to_vec();
         request.extend_from_slice(&body);
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -334,13 +344,25 @@ fn actual_worker_closes_its_response_with_a_peer_duplicate_still_open() {
         let mut exited = None;
         let observed = (|| -> io::Result<()> {
             socket.write_all(&request)?;
-            socket.shutdown(Shutdown::Write)?;
+            if !resources {
+                socket.shutdown(Shutdown::Write)?;
+            }
             socket.set_nonblocking(true)?;
             while Instant::now() < deadline && (!eof || exited.is_none()) {
                 if !eof {
                     let mut buffer = [0; 1_024];
                     match socket.read(&mut buffer) {
-                        Ok(0) => eof = true,
+                        Ok(0) => {
+                            eof = true;
+                            if resources {
+                                // Resource requests keep the input open until the worker
+                                // has finished writing. A late extra byte must still fail.
+                                if trailing {
+                                    socket.write_all(b"!")?;
+                                }
+                                socket.shutdown(Shutdown::Write)?;
+                            }
+                        }
                         Ok(count) => {
                             if response.len() + count > ekdys_executor::MAX_FRAME_BYTES + 4 {
                                 return Err(io::ErrorKind::InvalidData.into());
@@ -375,15 +397,12 @@ fn actual_worker_closes_its_response_with_a_peer_duplicate_still_open() {
         observed.unwrap();
         drop(held_open.unwrap());
         let cleanup = cleanup.unwrap();
-        assert!(
-            cleanup.success(),
-            "worker terminal failure: cleanup={cleanup:?}; observed_exit={exited:?}; eof={eof}; response_bytes={}",
-            response.len()
+        assert_eq!(
+            exited,
+            Some(cleanup),
+            "worker failed to exit before deadline"
         );
-        assert!(
-            exited.is_some_and(|status| status.success()),
-            "worker must exit successfully within the observation deadline"
-        );
+        assert_eq!(cleanup.code(), Some(i32::from(trailing)));
         assert!(response.len() >= 4, "worker did not return a frame header");
         let length = u32::from_be_bytes(response[..4].try_into().unwrap()) as usize;
         assert!((1..=ekdys_executor::MAX_FRAME_BYTES).contains(&length));
@@ -397,10 +416,7 @@ fn actual_worker_closes_its_response_with_a_peer_duplicate_still_open() {
         assert_eq!(response["kind"], expected_kind);
         assert_eq!(response["data"], expected_data);
         assert!(response["worker"].is_object());
-        assert!(
-            eof,
-            "complete frame and successful exit must also reach EOF"
-        );
+        assert!(eof, "complete frame must also reach EOF");
     }
 }
 

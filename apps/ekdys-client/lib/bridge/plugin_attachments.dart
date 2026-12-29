@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
@@ -8,11 +7,10 @@ import '../attachment_content.dart';
 import '../attachment_metadata.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
+import '../transfer_page.dart';
 
-export '../attachment_content.dart'
-    show AttachmentContent, attachmentPartBytes, attachmentPageParts;
+export '../attachment_content.dart' show AttachmentContent;
 
-const attachmentPartChars = attachmentPartBytes ~/ 3 * 4;
 const smallPluginAttachmentBytes = attachmentPartBytes * 4;
 const maxPluginAttachmentCount = 4;
 
@@ -238,18 +236,4 @@ final class PluginAttachmentCache {
     _attachments.clear();
     _used = 0;
   }
-}
-
-Uint8List decodePluginAttachmentPart(Object? value) {
-  if (value is! String ||
-      value.isEmpty ||
-      value.length > attachmentPartChars * attachmentPageParts) {
-    throw const FormatException('gui_view_invalid');
-  }
-  final bytes = base64Decode(value);
-  if (base64Encode(bytes) != value) {
-    bytes.fillRange(0, bytes.length, 0);
-    throw const FormatException('gui_view_invalid');
-  }
-  return bytes;
 }

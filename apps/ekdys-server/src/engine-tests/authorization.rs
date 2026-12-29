@@ -329,7 +329,7 @@ fn policy_binding_is_preflighted_then_extension_revocation_retains_owner_and_pre
     let state = engine.state.clone();
     let view = engine.view().unwrap().clone();
     let revision = engine.revision();
-    let floor = engine.highest_request;
+    let floor = engine.highest_request.clone();
     let app_ticket = engine
         .host
         .begin_call("dev.test.application", Capability::AppHandle)
@@ -447,7 +447,7 @@ fn unchanged_policy_preserves_runtime_revocation_and_application_limit_clears_on
     assert!(drain(&mut engine)[0].is_ok());
     let revision = engine.revision();
     let input_revision = engine.input_revision();
-    let floor = engine.highest_request;
+    let floor = engine.highest_request.clone();
     let accepted = engine.metrics().accepted;
     let restricted = policy(
         &engine.app,

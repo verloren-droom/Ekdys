@@ -15,8 +15,8 @@ const MAX_RECORDS: usize = 32;
 
 pub(in crate::gui) struct Administration {
     id: u64,
-    deadline: Instant,
-    package: Package,
+    pub(in crate::gui) deadline: Instant,
+    pub(super) package: std::sync::Arc<Package>,
     records: BTreeMap<String, Zeroizing<String>>,
 }
 
@@ -24,7 +24,7 @@ pub(in crate::gui) fn mount(
     active: &mut Option<Administration>,
     worker: &Path,
     id: u64,
-    package: Package,
+    package: std::sync::Arc<Package>,
     reset: bool,
     locale: String,
 ) -> Result<Value, CallError> {
@@ -94,7 +94,7 @@ pub(in crate::gui) fn close(
 
 type RecordWrite = (String, Zeroizing<String>);
 impl Administration {
-    fn current(&self, id: u64) -> Result<(), CallError> {
+    pub(super) fn current(&self, id: u64) -> Result<(), CallError> {
         if id != self.id || Instant::now() >= self.deadline {
             return Err(STALE.into());
         }

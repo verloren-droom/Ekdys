@@ -1,10 +1,32 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub const PLUGIN_RESOURCES_FILE: &str = "resources.bin";
-pub const MAX_PLUGIN_RESOURCES: usize = 32;
-pub const MAX_PLUGIN_RESOURCE_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_PLUGIN_RESOURCES_BYTES: usize = 8 * 1024 * 1024;
+/// Pack boundaries align with authenticated blocks, even for a resource
+/// spanning several files. The final block uses its actual length.
+pub const RESOURCE_BLOCK_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResourcePacks {
+    pub bytes: usize,
+    pub index_sha256: String,
+}
+
+impl ResourcePacks {
+    pub(super) fn valid(&self) -> bool {
+        self.bytes != 0
+            && self.bytes.is_multiple_of(RESOURCE_BLOCK_BYTES)
+            && self.bytes as u64 <= crate::MAX_SAFE_INTEGER
+            && crate::encoding::parse_hex::<32>(&self.index_sha256).is_some()
+    }
+}
+
+/// The host lends only an immutable range reader to the executor. The worker
+/// cannot select another package, supply a path, or inherit a storage handle.
+pub trait ResourceReader: Sync {
+    /// Failures are stable host codes and never contain paths or data.
+    fn read_exact_at(&self, offset: usize, output: &mut [u8]) -> Result<(), &'static str>;
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -19,7 +41,7 @@ pub struct PluginProgram<'a> {
     pub main: super::PluginEntry,
     pub source: &'a str,
     pub resources: &'a [PluginResource],
-    pub resource_bytes: &'a [u8],
+    pub reader: Option<&'a dyn ResourceReader>,
 }
 
 impl<'a> From<&'a str> for PluginProgram<'a> {
@@ -28,7 +50,7 @@ impl<'a> From<&'a str> for PluginProgram<'a> {
             main: super::PluginEntry::JavaScript,
             source,
             resources: &[],
-            resource_bytes: &[],
+            reader: None,
         }
     }
 }
@@ -52,20 +74,17 @@ pub fn valid_plugin_resource_name(name: &str) -> bool {
 }
 
 pub fn plugin_resource_bytes(resources: &[PluginResource]) -> Option<usize> {
-    if resources.len() > MAX_PLUGIN_RESOURCES {
-        return None;
-    }
     let mut names = HashSet::new();
-    let mut total = 0;
+    let mut total = 0usize;
     for resource in resources {
         if !valid_plugin_resource_name(&resource.name)
             || !names.insert(resource.name.as_str())
-            || !(1..=MAX_PLUGIN_RESOURCE_BYTES).contains(&resource.bytes)
+            || resource.bytes == 0
             || crate::encoding::parse_hex::<32>(&resource.sha256).is_none()
         {
             return None;
         }
-        total += resource.bytes;
+        total = total.checked_add(resource.bytes)?;
     }
-    (total <= MAX_PLUGIN_RESOURCES_BYTES).then_some(total)
+    (total as u64 <= crate::MAX_SAFE_INTEGER).then_some(total)
 }

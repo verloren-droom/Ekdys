@@ -1,15 +1,10 @@
 //! Create-only package publication on private NTFS directories.
 
-use super::PLUGIN_RESOURCES_FILE;
 use ekdys_private::files::{
-    PrivateSecurity, delete_owned, local_ntfs_path, open_directory, rename_owned,
+    PrivateSecurity, delete_owned, file_identity, local_ntfs_path, open_directory,
+    remove_selected_file, rename_owned,
 };
-use std::{
-    ffi::OsStr,
-    fs::File,
-    io::{self, Write},
-    path::Path,
-};
+use std::{ffi::OsStr, fs::File, io, path::Path};
 
 fn commit_manifest(manifest: &File, destination: &Path) -> Result<(), &'static str> {
     rename_owned(manifest, destination, false).map_err(|_| "package_publication_unknown")?;
@@ -25,7 +20,7 @@ fn commit_manifest(manifest: &File, destination: &Path) -> Result<(), &'static s
 }
 
 pub(super) fn publish(
-    files: [(&str, &[u8]); 4],
+    mut plan: super::Plan<'_>,
     destination: &Path,
     check: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
@@ -62,55 +57,52 @@ pub(super) fn publish(
         .join(name);
     check()?;
 
+    plan.check_destination(&parent)?;
     if let Err(error) = security.create_directory(&destination) {
         return Err(if error.kind() == io::ErrorKind::AlreadyExists {
             "package_destination_exists"
         } else {
-            "package_publication_failed"
+            super::publication_error(error)
         });
     }
 
     let directory =
         open_directory(&destination, true).map_err(|_| "package_publication_cleanup_failed")?;
-    let mut created = files.map(|_| None);
+    let mut created = super::Created::default();
+    let mut pending = None;
     let result = (|| {
         if !security.owns(&directory) {
             return Err("package_destination_private_required");
         }
-        for ((name, bytes), slot) in files.into_iter().zip(&mut created) {
-            if name == PLUGIN_RESOURCES_FILE && bytes.is_empty() {
-                continue;
-            }
+        created.start(&mut plan, &directory)?;
+        for (name, content) in plan.files() {
             check()?;
-            let file = security
-                .create_publication_file(&destination.join(name))
-                .map_err(|_| "package_publication_failed")?;
-            let file = slot.insert(file);
-            if !security.owns(file) {
+            let path = destination.join(&name);
+            let mut file = security
+                .create_publication_file(&path)
+                .map_err(super::publication_error)?;
+            let is_manifest = matches!(content, super::Content::Manifest);
+            created.record(name, &file)?;
+            if !security.owns(&file) {
                 return Err("package_destination_private_required");
             }
-            file.write_all(bytes)
-                .and_then(|()| file.sync_all())
-                .map_err(|_| "package_publication_failed")?;
+            content.publish(&plan, &mut file, check)?;
+            if is_manifest {
+                pending = Some(file);
+            }
         }
         check()
     })();
-
     if let Err(code) = result {
-        let mut removed = true;
-        for file in created.into_iter().rev().flatten() {
-            removed &= delete_owned(&file);
-        }
-        return if removed && delete_owned(&directory) {
+        drop(pending);
+        return if created.cleanup(&directory, || delete_owned(&directory)) {
             Err(code)
         } else {
             Err("package_publication_cleanup_failed")
         };
     }
-
-    let manifest = created
-        .last()
-        .and_then(Option::as_ref)
+    let manifest = pending
+        .as_ref()
         .ok_or("package_publication_cleanup_failed")?;
     commit_manifest(manifest, &destination.join(crate::PLUGIN_MANIFEST_FILE))
 }
@@ -142,4 +134,35 @@ fn valid_directory_name(name: &str) -> bool {
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         }))
+}
+
+pub(super) fn retirement_directory(path: &Path) -> Result<File, &'static str> {
+    let directory = open_directory(path, true).map_err(|_| super::ownership::CLEANUP)?;
+    if !ekdys_private::files::has_private_access(&directory) {
+        return Err(super::ownership::CLEANUP);
+    }
+    Ok(directory)
+}
+
+pub(super) fn remove_member(directory: &File, name: &str, owner: &super::ownership::Id) -> bool {
+    let Ok(root) = local_ntfs_path(directory) else {
+        return false;
+    };
+    let path = root.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return false,
+    }
+    let Ok((file, _)) = ekdys_private::files::open_public(&path) else {
+        return false;
+    };
+    let Ok(id) = file_identity(&file) else {
+        return false;
+    };
+    let Ok(security) = PrivateSecurity::current_user() else {
+        return false;
+    };
+    super::ownership::identity(&file).is_ok_and(|current| current == *owner)
+        && remove_selected_file(&path, &security, Some(id)).is_ok()
 }

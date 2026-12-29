@@ -31,6 +31,7 @@ pub(crate) fn chat_engine_with_lifetime(users: [&str; 2], lifetime: Duration) ->
             cancel,
             report,
         )
+        .inspect_err(|error| eprintln!("chat test worker: {error:?}, {report:?}"))
         .map_err(Into::into)
     });
     let subjects = users.map(|user| crate::subjects::account_subject(user).unwrap());

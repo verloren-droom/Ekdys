@@ -277,7 +277,7 @@ fn account_check_uses_selected_protocol_scope_instance_and_deployment() {
                 selected = json!({"formatVersion":1, "account":selected});
             }
             (
-                b"ekdys-account-devices/1",
+                ekdys_peer::account::live::ALPN,
                 "dev.ekdys.account-live-password-only",
             )
         };

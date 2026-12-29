@@ -128,6 +128,109 @@ void main() {
     },
   );
 
+  testWidgets('queued discovery publishes only the latest visibility setting', (
+    tester,
+  ) async {
+    final runtime = TestServerRuntime()..passwordOnly = true;
+    final account = AccountConnection(
+      capabilities: testAccountCapabilities,
+      runtime: runtime,
+      storage: TestServerPreferences(),
+    );
+    final release = Completer<void>();
+    final visible = <bool>[];
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'signIn') return _identity;
+      if (call.method == 'cancel') return null;
+      if (call.method == 'announcement') {
+        await release.future;
+        return {'active': false, 'notice': null};
+      }
+      final request = call.arguments['request'];
+      visible.add(request['platform'] != null);
+      return jsonEncode({
+        'status': 'presence',
+        'listing': {'visible': visible.last, 'devices': []},
+      });
+    });
+    addTearDown(() {
+      account.dispose();
+      messenger.setMockMethodCallHandler(_channel, null);
+    });
+    await account.saveServer(runtime.origin, utf8.encode('{}'));
+    expect(await account.signIn({}), isTrue);
+    await tester.pump(Duration.zero);
+    await tester.pump(const Duration(seconds: 39));
+    final read = account.readAnnouncement(showing: null, ack: null);
+    await tester.pump(const Duration(seconds: 1));
+    expect(account.devices.syncing, isTrue);
+    await account.devices.setHidden(true);
+    await account.devices.refresh();
+    expect(visible, [true]);
+    release.complete();
+    await read;
+    await tester.pump(const Duration(minutes: 5));
+    expect(visible, [true, false]);
+    expect(account.devices.failed, isFalse);
+    expect(account.devices.syncing, isFalse);
+  });
+
+  testWidgets(
+    'busy device discovery waits for the account instead of polling',
+    (tester) async {
+      final runtime = TestServerRuntime()..passwordOnly = true;
+      final account = AccountConnection(
+        capabilities: testAccountCapabilities,
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      final release = Completer<void>();
+      var listings = 0;
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        if (call.method == 'signIn') return _identity;
+        if (call.method == 'cancel') return null;
+        final request = call.arguments['request'];
+        if (request['operation'] == 'connection') {
+          await release.future;
+          return jsonEncode({
+            'status': 'device_connection',
+            'connection': null,
+          });
+        }
+        listings++;
+        return jsonEncode({
+          'status': 'presence',
+          'listing': {'visible': true, 'devices': []},
+        });
+      });
+      addTearDown(() {
+        account.dispose();
+        messenger.setMockMethodCallHandler(_channel, null);
+      });
+      await account.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await account.signIn({}), isTrue);
+      await tester.pump(Duration.zero);
+      expect(listings, 1);
+      final holding = account.workspace(account.session!, {
+        'operation': 'connection',
+        'request': {'action': 'status'},
+      });
+      await tester.pump(const Duration(seconds: 3));
+      await account.devices.refresh();
+      await account.devices.refresh();
+      await tester.pump(const Duration(milliseconds: 3500));
+      expect(listings, 1);
+      release.complete();
+      await holding;
+      await tester.pump(Duration.zero);
+      expect(listings, 2);
+      await tester.pump(const Duration(seconds: 39));
+      expect(listings, 2);
+      await tester.pump(const Duration(seconds: 1));
+      expect(listings, 3);
+    },
+  );
+
   testWidgets(
     'online devices reflow across widths, text scales and persisted visibility',
     (tester) async {
@@ -553,6 +656,55 @@ void main() {
       await account.close();
       expect(directory.connection, isNull);
       await render(320, showDevices: false);
+    },
+  );
+
+  test(
+    'foreground requests take priority over queued automatic receipts',
+    () async {
+      final runtime = TestServerRuntime(pluginDirectory: '/synthetic/library')
+        ..passwordOnly = true;
+      final connection = AccountConnection(
+        capabilities: testAccountCapabilities,
+        runtime: runtime,
+        storage: TestServerPreferences(),
+      );
+      final first = Completer<void>();
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        if (call.method == 'signIn') return _identity;
+        if (call.method == 'cancel') return null;
+        final request = call.arguments['request'] as Map;
+        if (request['operation'] == 'presence') return null;
+        final action = request['action'] as String;
+        calls.add(action);
+        if (action == 'sync') await first.future;
+        return jsonEncode({'status': 'view'});
+      });
+      addTearDown(() {
+        connection.dispose();
+        messenger.setMockMethodCallHandler(_channel, null);
+      });
+      await connection.saveServer(runtime.origin, utf8.encode('{}'));
+      expect(await connection.signIn({}), isTrue);
+      final owner = connection.session!;
+      Future<void> send(String name, {bool automatic = true}) =>
+          connection.workspace(owner, {
+            'operation': 'action',
+            'action': name,
+            if (name == 'receipt') 'device': {},
+          }, automatic: automatic);
+      final sync = send('sync');
+      final receipt = send('receipt');
+      expect(connection.busy, isFalse);
+      final user = send('user', automatic: false);
+      expect(connection.busy, isTrue);
+      expect(calls, ['sync']);
+      first.complete();
+      await Future.wait([sync, user, receipt]);
+      expect(calls, ['sync', 'user', 'receipt']);
+      expect(connection.pendingAutomation, isNull);
+      expect(connection.busy, isFalse);
     },
   );
 

@@ -20,7 +20,9 @@ pub(crate) use updates::{check_server_update, check_update};
 use ekdys_package::Package;
 use ekdys_peer::tcp::first_public_ipv4;
 use std::{
+    cell::Cell,
     net::{Ipv4Addr, ToSocketAddrs},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -43,7 +45,7 @@ pub fn inspection(package: &Package, archive: Option<&str>) -> serde_json::Value
     report
 }
 
-#[derive(Clone, Copy, serde::Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
     Manifest,
@@ -61,18 +63,61 @@ pub(crate) enum Stage {
 
 type Progress<'a> = &'a dyn Fn(Stage, Option<(usize, usize)>) -> Result<(), &'static str>;
 
-/// One caller-owned absolute budget; cancellation never creates a monitor task.
+#[derive(Clone, Copy)]
+struct Download {
+    stage: Stage,
+    offset: usize,
+    total: Option<usize>,
+}
+
+/// All parts of a download share the same clock. Forward progress keeps
+/// the operation alive regardless of how often the UI receives an update.
+struct Reporter<'a> {
+    notify: Progress<'a>,
+    last: Cell<Option<(Stage, Instant)>>,
+}
+
+impl Reporter<'_> {
+    fn send(
+        &self,
+        stage: Stage,
+        counts: Option<(usize, usize)>,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        if let Some((previous, sent)) = self.last.get()
+            && previous == stage
+        {
+            // Coalesce repeated phase transitions and sample on the same
+            // scale as the percentage display over one idle window.
+            let Some((received, total)) = counts else {
+                return Ok(());
+            };
+            if received < total && now.duration_since(sent) < ACQUISITION_TIMEOUT / 100 {
+                return Ok(());
+            }
+        }
+        (self.notify)(stage, counts)?;
+        self.last.set(Some((stage, now)));
+        Ok(())
+    }
+}
+
+/// Only forward progress on a finite body may move the idle deadline.
+/// A blocked transfer, DNS or repeated checks share the same deadline.
+#[derive(Clone)]
 pub struct Control<'a> {
-    deadline: Instant,
+    deadline: Rc<Cell<Instant>>,
+    activity: Option<&'a dyn Fn() -> Result<(), &'static str>>,
     cancelled: &'a dyn Fn() -> bool,
-    progress: Option<Progress<'a>>,
-    file: Option<Stage>,
+    progress: Option<Rc<Reporter<'a>>>,
+    file: Option<Download>,
 }
 
 impl<'a> Control<'a> {
     pub(crate) fn until(deadline: Instant, cancelled: &'a dyn Fn() -> bool) -> Self {
         Self {
-            deadline,
+            deadline: Rc::new(Cell::new(deadline)),
+            activity: None,
             cancelled,
             progress: None,
             file: None,
@@ -85,18 +130,50 @@ impl<'a> Control<'a> {
 
     #[cfg(any(unix, windows))]
     pub(crate) fn with_progress(mut self, progress: Option<Progress<'a>>) -> Self {
-        self.progress = progress;
+        self.progress = progress.map(|notify| {
+            Rc::new(Reporter {
+                notify,
+                last: Cell::new(None),
+            })
+        });
         self
     }
 
+    fn download(&self, stage: Stage, offset: usize, total: Option<usize>) -> Self {
+        Self {
+            file: Some(Download {
+                stage,
+                offset,
+                total,
+            }),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn with_activity(
+        mut self,
+        activity: &'a dyn Fn() -> Result<(), &'static str>,
+    ) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
+    pub fn advance(&self) -> Result<(), &'static str> {
+        self.check()?;
+        self.deadline.set(Instant::now() + ACQUISITION_TIMEOUT);
+        self.activity.map_or(Ok(()), |notify| notify())
+    }
+
     pub(crate) fn stage(&self, stage: Stage) -> Result<(), &'static str> {
-        self.progress.map_or(Ok(()), |report| report(stage, None))
+        self.progress
+            .as_ref()
+            .map_or(Ok(()), |report| report.send(stage, None, Instant::now()))
     }
 
     pub(crate) fn check(&self) -> Result<(), &'static str> {
         if (self.cancelled)() {
             Err("package_cancelled")
-        } else if Instant::now() >= self.deadline {
+        } else if Instant::now() >= self.deadline.get() {
             Err("package_deadline_exceeded")
         } else {
             Ok(())

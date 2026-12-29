@@ -20,6 +20,15 @@ public static class EkdysWindow {
     public Rect Monitor, Work;
     public int Flags;
   }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct NotifyIconIdentifier {
+    public int Size;
+    public IntPtr Window;
+    public uint Id;
+    public Guid Guid;
+  }
+  [DllImport("shell32.dll", ExactSpelling = true)]
+  private static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier icon, out Rect bounds);
   [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
   [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
@@ -81,6 +90,19 @@ public static class EkdysWindow {
   }
 
   public static void Click(IntPtr button) => Send(button, 0x00F5); // BM_CLICK
+
+  public static bool HasTrayIcon(IntPtr window) {
+    var icon = new NotifyIconIdentifier {
+      Size = Marshal.SizeOf<NotifyIconIdentifier>(), Window = window, Id = 1
+    };
+    return Shell_NotifyIconGetRect(ref icon, out _) >= 0;
+  }
+
+  public static void CloseToTray(IntPtr window) => Send(window, 0x0010); // WM_CLOSE
+
+  // NOTIFYICON_VERSION_4 packs the icon ID and NIN_KEYSELECT into lParam.
+  public static void SelectTrayIcon(IntPtr window) =>
+    Send(window, 0x8000 + 44, lParam: (1 << 16) | 0x0401);
 
   // ShowWindowAsync changes IsZoomed before both child windows have resized.
   // Wait for the system command handler to finish before reading geometry.

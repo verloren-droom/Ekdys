@@ -17,6 +17,7 @@ typedef AttachmentCandidate = ({
   int size,
   AttachmentContent? content,
   ui.Image? thumbnail,
+  LocalMedia? media,
   String? error,
 });
 
@@ -95,6 +96,7 @@ class _PluginAttachmentConfirmationState
         fileName: file.name!,
         byteLength: file.size,
         content: content,
+        media: file.media,
       ),
     );
   }
@@ -167,8 +169,7 @@ class _PluginAttachmentConfirmationState
                         onTap:
                             file.content != null &&
                                 (file.thumbnail != null ||
-                                    attachmentMediaFormat(file.name ?? '') !=
-                                        null)
+                                    localMediaFormat(file.name ?? '') != null)
                             ? () => _preview(file)
                             : null,
                         leading: SizedBox.square(
@@ -182,9 +183,7 @@ class _PluginAttachmentConfirmationState
                                   child: Icon(
                                     switch (file.content == null
                                         ? null
-                                        : attachmentMediaFormat(
-                                            file.name ?? '',
-                                          )) {
+                                        : localMediaFormat(file.name ?? '')) {
                                       LocalMediaFormat.audio =>
                                         Icons.audiotrack_rounded,
                                       LocalMediaFormat.video =>

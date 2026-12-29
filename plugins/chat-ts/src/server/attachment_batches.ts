@@ -1,8 +1,5 @@
-import { attachmentPageParts, parseJsonValue, validateAttachmentPageParts, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput } from "@ekdys/plugin-sdk";
-import {
-  attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentFile,
-  MAX_ATTACHMENT_COUNT, type AttachmentFile, type AttachmentReference,
-} from "../shared/attachments.js";
+import { attachments, parseJsonValue, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput } from "@ekdys/plugin-sdk";
+import { attachmentFormat, parseAttachmentFile, MAX_ATTACHMENT_COUNT, type AttachmentFile, type AttachmentReference } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import { attachmentKey, smallAttachmentActive } from "./attachment_records.js";
 import { attachmentRejection, itemToken, nextAttachmentSlot, publishAttachments } from "./attachment_message.js";
@@ -42,13 +39,13 @@ export function batchCommand(fields: Fields, selector: "peer" | "group"): BatchC
     return { operation, slot, token, ...layout, files: filesFrom(fields.files) };
   }
   if (operation === "attachment_abort" && exact(fields, ...keys)) return { operation, slot, token };
-  if (cursor(index, MAX_ATTACHMENT_COUNT - 1) && cursor(part, attachmentPartCount(Number.MAX_SAFE_INTEGER) - 1)) {
+  if (cursor(index, MAX_ATTACHMENT_COUNT - 1) && cursor(part, attachments.partCount(Number.MAX_SAFE_INTEGER) - 1)) {
     if ((operation === "attachment_publish" || operation === "attachment_renew") && exact(fields, ...keys, "index", "part", ...layoutKeys)) {
       return { operation, slot, token, index, part, ...layout };
     }
     if (operation === "attachment_write_part" && typeof data === "string" &&
         (page === undefined || page === true) && exact(fields, ...keys, "index", "part", "data", ...(page ? ["page"] : []), ...(previous === undefined ? [] : ["previous"])) &&
-        (part === 0 && index > 0 ? cursor(previous, attachmentPartCount(Number.MAX_SAFE_INTEGER) - 1) : previous === undefined)) {
+        (part === 0 && index > 0 ? cursor(previous, attachments.partCount(Number.MAX_SAFE_INTEGER) - 1) : previous === undefined)) {
       return { operation, slot, token, index, part, data, ...(page ? { page } : {}), ...(previous === undefined ? {} : { previous: Number(previous) }) };
     }
   }
@@ -132,7 +129,7 @@ function readPage(record: RecordInput | undefined, batch: Batch, file: Attachmen
   if (generation > batch.generation) invalid();
   if (generation < batch.generation) return [];
   if (owner !== batch.sender) invalid();
-  return validateAttachmentPageParts(parts, file.bytes, part, batch.pageParts ?? 4);
+  return attachments.validatePage(parts, { bytes: file.bytes, part, pageParts: batch.pageParts ?? 4 });
 }
 
 function pageComplete(record: RecordInput | undefined, batch: Batch, file: AttachmentFile, lastPart: number): boolean {
@@ -144,7 +141,7 @@ function policyRejection(files: AttachmentFile[], guard: RecordInput | undefined
   if (files.length > policy.maxCount) return "attachment_count_exceeded";
   for (const file of files) {
     const format = attachmentFormat(file.name);
-    if (format === "json" && attachmentPartCount(file.bytes) > pageParts) {
+    if (format === "json" && attachments.partCount(file.bytes) > pageParts) {
       return "attachment_too_large";
     }
     const rejection = attachmentRejection(file, policy);
@@ -179,9 +176,9 @@ export function stageBatch(
   if (command.operation === "attachment_renew") {
     const { index, part } = command;
     const file = batch.files[index];
-    if (!file || batch.pageParts !== command.pageParts || part >= attachmentPartCount(file.bytes) ||
+    if (!file || batch.pageParts !== command.pageParts || part >= attachments.partCount(file.bytes) ||
         !pageComplete(guards?.[2], batch, file, part)) invalid();
-    const progress = batch.files.slice(0, index).reduce((sum, entry) => sum + attachmentPartCount(entry.bytes), part + 1);
+    const progress = batch.files.slice(0, index).reduce((sum, entry) => sum + attachments.partCount(entry.bytes), part + 1);
     if (progress <= (batch.progress ?? 0)) invalid();
     const rejection = policyRejection(batch.files, guards?.[1], batch.pageParts);
     if (rejection) return reply({ status: rejection });
@@ -191,8 +188,8 @@ export function stageBatch(
   const { index, part, data, previous } = command;
   const file = batch.files[index];
   if (!file) invalid();
-  const incoming = command.page ? attachmentPageParts(data, file.bytes, part) :
-    isAttachmentPart(data, file.bytes, part) ? [data] : null;
+  const incoming = command.page ? attachments.splitPage(data, { bytes: file.bytes, part }) :
+    attachments.isPart(data, { bytes: file.bytes, part }) ? [data] : null;
   if (!incoming) invalid();
   const rejection = policyRejection(batch.files, guards?.[2], batch.pageParts);
   if (rejection) return reply({ status: rejection });
@@ -200,7 +197,7 @@ export function stageBatch(
   let previousPart: string | undefined;
   if (offset === 0 && (index > 0 || part > 0)) {
     const priorFile = part === 0 ? batch.files[index - 1]! : file;
-    const priorPart = part === 0 ? attachmentPartCount(priorFile.bytes) - 1 : part - 1;
+    const priorPart = part === 0 ? attachments.partCount(priorFile.bytes) - 1 : part - 1;
     const prior = readPage(guards?.[3], batch, priorFile, priorPart);
     if ((part === 0 && previous !== priorPart) || prior.length !== priorPart % (batch.pageParts ?? 4) + 1) invalid();
     if (part > 0) previousPart = prior.at(-1);
@@ -214,7 +211,7 @@ export function stageBatch(
   if (offset + incoming.length <= parts.length) return reply(receipt);
   const added = parts.length ? incoming.slice(parts.length - offset) : incoming;
   const format = attachmentFormat(file.name);
-  const complete = part + incoming.length === attachmentPartCount(file.bytes);
+  const complete = part + incoming.length === attachments.partCount(file.bytes);
   const prior = parts.at(-1) ?? previousPart;
   parts.push(...added);
   if (format === "txt" || format === "csv") {
@@ -233,7 +230,7 @@ export function commitBatch<Sender extends string>(
   const { slot, token, index, part } = command;
   if (!batch || batch.sender !== sender || batch.token !== token || batch.pageParts !== command.pageParts) invalid();
   const file = batch.files[index];
-  if (!file || index !== batch.files.length - 1 || part !== attachmentPartCount(file.bytes) - 1 ||
+  if (!file || index !== batch.files.length - 1 || part !== attachments.partCount(file.bytes) - 1 ||
       !pageComplete(guards?.[2], batch, file, part)) invalid();
   const first = messages.findIndex(message => message.from === caller && message.token === token);
   const known = first >= 0;
@@ -247,7 +244,7 @@ export function selectBatchPart(conversation: string, { part, page }: ReadRange,
   const slot = ref.batchSlot ?? ref.slot;
   const stride = ref.paged === 8 ? 8 : 4;
   const records = [batchRecord(conversation, slot)];
-  const end = Math.min(attachmentPartCount(ref.bytes), part + (page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1));
+  const end = Math.min(attachments.partCount(ref.bytes), part + (page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1));
   for (let start = part; start < end; start += stride) {
     records.push(partRecord(conversation, slot, ref.slot - slot, start, stride));
   }
@@ -268,7 +265,7 @@ export function readBatchPart(
   if (!batch || !file || batch.sender !== sender || (batch.pageParts ?? true) !== ref.paged || token !== itemToken(batch.token, index) ||
       file.bytes !== ref.bytes || file.sha256 !== ref.sha256 || file.name !== ref.name) invalid();
   const stride = batch.pageParts ?? 4;
-  const count = Math.min(page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1, attachmentPartCount(file.bytes) - part);
+  const count = Math.min(page ? WIDGET_ATTACHMENT_PAGE_PARTS : 1, attachments.partCount(file.bytes) - part);
   if (count < 1 || records.length !== Math.ceil(count / stride)) invalid();
   const parts = records.flatMap((value, offset) => readPage({ value }, batch, file, part + offset * stride));
   const data = page ? parts.join("") : parts[part % stride];

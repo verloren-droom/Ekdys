@@ -137,7 +137,11 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
             final bridge = plugin == null
                 ? this.bridge
                 : widget.ownerFor?.call(plugin) ?? this.bridge;
-            if (bridge.busy || bridge.library.busy) return;
+            if (plugin == null
+                ? bridge.busy || bridge.library.busy
+                : bridge.busyFor(plugin)) {
+              return;
+            }
             if (enabled && plugin != null) {
               await _enable(plugin);
             } else if (!enabled && bridge.plugin == id) {
@@ -152,7 +156,22 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([bridge, bridge.library]),
-    builder: (context, _) => _library(context),
+    builder: (context, _) {
+      final content = _library(context);
+      if (!bridge.library.cleanupPending) return content;
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              strings.pluginCleanupFailed,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          Expanded(child: content),
+        ],
+      );
+    },
   );
 
   Future<void> _uninstall(InstalledPlugin plugin) async {
@@ -203,7 +222,8 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
       candidateHelp: (_) => s.pluginUpdateConsent,
       confirmKey: const ValueKey('confirm-plugin-update'),
     );
-    if (!mounted || candidate == null || !bridge.canManage(plugin)) return;
+    if (!mounted || candidate == null) return;
+    if (!(widget.ownerFor?.call(plugin) ?? bridge).canManage(plugin)) return;
     final owner = widget.activateOwner?.call(plugin) ?? bridge;
     setState(() => _updating = plugin.name);
     bool updated;
@@ -286,8 +306,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
   Widget _pluginRow(
     BuildContext context,
     InstalledPlugin plugin,
-    PluginView? activeView,
-    bool busy, {
+    ClientBridge bridge, {
     required bool highlighted,
   }) {
     final s = strings;
@@ -295,7 +314,8 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
     final colors = theme.colorScheme;
     final style = ClientAppearance.of(context).controls['pluginList'];
     final foreground = style.color('foreground');
-    final bridge = widget.ownerFor?.call(plugin) ?? this.bridge;
+    final activeView = bridge.isActive(plugin) ? bridge.view : null;
+    final busy = bridge.busyFor(plugin);
     final stage = bridge.startupStageFor(plugin);
     final active = activeView != null;
     final title = plugin.localizedLabel(s.localeTag) ?? plugin.name;
@@ -734,8 +754,7 @@ class _PluginManagerPanelState extends State<PluginManagerPanel> {
             final card = _pluginRow(
               context,
               plugin,
-              owner.isActive(plugin) ? owner.view : null,
-              busy,
+              owner,
               highlighted: targetRow && !_highlightExpired,
             );
             final row = targetRow

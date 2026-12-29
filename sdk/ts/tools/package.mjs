@@ -4,6 +4,8 @@ import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeArchive } from "./archive.mjs";
+import { withCleanup } from "./errors.mjs";
+import { runtimeFiles } from "../build-tools.mjs";
 
 const { values } = parseArgs({ options: { output: { type: "string" } } });
 const output = values.output ? resolve(process.env.INIT_CWD ?? ".", values.output) : resolve(".build");
@@ -13,15 +15,15 @@ const files = {
   "package/README.md": await readFile("README.md"),
   "package/LICENSE": await readFile("../../LICENSE"),
 };
-for (const path of metadata.files) files[`package/${path}`] = await readFile(path);
+for (const path of [...runtimeFiles, metadata.exports["."].import, metadata.exports["."].types, metadata.bin["ekdys-plugin"]]) {
+  files[posix.join("package", path)] = await readFile(path);
+}
 const command = metadata.bin["ekdys-plugin"];
 const filename = metadata.name.replace(/^@/, "").replace("/", "-") + `-${metadata.version}.tgz`;
 const temporary = join(output, `.${randomUUID()}.tgz`);
 await mkdir(output, { recursive: true });
-try {
+await withCleanup(async () => {
   await writeArchive(temporary, files, posix.join("package", command));
   await rename(temporary, join(output, filename));
   console.log(join(output, filename));
-} finally {
-  await rm(temporary, { force: true });
-}
+}, () => rm(temporary, { force: true }));

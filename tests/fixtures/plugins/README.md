@@ -33,6 +33,6 @@ widget-js/ts 是同一个合成计数器的两种实现，manifest ID 同为 `de
 
 固定修订范围读取及受控分段上传只向JS处理器转发短元数据；正文由Rust有界处理。现有上限、授权及一次提交规则见[存储契约](../../../docs/contracts/host/storage.md)。修改后精确包摘要同步迁移，不保留旧摘要兼容。实际验证结果与尚未验证范围只见[进度](../../../docs/development/progress.md)，供钥、恢复及模块职责见[存储记录](../../../docs/development/m2/storage.md)。
 
-`peer-ts`为client目标的同步PeerRequest生成器；`peer-async-ts`为同一参考插件身份的独立精确准入实现，使用`createWorkerPeerClient`在隔离worker内await原Host执行的TLS交换，再在同一VM反转返回正文以验证真实续算。两者均不持socket、配对／账号根、证书私钥或批准权。Node受信装配仍单独提供SDK绑定测试，不作为插件沙箱。`chat-ts`与`autoreply-ts`经共享Engine被CLI本地事件入口消费，用于无服务器双CLI旅程；这些都是合成夹具，文件传输／影院／漫画等正式业务未由此交付。协议见[P2P契约](../../../docs/contracts/host/peer-connections.md)。
+`peer-ts`为client目标的同步PeerRequest生成器；`peer-async-ts`为同一参考插件身份的独立精确准入实现，使用`peers.bindWorker`在隔离worker内await原Host执行的TLS交换，再在同一VM反转返回正文以验证真实续算。两者均不持socket、配对／账号根、证书私钥或批准权。Node受信装配仍单独提供SDK绑定测试，不作为插件沙箱。`chat-ts`与`autoreply-ts`经共享Engine被CLI本地事件入口消费，用于无服务器双CLI旅程；这些都是合成夹具，文件传输／影院／漫画等正式业务未由此交付。协议见[P2P契约](../../../docs/contracts/host/peer-connections.md)。
 
-`media-ts`是server目标的合成精确记录选择器，使用SDK公开`createMediaPreview`返回选择。测试按实际清单及构建 JS 核对包摘要；原Engine真实旅程复用同一Host、Store与计算worker，所选Linux另核对隔离媒体输出。它不提供媒体客户端路由或播放器。
+`media-ts`是server目标的合成精确记录选择器，使用SDK公开`media.preview`返回选择。测试按实际清单及构建 JS 核对包摘要；原Engine真实旅程复用同一Host、Store与计算worker，所选Linux另核对隔离媒体输出。它不提供媒体客户端路由或播放器。

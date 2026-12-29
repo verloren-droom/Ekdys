@@ -1,11 +1,13 @@
 """Exercise the packaged desktop preview using the SDK's request/receipt order."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import struct
 import sys
+import tempfile
 
 from scripts import ROOT
 
@@ -49,8 +51,34 @@ async def check(executable):
     };
     """
 
-    def frame(script, header=metadata):
-        return struct.pack(">III", len(header), len(script), 0) + header + script
+    def frame(script, header=metadata, resources=b""):
+        return struct.pack(">IIQ", len(header), len(script), len(resources)) + header + script + resources
+
+    # Text crosses the first boundary, the video header straddles the second.
+    # Valid bytes follow the video so a range must respect the resource's end.
+    block = 64 * 1024
+    video = (ROOT / "tests/fixtures/media/playback.mp4").read_bytes()
+    files = {"sample.txt": b"a" * block + b"b" * (block - 8), "video.mp4": video, "z.txt": b"z"}
+    payload = b"".join(files.values())
+    index = b"".join(hashlib.sha256(payload[i:i + block]).digest() for i in range(0, len(payload), block))
+    packed = json.dumps({
+        **manifest,
+        "resources": [{"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                      for name, data in files.items()],
+        "resourcePacks": {"bytes": block, "indexSha256": hashlib.sha256(index).hexdigest()},
+    }).encode()
+    read = b'''
+    if (__ekdysResources.load("sample.txt", {type: "text", offset: 65535, length: 2}) !== "ab")
+        throw Error("resource_read_failed");
+    ''' + source
+    player = source + b'''
+    const counter = globalThis.handle;
+    globalThis.handle = input => {
+        const result = counter(input);
+        result.payload.view.media = {resource: "video.mp4"};
+        return result;
+    };
+    '''
 
     child = await asyncio.create_subprocess_exec(
         executable, "--plugin-preview", cwd=executable.parent,
@@ -65,7 +93,13 @@ async def check(executable):
             for phase, build, expected in (
                 ("launch", None, b"ekdys-preview-v2"),
                 ("initial render", frame(source), b"preview-ready"),
-                ("build failure", bytes(12), b"preview-error"),
+                ("build failure", frame(b"", b""), b"preview-error"),
+                ("damaged pack", frame(read, packed, payload[:-1] + b"c"), b"preview-error"),
+                ("cross-pack read", frame(read, packed, payload), b"preview-ready"),
+                ("missing media", frame(player, metadata), b"preview-error"),
+                ("plugin-supplied length", frame(player.replace(b'"video.mp4"', b'"video.mp4", bytes: 1'),
+                                                  packed, payload), b"preview-error"),
+                ("media recovery", frame(player, packed, payload), b"preview-ready"),
                 ("script failure", frame(b"invalid syntax"), b"preview-error"),
                 ("reload", frame(source.replace(b"Increment", b"Add")), b"preview-ready"),
                 ("administration", frame(administration, settings), b"preview-ready"),

@@ -445,7 +445,7 @@ void main() {
   test(
     'bundled CLI writes a full archive in order with one native write pending',
     () async {
-      final source = Uint8List(maxPluginArchiveBytes + 7);
+      final source = Uint8List(48 * pluginTransferBytes + 7);
       for (var i = 0; i < source.length; i++) {
         source[i] = i % 251;
       }

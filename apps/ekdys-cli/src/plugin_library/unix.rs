@@ -1,8 +1,8 @@
-use super::{Catalog, INVALID, MAX_CATALOG_BYTES};
+use super::{Catalog, INVALID, catalog_budget};
 use ekdys_private::publication::{Policy, ReadFailure, Target};
 use nix::unistd::geteuid;
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{DirBuilder, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -22,13 +22,19 @@ impl Selection {
         self.0.lock()
     }
 
-    pub(super) fn read(&self) -> Result<Option<Vec<u8>>, &'static str> {
+    pub(super) fn read(&self, packages: &Path) -> Result<Option<Vec<u8>>, &'static str> {
         if self.0.exists()? {
-            let (_, raw) = self.0.read()?;
+            let (_, raw) = self.0.read_with_budget(|| {
+                catalog_budget(packages).map_err(|_| ReadFailure::Unavailable)
+            })?;
             Ok(Some(raw.into_bytes()))
         } else {
             Ok(None)
         }
+    }
+
+    pub(super) fn create(&self, bytes: &[u8]) -> Result<(), &'static str> {
+        self.0.create(bytes)
     }
 
     pub(super) fn replace_checked(
@@ -66,7 +72,7 @@ impl Policy for CatalogPolicy {
         INVALID
     }
     fn max_bytes(self) -> usize {
-        MAX_CATALOG_BYTES
+        ekdys_core::MAX_JSON_BYTES
     }
     fn validate_write(self, bytes: &[u8]) -> Result<(), &'static str> {
         Catalog::parse(bytes).map(|_| ())
@@ -120,26 +126,6 @@ pub(super) fn workspace_lease(
     };
     result.map_err(|_| "plugin_library_busy")?;
     Ok(WorkspaceLease(directory))
-}
-
-pub(super) fn retire(installed: &Path, retired: &Path, names: &[&str]) -> Result<(), &'static str> {
-    if fs::symlink_metadata(retired).is_ok() {
-        return Err("plugin_uninstall_recovery_required");
-    }
-    let packages = open_private_directory(installed.parent().ok_or(INVALID)?)?;
-    let retirement = open_private_directory(retired.parent().ok_or(INVALID)?)?;
-    // First remove the install from lookup. Cleanup failure cannot reactivate it.
-    fs::rename(installed, retired).map_err(|_| "plugin_uninstall_failed")?;
-    packages
-        .sync_all()
-        .and_then(|()| retirement.sync_all())
-        .map_err(|_| "plugin_uninstall_unknown")?;
-    for name in names {
-        fs::remove_file(retired.join(name)).map_err(|_| "plugin_uninstall_cleanup_failed")?;
-    }
-    fs::remove_dir(retired)
-        .and_then(|()| retirement.sync_all())
-        .map_err(|_| "plugin_uninstall_cleanup_failed")
 }
 
 #[cfg(test)]

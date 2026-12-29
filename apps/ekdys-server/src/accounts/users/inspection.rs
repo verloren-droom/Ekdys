@@ -57,8 +57,7 @@ impl ApplicationAccounts {
                 profile::project_profiles(value, Some(active), Some(administrator))?;
                 active.current(check)
             }
-            // A waiting account call may already own the directory. It must
-            // be able to complete without the actor waiting for that owner.
+            // Management projections must not stall the actor behind account I/O.
             Err(TryLockError::WouldBlock) => {
                 profile::project_profiles(value, None, Some(administrator))
             }
@@ -72,7 +71,7 @@ impl ApplicationAccounts {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Vec<String>, &'static str> {
         check()?;
-        // The directory may be held by a session waiting for this actor.
+        // Let the administrator retry while a connection owns the directory.
         let owner = self.directory.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => "user_directory_busy",
             TryLockError::Poisoned(_) => "user_directory_unavailable",
@@ -211,6 +210,16 @@ impl UserInspection {
     ) -> Result<Value, &'static str> {
         self.with_profiles(check, |_, profiles, current| {
             profiles.manage_transfer(action, current)
+        })
+    }
+
+    pub fn manage_runtime_policy(
+        &self,
+        action: &management::RuntimePolicyAction,
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.with_profiles(check, |_, profiles, current| {
+            profiles.manage_runtime_policy(action, current)
         })
     }
 

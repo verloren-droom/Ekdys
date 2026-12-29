@@ -27,11 +27,12 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
         FILE_ADD_FILE, FILE_ALL_ACCESS, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FileDispositionInfo, FileRenameInfo,
-        GetFileInformationByHandle, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
-        OPEN_ALWAYS, READ_CONTROL, SetFileInformationByHandle,
+        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+        FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
+        FileDispositionInfo, FileRenameInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
+        GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, OPEN_ALWAYS, READ_CONTROL,
+        SetFileInformationByHandle,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION},
@@ -101,16 +102,41 @@ impl PrivateSecurity {
 
     /// Exclusively create a file with a handle that can delete the owned candidate.
     pub fn create_publication_file(&self, path: &std::path::Path) -> io::Result<File> {
+        self.create_new_file(
+            path,
+            FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    }
+
+    /// No sharing or inherited access. The OS also removes the file on process exit.
+    pub fn temporary_file(&self, path: &Path) -> io::Result<File> {
+        self.create_new_file(
+            path,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+            0,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_DELETE_ON_CLOSE,
+        )
+    }
+
+    fn create_new_file(
+        &self,
+        path: &Path,
+        access: u32,
+        share: u32,
+        flags: u32,
+    ) -> io::Result<File> {
         let path = wide_path(path)?;
         self.with_attributes(0, |attributes| {
             let handle = unsafe {
                 CreateFileW(
                     path.as_ptr(),
-                    FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE,
-                    FILE_SHARE_READ | FILE_SHARE_DELETE,
+                    access,
+                    share,
                     attributes,
                     CREATE_NEW,
-                    FILE_FLAG_OPEN_REPARSE_POINT,
+                    flags,
                     null_mut(),
                 )
             };
@@ -407,6 +433,27 @@ fn require_ntfs(directory: &File) -> io::Result<()> {
 
 pub fn local_ntfs_path(directory: &File) -> io::Result<PathBuf> {
     require_ntfs(directory)?;
+    resolved_path(directory)
+}
+
+/// Query the calling user's quota on the volume selected by the open handle.
+pub fn available_bytes(file: &File) -> io::Result<u64> {
+    let path = resolved_path(file)?;
+    let directory = if file.metadata()?.is_dir() {
+        path.as_path()
+    } else {
+        path.parent().ok_or(io::ErrorKind::InvalidInput)?
+    };
+    let path = wide_path(directory)?;
+    let mut bytes = 0;
+    // The terminated path and the u64 output remain live throughout this call.
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut bytes, null_mut(), null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(bytes)
+}
+
+fn resolved_path(directory: &File) -> io::Result<PathBuf> {
     // The resolved path comes from the exact handle whose ACL was checked.
     let read_path = |path: &mut [u16]| unsafe {
         GetFinalPathNameByHandleW(
@@ -455,6 +502,15 @@ pub fn delete_owned(file: &File) -> bool {
 
 /// Open a fixed private file for retirement, excluding writers and renames.
 pub fn remove_private_file(path: &Path, security: &PrivateSecurity) -> io::Result<()> {
+    remove_selected_file(path, security, None)
+}
+
+/// Remove only the same regular file that was created by this publication.
+pub fn remove_selected_file(
+    path: &Path,
+    security: &PrivateSecurity,
+    expected: Option<(u64, u64)>,
+) -> io::Result<()> {
     let file = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | DELETE)
         .share_mode(FILE_SHARE_READ)
@@ -468,6 +524,11 @@ pub fn remove_private_file(path: &Path, security: &PrivateSecurity) -> io::Resul
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    if let Some(expected) = expected
+        && file_identity(&file)? != expected
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let mut permissions = metadata.permissions();
     if permissions.readonly() {
         #[allow(
@@ -478,7 +539,11 @@ pub fn remove_private_file(path: &Path, security: &PrivateSecurity) -> io::Resul
         file.set_permissions(permissions)?;
     }
     if !delete_owned(&file) {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        if metadata.permissions().readonly() {
+            file.set_permissions(metadata.permissions())?;
+        }
+        return Err(error);
     }
     Ok(())
 }

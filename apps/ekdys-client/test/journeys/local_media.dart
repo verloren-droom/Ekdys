@@ -3,8 +3,10 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ekdys_client/attachment_content.dart';
+import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/local_media.dart';
 import 'package:ekdys_client/media_playback.dart';
+import 'package:ekdys_client/platform/cli_launcher.dart';
 import 'package:ekdys_client/platform/media_player.dart';
 import 'package:ekdys_client/platform/media_surface.dart';
 import 'package:flutter/services.dart';
@@ -25,19 +27,28 @@ bool _noWindowsAudioOutput() {
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
+  var failed = false;
+  Completer<MediaPlayback?>? connecting;
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
-    exit(1);
+    // Let the attachment and process owners finish their cleanup before exit.
+    failed = true;
+    if (connecting case final waiting? when !waiting.isCompleted) {
+      waiting.complete(null);
+    }
   };
   final surface = ValueNotifier<Widget>(const SizedBox.expand());
   runApp(
     ValueListenableBuilder(
       valueListenable: surface,
-      builder: (_, child, _) => child,
+      // Keep a first frame on screen while the audio-only probe has no texture.
+      builder: (_, child, _) =>
+          ColoredBox(color: const Color(0xff343434), child: child),
     ),
   );
 
   Future<void> verify(
+    CliConnection runtime,
     String suffix,
     LocalMediaFormat format, {
     bool closeEarly = false,
@@ -45,11 +56,21 @@ Future<void> main() async {
     final file = File('../../tests/fixtures/media/playback.$suffix');
     final bytes = await file.readAsBytes();
     final content = AttachmentContent.memory(bytes);
-    final noOutput =
-        format == LocalMediaFormat.audio && _noWindowsAudioOutput();
     try {
-      final media = await openLocalMedia(content, format);
-      final connected = Completer<MediaPlayback?>();
+      final media = await runtime.inspectMedia(
+        content,
+        format,
+        upload: false,
+        current: () => !failed,
+      );
+      final audioOnly = format == LocalMediaFormat.audio;
+      if (!identical(media.content, content) ||
+          media.hasAudio != audioOnly ||
+          media.aspectRatio != (audioOnly ? null : 16 / 9)) {
+        throw StateError('Invalid $suffix host metadata');
+      }
+      final noOutput = audioOnly && _noWindowsAudioOutput();
+      final connected = connecting = Completer<MediaPlayback?>();
       surface.value = MediaSurface(
         media: media,
         onConnected: (channel) {
@@ -57,6 +78,7 @@ Future<void> main() async {
         },
       );
       final player = await connected.future;
+      connecting = null;
       if (player == null) throw StateError('Missing $suffix player');
 
       Future<void> disconnect() async {
@@ -88,6 +110,7 @@ Future<void> main() async {
       ]) async {
         var state = await player.request(action, target);
         while (state == null) {
+          if (failed) throw StateError('Failed to load $suffix');
           await binding.endOfFrame;
           state = await player.request(PlaybackCommand.state);
         }
@@ -117,6 +140,7 @@ Future<void> main() async {
         throw StateError('$suffix seek or play failed');
       }
       do {
+        if (failed) throw StateError('Failed to play $suffix');
         await binding.endOfFrame;
         state = await command(PlaybackCommand.state);
       } while (state.position <= midpoint);
@@ -139,10 +163,38 @@ Future<void> main() async {
 
   try {
     await binding.waitUntilFirstFrameRasterized;
-    for (final early in [true, false]) {
-      await verify('m4a', LocalMediaFormat.audio, closeEarly: early);
-      await verify('mp4', LocalMediaFormat.video, closeEarly: early);
+    final cli = await CliLauncher.discover();
+    final library = await Directory.systemTemp.createTemp('ekdys-media-');
+    final runtime = CliConnection(
+      // The CLI creates its private child with platform-specific permissions.
+      pluginDirectory: Directory.fromUri(
+        library.absolute.uri.resolve('plugin-library'),
+      ).path,
+      launcher: cli.launcher,
+      executable: cli.executable,
+      verifyInstalledExecutable: true,
+    );
+    try {
+      await runtime.connect(cli.executable);
+      if (runtime.status != RuntimeStatus.ready) {
+        throw StateError(runtime.error ?? 'gui_runtime_unavailable');
+      }
+      for (final early in [true, false]) {
+        await verify(runtime, 'm4a', LocalMediaFormat.audio, closeEarly: early);
+        await verify(runtime, 'mp4', LocalMediaFormat.video, closeEarly: early);
+      }
+    } finally {
+      try {
+        await runtime.close();
+        if (runtime.status != RuntimeStatus.disconnected) {
+          throw StateError(runtime.error ?? 'gui_cleanup_failed');
+        }
+      } finally {
+        runtime.dispose();
+        await library.delete(recursive: true);
+      }
     }
+    if (failed) throw StateError('Media journey failed');
     await stdout.flush();
     await const MethodChannel('app.ekdys/desktop').invokeMethod<void>('quit');
   } catch (error, stack) {

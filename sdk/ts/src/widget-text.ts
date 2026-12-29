@@ -1,6 +1,6 @@
 import type { Localization } from "./locale.js";
 import { shortIdentifier } from "./validation.js";
-import type { WidgetAction, WidgetActionIcon, WidgetLocalization, WidgetView } from "./widget.js";
+import type { WidgetAction, WidgetActionIcon, WidgetContent, WidgetLocalization, WidgetView } from "./widget.js";
 
 const fixedLabels = [
   "input", "attachments.label",
@@ -42,7 +42,7 @@ export interface WidgetText<M> {
  * language. An empty override can shadow a less specific language match. */
 export function localizeWidget<M>(
   catalog: Localization<M>,
-  render: (text: WidgetText<M>) => Omit<WidgetView, "localizations">,
+  render: (text: WidgetText<M>) => WidgetContent,
 ): WidgetView {
   const fields = new Map<WidgetTextField, { message: WidgetMessage<M>; base: string }>();
   let senders: Record<string, string> | undefined;

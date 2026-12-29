@@ -48,10 +48,7 @@ struct SessionPair {
 
 impl SessionPair {
     fn new() -> Self {
-        let mut sessions = Sessions {
-            credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-            slots: Default::default(),
-        };
+        let mut sessions = Sessions::new(from_tokens([&"1".repeat(64), &"2".repeat(64)]));
         let now = Instant::now();
         let tokens = [
             sessions.login(&"1".repeat(64), now).unwrap(),

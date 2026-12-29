@@ -68,7 +68,7 @@ extension ServerPluginManagement on ServerManagement {
       while (wanted() && _connection.management == this) {
         if (_connection.busy) {
           await (_connection._channelChange ??= Completer<void>()).future;
-        } else if (_connection._backgroundRead case final pending?) {
+        } else if (_connection._backgroundOperation case final pending?) {
           await pending.future;
         } else {
           return _readLogo(role, package, generation);

@@ -34,6 +34,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../plugins/chat-ts/test/native_journey.dart';
 import '../support/client_theme.dart';
 import '../support/server_connection.dart' show TestServerPreferences;
+import 'desktop_notifications.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -233,19 +234,13 @@ Future<void> main() async {
   Future<void> install(String package) async {
     final manifest = await File('$package/plugin.json').readAsBytes();
     final source = await File('$package/plugin.js').readAsBytes();
-    final resources = File('$package/resources.bin');
-    final resourceBytes = await resources.exists()
-        ? await resources.readAsBytes()
-        : null;
     final bytes = BytesBuilder()
       ..add(utf8.encode('Ekdys M1 plugin package\u0000\u0001'));
     for (final field in [manifest, source]) {
       bytes.add((ByteData(8)..setUint64(0, field.length)).buffer.asUint8List());
       bytes.add(field);
     }
-    final selection = await bridge.library.selectPackage(
-      PluginFiles(manifest, source, resources: resourceBytes),
-    );
+    final selection = await bridge.library.selectPackage(PluginPath(package));
     await bridge.library.installSelection(
       selection,
       sha256.convert(bytes.takeBytes()).toString(),
@@ -364,6 +359,7 @@ Future<void> main() async {
       exit(0);
     }
     await frames();
+    await verifyDesktopNotifications();
     const desktop = MethodChannel('app.ekdys/desktop');
     stdout.writeln('EKDYS_NATIVE_STAGE tray_configure');
     final trayShortcuts = {
@@ -376,8 +372,9 @@ Future<void> main() async {
       'settings': 'Settings',
       'account': 'User',
       'accountAction': 'Sign in',
-      'accountActionId': 'signIn',
+      'accountActionId': 'signIn:1',
       'switchAccount': 'Switch account',
+      'switchAccountId': '',
       'pluginEntries': 'Plugin entries',
       'shortcuts': trayShortcuts,
       'entries': <Map<String, String>>[],
@@ -408,7 +405,7 @@ Future<void> main() async {
 
     await trayAction('settings');
     await tap('theme-light');
-    await trayAction('signIn');
+    await trayAction(trayMenu['accountActionId']! as String);
     if (control('account-profile-import') == null ||
         control('server-origin-input') != null) {
       throw StateError('account_setup_fields');

@@ -1,6 +1,6 @@
 //! Assemble one bounded response without growing or copying its body repeatedly.
 
-use crate::{ExecutorError, protocol};
+use crate::{DeadlineReport, ExecutionReport, ExecutorError, protocol, report::microseconds};
 use std::{
     io::{ErrorKind, Read},
     time::Instant,
@@ -15,7 +15,6 @@ pub(super) struct ResponseFrame {
     frame: Zeroizing<Vec<u8>>,
     received: usize,
     length: Option<usize>,
-    first_byte: Option<Instant>,
 }
 
 impl ResponseFrame {
@@ -25,12 +24,17 @@ impl ResponseFrame {
             frame: Zeroizing::new(Vec::new()),
             received: 0,
             length: None,
-            first_byte: None,
         }
     }
 
     /// None means interrupted/not ready; Some(0) is the independently required EOF.
-    pub(super) fn read(&mut self, reader: &mut impl Read) -> Result<Option<usize>, ExecutorError> {
+    pub(super) fn read(
+        &mut self,
+        reader: &mut impl Read,
+        started: Instant,
+        report: &mut DeadlineReport,
+        execution: &mut ExecutionReport,
+    ) -> Result<Option<usize>, ExecutorError> {
         let mut trailing = Zeroizing::new([0; 1]);
         let target = match self.length {
             None => &mut self.first[self.received..],
@@ -61,12 +65,11 @@ impl ResponseFrame {
         if count == 0 {
             return Ok(Some(0));
         }
-        if self.first_byte.is_none() {
-            // Observe the successful read before header checking/allocation,
-            // including a first read whose header is subsequently rejected.
-            self.first_byte = Some(Instant::now());
-        }
-        if self.length == Some(self.received) {
+        // A rejected header still records its arrival time.
+        execution
+            .response_first_byte_us
+            .get_or_insert_with(|| microseconds(started.elapsed()));
+        if self.complete() {
             return Err(ExecutorError::Protocol);
         }
         self.received += count;
@@ -85,19 +88,21 @@ impl ResponseFrame {
             }
             self.length = Some(length);
         }
+        report.response_received = self.received;
+        report.response_frame_bytes = self.length;
         Ok(Some(count))
     }
 
-    pub(super) fn received(&self) -> usize {
-        self.received
+    pub(super) fn complete(&self) -> bool {
+        self.length == Some(self.received)
     }
 
-    pub(super) fn length(&self) -> Option<usize> {
-        self.length
-    }
-
-    pub(super) fn first_byte(&self) -> Option<Instant> {
-        self.first_byte
+    // A resource or interaction request is not the worker's terminal reply.
+    pub(super) fn reset(&mut self, report: &mut DeadlineReport, execution: &mut ExecutionReport) {
+        *self = Self::new();
+        report.response_received = 0;
+        report.response_frame_bytes = None;
+        execution.response_first_byte_us = None;
     }
 
     pub(super) fn bytes(&self) -> &[u8] {
@@ -120,14 +125,27 @@ mod tests {
             let mut wire = vec![0x7b; length];
             wire[..4].copy_from_slice(&((length - 4) as u32).to_be_bytes());
             let mut response = ResponseFrame::new();
-            for mut fragment in wire.chunks(3) {
+            let mut report = DeadlineReport::before_prepare();
+            let mut execution = ExecutionReport::default();
+            let started = Instant::now();
+            let mut read = |response: &mut ResponseFrame, mut bytes: &[u8]| {
+                response.read(&mut bytes, started, &mut report, &mut execution)
+            };
+            for fragment in wire.chunks(3) {
                 let count = fragment.len();
-                assert_eq!(response.read(&mut fragment).unwrap(), Some(count));
+                assert_eq!(read(&mut response, fragment).unwrap(), Some(count));
             }
             assert_eq!(response.frame.capacity() == 0, length <= READ_BYTES);
-            assert_eq!(response.read(&mut std::io::empty()).unwrap(), Some(0));
+            assert_eq!(read(&mut response, &[]).unwrap(), Some(0));
             assert_eq!(response.bytes(), wire);
-            assert_eq!(response.read(&mut &b"x"[..]), Err(ExecutorError::Protocol));
+            assert_eq!(read(&mut response, b"x"), Err(ExecutorError::Protocol));
+            assert_eq!(report.response_frame_bytes, Some(length));
+            assert!(execution.response_first_byte_us.is_some());
+            response.reset(&mut report, &mut execution);
+            assert!(response.bytes().is_empty());
+            assert_eq!(report.response_received, 0);
+            assert_eq!(report.response_frame_bytes, None);
+            assert_eq!(execution.response_first_byte_us, None);
         }
     }
 }

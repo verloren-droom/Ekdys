@@ -317,8 +317,9 @@ impl Engine {
             return Err("invalid_input");
         }
         if id <= self.highest_request[subject_index] {
+            #[cfg(feature = "sqlcipher")]
             if let Some(connection) = connection {
-                self.discard_upload_index(subject_index, connection);
+                drop(self.take_upload(subject_index, connection, upload_id));
             }
             return Ok(PreparedUpload::Complete(UploadResult::failure(
                 id,
@@ -361,10 +362,7 @@ impl Engine {
             },
             #[cfg(not(feature = "sqlcipher"))]
             Ok(step) => match step {},
-            Err(code) => {
-                self.discard_upload_index(subject_index, connection);
-                PreparedUpload::Complete(UploadResult::failure(id, upload_id, code))
-            }
+            Err(code) => PreparedUpload::Complete(UploadResult::failure(id, upload_id, code)),
         })
     }
 
@@ -415,7 +413,8 @@ impl Engine {
                 ..
             } => {
                 let value = Zeroizing::new(value);
-                if self.uploads[index].is_some() {
+                if self.uploads.contains_key(&index) {
+                    self.discard_upload_index(index, connection);
                     return Err("upload_in_progress");
                 }
                 self.storage
@@ -496,7 +495,7 @@ impl Engine {
                         next_offset: upload.received,
                         total_bytes: upload.value.len(),
                     };
-                    self.uploads[index] = Some(upload);
+                    self.uploads.insert(index, upload);
                     return Ok(UploadStep::Complete(outcome));
                 }
                 let job = self.selection_job(self.serialize_storage_request(
@@ -528,11 +527,15 @@ impl Engine {
         connection: u64,
         id: u64,
     ) -> Result<Upload, &'static str> {
-        let upload = self.uploads[index].take().ok_or("upload_missing")?;
-        if upload.connection != connection || upload.id != id {
-            return Err("upload_missing");
+        // A late append or cancellation must not consume the new owner's buffer.
+        match self.uploads.entry(index) {
+            std::collections::btree_map::Entry::Occupied(entry)
+                if entry.get().connection == connection && entry.get().id == id =>
+            {
+                Ok(entry.remove())
+            }
+            _ => Err("upload_missing"),
         }
-        Ok(upload)
     }
 
     #[cfg(feature = "sqlcipher")]
@@ -567,7 +570,11 @@ impl Engine {
                     write_ticket,
                 } => {
                     self.host
-                        .validate_call(&self.app.manifest().name, &app_ticket, Capability::AppHandle)
+                        .validate_call(
+                            &self.app.manifest().name,
+                            &app_ticket,
+                            Capability::AppHandle,
+                        )
                         .and_then(|()| {
                             self.host.validate_call(
                                 &self.app.manifest().name,
@@ -577,7 +584,7 @@ impl Engine {
                         })
                         .map_err(|error| error.code())?;
                     Self::check_request(Some(&control))?;
-                    if self.uploads[index].is_some() {
+                    if self.uploads.contains_key(&index) {
                         return Err("upload_in_progress");
                     }
                     let view = self.view()?;
@@ -593,17 +600,20 @@ impl Engine {
                         .check_write_ready(&self.host)?;
                     let total_bytes = target.total_bytes;
                     super::file_limit(self.file_limit_reader.as_deref())?.check(total_bytes)?;
-                    self.uploads[index] = Some(Upload {
-                        connection,
-                        id,
-                        deadline,
-                        selection,
-                        target,
-                        app_ticket,
-                        write_ticket,
-                        value: Zeroizing::new(vec![0; total_bytes]),
-                        received: 0,
-                    });
+                    self.uploads.insert(
+                        index,
+                        Upload {
+                            connection,
+                            id,
+                            deadline,
+                            selection,
+                            target,
+                            app_ticket,
+                            write_ticket,
+                            value: Zeroizing::new(vec![0; total_bytes]),
+                            received: 0,
+                        },
+                    );
                     Ok(Outcome::Staged {
                         code: "upload_staged",
                         next_offset: 0,
@@ -673,7 +683,7 @@ impl Engine {
             && self
                 .subject_index(subject)
                 .ok()
-                .and_then(|index| self.uploads[index].as_ref())
+                .and_then(|index| self.uploads.get(&index))
                 .is_some_and(|upload| {
                     upload.connection == connection
                         && upload.value.len() - upload.received <= CHUNK_BYTES
@@ -714,32 +724,29 @@ impl Engine {
 
     pub fn prune_uploads(&mut self) {
         #[cfg(feature = "sqlcipher")]
-        for index in 0..self.uploads.len() {
-            let invalid = self.uploads[index].as_ref().is_some_and(|upload| {
-                Instant::now() >= upload.deadline || self.check_upload(upload).is_err()
+        if !self.uploads.is_empty() {
+            let mut uploads = std::mem::take(&mut self.uploads);
+            uploads.retain(|_, upload| {
+                Instant::now() < upload.deadline && self.check_upload(upload).is_ok()
             });
-            if invalid {
-                self.uploads[index] = None;
-            }
+            self.uploads = uploads;
         }
     }
 
     pub fn discard_connection_upload(&mut self, subject: u8, connection: u64) {
-        if let Some(index) = usize::from(subject)
-            .checked_sub(1)
-            .filter(|index| *index < super::SUBJECT_COUNT)
-        {
+        if let Some(index) = usize::from(subject).checked_sub(1) {
             self.discard_upload_index(index, connection);
         }
     }
 
     fn discard_upload_index(&mut self, index: usize, connection: u64) {
         #[cfg(feature = "sqlcipher")]
-        if self.uploads[index]
-            .as_ref()
+        if self
+            .uploads
+            .get(&index)
             .is_some_and(|upload| upload.connection == connection)
         {
-            self.uploads[index] = None;
+            self.uploads.remove(&index);
         }
         #[cfg(not(feature = "sqlcipher"))]
         let _ = (index, connection);
@@ -747,8 +754,6 @@ impl Engine {
 
     pub fn clear_uploads(&mut self) {
         #[cfg(feature = "sqlcipher")]
-        for upload in &mut self.uploads {
-            *upload = None;
-        }
+        self.uploads.clear();
     }
 }

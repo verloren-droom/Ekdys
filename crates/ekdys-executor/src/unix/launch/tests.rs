@@ -119,7 +119,7 @@ fn complete(
         Ok(mut worker) => {
             report.stage = DeadlineStage::Exchange;
             let result = worker.exchange(
-                (&frame, &[]),
+                (&frame, "".into()),
                 started,
                 deadline,
                 cancellation,

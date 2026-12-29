@@ -82,6 +82,7 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
     auto& input = *static_cast<MediaInput*>(data);
     if (offset > static_cast<uint64_t>(input.size_)) return FALSE;
     std::lock_guard lock(input.mutex_);
+    if (input.failed_) return FALSE;
     input.offset_ = static_cast<int64_t>(offset);
     ++input.generation_;
     input.pending_ = false;
@@ -92,7 +93,7 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
   static void NeedData(GstAppSrc*, guint length, gpointer data) {
     auto& input = *static_cast<MediaInput*>(data);
     std::lock_guard lock(input.mutex_);
-    if (input.pending_) return;
+    if (input.failed_ || input.pending_) return;
     input.pending_ = true;
     const auto remaining = input.size_ - input.offset_;
     if (remaining == 0) {
@@ -135,13 +136,14 @@ class MediaInput : public std::enable_shared_from_this<MediaInput> {
     FlValue* bytes = response ? fl_method_response_get_result(response, nullptr) : nullptr;
     const size_t count = bytes && fl_value_get_type(bytes) == FL_VALUE_TYPE_UINT8_LIST
                              ? fl_value_get_length(bytes) : 0;
-    if (!count || count > static_cast<size_t>(read->length)) {
+    GstBuffer* buffer = count && count <= static_cast<size_t>(read->length)
+                            ? gst_buffer_new_allocate(nullptr, count, nullptr) : nullptr;
+    if (!buffer || gst_buffer_fill(buffer, 0, fl_value_get_uint8_list(bytes), count) != count) {
+      if (buffer) gst_buffer_unref(buffer);
       input->failed_ = true;
       gst_app_src_end_of_stream(input->source_);
       return;
     }
-    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, count, nullptr);
-    gst_buffer_fill(buffer, 0, fl_value_get_uint8_list(bytes), count);
     GST_BUFFER_OFFSET(buffer) = read->offset;
     input->offset_ += count;
     input->pending_ = false;
@@ -223,9 +225,11 @@ class Player {
     auto& self = *static_cast<Player*>(data);
     switch (GST_MESSAGE_TYPE(message)) {
       case GST_MESSAGE_ERROR:
-        self.failed_ = true;
+        // Stop streaming before dropping the queued read and invalidating late replies.
         self.SetState(GST_STATE_NULL);
-        break;
+        self.input_.reset();
+        self.watch_ = 0;
+        return G_SOURCE_REMOVE;
       case GST_MESSAGE_ASYNC_DONE:
         self.ready_ = true;
         break;
@@ -247,7 +251,7 @@ class Player {
   }
 
   const char* Command(const char* method, FlValue* args, FlValue* result) {
-    if (failed_ || input_->failed()) return "failed";
+    if (!input_ || input_->failed()) return "failed";
     if (texture_) {
       const int status = media_texture_status(texture_);
       if (status <= 0) return status < 0 ? "failed" : "loading";
@@ -309,7 +313,6 @@ class Player {
   bool ready_ = false;
   bool playing_ = false;
   bool ended_ = false;
-  bool failed_ = false;
   int64_t position_ = 0;
 };
 

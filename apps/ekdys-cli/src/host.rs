@@ -1,6 +1,7 @@
 //! Local plugin actions and widget sessions; Host remains the authority.
 mod action;
 pub mod clipboard;
+pub mod media;
 pub mod peers;
 pub mod plugins;
 pub mod widget;

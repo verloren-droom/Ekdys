@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 /** Sequential bounded reads; the bound transport and Rust own identity and authorization. */
-import { RecordTransferDeadline, validTransferOptions } from "./record-transfer.js";
+import { recordReply, TransferDeadline, validTransferOptions, type RecordTransferOptions } from "./transfer.js";
 import {
   DataValidationError, MAX_RECORD_BYTES, MAX_RECORD_RANGE_BYTES, parseRecordRangeResult,
   type DataRevision,
@@ -25,7 +25,6 @@ export type RecordDownload =
   | { revision: null; value: null }
   | { revision: DataRevision; value: Uint8Array };
 
-export type RecordDownloadOptions = { signal?: AbortSignal; timeoutMs?: number };
 type RecordDownloadErrorCode = "invalid_record_download" | "record_download_aborted" |
   "record_download_timeout" | "record_download_failed" | "record_download_rejected";
 
@@ -33,8 +32,8 @@ export class RecordDownloadError extends Error {
   readonly code: RecordDownloadErrorCode;
   readonly rejectionCode: string | undefined;
 
-  constructor(code: RecordDownloadErrorCode, rejectionCode?: string) {
-    super(code);
+  constructor(code: RecordDownloadErrorCode, rejectionCode?: string, options?: ErrorOptions) {
+    super(code, options);
     this.name = "RecordDownloadError";
     this.code = code;
     this.rejectionCode = rejectionCode;
@@ -51,19 +50,18 @@ function invalidResult(): never { throw new DataValidationError("invalid_data_re
  * cannot be reliably erased. On success ownership of value passes to caller.
  */
 export async function downloadRecord(
-  exchange: RecordRangeExchange, options: RecordDownloadOptions = {},
+  exchange: RecordRangeExchange, options: RecordTransferOptions = {},
 ): Promise<RecordDownload> {
   if (typeof exchange !== "function" || options === null || typeof options !== "object") {
     throw new RecordDownloadError("invalid_record_download");
   }
-  const { signal } = options;
-  const timeoutMs = options.timeoutMs === undefined ? 10_000 : options.timeoutMs;
+  const { signal, timeoutMs = 10_000 } = options;
   if (!validTransferOptions(timeoutMs, 30_000, signal)) {
     throw new RecordDownloadError("invalid_record_download");
   }
   if (signal?.aborted) throw new RecordDownloadError("record_download_aborted");
   let aggregate: Uint8Array | undefined;
-  const transfer = new RecordTransferDeadline(signal, timeoutMs, reason =>
+  const transfer = new TransferDeadline(signal, timeoutMs, reason =>
     new RecordDownloadError(reason === "aborted" ? "record_download_aborted" : "record_download_timeout"));
   try {
     transfer.listen();
@@ -74,10 +72,9 @@ export async function downloadRecord(
     for (let round = 0; round < Math.ceil(MAX_RECORD_BYTES / MAX_RECORD_RANGE_BYTES); round++) {
       const length = total === undefined ? MAX_RECORD_RANGE_BYTES : Math.min(MAX_RECORD_RANGE_BYTES, total - offset);
       const request: RecordRangeRequest = { operation: "read_range", expected, offset, length };
-      const reply = await transfer.exchange(signal => exchange(request, signal));
+      const reply = recordReply(await transfer.exchange(signal => exchange(request, signal)), lastId);
       transfer.check();
-      if (reply === null || typeof reply !== "object" || !Number.isSafeInteger(reply.id) || reply.id <= lastId ||
-          typeof reply.receipt !== "string") invalidResult();
+      if (!reply) invalidResult();
       const { result, bytes } = parseRecordRangeResult(reply.receipt);
       try {
         if (result.id !== reply.id) invalidResult();
@@ -114,7 +111,7 @@ export async function downloadRecord(
     transfer.controller.abort();
     if (transfer.failure !== undefined) throw transfer.failure;
     if (error instanceof RecordDownloadError || error instanceof DataValidationError) throw error;
-    throw new RecordDownloadError("record_download_failed");
+    throw new RecordDownloadError("record_download_failed", undefined, { cause: error });
   } finally {
     aggregate?.fill(0);
     transfer.dispose();

@@ -1,6 +1,6 @@
 import { MAX_GROUP_NAME_BYTES } from "../shared/limits.js";
 import { i18n, type Messages } from "./i18n/messages.js";
-import { displayTitle, parseJsonValue, localizeWidget, type WidgetInput, type WidgetText, type WidgetView } from "@ekdys/plugin-sdk";
+import { isDisplayTitle, parseJsonValue, widgets, type WidgetInput, type WidgetText, type WidgetView } from "@ekdys/plugin-sdk";
 
 import { admissionAction, admissionView, openAdmission, syncAdmission, type AdmissionPanel } from "./group-admission.js";
 import { backToGroup, manageMembers, memberLabel, membersAction, membersView, parseGroupDetails,
@@ -68,7 +68,7 @@ export function groupAction(input: WidgetInput, id: string, caller: string, curr
   if (action === submitName && mode === "rename" && details.role !== "member" && input.event?.value) {
     if (!result) {
       const name = input.event.value.trim();
-      return displayTitle(name, MAX_GROUP_NAME_BYTES) ? request("group_rename", { name }) : rejected;
+      return isDisplayTitle(name, MAX_GROUP_NAME_BYTES) ? request("group_rename", { name }) : rejected;
     }
     const updated = "value" in result ? parseGroupDetails(parseJsonValue(result.value), caller) : null;
     return updated === null ? rejected : { details: updated, page: 0 };
@@ -91,7 +91,9 @@ export function groupAction(input: WidgetInput, id: string, caller: string, curr
   return rejected;
 }
 
-function groupContent(panel: GroupPanel, groupId: string, caller: string, text: WidgetText<Messages>): WidgetView {
+function groupContent(
+  panel: GroupPanel, groupId: string, caller: string, text: WidgetText<Messages>,
+): Pick<WidgetView, "text" | "actions" | "items" | "input" | "syncAction"> {
   const { details, mode, page, admission, management } = panel;
   if (management) return membersView(management, details, caller, text);
   if (admission) return {
@@ -133,7 +135,7 @@ function groupContent(panel: GroupPanel, groupId: string, caller: string, text: 
 }
 
 export function groupView(panel: GroupPanel, groupId: string, caller: string): WidgetView {
-  return localizeWidget(i18n, text => {
+  return widgets.localize(i18n, text => {
     const view = groupContent(panel, groupId, caller, text);
     const dialog = { title: panel.details.name, closeAction: view.actions[0]!.id };
     return {

@@ -702,27 +702,17 @@ impl DirectoryAccess<'_> {
                 )?;
                 owner.active()?.connections.open(user, ip, session_expires)
             })?;
-            let limit = conversation.command_limit();
-            let mut sequence = 1;
-            let mut attachments = protocol::AttachmentSequence::default();
+            let mut sequence = protocol::CommandSequence::default();
+            let live = conversation.is_live();
             loop {
-                let command = if conversation.is_live() {
+                let frame = if live {
                     conversation.receive_live()?
                 } else {
                     conversation.receive()?
                 };
                 let operation = control.until(conversation.deadline());
-                let attachment =
-                    conversation.supports_attachment_calls() && command.first() == Some(&0);
-                let opcode = if attachment {
-                    attachments.accept(&command)?;
-                    commands::CALL
-                } else {
-                    let opcode =
-                        protocol::command(&command, sequence, limit, conversation.is_live())?;
-                    sequence += 1;
-                    opcode
-                };
+                let (header, request) = sequence.accept(&frame, live)?;
+                let opcode = header.opcode();
                 if opcode == ekdys_peer::account::rotation::REPLACE {
                     if self.rotate_password(&mut session, &user, conversation, &operation)? {
                         return Ok(());
@@ -731,9 +721,6 @@ impl DirectoryAccess<'_> {
                 }
                 if matches!(opcode, presence::COMMAND | presence::CONNECTION) {
                     let request = if opcode == presence::COMMAND {
-                        if !conversation.supports_device_directory() {
-                            return Err("peer_account_protocol");
-                        }
                         let platform = serde_json::from_slice(&conversation.receive()?)
                             .map_err(|_| "peer_account_command_invalid")?;
                         if presence_owner.is_none() {
@@ -746,9 +733,6 @@ impl DirectoryAccess<'_> {
                         }
                         DeviceDirectoryRequest::Presence(platform)
                     } else {
-                        if !conversation.supports_device_connections() {
-                            return Err("peer_account_protocol");
-                        }
                         let body = conversation.receive()?;
                         let input =
                             std::str::from_utf8(&body).map_err(|_| "account_connection_invalid")?;
@@ -766,7 +750,7 @@ impl DirectoryAccess<'_> {
                             &|_| Ok(()),
                             |active, subject, current| {
                                 current()?;
-                                let mut reply = command.to_vec();
+                                let mut reply = header.bytes().to_vec();
                                 {
                                     let mut directory = active.presence.borrow_mut();
                                     match request {
@@ -782,14 +766,12 @@ impl DirectoryAccess<'_> {
                                                 now,
                                                 session_expires,
                                             );
-                                            if conversation.supports_device_connections() {
-                                                listing.connection_status =
-                                                    Some(directory.connection_status(
-                                                        subject.id(),
-                                                        key,
-                                                        now,
-                                                    )?);
-                                            }
+                                            listing.connection_status =
+                                                Some(directory.connection_status(
+                                                    subject.id(),
+                                                    key,
+                                                    now,
+                                                )?);
                                             serde_json::to_writer(&mut reply, &listing)
                                         }
                                         DeviceDirectoryRequest::Connection(request) => {
@@ -822,7 +804,7 @@ impl DirectoryAccess<'_> {
                             identity,
                             conversation,
                             &operation,
-                            &command,
+                            header.bytes(),
                         )
                     })?,
                     2 => self.with(&operation, |owner| {
@@ -833,12 +815,11 @@ impl DirectoryAccess<'_> {
                         session.close();
                         drop(presence_owner.take());
                         owner.require_current(&operation)?;
-                        conversation.send(&command)?;
+                        conversation.send(header.bytes())?;
                         owner.require_current(&operation)
                     })?,
                     presentation::READ | commands::PROFILE => {
-                        let prefix = [command[0], command[1]];
-                        let allowed = command[1] == presentation::READ
+                        let allowed = opcode == presentation::READ
                             || plugins.permits_profile(&conversation.receive()?);
                         self.with(&operation, |owner| {
                             owner.with_active_session(
@@ -850,13 +831,13 @@ impl DirectoryAccess<'_> {
                                         profile::deliver(
                                             active,
                                             subject,
-                                            prefix,
+                                            header,
                                             conversation,
                                             current,
                                         )
                                     } else {
                                         current()?;
-                                        conversation.send(&[prefix[0], prefix[1], 0])
+                                        conversation.send(&header.status(0))
                                     }
                                 },
                             )
@@ -883,19 +864,14 @@ impl DirectoryAccess<'_> {
                                         },
                                     )?;
                                     current()?;
-                                    conversation.send(&[
-                                        command[0],
-                                        command[1],
-                                        u8::from(withdrawn),
-                                    ])
+                                    conversation.send(&header.status(u8::from(withdrawn)))
                                 },
                             )
                         })?;
                     }
                     avatar::WRITE | presentation::WRITE_NICKNAME => {
                         self.with(&operation, |owner| {
-                            owner.require_current(&operation)?;
-                            session.validate(owner.active()?)
+                            owner.current_identity(&mut session, &operation).map(|_| ())
                         })?;
                         let incoming = if opcode == avatar::WRITE {
                             avatar::receive(conversation)?
@@ -905,7 +881,7 @@ impl DirectoryAccess<'_> {
                         self.with(&operation, |owner| {
                             owner.write_profile(
                                 &mut session,
-                                [command[0], command[1]],
+                                header,
                                 incoming,
                                 conversation,
                                 &operation,
@@ -940,10 +916,8 @@ impl DirectoryAccess<'_> {
                                             )
                                         })
                                         .transpose()?;
-                                    let response = announcement::response(
-                                        &[command[0], command[1]],
-                                        &delivery,
-                                    )?;
+                                    let response =
+                                        announcement::response(header.bytes(), &delivery)?;
                                     current()?;
                                     conversation.send(&response)
                                 },
@@ -954,74 +928,26 @@ impl DirectoryAccess<'_> {
                         let request = conversation.receive()?;
                         self.with(&operation, |owner| {
                             owner.with_session(&mut session, &operation, |_, current| {
-                                plugins.respond(
-                                    [command[0], command[1]],
-                                    &request,
-                                    conversation,
-                                    current,
-                                )
+                                plugins.respond(header, &request, conversation, current)
                             })
                         })?;
                     }
-                    commands::CALL => {
+                    commands::CALL | commands::ATTACHMENT => {
                         let deadline = (Instant::now() + crate::engine::REQUEST_TIMEOUT)
                             .min(conversation.deadline());
-                        let header_length = if attachment {
-                            protocol::ATTACHMENT_COMMAND_BYTES
-                        } else {
-                            2
+                        let caller = plugins::Caller {
+                            directory: self,
+                            session: &mut session,
+                            control: &operation,
+                            deadline,
                         };
-                        let body;
-                        let request = if attachment {
-                            &command[header_length..]
-                        } else {
-                            body = conversation.receive()?;
-                            &body
-                        };
-                        self.with(&operation, |owner| {
-                            let reply = owner.with_active_session(
-                                &mut session,
-                                &operation,
-                                &|_| Ok(()),
-                                |active, identity, current| {
-                                    use ekdys_peer::account::plugins::CallReply;
-                                    let mut reply = plugins.call(
-                                        request,
-                                        attachment,
-                                        deadline,
-                                        identity,
-                                        current,
-                                        application.as_mut(),
-                                    );
-                                    if !attachment && matches!(&reply, CallReply::Read(value)
-                                        if value.len() > ekdys_peer::account::plugins::MAX_REPLY_BYTES)
-                                    {
-                                        return Ok(CallReply::Rejected);
-                                    }
-                                    if let CallReply::Read(value) | CallReply::Committed(value) =
-                                        &mut reply
-                                        && super::profile::project_profiles(
-                                            value,
-                                            Some(active),
-                                            None,
-                                        )
-                                        .is_err()
-                                    {
-                                        return Ok(match reply {
-                                            CallReply::Committed(_) => CallReply::Unknown,
-                                            _ => CallReply::Rejected,
-                                        });
-                                    }
-                                    Ok(reply)
-                                },
-                            )?;
-                            let frame = reply.encode(&command[..header_length])?;
-                            if attachment {
-                                conversation.send_attachment_reply(&frame)
-                            } else {
-                                conversation.send(&frame)
-                            }
-                        })?;
+                        plugins.call(
+                            caller,
+                            request,
+                            header.attachment(),
+                            application.as_mut(),
+                            |reply| conversation.send_plugin_reply(header, reply),
+                        )?;
                     }
                     _ => unreachable!("validated command"),
                 }

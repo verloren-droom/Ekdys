@@ -2,7 +2,7 @@
 import type { ExtensionEvent, ExtensionHandler, ExtensionInvocation } from "./event.js";
 import { validApiExport, type PluginApiExport } from "./plugin-api.js";
 import { displayTitle, hasExactFields, shortIdentifier } from "./validation.js";
-import { isLocaleTag } from "./locale.js";
+import { isTag } from "./locale.js";
 
 export const MAX_CONTRIBUTIONS = 8;
 
@@ -74,7 +74,7 @@ export function validateContributions(
       const labels = entry.labels;
       if (hasLabels && (labels === null || typeof labels !== "object" || Array.isArray(labels) ||
           Object.entries(labels).some(([language, text]) =>
-            !isLocaleTag(language) || !displayTitle(text)))) invalid();
+            !isTag(language) || !displayTitle(text)))) invalid();
       const badgeOrder = entry.badgeOrder;
       if (hasBadgeOrder && (!Array.isArray(badgeOrder) || badgeOrder.length !== badgeTypes.length ||
           !badgeTypes.every(badge => badgeOrder.includes(badge)))) invalid();
@@ -107,33 +107,11 @@ export function validateContributions(
 function invalidRegistration(): never { throw new Error("invalid_extension_registration"); }
 function invalidInput(): never { throw new Error("invalid_extension_event"); }
 
-/** Compose synchronous topic handlers for a single worker invocation.
- *
- * Use this for small event-driven extensions, such as acknowledging an
- * application's message. The manifest must independently declare each matching
- * subscription and the subscribe/read/invoke permissions for that application.
- * The helper copies the registration table, rejects conflicts, returns no
- * invocation for an unmatched topic, and propagates callback failures.
- * Callbacks must be synchronous; this does not provide async tasks or I/O.
- * Every invocation has a fresh process/VM, so local variables are not durable
- * state. Rust owns delivery, current authorization and final commit checks.
- *
- * @example
- * ```ts
- * import { createExtensionHandler, type ExtensionHandler } from "@ekdys/plugin-sdk";
- * declare global { var handle: ExtensionHandler; }
- * globalThis.handle = createExtensionHandler([
- *   { id: "acknowledge-message", topic: "message",
- *     handle: () => ({ action: "send", value: "Acknowledged" }) },
- * ]);
- * ```
- * Bundle the runtime import into a standalone plugin.js for the worker; the
- * worker provides neither a module loader nor Node/browser globals.
- */
+/** Snapshot the callbacks once. Rust owns authorization, delivery and commit. */
 export function createExtensionHandler(
   registrations: readonly ExtensionRegistration[],
 ): ExtensionHandler {
-  if (!Array.isArray(registrations) || registrations.length > MAX_CONTRIBUTIONS) invalidRegistration();
+  if (registrations.length > MAX_CONTRIBUTIONS) invalidRegistration();
   const ids = new Set<string>();
   const handlers = new Map<string, ExtensionRegistration["handle"]>();
   for (const registration of registrations) {
@@ -151,6 +129,10 @@ export function createExtensionHandler(
         input.event.object !== "main" || input.event.depth !== 0 ||
         !shortIdentifier(input.event.topic)) invalidInput();
     const handle = handlers.get(input.event.topic);
-    return { eventVersion: 1, invocation: handle === undefined ? null : handle(input.event) };
+    const invocation = handle === undefined ? null : handle(input.event);
+    if (invocation !== null && (typeof invocation !== "object" || "then" in invocation)) {
+      throw new TypeError("invalid_extension_result");
+    }
+    return { eventVersion: 1, invocation };
   };
 }

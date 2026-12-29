@@ -52,6 +52,11 @@ pub const MAX_ROOTS_BYTES: usize = 65536;
 pub const MAX_CHAIN_BYTES: usize = 32768;
 pub const MAX_KEY_BYTES: usize = 16384;
 const ALPN: &[u8] = b"ekdys-peer/1";
+
+fn transport_protocol(live: bool) -> &'static [u8] {
+    if live { account::live::ALPN } else { ALPN }
+}
+
 type Responder<'a> = dyn FnMut(&[u8]) -> Result<Zeroizing<Vec<u8>>, &'static str> + 'a;
 
 /// Original command lifetime and borrowed local authorization observation.
@@ -329,7 +334,8 @@ impl Pairing {
             .map_err(|_| "peer_tls_unavailable")?
             .with_webpki_verifier(server_verifier)
             .with_client_cert_resolver(signer.clone());
-        client.alpn_protocols = vec![ALPN.to_vec()];
+        let protocol = transport_protocol(reference.has_scope(account::live::SCOPE));
+        client.alpn_protocols = vec![protocol.to_vec()];
         client.resumption = Resumption::disabled();
         client.enable_early_data = false;
         let verifier = WebPkiClientVerifier::builder_with_provider(trust, provider.clone())
@@ -342,7 +348,7 @@ impl Pairing {
             .map_err(|_| "peer_tls_unavailable")?
             .with_client_cert_verifier(verifier)
             .with_cert_resolver(signer);
-        server.alpn_protocols = vec![ALPN.to_vec()];
+        server.alpn_protocols = vec![protocol.to_vec()];
         server.send_tls13_tickets = 0;
         server.session_storage = Arc::new(NoServerSessionStorage {});
         server.max_early_data_size = 0;

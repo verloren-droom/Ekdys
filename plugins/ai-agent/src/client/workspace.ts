@@ -1,7 +1,7 @@
 import {
-  displayTitle, localizeWidget, utf8Bytes, validUnicode,
-  type DeviceResult, type WidgetAction, type WidgetHandler,
-  type MessageKey, type WidgetMessage, type WidgetSnapshot, type WidgetText, type WidgetView,
+  isDisplayTitle, widgets, utf8Bytes, isValidUnicode, type DeviceResult, type WidgetAction,
+  type WidgetHandler, type MessageKey, type WidgetMessage, type WidgetFrame, type WidgetText,
+  type WidgetView,
 } from "@ekdys/plugin-sdk";
 import {
   providerIds, providerName, validGateway,
@@ -100,7 +100,7 @@ function questionLabel(question: string, index: number, text: WidgetText<Message
     }
     preview = `${prefix.trimEnd()}…`;
   }
-  return displayTitle(preview) ? preview :
+  return isDisplayTitle(preview) ? preview :
     text(`action.${recordActionId(index)}`, m => m.questionNumber({ number: index + 1 }));
 }
 
@@ -225,9 +225,9 @@ function renderView(state: State, text: WidgetText<Messages>, notice?: Notice, r
   return view;
 }
 
-function snapshot(state: State, requests?: Requests, notice?: Notice): WidgetSnapshot {
-  const view = localizeWidget(i18n, text => renderView(state, text, notice, requests));
-  return {widgetVersion: 1, state, view};
+function snapshot(state: State, requests?: Requests, notice?: Notice): WidgetFrame {
+  const view = widgets.localize(i18n, text => renderView(state, text, notice, requests));
+  return {state, view};
 }
 
 function failure(result?: DeviceResult, catalog = false): Notice {
@@ -262,9 +262,8 @@ function failure(result?: DeviceResult, catalog = false): Notice {
 
 export function workspace(source: ModelSource | null): WidgetHandler {
   return input => {
-    const respond = (state: State, notice?: Notice) => ({capability: "host.echo" as const, payload: snapshot(state, source?.requests, notice)});
-    const reject = () => ({capability: "host.echo" as const, payload: {actionRejected: true as const}});
-    if (input.widgetVersion !== 1) throw new Error("invalid_widget_input");
+    const respond = (state: State, notice?: Notice) => snapshot(state, source?.requests, notice);
+    const reject = () => ({actionRejected: true as const});
     if (!source) return respond({...initial, stage: "offline"});
     const old = input.state as State | null;
     const event = input.event;
@@ -353,7 +352,7 @@ export function workspace(source: ModelSource | null): WidgetHandler {
       delete state.modelSearch;
     } else if (state.stage === "workspace" && state.connection && state.model && id === "ask") {
       if (requestFailed) return respond(state, failure(result));
-      if (!value || !validUnicode(value) || utf8Bytes(value) > QUESTION_BYTES ||
+      if (!value || !isValidUnicode(value) || utf8Bytes(value) > QUESTION_BYTES ||
           /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) return reject();
       const model = {provider: state.connection.provider, model: state.model};
       const reply = source.reply(model, value, result);

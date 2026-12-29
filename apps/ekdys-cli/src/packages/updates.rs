@@ -141,7 +141,7 @@ pub fn check_directory_update(
         return Err("package_reference_invalid");
     }
     control.check()?;
-    let (current, origin) = Package::read_for_update(directory, expected)?;
+    let (current, origin) = Package::read_for_update(directory, expected, &|| control.advance())?;
     control.check()?;
     let (report, _) = check_update(&current, &origin, control)?;
     control.check()?;

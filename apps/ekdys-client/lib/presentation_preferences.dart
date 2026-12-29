@@ -4,11 +4,12 @@ import 'package:material_ui/material_ui.dart' show ChangeNotifier, ThemeMode;
 
 import 'l10n/messages.g.dart' show ClientLanguage, clientLanguagesByTag;
 import 'navigation/navigation_folder.dart';
+import 'polling.dart';
 import 'preferences.dart';
 import 'shortcuts.dart';
 import 'theme/theme_config.dart';
 
-/// Public display preferences, separate from plugin permissions and data.
+/// Public client preferences, separate from plugin permissions and data.
 class PresentationPreferences extends ChangeNotifier {
   PresentationPreferences({this.persist});
   final Future<void> Function(String key, Object value)? persist;
@@ -29,6 +30,7 @@ class PresentationPreferences extends ChangeNotifier {
   static const _foldersKey = 'appearance.navigation-folders';
   static const _orderKey = 'appearance.control-order';
   static const _keymapKey = 'keyboard.shortcuts';
+  static const _pollingKey = 'sync.intervals';
   static const _maxOrders = 64;
   static const _maxItems = 64;
   static final _orderId = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$');
@@ -50,6 +52,8 @@ class PresentationPreferences extends ChangeNotifier {
   List<NavigationFolder> get folders => _folders;
   Map<String, List<String>> _orders = {};
   ClientKeymap _keymap = const ClientKeymap();
+  PollingSettings _polling = PollingSettings();
+  PollingSettings get polling => _polling;
   ClientLanguage? get language => _language;
   ThemeMode get themeMode => _themeMode;
   bool get screenPrivacy => _screenPrivacy;
@@ -82,6 +86,7 @@ class PresentationPreferences extends ChangeNotifier {
         _foldersKey,
         _pinnedKey,
         _keymapKey,
+        _pollingKey,
       });
       preferences._hiddenPluginStatus = _hiddenIds(values[_pluginStatusKey]);
       preferences._hiddenBadges = _hiddenIds(values[_badgesKey]);
@@ -108,6 +113,13 @@ class PresentationPreferences extends ChangeNotifier {
           preferences._keymap = ClientKeymap.read(jsonDecode(raw));
         } on FormatException {
           // An invalid keymap uses the same defaults as an absent preference.
+        }
+      }
+      if (values[_pollingKey] case final String raw) {
+        try {
+          preferences._polling = PollingSettings.read(jsonDecode(raw));
+        } on FormatException {
+          // A damaged interval setting must not affect unrelated preferences.
         }
       }
       if (values[_pinnedKey] case final List<Object?> ids
@@ -203,6 +215,9 @@ class PresentationPreferences extends ChangeNotifier {
 
   Future<void> saveKeymap(ClientKeymap keymap) =>
       _save(_keymapKey, jsonEncode(keymap.toJson()), () => _keymap = keymap);
+
+  Future<void> savePolling(PollingSettings settings) =>
+      _save(_pollingKey, jsonEncode(settings), () => _polling = settings);
 
   Future<void> editFolder(
     NavigationFolder? previous,

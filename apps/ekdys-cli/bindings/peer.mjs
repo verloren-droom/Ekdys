@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { performance } from "node:perf_hooks";
-import { validatePeerRequest, parsePeerResult } from "../../../sdk/ts/dist/ekdys-sdk.js";
+import { peers } from "../../../sdk/ts/dist/ekdys-sdk.js";
 
 const TIMEOUT = 15000, MAX_OUTPUT = 4096 + 65536 + 64;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -76,7 +76,7 @@ export function createPeerBinding(options) {
   const device = selectedDevice(options.device);
   if (device && !options.record) throw error("peer_binding_invalid");
   // The public validator gives the same bounded canonical peer/scope shape.
-  validatePeerRequest({ peerVersion: 1, mode, peerSha256, scope, payloadHex: "" });
+  peers.validateRequest({ peerVersion: 1, mode, peerSha256, scope, payloadHex: "" });
   const secrets = [];
   function copy(value, max) {
     if (!(value instanceof Uint8Array) || !value.byteLength || value.byteLength > max) throw error("peer_binding_invalid");
@@ -201,7 +201,7 @@ export function createPeerBinding(options) {
         const bytes = await output.frame(5, 65536);
         const result = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         // The adapter checks framing; SDK independently checks its boundary.
-        parsePeerResult(result, request).fill(0);
+        peers.parseResult(result, request).fill(0);
         await output.end();
         const status = await exited;
         check();
@@ -243,7 +243,7 @@ export function createPeerBinding(options) {
     async exchange(input, signal) {
       if (closed || consumed) return { error: "peer_binding_consumed" };
       let request;
-      try { request = Object.freeze(validatePeerRequest(input)); }
+      try { request = Object.freeze(peers.validateRequest(input)); }
       catch { return { error: "peer_request_invalid" }; }
       if (request.mode !== mode || request.peerSha256 !== peerSha256 || request.scope !== scope) return { error: "peer_selection_mismatch" };
       consumed = true;

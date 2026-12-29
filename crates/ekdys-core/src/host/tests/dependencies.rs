@@ -230,11 +230,9 @@ fn optional_dependencies_do_not_grant_or_enable_providers_and_present_cycles_are
 }
 
 #[test]
-fn maximum_plugin_graph_with_shared_dependencies_remains_valid_and_recovers_in_order() {
+fn large_graph_with_shared_dependencies_remains_valid_and_recovers_in_order() {
     let mut host = Host::new().unwrap();
-    let ids: Vec<_> = (0..MAX_PLUGINS)
-        .map(|index| format!("dev.test.p{index}"))
-        .collect();
+    let ids: Vec<_> = (0..160).map(|index| format!("dev.test.p{index}")).collect();
     for (index, id) in ids.iter().enumerate() {
         let dependencies: Vec<_> = ids[index.saturating_sub(crate::MAX_DEPENDENCIES)..index]
             .iter()
@@ -255,11 +253,93 @@ fn maximum_plugin_graph_with_shared_dependencies_remains_valid_and_recovers_in_o
     for id in &ids[1..] {
         host.enable(id).unwrap();
     }
-    assert_eq!(host.plugin_count(), MAX_PLUGINS);
+    assert_eq!(host.plugin_count(), ids.len());
     assert_eq!(
         host.finish_call(last, ticket, Capability::Echo),
         Err(HostError::StaleTicket)
     );
     let fresh = host.begin_call(last, Capability::Echo).unwrap();
     host.finish_call(last, fresh, Capability::Echo).unwrap();
+}
+
+#[test]
+fn late_providers_must_match_only_current_consumers_even_after_reinstall() {
+    let mut host = Host::new().unwrap();
+    for id in [CONSUMER, DOWNSTREAM] {
+        host.install(manifest(id, &[(PROVIDER, false)])).unwrap();
+    }
+    host.install(manifest(PROVIDER, &[])).unwrap();
+    host.uninstall(PROVIDER).unwrap();
+    host.uninstall(CONSUMER).unwrap();
+    let mut replacement = manifest(PROVIDER, &[]);
+    replacement.version = "1.0.0".into();
+    let next = host.next_generation;
+    assert_eq!(
+        host.install(replacement.clone()),
+        Err(HostError::DependencyConflict)
+    );
+    assert_eq!(host.next_generation, next);
+    host.uninstall(DOWNSTREAM).unwrap();
+    assert!(host.consumers.is_empty());
+    host.install(replacement).unwrap();
+    assert_eq!(
+        host.install(manifest(CONSUMER, &[(PROVIDER, true)])),
+        Err(HostError::DependencyConflict)
+    );
+    assert!(host.consumers.is_empty());
+}
+
+#[test]
+fn a_fresh_direct_dependency_cannot_mask_a_stale_binding_to_the_same_provider() {
+    let mut host = Host::new().unwrap();
+    host.install(manifest(PROVIDER, &[])).unwrap();
+    authorize(&mut host, PROVIDER, Capability::Echo);
+    host.install(manifest(CONSUMER, &[(PROVIDER, true)]))
+        .unwrap();
+    authorize(&mut host, CONSUMER, Capability::Echo);
+    host.enable(PROVIDER).unwrap();
+    host.install(manifest(DOWNSTREAM, &[(PROVIDER, true), (CONSUMER, true)]))
+        .unwrap();
+    host.decide(DOWNSTREAM, Capability::Echo, Consent::Allow, MAX_GRANT)
+        .unwrap();
+    let next = host.next_generation;
+    assert_eq!(
+        host.enable(DOWNSTREAM),
+        Err(HostError::DependencyUnavailable)
+    );
+    assert_eq!(host.next_generation, next);
+    assert!(host.plugins[DOWNSTREAM].dependency_generations.is_empty());
+    host.enable(CONSUMER).unwrap();
+    host.enable(DOWNSTREAM).unwrap();
+    assert_eq!(host.check_call(DOWNSTREAM, Capability::Echo), Ok(()));
+}
+
+#[test]
+fn a_long_dependency_chain_does_not_require_a_deep_call_stack() {
+    let mut host = Host::new().unwrap();
+    let ids = (0..512)
+        .map(|index| format!("dev.test.p{index}"))
+        .collect::<Vec<_>>();
+    for edge in ids.windows(2) {
+        host.install(manifest(&edge[0], &[(&edge[1], true)]))
+            .unwrap();
+    }
+    let root = &ids[0];
+    let tail = ids.last().unwrap();
+    let next = host.next_generation;
+    assert_eq!(
+        host.install(manifest(tail, &[(root, false)])),
+        Err(HostError::DependencyCycle)
+    );
+    assert_eq!(host.next_generation, next);
+    host.install(manifest(tail, &[])).unwrap();
+    for id in ids.iter().rev() {
+        authorize(&mut host, id, Capability::Echo);
+    }
+    let ticket = host.begin_call(root, Capability::Echo).unwrap();
+    host.disable(tail).unwrap();
+    assert_eq!(
+        host.finish_call(root, ticket, Capability::Echo),
+        Err(HostError::DependencyUnavailable)
+    );
 }

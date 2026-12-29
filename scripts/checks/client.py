@@ -41,6 +41,23 @@ def gradle_download_failed(log):
     ) is not None)
 
 
+def check_macos_clipboard(run, rust):
+    # The probe supplies a private named pasteboard. Never read the user's clipboard.
+    native = ROOT / 'apps/ekdys-cli/platform/macos'
+    tests = ROOT / 'tests/platform/clipboard'
+    swift = ['swiftc', '-parse-as-library', native / 'Clipboard.swift']
+    with tempfile.TemporaryDirectory(prefix='clipboard-', dir=EVIDENCE) as directory:
+        probe = Path(directory) / 'probe'
+        helper = Path(directory) / 'helper'
+        run('clipboard-probe', [*swift, tests / 'macos.swift', '-o', probe])
+        run('clipboard-native', [probe])
+        run('clipboard-helper', [*swift, native / 'ClipboardTransport.swift',
+                                 tests / 'macos-worker.swift', '-o', helper])
+        run('clipboard-transport', [rust['CARGO'], 'test', '--locked', '-p', 'ekdys-cli',
+                                    '--lib', 'macos_native_transport', '--', '--ignored'],
+            selected=dict(rust, EKDYS_TEST_CLIPBOARD_HELPER=str(helper)))
+
+
 def account_signing_entitlements(profile, bundle_identifier):
     grants = profile.get("Entitlements", {})
     team = grants.get("com.apple.developer.team-identifier")
@@ -200,6 +217,8 @@ def main():
             run('rust-gui', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--lib', 'gui'], selected=rust)
             run('rust-servers', [cargo, 'test', '--locked', '-p', 'ekdys-cli', '--test', 'servers'], selected=rust)
             run('rust-build', [cargo, 'build', '--locked', '-p', 'ekdys-cli', '-p', 'ekdys-worker'], selected=rust)
+            if sys.platform == 'darwin':
+                check_macos_clipboard(run, rust)
         run('dart-format', [flutter.with_name('dart'), 'format', '--output=none', '--set-exit-if-changed',
             'lib', 'test', CHAT_TESTS/'native_journey.dart', CHAT_TESTS/'installed_client_test.dart',
             AGENT/'test/desktop_journey_test.dart'], APP)
@@ -259,8 +278,8 @@ def main():
                 chat = bundle/'Contents/Resources/chat-journey-package'
                 chat.mkdir()
                 names = ['plugin.json', 'plugin.js']
-                if json.loads((args.chat_package / 'plugin.json').read_bytes()).get('resources'):
-                    names.append('resources.bin')
+                from scripts.ekdys_tools.plugin_archive import resource_packs
+                names.extend(resource_packs(json.loads((args.chat_package / 'plugin.json').read_bytes())))
                 for name in names:
                     shutil.copy2(args.chat_package / name, chat / name)
     arch = subprocess.check_output(['uname', '-m'], text=True).strip()

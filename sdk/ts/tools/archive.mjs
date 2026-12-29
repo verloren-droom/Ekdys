@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { constants, createGzip } from "node:zlib";
+import { RESOURCE_BLOCK_BYTES } from "../dist/ekdys-sdk.js";
+import { withCleanup } from "./errors.mjs";
+import { readBlocks } from "./files.mjs";
+import { withProgress } from "./progress.mjs";
 
 const block = 512;
 const end = Buffer.alloc(2 * block);
@@ -24,7 +28,11 @@ function header(name, bytes, executable) {
   data.write(executable ? "0000755" : "0000644", 100);
   data.write("0000000", 108);
   data.write("0000000", 116);
-  data.write(bytes.toString(8).padStart(11, "0"), 124);
+  if (bytes < 8 * 1024 ** 3) data.write(bytes.toString(8).padStart(11, "0"), 124);
+  else {
+    data[124] = 0x80;
+    data.writeBigUInt64BE(BigInt(bytes), 128);
+  }
   data.write("00000000000", 136);
   data.fill(0x20, 148, 156);
   data.write("0", 156);
@@ -35,21 +43,37 @@ function header(name, bytes, executable) {
   return data;
 }
 
-export async function writeArchive(path, files, executable) {
-  const chunks = [];
-  let expanded = end.length;
-  for (const [name, data] of Object.entries(files)) {
-    const padding = (block - data.length % block) % block;
-    chunks.push(header(name, data.length, name === executable), data);
-    if (padding) chunks.push(end.subarray(0, padding));
-    expanded += block + data.length + padding;
+export async function writeArchive(path, files, executable, resources) {
+  const total = Object.values(files).reduce((sum, data) => sum + data.length, resources?.length ?? 0);
+  let expanded;
+  async function* chunks(advance) {
+    expanded = end.length;
+    function* entries() {
+      yield* Object.entries(files);
+      for (const part of resources?.parts() ?? []) yield [part.name, part];
+    }
+    for (const [name, data] of entries()) {
+      const padding = (block - data.length % block) % block;
+      yield header(name, data.length, name === executable);
+      if (Buffer.isBuffer(data)) {
+        yield data;
+        advance(data.length);
+      } else {
+        for await (const chunk of readBlocks(data.path, data.length, RESOURCE_BLOCK_BYTES)) {
+          yield chunk;
+          advance(chunk.length);
+        }
+      }
+      if (padding) yield end.subarray(0, padding);
+      expanded += block + data.length + padding;
+    }
+    yield end;
   }
-  chunks.push(end);
 
-  async function compress(strategy, flags) {
+  async function compress(strategy, advance) {
     const hash = createHash("sha256");
-    const output = createWriteStream(path, { flags });
-    await pipeline(chunks, createGzip({ strategy }), async function* (stream) {
+    let written = 0;
+    await pipeline(chunks(advance), createGzip({ strategy }), async stream => {
       // RFC 1952 byte 9 records the build host. Mark it unknown before hashing
       // so the same archive has the same digest on every supported system.
       let osByte = 9;
@@ -57,15 +81,34 @@ export async function writeArchive(path, files, executable) {
         if (osByte >= 0 && osByte < chunk.length) chunk[osByte] = 255;
         osByte -= chunk.length;
         hash.update(chunk);
-        yield chunk;
+        let offset = 0;
+        while (offset < chunk.length) {
+          const { bytesWritten } = await file.write(chunk, offset, chunk.length - offset, written);
+          if (!bytesWritten) throw new Error("Could not write plugin archive.");
+          offset += bytesWritten;
+          written += bytesWritten;
+        }
       }
-    }, output);
-    return { bytes: output.bytesWritten, digest: hash.digest("hex") };
+    });
+    if (strategy === constants.Z_DEFAULT_STRATEGY && expanded > written * 128) {
+      // Reuse the exclusive handle when repetitive data needs literal coding.
+      await file.truncate(0);
+      return;
+    }
+    await closeArchive();
+    return hash.digest("hex");
   }
 
-  const archive = await compress(constants.Z_DEFAULT_STRATEGY, "wx");
-  if (expanded <= archive.bytes * 128) return archive.digest;
-  // Literal-only coding uses at least one bit per byte, keeping repetitive
-  // resources compressed within the host's expansion budget.
-  return (await compress(constants.Z_HUFFMAN_ONLY, "w")).digest;
+  let file = await open(path, "wx", 0o600);
+  async function closeArchive() {
+    const current = file;
+    file = undefined;
+    await current?.close();
+  }
+  return withCleanup(async () => {
+    const digest = await withProgress("Compressing archive", total,
+      advance => compress(constants.Z_DEFAULT_STRATEGY, advance), resources);
+    return digest ?? withProgress("Recompressing archive", total,
+      advance => compress(constants.Z_HUFFMAN_ONLY, advance), resources);
+  }, closeArchive);
 }

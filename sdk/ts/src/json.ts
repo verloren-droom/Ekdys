@@ -147,8 +147,8 @@ function validateJsonValue(value: unknown): JsonValue {
       if (!validUnicode(current)) throw new ValidationError("invalid_json", "$", "invalid Unicode scalar value");
     } else if (current !== null && typeof current === "object") {
       if (depth >= MAX_JSON_DEPTH) throw new ValidationError("invalid_json", "$", "maximum JSON nesting depth exceeded");
-      for (const [key, item] of Object.entries(current)) {
-        if (!validUnicode(key)) throw new ValidationError("invalid_json", "$", "invalid Unicode object key");
+      // scanJsonKeys already validated all object keys, including escaped ones.
+      for (const item of Array.isArray(current) ? current : Object.values(current)) {
         pending.push({ value: item, depth: depth + 1 });
       }
     }

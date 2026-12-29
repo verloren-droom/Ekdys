@@ -119,7 +119,11 @@ fn shared_backpressure_preserves_both_first_publications_and_fresh_owner_recover
     initial
         .create_storage(&records.path(), records.key(), records.context.clone())
         .unwrap();
-    let server = DataServer::new(initial);
+    // The barrier deliberately holds both selectors, even on one-CPU CI hosts.
+    let server = DataServer::new(crate::actor::Application {
+        selection_workers: std::num::NonZeroU32::new(2).unwrap(),
+        ..initial.into()
+    });
     // Drop this guard before server teardown even if a later assertion unwinds.
     let release = release;
     let mut clients = [DataClient::new(&server, 1), DataClient::new(&server, 2)];

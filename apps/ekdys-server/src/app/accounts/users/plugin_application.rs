@@ -22,7 +22,8 @@ pub(in crate::app) struct Endpoint {
     directory: Arc<Mutex<UserDirectory>>,
     listener: Listener,
     password_server: PasswordServer,
-    limits: ekdys_server::connections::Limits,
+    pub(in crate::app) runtime: ekdys_server::net::RuntimeLimits,
+    login_limits: ekdys_server::connections::Limits,
     package: [u8; 32],
     action: Arc<str>,
     policy: PluginSessionPolicy,
@@ -32,7 +33,7 @@ pub(in crate::app) struct Endpoint {
 type AccountAndApplication<'a> = (&'a [OsString], &'a [OsString]);
 
 struct Options<'a> {
-    limits: ekdys_server::connections::Limits,
+    limits: Option<ekdys_server::connections::Limits>,
     announcements: Option<&'a Path>,
     additional_source: Option<Ipv4Addr>,
     registration: Option<MailboxConfig<'a>>,
@@ -185,6 +186,7 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
             password_server = password_server.with_additional_source(source)?;
         }
         let network = Control::new(channel.started, &|| false).with_deadline(channel.deadline);
+        let runtime = ekdys_server::net::RuntimeLimits::resolve(directory.runtime_policy()?)?;
         let admission = directory.connection_admission()?;
         let listener = Listener::bind(
             SocketAddrV4::new(bind, u16::from_be_bytes([address[4], address[5]])),
@@ -253,16 +255,24 @@ pub(in crate::app) fn prepare(args: &[OsString]) -> Result<Endpoint, &'static st
                 &control,
             )?;
         }
-        Ok((admission, listener, password_server, policy, registration))
+        Ok((
+            admission,
+            listener,
+            password_server,
+            policy,
+            registration,
+            runtime,
+        ))
     })();
     match configured {
-        Ok((admission, listener, password_server, policy, registration)) => Ok(Endpoint {
+        Ok((admission, listener, password_server, policy, registration, runtime)) => Ok(Endpoint {
             connections: directory.connections()?,
             admission,
             directory: Arc::new(Mutex::new(directory)),
             listener,
             password_server,
-            limits: options.limits,
+            login_limits: options.limits.unwrap_or(runtime.connections),
+            runtime,
             policy,
             package,
             action: action.into(),
@@ -304,7 +314,12 @@ impl Endpoint {
             .directory
             .lock()
             .map_err(|_| "user_directory_retired")?;
-        let mut ready = serde_json::json!({"state":"account-plugins-ready", "address":self.listener.local_addr()?, "instance":directory.authority_instance()?});
+        let mut ready = serde_json::json!({
+            "state":"account-plugins-ready",
+            "address":self.listener.local_addr()?,
+            "instance":directory.authority_instance()?,
+            "background":self.policy.admits(&self.package, true),
+        });
         if let Some(registration) = &self.registration {
             ready["registrationAddress"] = registration.listener.local_addr()?.to_string().into();
         }
@@ -366,7 +381,7 @@ impl Endpoint {
         let login = listeners::Login {
             listener: &self.listener,
             transport: &self.password_server,
-            limits: self.limits,
+            limits: self.login_limits,
             deadline,
             stopped: &stopped,
             supervisor: None,

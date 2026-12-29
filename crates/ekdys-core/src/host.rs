@@ -1,14 +1,13 @@
 use crate::{Capability, Manifest};
 use serde::Serialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 static NEXT_HOST: AtomicU64 = AtomicU64::new(1);
-const MAX_PLUGINS: usize = 128;
 const MAX_GRANT: Duration = Duration::from_secs(3600);
 
 mod consent;
@@ -128,7 +127,10 @@ pub struct Host {
     authorization_locked: bool,
     // None permanently closes authorization after a failed allocation.
     next_generation: Option<u64>,
+    plugin_limit: Option<usize>,
     plugins: HashMap<String, Plugin>,
+    // Includes consumers of providers that have not yet been installed.
+    consumers: HashMap<String, HashSet<String>>,
 }
 
 impl Host {
@@ -140,7 +142,18 @@ impl Host {
             identity: HostIdentity(identity),
             authorization_locked: false,
             next_generation: Some(1),
+            plugin_limit: None,
             plugins: HashMap::new(),
+            consumers: HashMap::new(),
+        })
+    }
+
+    /// A trusted deployment can limit installed plugins without reserving slots.
+    /// Zero denies all installations. The default host grows on demand.
+    pub fn with_plugin_limit(limit: usize) -> Result<Self, HostError> {
+        Ok(Self {
+            plugin_limit: Some(limit),
+            ..Self::new()?
         })
     }
 
@@ -218,11 +231,20 @@ impl Host {
         if self.plugins.contains_key(&manifest.name) {
             return Err(HostError::Conflict);
         }
-        if self.plugins.len() >= MAX_PLUGINS {
+        if self
+            .plugin_limit
+            .is_some_and(|limit| self.plugins.len() >= limit)
+        {
             return Err(HostError::Capacity);
         }
         self.validate_dependency_install(&manifest)?;
         let generation = self.allocate_generation()?;
+        for dependency in &manifest.dependencies {
+            self.consumers
+                .entry(dependency.name.clone())
+                .or_default()
+                .insert(manifest.name.clone());
+        }
         self.plugins.insert(
             manifest.name.clone(),
             Plugin {
@@ -245,15 +267,16 @@ impl Host {
         &mut self,
         limits: &[(&str, &[Capability])],
     ) -> Result<(), HostError> {
-        if limits.len() > MAX_PLUGINS {
+        if limits.len() > self.plugins.len() {
             return Err(HostError::InvalidPolicy);
         }
         let mut changed = false;
-        for (index, (id, allowed)) in limits.iter().enumerate() {
-            if limits[..index].iter().any(|(previous, _)| previous == id) {
+        let mut seen = HashSet::new();
+        for &(id, allowed) in limits {
+            if limits.len() > 1 && !seen.insert(id) {
                 return Err(HostError::InvalidPolicy);
             }
-            let plugin = self.plugins.get(*id).ok_or(HostError::Missing)?;
+            let plugin = self.plugins.get(id).ok_or(HostError::Missing)?;
             for (index, capability) in allowed.iter().enumerate() {
                 if allowed[..index].contains(capability) {
                     return Err(HostError::InvalidPolicy);
@@ -401,10 +424,18 @@ impl Host {
     }
 
     pub fn uninstall(&mut self, id: &str) -> Result<(), HostError> {
-        self.plugins
-            .remove(id)
-            .map(|_| ())
-            .ok_or(HostError::Missing)
+        let plugin = self.plugins.remove(id).ok_or(HostError::Missing)?;
+        for dependency in plugin.manifest.dependencies {
+            let consumers = self
+                .consumers
+                .get_mut(&dependency.name)
+                .expect("indexed dependency");
+            consumers.remove(id);
+            if consumers.is_empty() {
+                self.consumers.remove(&dependency.name);
+            }
+        }
+        Ok(())
     }
 
     pub fn status(&self, id: &str) -> Result<PluginStatus, HostError> {
@@ -432,6 +463,17 @@ impl Host {
                     .map(|_| p.capability)
             })
             .collect())
+    }
+
+    /// Metadata from the installed manifest only. The owning package controls reads.
+    pub fn resource_size(&self, id: &str, name: &str) -> Option<usize> {
+        self.plugins
+            .get(id)?
+            .manifest
+            .resources
+            .iter()
+            .find(|resource| resource.name == name)
+            .map(|resource| resource.bytes)
     }
 
     pub fn plugin_count(&self) -> usize {

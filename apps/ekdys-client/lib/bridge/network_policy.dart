@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../sha256.dart';
+import 'server_limits.dart';
 
 /// Parse decimal dotted quads consistently without platform DNS or socket APIs.
 List<int>? parseServerIPv4(String text) {
@@ -28,27 +29,14 @@ String? canonicalServerNetwork(String value) {
   return prefix == 32 ? parts.first : value;
 }
 
-const maxServerConnectionLimit = 0xffffffff;
-
-int? parseServerConnectionLimit(String text) {
-  if (text.isEmpty || text.length > 10) return null;
-  final value = int.tryParse(text, radix: 10);
-  return value != null &&
-          value > 0 &&
-          value <= maxServerConnectionLimit &&
-          value.toString() == text
-      ? value
-      : null;
-}
-
 const maxServerNetworks = 32;
 typedef ConnectionLimits = ({int? total, int perIp});
 
 bool validConnectionLimits(ConnectionLimits limits) {
   final (:total, :perIp) = limits;
   return perIp > 0 &&
-      perIp <= maxServerConnectionLimit &&
-      (total == null || (total >= perIp && total <= maxServerConnectionLimit));
+      perIp <= maxServerLimit &&
+      (total == null || (total >= perIp && total <= maxServerLimit));
 }
 
 List<String>? parseNetworkList(String input) {

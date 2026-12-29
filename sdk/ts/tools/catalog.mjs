@@ -1,8 +1,8 @@
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { MAX_JSON_BYTES } from "../src/json.ts";
-import { isLocaleTag } from "../src/locale.ts";
-import { displayTitle, validUnicode } from "../src/validation.ts";
+import { isTag } from "../src/locale.ts";
+import { displayTitle } from "../src/validation.ts";
 import { info, readJson } from "./files.mjs";
 
 // A literal pair such as {{code}} is used in instructions for mail templates.
@@ -11,7 +11,7 @@ const token = /\{\{([a-z][a-zA-Z0-9_]*)\}\}|\{([a-z][a-zA-Z0-9_]*)(:int)?\}|[{}]
 const identifier = /^[a-z][a-zA-Z0-9_]*$/u;
 
 export function compileMessage(value, source) {
-  if (!displayTitle(value, MAX_JSON_BYTES) || !validUnicode(value)) {
+  if (!displayTitle(value, MAX_JSON_BYTES)) {
     throw new Error(`${source}: expected visible single-line text`);
   }
   const parts = [];
@@ -74,7 +74,7 @@ export async function readCatalog(directory) {
   const tags = files.filter(name => name !== "manifest.json" && name !== "messages.d.ts");
   const explicit = files.includes("manifest.json");
   if (!tags.length && !explicit) return;
-  const invalid = tags.find(tag => !isLocaleTag(tag));
+  const invalid = tags.find(tag => !isTag(tag));
   if (invalid) throw new Error(`${join(directory, invalid)}: expected a locale directory`);
   // Bundlers identify importers by their physical paths (including macOS /var).
   directory = await realpath(directory);

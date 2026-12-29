@@ -6,12 +6,12 @@
  * The last 16 synthetic messages and their view stay in memory; these events
  * provide neither durable delivery nor a production room/member policy.
  */
-var handle: import("../../../../sdk/ts/dist/ekdys-sdk.js").AppHandler;
+import { plugins, type AppHandler, type AppOutput } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 
-globalThis.handle = (input) => {
+const chat: AppHandler = input => {
   type Message = { id: string; text: string };
   let messages: Message[] = [];
-  const events: import("../../../../sdk/ts/dist/ekdys-sdk.js").AppOutput["events"] = [];
+  const events: AppOutput["events"] = [];
   if (input.eventVersion !== 1) throw new Error("invalid_chat_input");
   if (input.state !== null) {
     const state = input.state as { messages?: Message[] };
@@ -40,3 +40,5 @@ globalThis.handle = (input) => {
     events,
   };
 };
+
+plugins.register(chat);

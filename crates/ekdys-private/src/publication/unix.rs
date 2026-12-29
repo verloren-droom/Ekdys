@@ -104,22 +104,34 @@ impl<P: Policy> Target<P> {
     }
 
     pub fn read(&self) -> Result<(File, String), &'static str> {
-        self.read_file()
+        self.read_with_budget(|| Err(ReadFailure::TooLarge))
+    }
+
+    /// Compute a larger trusted budget only when the opened record needs it.
+    pub fn read_with_budget(
+        &self,
+        extended: impl FnOnce() -> Result<usize, ReadFailure>,
+    ) -> Result<(File, String), &'static str> {
+        self.read_file(extended)
             .map_err(|error| self.role.read_error(error))
     }
 
     /// Startup keeps its original file error categories using the same reader.
     pub fn read_for_loading(&self) -> Result<(File, String), &'static str> {
-        self.read_file().map_err(|error| match error {
-            ReadFailure::EntryUnavailable | ReadFailure::Unavailable => "file_unavailable",
-            ReadFailure::Permissions => "secret_file_permissions",
-            ReadFailure::InvalidTarget | ReadFailure::TooLarge | ReadFailure::InvalidEncoding => {
-                "invalid_file"
-            }
-        })
+        self.read_file(|| Err(ReadFailure::TooLarge))
+            .map_err(|error| match error {
+                ReadFailure::EntryUnavailable | ReadFailure::Unavailable => "file_unavailable",
+                ReadFailure::Permissions => "secret_file_permissions",
+                ReadFailure::InvalidTarget
+                | ReadFailure::TooLarge
+                | ReadFailure::InvalidEncoding => "invalid_file",
+            })
     }
 
-    fn read_file(&self) -> Result<(File, String), ReadFailure> {
+    fn read_file(
+        &self,
+        extended: impl FnOnce() -> Result<usize, ReadFailure>,
+    ) -> Result<(File, String), ReadFailure> {
         let entry = fstatat(
             &self.directory,
             self.name.as_os_str(),
@@ -153,7 +165,11 @@ impl<P: Policy> Target<P> {
         if metadata.mode() & 0o077 != 0 {
             return Err(ReadFailure::Permissions);
         }
-        super::read_record(file, self.role.max_bytes())
+        let mut limit = self.role.max_bytes();
+        if metadata.len() > limit as u64 {
+            limit = extended()?;
+        }
+        super::read_record(file, limit)
     }
 
     pub fn synchronize(&self, file: &File) -> std::io::Result<()> {

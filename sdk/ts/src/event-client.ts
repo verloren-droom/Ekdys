@@ -2,7 +2,7 @@
  * endpoint, subject, grants, request floor and commit. No fallback or replay.
  */
 import { parseJsonValue } from "./json.js";
-import { validInputSelection, type InputSelection } from "./event-input.js";
+import { inputSelection, type InputSelection } from "./event-input.js";
 import { ownDataFields, safeInteger } from "./validation.js";
 
 export type EventRoute = "server" | "peer";
@@ -24,14 +24,6 @@ export class EventCallError extends Error {
   }
 }
 
-function checkedRequest(value: EventInputRequest): EventInputRequest {
-  const fields = ownDataFields(value, ["version", "kind", "id", "revision", "inputRevision", "action", "value"]);
-  if (!fields || fields.version !== 1 || fields.kind !== "input" || !validInputSelection(fields)) {
-    throw new EventCallError("event_request_invalid");
-  }
-  return { ...fields } as EventInputRequest;
-}
-
 function checkedReceipt(source: string, expectedId: number): EventReceipt {
   const fields = ownDataFields(parseJsonValue(source), ["version", "kind", "id", "status", "code", "revision"]);
   if (!fields || fields.version !== 1 || fields.kind !== "result" || fields.id !== expectedId ||
@@ -48,8 +40,10 @@ export function createEventClient(route: EventRoute, transports: Partial<Record<
   if (typeof transport !== "function") throw new EventCallError("event_route_unavailable");
 
   return {
-    async input(value: EventInputRequest): Promise<EventReceipt> {
-      const request = checkedRequest(value);
+    async input(value: InputSelection): Promise<EventReceipt> {
+      const fields = inputSelection(value);
+      if (!fields) throw new EventCallError("event_request_invalid");
+      const request: EventInputRequest = { version: 1, kind: "input", ...fields };
       try {
         const response = await transport(JSON.stringify(request));
         return checkedReceipt(response, request.id);

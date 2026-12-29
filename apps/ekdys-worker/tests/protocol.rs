@@ -118,3 +118,82 @@ fn unsupported_entry_never_runs_js_or_opens_a_peer_exchange() {
     #[cfg(feature = "quickjs")]
     assert!(worker(SOURCE, "null").is_ok());
 }
+
+#[cfg(feature = "quickjs")]
+#[test]
+fn large_resources_cross_the_process_boundary_only_in_requested_ranges() {
+    use ekdys_core::{PluginResource, ResourceReader};
+    use std::sync::Mutex;
+
+    const TITLE_OFFSET: usize = 5 * 1024 * 1024 * 1024;
+    const TITLE: &str = "aé";
+
+    #[derive(Default)]
+    struct Observed(Mutex<Vec<(usize, usize)>>);
+    impl ResourceReader for Observed {
+        fn read_exact_at(&self, offset: usize, output: &mut [u8]) -> Result<(), &'static str> {
+            self.0.lock().unwrap().push((offset, output.len()));
+            if offset >= TITLE_OFFSET {
+                let start = offset - TITLE_OFFSET;
+                output.copy_from_slice(&TITLE.as_bytes()[start..start + output.len()]);
+            } else {
+                output.fill(b'a');
+            }
+            Ok(())
+        }
+    }
+    let reader = Observed::default();
+    let asset = |name: &str, bytes| PluginResource {
+        name: name.into(),
+        bytes,
+        sha256: "a".repeat(64),
+    };
+    let resources = [asset("huge.bin", TITLE_OFFSET), asset("title", TITLE.len())];
+    let program = |source| PluginProgram {
+        source,
+        resources: &resources,
+        reader: Some(&reader),
+        main: PluginEntry::JavaScript,
+    };
+    assert_eq!(
+        worker(program("globalThis.handle = () => 1;"), "null").unwrap(),
+        "1"
+    );
+    assert!(reader.0.lock().unwrap().is_empty());
+    let source = r#"
+        globalThis.handle = () => {
+            const r = globalThis.__ekdysResources;
+            let denied = 0;
+            for (const read of [
+                () => r.load("huge.bin"),
+                () => r.load("title", { offset: 1, length: 3 }),
+                () => r.load("title", { offset: -1 }),
+                () => r.load("title", { length: 1.1 }),
+                () => r.load("title", { offset: 4 }),
+                () => r.load("title", { length: NaN }),
+                () => r.load("title", { length: "1" }),
+                () => r.load("title", { type: "json" }),
+                () => r.load("title", null),
+                () => r.load("title", { type: "text", offset: 2 }),
+            ]) {
+                try { read() } catch { ++denied; }
+            }
+            const part = r.load("huge.bin", { type: "bytes", offset: 2 ** 32 + 1, length: 262147 });
+            return [denied, r.size("huge.bin"), part.length, part[262146],
+                r.load("title", { type: "text" }), r.load("title", { offset: 1, type: "text" }),
+                r.load("title", { offset: 3 }).length, r.load("missing")];
+        };
+    "#;
+    let result = worker(program(source), "null").unwrap();
+    assert_eq!(result, r#"[10,5368709120,262147,97,"aé","é",0,null]"#);
+    assert_eq!(
+        *reader.0.lock().unwrap(),
+        [
+            (TITLE_OFFSET + 2, 1),
+            (4294967297, 262144),
+            (4295229441, 3),
+            (TITLE_OFFSET, 3),
+            (TITLE_OFFSET + 1, 2)
+        ]
+    );
+}

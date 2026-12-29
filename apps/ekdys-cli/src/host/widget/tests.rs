@@ -496,6 +496,42 @@ fn invalid_output_and_execution_failure_preserve_state_then_recover() {
 }
 
 #[test]
+fn a_player_is_bound_to_an_installed_resource_before_committing_a_revision() {
+    let (host, id) = enabled();
+    let mut session = mounted(&host, &id);
+    let reply = |media: Value| {
+        json!({
+            "widgetVersion":1, "state":{"count":1}, "view":{"text":"","actions":[],"media":media}
+        })
+        .to_string()
+    };
+    for invalid in [
+        Value::Null,
+        json!({"resource":"clip.mp4","bytes":1}),
+        json!({"resource":"clip.mp4","url":"file.mp4"}),
+        json!({"resource":"clip.webm"}),
+        json!({"resource":"../clip.mp4"}),
+    ] {
+        assert_eq!(WidgetSnapshot::parse(&reply(invalid)).unwrap_err(), INVALID);
+    }
+    let missing = reply(json!({"resource":"clip.mp4"}));
+    assert_eq!(
+        WidgetSession::mount(&host, &id, |_| Ok(missing.clone())).unwrap_err(),
+        CallError::from("package_resources_missing")
+    );
+    let action = session.action(&host, 1, "increment").unwrap();
+    assert_eq!(
+        session.dispatch(&host, action, |_| Ok(missing)),
+        Err("package_resources_missing".into())
+    );
+    assert_eq!(session.revision(), 1);
+    assert_eq!(
+        session.snapshot(&host).unwrap().state(),
+        &json!({"count":0})
+    );
+}
+
+#[test]
 fn tickets_cannot_cross_sessions_hosts_or_plugins() {
     let (host, id) = enabled();
     let session = mounted(&host, &id);

@@ -1,7 +1,4 @@
-// A type expression keeps this file a script: no runtime import or export is emitted.
-var handle: import("../../../../sdk/ts/dist/ekdys-sdk.js").PluginHandler;
+import { plugins, type PluginHandler } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 
-globalThis.handle = (input) => ({
-  capability: "host.echo",
-  payload: input,
-});
+const echo: PluginHandler = input => ({ capability: "host.echo", payload: input });
+plugins.register(echo);

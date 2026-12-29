@@ -74,9 +74,9 @@ Linux GNU／musl的worker先在共享描述符准备边界内完成本次socket�
 
 交互回复在发送端校验一次；Unix 监督器借用回复正文，以分散写入传送长度、标记和正文，并处理短写。接收端独立验证 UTF-8 和有界 JSON，沿同一块内存移交正文，在规定的 EOF 前继续持有清理责任。
 
-非交互调用的每个方向传送一个 JSON 帧。4 字节大端无符号长度仅计入 UTF-8 JSON 正文。首次请求的 JSON 最多 8 MiB；有资源时，随后另传清单声明的原始资源，合计最多 8 MiB，之后到达 EOF。响应 JSON 最多 1 MiB；先核验声明长度再分配，拒绝截断、超大声明、非法 UTF-8/JSON、未知/重复字段或尾随字节/额外帧。帧上限包含 JSON 字符串的转义开销。
+每次调用使用 JSON 请求和终态响应。4 字节大端无符号长度仅计入 UTF-8 JSON 正文。首次请求的 JSON 最多 8 MiB；无资源的普通调用随后到达 EOF。响应 JSON 最多 1 MiB；先核验声明长度再分配，拒绝截断、超大声明、非法 UTF-8/JSON、未知/重复字段或尾随字节/额外帧。帧上限包含 JSON 字符串的转义开销。
 
-专用Unix worker的`worker::run`先由通用`write_response`完整写入响应帧并flush，成功后再以既有nix安全封装对stdout socket执行`shutdown(Write)`，显式结束响应方向，使同一端点的其他描述符引用不再延迟该方向的EOF。半关闭失败返回静态`worker_transport`并以非成功状态退出，`ENOTSOCK`也不忽略；该入口要求专用socket协议，不取得普通文件或管道stdout的支持资格。通用`write_response`只负责帧写入及刷新，不负责关闭任意writer。显式半关闭不改变帧格式，也不使EOF代替完整合法响应、成功直接child退出和回收。
+Unix worker 写完并刷新终态响应后立即对输出执行 `shutdown(Write)`。有资源时，双方在传输完成前仍可双向读写，宿主收齐响应并确认 EOF 后立即关闭通道，再等待子进程退出。worker 独立核对输入 EOF，拒绝尾随数据。半关闭失败以 `worker_transport` 退出。宿主必须收齐合法响应、确认 EOF、成功退出和回收后才能交付结果。
 
 普通 JS 调用的最小请求如下。
 
@@ -86,7 +86,7 @@ Linux GNU／musl的worker先在共享描述符准备边界内完成本次socket�
 
 `protocolVersion`固定为整数1；必需的`mode`为`call`或`interactive`，分别选择同步单次调用及显式P2P交互，见本文末节。缺失／未知模式或其他版本均拒绝。source/input均为字符串；源码上限 1 MiB UTF-8 字节，input 仍按核心 64 KiB/深度 32/安全数值/Unicode/无重复键规则验证。宿主从已核验清单取得入口。JS 请求默认省略 `main`（等同 `"main":"plugin.js"`），Lua 请求携带 `"main":"plugin.lua"`。显式 null、其他值和路径均拒绝。受信 worker 按构建时启用的后端执行；缺少对应后端时，同步和交互两种模式均先返回 `runtime_backend_unavailable`，不发起对端交换。插件无法通过请求更改 worker 的固定 VM 预算。
 
-当所选快照有资源时，首次请求还含原清单的 `resources` 数组，随后发送同一快照的最多 8 MiB 原始资源字节。宿主从已校验的包取得描述和字节，worker 在分配前核验描述及长度。插件只能按逻辑名称读取本次调用的资源，无法选择包、宿主路径或 URL。二进制返回 VM 内的副本，文本使用严格 UTF-8，缺失返回 `null`。资源读取沿同一调用、VM 内存及时间预算。
+当包有资源时，首次请求只含清单的 `resources` 数组。worker 按名称和范围读本次快照，宿主核对索引、偏移、长度和本次调用期限。连续读取每次最多传输 256 KiB，宿主按 64 KiB 块验证已安装资源。请求不得跨条目，不占用业务交互次数。资源调用不取得路径或文件句柄。宿主保留包读取的固定错误码，区分缺失、不可读和摘要不符。插件用 `resources.load(name, options?)` 加载资源，默认返回独立的 Uint8Array。指定 `type: "text"` 时按严格 UTF-8 解码。offset 默认为零，length 默认为剩余字节数。范围必须是可精确表示的非负整数，越界、超出 VM 预算或解码失败时抛出异常。名称不存在时返回 `null`。`resources.size(name)` 只查询字节数。大文件可查询长度并分段读取，继续遵守 VM 内存和执行预算。
 
 入站请求、响应和非null的worker阶段报告必须是JSON对象，拒绝位置数组及其他根类型；成员次序可变，缺失、重复及未知字段仍拒绝。该约束在流式反序列化入口执行，不先转成通用JSON值，不改变input／成功data内部可包含数组的核心JSON语义、线格式或版本。
 
@@ -192,8 +192,8 @@ macOS的kqueue由内核保证不被fork子进程继承，worker的POSIX默认拒
 | `prepared_us` | 请求校验及编码完成，尚未创建本地通道 |
 | `launch_wait_started_us` / `launch_admitted_us` | 进入独占launch准入前／通过该准入及停止检查后进入启动回调；macOS默认拒绝继承路径不使用独占准入，两者为null。差值包括条件等待、调度及停止检查，不是锁或CPU时间；Linux GNU／musl已完成共享通道及POSIX属性准备，其他Unix的回调内还需创建通道 |
 | `spawn_started_us` / `spawn_finished_us` | 同步spawn调用前/返回后，后者包括启动失败；与DeadlineReport仅成功取得Child才填的spawn结束字段分别定义 |
-| `request_finished_us` | 整个请求写入且写半部关闭成功，不证明worker已经读取 |
-| `response_first_byte_us` / `response_complete_us` | 首次读取响应字节、首次已知合法声明长度且实收恰好达到长度；完整字节不代表协议合法，之后尾随字节仍拒绝 |
+| `request_finished_us` | 首个请求帧写入完成。需要回复资源或交互请求时写端仍保持打开 |
+| `response_first_byte_us` / `response_complete_us` | 终态响应的首字节与接收完整帧的时点。中途资源和交互请求不计入终态，完整帧仍须校验内容及尾随数据 |
 | `response_eof_us` / `worker_exited_us` | 交换阶段首次实际观察EOF、try_wait观察直接child退出；两者没有固定先后，不以清理时kill/wait填退出时点，也不代表成功退出 |
 | `validation_finished_us` | 实际调用响应解码并取得结果，包括协议错误或合法Runtime错误；不是业务提交或仅成功验证时点 |
 | `cleanup_finished_us` | 原显式cleanup成功返回；清理失败或启动前拒绝保持null |

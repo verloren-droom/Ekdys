@@ -181,6 +181,13 @@ enum AccountManagement {
       else { return false }
       return [allow, deny].allSatisfy { $0.count <= 32 && $0.allSatisfy { (1...18).contains($0.utf8.count) } }
     }
+    if let change = envelope["runtime-policy"] {
+      if change["operation"] as? String == "read" { return change.count == 1 }
+      guard change["operation"] as? String == "set", change.count == 3,
+            unsigned32(change["revision"]) != nil, change["limits"] is [String: Any]
+      else { return false }
+      return true
+    }
     if let change = envelope["file-transfer-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
       guard change["operation"] as? String == "set", change.count == 4,

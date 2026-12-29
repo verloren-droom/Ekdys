@@ -87,9 +87,13 @@ impl Pipes {
         Ok(Self { input, output })
     }
 
-    pub(super) fn read_prefix(&self, prefix: &mut [u8; 4]) -> Result<usize, &'static str> {
+    pub(super) fn read_prefix(
+        &self,
+        prefix: &mut [u8; 4],
+        deadline: Option<Instant>,
+    ) -> Result<usize, &'static str> {
         loop {
-            wait(&self.input, false, None)?;
+            wait(&self.input, false, deadline)?;
             match (&self.input).read(prefix) {
                 Ok(count) => return Ok(count),
                 Err(error)
@@ -207,6 +211,25 @@ mod tests {
         assert!(!pipes.read(&mut bytes[..1], None).unwrap());
         drop(output);
         assert_eq!(pipes.write(b"x", deadline), Err("gui_channel_failed"));
+    }
+
+    #[test]
+    fn an_idle_expiry_cannot_drop_or_restart_a_partial_prefix() {
+        let (pipes, mut input, _output) = pair();
+        let mut prefix = [0; 4];
+        assert_eq!(
+            pipes.read_prefix(&mut prefix, Some(Instant::now())),
+            Err("gui_deadline_exceeded")
+        );
+        input.write_all(&[0, 0]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert_eq!(pipes.read_prefix(&mut prefix, Some(deadline)), Ok(2));
+        input.write_all(&[1, 3, 9]).unwrap();
+        assert_eq!(pipes.read(&mut prefix[2..], Some(deadline)), Ok(true));
+        assert_eq!(u32::from_be_bytes(prefix), 259);
+        let mut next = [0];
+        assert_eq!(pipes.read(&mut next, Some(deadline)), Ok(true));
+        assert_eq!(next, [9]);
     }
 
     #[test]

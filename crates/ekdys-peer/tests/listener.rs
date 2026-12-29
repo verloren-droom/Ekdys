@@ -324,8 +324,10 @@ fn password_listener_uses_verified_server_tls_and_the_shared_conversation() {
 }
 
 #[test]
-fn live_attachment_frames_preserve_the_full_identity_and_logout_budget() {
-    use ekdys_peer::account::{live, password, plugins, session};
+fn live_plugin_calls_and_identity_checks_share_one_stream_until_logout() {
+    use ekdys_peer::account::session::CommandSequence;
+    const ROUNDS: usize = 300;
+    use ekdys_peer::account::{live, password, plugins};
     let pki = pki::Pki::new();
     let (server, client) = password_endpoints(&pki, true);
     let lifetime = live::Lifetime::new(Instant::now());
@@ -343,39 +345,49 @@ fn live_attachment_frames_preserve_the_full_identity_and_logout_budget() {
             let lifetime = live::Lifetime::new(Instant::now());
             let network = Control::for_live(&lifetime, &|| false);
             server.converse(&listener, &network, |wire| {
-                assert!(wire.supports_attachment_calls());
                 let user = password::UserSelection::parse(&wire.receive()?)?;
                 wire.send(&password::challenge(&user, &wire.account_binding()?)?)?;
                 assert_eq!(wire.receive()?.len(), 64);
                 let identity = password::identity(&user)?;
                 wire.send(&identity)?;
-                let mut fragments = session::AttachmentSequence::default();
-                for number in 1..live::MAX_COMMANDS {
+                let mut sequence = CommandSequence::default();
+                for _ in 0..ROUNDS {
+                    for (attachment, expected) in
+                        [(false, "sync"), (true, "part"), (false, "notify")]
+                    {
+                        let frame = wire.receive_live()?;
+                        let (header, body) = sequence.accept(&frame, true)?;
+                        assert_eq!(header.attachment(), attachment);
+                        let (_, _, input) = plugins::parse_account_call(body, attachment)?;
+                        assert_eq!(input, expected);
+                        wire.send_plugin_reply(header, plugins::CallReply::Rejected)?;
+                    }
                     let frame = wire.receive_live()?;
-                    fragments.accept(&frame)?;
-                    let (header, body) = frame.split_at(session::ATTACHMENT_COMMAND_BYTES);
-                    let (_, _, input) = plugins::parse_account_call(body, true)?;
-                    assert_eq!(input, "part");
-                    wire.send_attachment_reply(&plugins::CallReply::Rejected.encode(header)?)?;
-                    assert_eq!(*wire.receive_live()?, [number, 1]);
-                    let mut response = vec![number, 1];
+                    let (header, _) = sequence.accept(&frame, true)?;
+                    assert_eq!(header.opcode(), 1);
+                    let mut response = header.bytes().to_vec();
                     response.extend_from_slice(&identity);
                     wire.send(&response)?;
                 }
-                let logout = [live::MAX_COMMANDS, 2];
-                assert_eq!(*wire.receive_live()?, logout);
-                wire.send(&logout)
+                let frame = wire.receive_live()?;
+                let (logout, _) = sequence.accept(&frame, true)?;
+                assert_eq!(logout.opcode(), 2);
+                assert_eq!(&logout.bytes()[1..], &(4 * ROUNDS as u64 + 1).to_be_bytes());
+                wire.send(logout.bytes())
             })
         });
         client
             .converse(address, "peer.ekdys.test", &control, |wire| {
                 let credential = password::Credential::Password(Zeroizing::new("ab".repeat(32)));
                 password::login_public(wire, &selected, credential, |session| {
-                    for _ in 1..live::MAX_COMMANDS {
-                        assert!(matches!(
+                    for _ in 0..ROUNDS {
+                        for result in [
+                            session.call_plugin(&[1; 32], &[2; 32], "sync")?,
                             session.call_attachment(&[1; 32], &[2; 32], "part")?,
-                            plugins::CallReply::Rejected
-                        ));
+                            session.call_plugin(&[1; 32], &[2; 32], "notify")?,
+                        ] {
+                            assert!(matches!(result, plugins::CallReply::Rejected));
+                        }
                         session.whoami()?;
                     }
                     session.logout()

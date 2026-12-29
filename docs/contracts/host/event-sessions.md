@@ -124,11 +124,11 @@ TLS握手及HTTP读取没有WS出站通知时，Unix适配只poll原TCP fd，每
 
 启动文件适配仅实现Unix；非Unix可执行入口仍返回`control_unsupported`。TLS证书/私钥由`config_file`读取，保留原文件类型、65,536字节预算及私钥私有mode检查，TLS包装保留原invalid/permissions/unavailable分类。凭据和检查点由发布模块的同一目录fd/目标File适配读取，并复用下文两目录锁、有效UID、私有mode、单硬链接及最终symlink拒绝规则。签名配置上限8,192字节、解码payload上限4,096字节、检查点上限512字节，均有限读取并复核实际目标；凭据加载仍区分`file_unavailable`、`secret_file_permissions`、`invalid_file`。不重复打开目标或先从未受信文件学习期待。配置/检查点锁和File只保留至该次验证完成，不随服务存活；持久授权状态另有下文独占生命周期lease。受信操作者仍须保护祖先目录和ACL，不提供磁盘/NAS I/O硬期限或全部同用户绕锁竞态防护。读取注入签名策略及TLS证书与私钥；机密授权快照还须按下节独立供钥。不据此声明通用业务持久化或平台沙箱。
 
-2026-11-06，M2 显式主体绑定通过两主体范围的契约评审。凭据、网络、Engine 和 actor 的调用关系与完整回归结果见[M2 主体记录](../../development/m2/subjects.md)。正式身份和持久授权另行验收。验签后的内部payload统一为`{"administrator":{"id":"administrator:owner","publicKey":"<独立管理公钥64位小写hex>"},"subjects":[{"id":"subject:alpha","credentialHash":"<64位小写hex校验值>"},{"id":"subject:beta","credentialHash":"<另一个校验值>"}],"authorization":[{"id":"dev.example.application","packageHash":"<精确包摘要64位小写hex>","capabilities":["host.app.handle"]}],"authorizationState":null}`，参考容量仍精确两个主体。ID总长最多64字节，`subject:`后必须非空，后缀首字符为ASCII小写字母或数字，其余仅同类字符、点或连字符。ID是非秘密机器标识，避免放入姓名、邮箱等私密内容；命名空间不能与插件ID混用。`credentialHash`字段必填：严格64位小写hex字符串表示可用校验值，显式JSON `null`表示该主体的引导凭据已被当前签名策略撤销；缺失不等于撤销，也不生成默认凭据。两个主体都可撤销，管理员仍独立认证。重复ID、两个可用校验值相同、任意层重复/未知字段、类型/数量/格式错误和旧`credentialHashes`对象均明确拒绝，没有位置身份默认值或兼容解析。
+2026-11-06，M2 显式主体绑定通过两主体范围的契约评审。凭据、网络、Engine 和 actor 的调用关系与完整回归结果见[M2 主体记录](../../development/m2/subjects.md)。正式身份和持久授权另行验收。验签后的内部payload统一为`{"administrator":{"id":"administrator:owner","publicKey":"<独立管理公钥64位小写hex>"},"subjects":[{"id":"subject:alpha","credentialHash":"<64位小写hex校验值>"},{"id":"subject:beta","credentialHash":"<另一个校验值>"}],"authorization":[{"id":"dev.example.application","packageHash":"<精确包摘要64位小写hex>","capabilities":["host.app.handle"]}],"authorizationState":null}`，示例列出两个主体。启动时根据签名名单分配会话、请求序号和调度资源。名单非空，受签名载荷字节预算和内部一字节非零槽号的表示范围约束。ID总长最多64字节，`subject:`后必须非空，后缀首字符为ASCII小写字母或数字，其余仅同类字符、点或连字符。ID是非秘密机器标识，避免放入姓名、邮箱等私密内容；命名空间不能与插件ID混用。`credentialHash`字段必填：严格64位小写hex字符串表示可用校验值，显式JSON `null`表示该主体的引导凭据已被当前签名策略撤销；缺失不等于撤销，也不生成默认凭据。所有主体都可撤销，管理员仍独立认证。重复ID、任意可用校验值重复、任意层重复/未知字段、类型/数量/格式错误和旧`credentialHashes`对象均明确拒绝，没有位置身份默认值或兼容解析。
 
 签名payload还必填`authorizationState`：显式JSON `null`选择进程内易失授权；严格32位小写hex且非全零的16字节状态ID选择整体锁与逐能力决定的加密持久状态。缺失、未知类型、空值、大写/长度错误和全零ID明确拒绝，不保留缺字段的旧格式兼容。该ID是独立非秘密机器标识，不保存锁状态、当前摘要或任何许可；状态文件路径和当前摘要由外部控制方另行提供。离线限制发布、恢复及两类在线apply均禁止更改该签名选择或状态ID，返回`authorization_state_changed`；有意更换权威须新的受信初始化和新进程。
 
-两份引导令牌仍由受信提供方分别用系统安全随机源生成32字节，编码为64位小写hex，只在获准登录的内存流程中交付，不放原始令牌文件、argv、URL、页面源码、日志或报告。校验值保持`SHA-256(UTF-8("Ekdys bootstrap credential") || 0x00 || ASCII(原始64位小写hex令牌))`，不对hex解码后的令牌求摘要；摘要与ID独立，允许受信owner更换凭据而维持ID。格式不能证明熵，不适用于人类密码或低熵字符串。摘要不可直接登录，不提供hash登录模式。
+每份引导令牌由受信提供方用系统安全随机源独立生成 32 字节，编码为64位小写hex，只在获准登录的内存流程中交付，不放原始令牌文件、argv、URL、页面源码、日志或报告。校验值保持`SHA-256(UTF-8("Ekdys bootstrap credential") || 0x00 || ASCII(原始64位小写hex令牌))`，不对hex解码后的令牌求摘要；摘要与ID独立，允许受信owner更换凭据而维持ID。格式不能证明熵，不适用于人类密码或低熵字符串。摘要不可直接登录，不提供hash登录模式。
 
 `BootstrapConfiguration`唯一验源并验证管理员/业务绑定，业务绑定中的显式null转为既有不可用校验值状态，业务绑定移交`BootstrapCredentials`后由Config消费并转移给唯一Sessions，Engine只接收该次解析派生的不可变ID元数据并独占每主体请求号，不持凭据或第二份认证/撤销状态。会话匹配后的数字槽仅用于内部资源索引；客户端输入事件的source、client执行样本的subject和会话/凭据管理目标均使用配置内完整ID，不根据槽号拼接身份，不接受客户端指定source。配置顺序改变不改变同一凭据代表的ID；重启仍创建新会话和新请求号，不取得跨重启去重资格。文件仍采用原私有类型/权限检查及新的有界签名封套；摘要是单向校验，签名是来源认证，两者均不加密元数据。仅替换文件而不能取得外部根对应签名时，不得重新绑定允许登录者；操作者、二进制和公钥注入仍属于信任前提。正式账号产品模型尚未交付；供钥记录、系统接收者校验与独立恢复接口已有本机实现及证据，独立秘密根保管、独立当前权威及目标系统恢复资格仍待真实部署验收，具体分界见[M2收尾核对](../../development/m2/closeout.md)。受限持久授权及单一配置管理员启动认证见下文。
 
@@ -156,7 +156,7 @@ TLS握手及HTTP读取没有WS出站通知时，Unix适配只poll原TCP fd，每
 
 同一`--publish-credentials`与检查点事务同时约束凭据及部署政策。候选只能删包条目或删除既有精确包的允许能力；新增包、改包摘要或增加能力返回`authorization_update_not_restrictive`，全部预检失败不安装pending。扩权或更换产物须独立签发，通过[停机包发布](package-admission.md#持久部署的停机插件包发布)显式提交，并由新进程重新认证／逐项同意；普通发布、在线应用和收紧恢复仍不得扩权。已有持久状态的部署可保留原状态身份和历史；该入口不恢复已撤销登录凭据。原主体凭据的单向收紧同批成立。
 
-已认证管理者可提交`apply authorization <独立新payload摘要>`。入口沿原路径/检查点/root读取并验证完整签名快照、原管理员及两个稳定主体ID，再把唯一政策owner移交原actor控制队列。文件I/O/验签在actor外，Engine只核验已准入原Package并调用同一Host批量收紧；成功不自动授予能力，不恢复运行期已撤销的grant。两包先全量预检，再一次分配代次更新，错误不得半应用。政策不变幂等，不花费代次。Host的决定、启用、开始及最终验票均受该上限约束。
+已认证管理者可提交`apply authorization <独立新payload摘要>`。入口沿原路径/检查点/root读取并验证完整签名快照、原管理员及完整的稳定主体 ID 集合，再把唯一政策owner移交原actor控制队列。文件I/O/验签在actor外，Engine只核验已准入原Package并调用同一Host批量收紧；成功不自动授予能力，不恢复运行期已撤销的grant。两包先全量预检，再一次分配代次更新，错误不得半应用。政策不变幂等，不花费代次。Host的决定、启用、开始及最终验票均受该上限约束。
 
 禁用应用时Engine清除state/view，取消扩展和排队；只限制扩展时保留应用。原inflight仍由同一owner监督和join，旧结果在最终授权处拒绝；已交付内容和已完成提交不回滚。原actor在处理命令时生效，不能抢占此前同步执行。运行期approve仍需要原新yes，Host随后拒绝政策禁止项；start同样不能越过政策。`control_ok`确认当前Engine已收紧并发出取消信号，不等于join、客户端已接收或磁盘最新权威。
 
@@ -168,7 +168,7 @@ TLS握手及HTTP读取没有WS出站通知时，Unix适配只poll原TCP fd，每
 
 机密策略将同一必填`authorization`设为精确对象`{"sealed":"<2144位小写hex>"}`，不再同时保存公开能力数组。对象多字段、未知字段、非字符串、大小写/长度/编码错误拒绝。原公开数组只适合无个人信息/秘密的部署元数据；这是两类有效用途，不是缺钥或坏密文时的兼容回退。密文解锁前`allowed_capabilities`明确`authorization_key_required`，因此直接调用Engine也不能绕过。
 
-封套固定1072字节：32字节系统随机salt及1040字节ChaCha20-Poly1305密文/tag；明文固定1024字节，严格二进制格式、非零u64修订、最多两包/每包八cap及零填充，不压缩。外部32字节主钥仅由受信入口的匿名pipe移交唯一`AuthorizationKey`，无Clone/Debug/裸钥输出，不放argv/env/配置/临时文件。每次seal用既有ring HKDF-SHA256及新salt派生独立子钥，子钥只seal一次，nonce固定零只在该子钥内使用；不导入或重置原MemoryKey。salt、格式用途域及上下文完整认证。上下文由用途域、外部签名根、管理员ID/公钥及排序后的两稳定主体ID计算；主体顺序和credentialHash变化不改变上下文，根/管理员/主体替换则必须认证失败。包hash仍绑定manifest范围/用途/required与JS。
+封套固定1072字节：32字节系统随机salt及1040字节ChaCha20-Poly1305密文/tag；明文固定1024字节，严格二进制格式、非零u64修订、最多两包/每包八cap及零填充，不压缩。外部32字节主钥仅由受信入口的匿名pipe移交唯一`AuthorizationKey`，无Clone/Debug/裸钥输出，不放argv/env/配置/临时文件。每次seal用既有ring HKDF-SHA256及新salt派生独立子钥，子钥只seal一次，nonce固定零只在该子钥内使用；不导入或重置原MemoryKey。salt、格式用途域及上下文完整认证。上下文由用途域、外部签名根、管理员ID/公钥及排序后的全部稳定主体ID计算；主体顺序和credentialHash变化不改变上下文，根/管理员/主体替换则必须认证失败。包hash仍绑定manifest范围/用途/required与JS。
 
 显式手工来源的正常启动/预检先完成原ready、签名、独立当前摘要及严格schema验证；若为sealed或选择持久整体锁，stdout刷新`authorization_key_required`后仅从pipe原始fd直接读32字节入Zeroizing数组，不借std stdin缓冲、不预读后续proof。预检还要求EOF，不接受多余字节；正常服务保留后续管理员认证和控制输入。钥缺短/不可用/非pipe分别明确`invalid_authorization_key`、`authorization_key_unavailable`、`authorization_key_requires_pipe`；错钥/被修改密文为`authorization_integrity`。所有拒绝发生在TLS准备、管理员challenge、能力同意、Host/worker和listener前，无空政策初始化。成功后原控制owner独占主钥，用于后续原路径的sealed在线更新及独立持久锁；Net/Engine/actor/插件均不持该钥，只接收解锁后的原typed政策。钥不提供OS保管、自动生成、轮换或失钥恢复；缺失时必须从原外部供钥方恢复，不能重建空账本。
 
@@ -182,7 +182,7 @@ TLS握手及HTTP读取没有WS出站通知时，Unix适配只poll原TCP fd，每
 
 ### 加密持久整体授权锁
 
-持久状态保存本次配置管理员对同一Host的整体`lock authorization`／`unlock authorization`及精确包／能力Allow或Deny的已提交决定历史，锁位和最新逐项选择由认证段基线与当前段历史重放得到。它不保存grant、期限、Instant、票据、启用态、可信时间或Host授予结果；这些选择不是两名业务主体各自的授权账本。签名`authorizationState`非空时，serve和check-config都必须提供`--authorization-state STATE_FILE EXPECTED_STATE_HASH`；省略为`authorization_state_required`，显式易失配置却传入状态选项为`unexpected_authorization_state`。`EXPECTED_STATE_HASH`必须是外部控制方独立保管的当前密文ASCII字节SHA-256，以64位小写hex传入，不从待读文件自动学习。路径均显式传入，不限定机器上的部署位置。
+持久状态保存本次配置管理员对同一Host的整体`lock authorization`／`unlock authorization`及精确包／能力Allow或Deny的已提交决定历史，锁位和最新逐项选择由认证段基线与当前段历史重放得到。它不保存grant、期限、Instant、票据、启用态、可信时间或Host授予结果；这些选择不是各业务主体的授权账本。签名`authorizationState`非空时，serve和check-config都必须提供`--authorization-state STATE_FILE EXPECTED_STATE_HASH`；省略为`authorization_state_required`，显式易失配置却传入状态选项为`unexpected_authorization_state`。`EXPECTED_STATE_HASH`必须是外部控制方独立保管的当前密文ASCII字节SHA-256，以64位小写hex传入，不从待读文件自动学习。路径均显式传入，不限定机器上的部署位置。
 
 状态明文固定1024字节，布局如下；未使用字典槽、基线值槽、历史槽及保留字节必须全零。当前文件只保存本段基线及本段事件，早期完整段以原密文归档；基线不是同段事件的第二份末态表。
 
@@ -291,9 +291,9 @@ lease与外部写前期待仅对当前受信控制方、本机协作owner和所�
 
 ### 签名配置中的跨启动凭据撤销
 
-由配置签发方在服务之外把目标主体的`credentialHash`明确置为JSON `null`，重新签发配置，并独立更新当前预期摘要。新进程在来源及摘要核对后，将其安装为既有`SubjectCredential.hash=None`，保留稳定ID、槽和管理目标；不新增第二份disabled标志或denylist。两个null合法，唯一性检查仅比较实际存在的两个校验值。原字符串状态继续有效，其他类型、缺失字段及字符串`"null"`均拒绝，没有宽松解析。
+由配置签发方在服务之外把目标主体的`credentialHash`明确置为JSON `null`，重新签发配置，并独立更新当前预期摘要。新进程在来源及摘要核对后，将其安装为既有`SubjectCredential.hash=None`，保留稳定ID、槽和管理目标；不新增第二份disabled标志或denylist。多个 null 合法，唯一性检查仅比较实际存在的校验值。原字符串状态继续有效，其他类型、缺失字段及字符串`"null"`均拒绝，没有宽松解析。
 
-同一已签配置和同一独立期待在后续新进程重复加载，原凭据仍不能登录；摘要不符的旧可用配置在管理员挑战前拒绝。所有会话、Host批准和请求号仍按新进程建立，不恢复旧Cookie、proof或票据。被撤销主体仍可作为幂等`revoke session`和`revoke credential`目标；其元数据不授予登录权。即使两个业务主体都撤销，独立管理员仍可认证、逐项同意并启动管理，业务登录都拒绝。
+同一已签配置和同一独立期待在后续新进程重复加载，原凭据仍不能登录；摘要不符的旧可用配置在管理员挑战前拒绝。所有会话、Host批准和请求号仍按新进程建立，不恢复旧Cookie、proof或票据。被撤销主体仍可作为幂等`revoke session`和`revoke credential`目标；其元数据不授予登录权。即使全部业务主体都已撤销，独立管理员仍可认证、逐项同意并启动管理，业务登录都拒绝。
 
 恢复须由签发方明确提供新的高熵随机凭据校验值、签署新配置并更新独立期待；服务不从无效凭据配置初始化，不自动重启/重试或恢复旧秘密。该有限策略不保存历史已撤销凭据集合，无法从形式上证明恢复值未曾使用；受信签发方负责生成新随机值。
 
@@ -305,7 +305,7 @@ lease与外部写前期待仅对当前受信控制方、本机协作owner和所�
 
 已认证管理员通过原受信stdin提交精确命令`apply credentials <64位小写hex的原payload SHA-256期待>`。期待必须由外部签发/控制方独立提供，服务不能从待读配置学习它。只读取启动时指定的原credentials及checkpoint路径，在会话锁外取得原两目录锁，先核对检查点为ready且root/hash匹配本次独立期待，再沿原8192字节、私有regular file、最终symlink拒绝和UTF-8规则使用启动原信任根验签、核对本次期待并校验严格schema。无第二条未验签加载路径，也不允许命令指定任意文件或新信任根。管理员身份和公钥必须与本次已认证管理员一致；不同返回`credential_administrator_changed`，须另行显式新启动认证。
 
-候选必须包含相同的两个稳定主体ID，顺序可变，但不得改变现有slot/Engine映射。唯一Sessions锁内先完整检查两项，全部合法后才应用：当前非空hash只可保持同值或变为null；当前null只可保持null。更换主体返回`credential_subjects_changed`，换令牌或恢复任何已撤销凭据返回`credential_update_not_restrictive`，整批拒绝且不改verifier、session或close。此规则也覆盖原`revoke credential`造成的运行期撤销，旧可用配置即使签名与期待都匹配，也不能在本进程重新启用它。
+候选必须包含完全相同的稳定主体 ID 集合，顺序可变，但不得改变现有slot/Engine映射。唯一 Sessions 锁内先完整检查所有主体，全部合法后才应用：当前非空hash只可保持同值或变为null；当前null只可保持null。更换主体返回`credential_subjects_changed`，换令牌或恢复任何已撤销凭据返回`credential_update_not_restrictive`，整批拒绝且不改verifier、session或close。此规则也覆盖原`revoke credential`造成的运行期撤销，旧可用配置即使签名与期待都匹配，也不能在本进程重新启用它。
 
 保持原非空hash的主体不更换session、不发布close；候选null的主体复用原凭据和会话撤销步骤，发布原close且保留active登记给Lease释放，重复应用幂等。没有第二份运行认证表、actor邮箱命令、文件I/O持锁、线程或Host批准；Host开始/最终授权、业务状态/修订及requestFloor保持原有权威。输入仍受原256字节含LF预算；坏期待返回`control_rejected invalid_configuration_hash`，读取、验签、schema和全量预检错误均以`control_rejected <原静态码>`返回，运行状态保留，允许后续纠正配置文件与校验值。后台owner及输出失败沿原监督、停机与join；成功撤销后应答失败不回滚撤销。文件读取同步且只有字节预算，不提供文件系统I/O硬期限；读取期间控制线程不能处理quit或观察后台退出通知，操作返回后继续原监督。当前限于受信操作方控制的本机普通配置文件，不以此取得NAS文件系统故障期限资格。
 
@@ -333,7 +333,7 @@ lease与外部写前期待仅对当前受信控制方、本机协作owner和所�
 
 `--publish-credentials CREDENTIALS_JSON CHECKPOINT_JSON TRUSTED_BOOTSTRAP_KEY EXPECTED_OLD_HASH EXPECTED_NEW_HASH`接收原签发器生成的预签封套及EOF，stdin必须FIFO，不接收种子或原始令牌。独立旧/新期待的语法先校验，最多8192字节输入读完后才加锁；第8193字节立即拒绝，不等EOF。`publication_input_requires_pipe`、`publication_input_unavailable`和`invalid_publication_input`保留；预算内读取仍等待EOF，没有I/O硬期限。该入口不读取端口/TLS、不创建认证挑战、Host/worker或监听。
 
-在固定顺序的两目录锁内，先核对ready旧root/hash和磁盘旧签名快照，再用原root及新期待验证候选，复用同管理员、两个稳定主体及单向收紧规则。通过后严格按三个持久步骤执行：写入/同步并原子安装pending及同步其目录；写入/同步并原子安装新配置及同步其目录；写入/同步并原子安装ready新摘要及同步其目录。每次只清理自己成功创建的随机0600临时项，碰撞项及其他owner的`.pending`不扫描、不删除。
+在固定顺序的两目录锁内，先核对ready旧root/hash和磁盘旧签名快照，再用原root及新期待验证候选，复用同管理员、相同主体集合及单向收紧规则。通过后严格按三个持久步骤执行：写入/同步并原子安装pending及同步其目录；写入/同步并原子安装新配置及同步其目录；写入/同步并原子安装ready新摘要及同步其目录。每次只清理自己成功创建的随机0600临时项，碰撞项及其他owner的`.pending`不扫描、不删除。
 
 pending安装前失败沿原配置错误或明确文件错误返回；pending安装一经尝试，后续配置/检查点安装、同步或输出失败均保守保留`credential_publication_unknown`（清理失败保留相应unknown清理码）。不得回滚ready旧状态、自动重试或自动采纳当前文件的摘要。只有完整输出`configuration_published <EXPECTED_NEW_HASH>`、刷新成功且退出0才是已确认成功；可能有部分甚至完整可见行的失败退出仍为未知。普通入口遇到pending保持拒绝，由下文显式恢复处理。
 

@@ -3,73 +3,39 @@ import { once } from "node:events";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline";
-import { parseArgs } from "node:util";
-import { jsonBytes, readJson } from "./files.mjs";
-import { readProject } from "./project.mjs";
-import { prepareResources } from "./resources.mjs";
-import { compileTarget, locateTarget, readTarget } from "./build.mjs";
+import { readJson } from "./files.mjs";
+import { projectTargets } from "./project.mjs";
+import { formatError } from "./errors.mjs";
+import { buildPreview, previewChange, requirePreviewEntry } from "./preview-build.mjs";
+import { withProgress } from "./progress.mjs";
+import { locateTarget } from "./build.mjs";
 import { findClient, previewProtocol } from "./client.mjs";
 
-export function previewOptions(args) {
-  const { values } = parseArgs({ args, options: {
-    target: { type: "string" }, project: { type: "string" },
-  } });
-  if (values.target !== undefined && !["client", "server"].includes(values.target)) {
-    throw new Error("Choose --target client or server.");
-  }
-  return values;
-}
-
-function requirePreviewEntry(target, { contributions }) {
-  const client = target === "client";
-  const entry = client ? "ui.navigation" : "ui.administration";
-  if (!Array.isArray(contributions) || !contributions.some(item => item?.type === entry)) {
-    const example = client ? { type: entry, label: "My plugin" } : { type: entry };
-    const reason = client ? "Missing navigation entry (preview_navigation_required)" : "Missing administration entry";
-    throw new Error(`Cannot preview ${target} plugin. ${reason}. Add ${JSON.stringify(example)} to contributions in src/${target}/plugin.json.`);
-  }
-}
-
-async function build(project, target, cached, onInputs) {
-  const files = cached?.files ?? await readTarget(project, target, await readProject(project));
-  if (!files) throw new Error(`Preview requires src/${target}/plugin.json and a plugin entry.`);
-  const { parsed } = files;
-  const administration = target === "server";
-  requirePreviewEntry(target, parsed);
-  const { code, selected } = await compileTarget(project, files, { preview: true, onInputs });
-  const source = Buffer.from(code);
-  if (cached && (selected === cached.selected || selected && cached.selected &&
-      selected.size === cached.selected.size && selected.isSubsetOf(cached.selected))) {
-    return { ...cached, source };
-  }
-  const prepared = await prepareResources(files.directory, parsed, { shared: join(project, "resources"), selected });
-  // Validate the complete source manifest first. Only the temporary copy has zero grants.
-  const contributions = parsed.contributions?.filter(item =>
-    administration ? item.type === "ui.administration" : item.type.startsWith("ui."));
-  const metadata = parsed.permissions.length || contributions?.length !== parsed.contributions?.length
-    ? jsonBytes({ ...prepared.parsed, permissions: [], contributions }) : prepared.manifest;
-  return { files, source, selected, manifest: metadata, resources: prepared.resources };
-}
-
-function send(stream, result) {
-  const header = Buffer.alloc(12);
-  if (!result) {
-    stream.write(header);
-    return;
-  }
+async function send(stream, result) {
+  const header = Buffer.alloc(16);
+  // The completion callback applies backpressure and also settles on close.
+  const write = data => new Promise((resolve, reject) => {
+    stream.write(data, error => error ? reject(error) : resolve());
+  });
+  if (!result) return write(header);
   const { manifest, source, resources } = result;
   header.writeUInt32BE(manifest.length, 0);
   header.writeUInt32BE(source.length, 4);
-  header.writeUInt32BE(resources.length, 8);
-  stream.write(header);
-  stream.write(manifest);
-  stream.write(source);
-  if (resources.length) stream.write(resources);
+  header.writeBigUInt64BE(BigInt(resources.length), 8);
+  await write(header);
+  await write(manifest);
+  await write(source);
+  return withProgress("Sending preview resources", resources.length, async advance => {
+    for await (const block of resources.chunks()) {
+      await write(block);
+      advance(block.length);
+    }
+  }, resources);
 }
 
 export async function previewPlugin(project, { buildDirectory, target: selected } = {}) {
   let target;
-  const candidates = selected ? [selected] : ["client", "server"];
+  const candidates = selected ? [selected] : projectTargets;
   for (const candidate of candidates) {
     const files = await locateTarget(project, candidate);
     if (files) {
@@ -91,26 +57,30 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   const watchers = new Map();
   const source = join(project, "src");
   const shared = join(project, "resources");
-  const other = target === "client" ? "server" : "client";
+  const unused = projectTargets.filter(name => name !== target);
   let imported = new Set();
   let external = new Map();
   let cached;
-  let reloadMetadata = true;
+  const changes = new Set(["project"]);
+  const directory = join(source, target);
+  let checking;
   let building;
   let timer;
-  let revision = 0;
   let started = false;
   let displayed = false;
   let ready = false;
-  let dirty = true;
   let stopping = false;
-  let failure;
+  const failures = new Set();
   const startup = setTimeout(() => stop(new Error("Update Ekdys to a version supporting plugin preview.")), 15000);
 
   function stop(error) {
+    if (error && !(stopping && ["EPIPE", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END"].includes(error.code))) {
+      failures.add(error);
+    }
     if (stopping) return;
     stopping = true;
-    failure = error;
+    checking?.abort();
+    clearTimeout(startup);
     clearTimeout(timer);
     child.stdin.end();
     timer = setTimeout(() => child.kill("SIGKILL"), 3000);
@@ -119,22 +89,18 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   const interrupt = () => stop();
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
-  child.stdin.on("error", interrupt);
+  child.stdin.on("error", stop);
+  lines.on("error", stop);
 
-  const translations = join(source, target, "i18n");
   function schedule(file) {
     if (stopping) return;
-    if (file && dirname(file) === translations &&
-        (basename(file) === "messages.d.ts" || basename(file).startsWith("."))) return;
-    if (!file || !/\.[cm]?[jt]sx?$/i.test(file) ||
-        file.startsWith(join(source, target, "resources") + sep) || file.startsWith(shared + sep) ||
-        (["plugin.js", "plugin.ts"].includes(basename(file)) && file !== cached?.files.input)) {
-      reloadMetadata = true;
-    }
-    revision++;
+    const change = previewChange(file, directory, shared, imported, ready && !changes.size ? cached?.selected : undefined);
+    if (!change) return;
+    changes.add(change);
+    checking?.abort();
     clearTimeout(timer);
     timer = setTimeout(() => {
-      dirty = true;
+      timer = undefined;
       refresh();
     }, 35);
   }
@@ -180,15 +146,21 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   }
 
   async function compile() {
-    const current = revision;
+    checking = new AbortController();
+    const { signal } = checking;
     let result;
     try {
-      result = await build(project, target, reloadMetadata ? undefined : cached, inputs);
+      result = await buildPreview(project, target, cached, changes, inputs, signal);
     } catch (error) {
-      console.error(error.message);
+      if (error !== signal.reason) {
+        if (stopping) throw error;
+        console.error(formatError(error));
+      }
+    } finally {
+      checking = undefined;
     }
     if (stopping) return;
-    if (current !== revision) {
+    if (signal.aborted) {
       ready = true;
       refresh();
       return;
@@ -197,19 +169,18 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
     // Keep the updated dependency graph even when the rendered build is unchanged.
     const previous = cached;
     cached = result;
-    reloadMetadata = false;
+    changes.clear();
     if (previous && result && result.source.equals(previous.source) &&
-        result.manifest.equals(previous.manifest) && result.resources.equals(previous.resources)) {
+        result.manifest.equals(previous.manifest)) {
       ready = true;
       return;
     }
-    send(child.stdin, result);
+    await send(child.stdin, result);
   }
 
   function refresh() {
-    if (!ready || !dirty || stopping) return;
+    if (!ready || timer || !changes.size || stopping) return;
     ready = false;
-    dirty = false;
     building = compile().catch(stop);
   }
 
@@ -220,13 +191,14 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
       started = true;
       clearTimeout(startup);
       try {
-        observe(source, true, name => name.split(sep)[0] !== other || imported.has(join(source, name)));
+        observe(source, true, name => !unused.includes(name.split(sep)[0]) || imported.has(join(source, name)));
         observe(project, false, name => {
           if (name === "resources") {
             try { watchResources(); } catch (error) { stop(error); }
             return true;
           }
-          return name === "package.json" || external.get(project)?.has(name);
+          return name === "package.json" || name === "tsconfig.json" || name.endsWith(".d.ts") ||
+            external.get(project)?.has(name);
         });
         watchResources();
       } catch (error) {
@@ -237,6 +209,7 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
       console.log(displayed ? "Preview refreshed." : "Preview ready. Save to refresh. Press Ctrl+C to stop.");
       displayed = true;
     } else if (line === "preview-error") {
+      if (cached) console.error("Ekdys rejected the preview. Check the desktop preview window for details.");
       cached = undefined;
     } else return;
     ready = true;
@@ -244,18 +217,23 @@ export async function previewPlugin(project, { buildDirectory, target: selected 
   });
 
   try {
-    const [code] = await closed;
-    if (failure) throw failure;
+    const [code, signal] = await closed;
     if (!stopping && !started) throw new Error("Ekdys did not start the preview. Check the installed client version.");
-    if (!stopping && code !== 0) throw new Error("The plugin preview stopped unexpectedly.");
+    if (!stopping && code !== 0) throw new Error(`The plugin preview stopped unexpectedly (${signal ?? code}).`);
+  } catch (error) {
+    failures.add(error);
   } finally {
     stopping = true;
+    checking?.abort();
     clearTimeout(startup);
     clearTimeout(timer);
-    lines.close();
-    for (const watcher of watchers.values()) watcher.close();
-    await building;
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
+    for (const handle of [lines, ...watchers.values()]) {
+      try { handle.close(); } catch (error) { failures.add(error); }
+    }
+    await building;
   }
+  if (failures.size > 1) throw new AggregateError(failures, "Preview failed.");
+  if (failures.size) throw failures.values().next().value;
 }

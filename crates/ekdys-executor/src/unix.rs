@@ -84,7 +84,7 @@ pub(crate) fn execute(
     ekdys_core::validate_json(input).map_err(|_| ExecutorError::InvalidInput)?;
     let frame = protocol::encode_request(program, input, protocol::InvocationMode::Call)?;
     execution.prepared_us = Some(microseconds(started.elapsed()));
-    report.request_frame_bytes = frame.len() + program.resource_bytes.len();
+    report.request_frame_bytes = frame.len();
     report.stage = DeadlineStage::BeforeSpawn;
     let mut worker = launch::start(
         command,
@@ -98,7 +98,7 @@ pub(crate) fn execute(
     report.stage = DeadlineStage::Exchange;
     let result = worker
         .exchange(
-            (&frame, program.resource_bytes),
+            (&frame, program),
             started,
             deadline,
             cancellation,
@@ -134,18 +134,16 @@ struct WorkerProcess {
 impl WorkerProcess {
     fn exchange(
         &mut self,
-        (request, resource_bytes): (&[u8], &[u8]),
+        (request, program): (&[u8], ekdys_core::PluginProgram<'_>),
         started: Instant,
         deadline: Instant,
         cancellation: &dyn CancellationSignal,
         report: &mut DeadlineReport,
         execution: &mut ExecutionReport,
     ) -> Result<String, ExecutorError> {
-        let mut socket = self.socket.as_ref().ok_or(ExecutorError::Transport)?;
         let child = self.child.as_mut().ok_or(ExecutorError::WorkerExited)?;
         check_control(started, deadline, cancellation, report)?;
-        let mut shut_write = false;
-        let request_len = request.len() + resource_bytes.len();
+        let request_len = request.len();
         let mut received = response::ResponseFrame::new();
         #[cfg(target_os = "linux")]
         let exit_readiness = exit_readiness::ExitReadiness::new(child)?;
@@ -163,7 +161,7 @@ impl WorkerProcess {
                 // Darwin kqueues are not inherited across fork, and our raw
                 // worker spawn also defaults to denying undesignated FDs. Do
                 // not reacquire launch admission while exchanging with a child.
-                kqueue_readiness::Readiness::new(child, socket)?
+                kqueue_readiness::Readiness::new(child)?
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -171,7 +169,7 @@ impl WorkerProcess {
                     Some(deadline),
                     || check_control(started, deadline, cancellation, report),
                     ExecutorError::Transport,
-                    || kqueue_readiness::Readiness::new(child, socket),
+                    || kqueue_readiness::Readiness::new(child),
                 )?
             }
         };
@@ -192,12 +190,8 @@ impl WorkerProcess {
             }
             let mut progress = false;
             if report.request_written < request_len {
-                let written = report.request_written;
-                let pending = if written < request.len() {
-                    &request[written..]
-                } else {
-                    &resource_bytes[written - request.len()..]
-                };
+                let mut socket = self.socket.as_ref().ok_or(ExecutorError::Transport)?;
+                let pending = &request[report.request_written..];
                 match socket.write(pending) {
                     Ok(0) => return Err(ExecutorError::WorkerExited),
                     Ok(count) => {
@@ -215,34 +209,49 @@ impl WorkerProcess {
                     }
                     Err(_) => return Err(ExecutorError::Transport),
                 }
-            }
-            if report.request_written == request_len && !shut_write {
-                socket
-                    .shutdown(Shutdown::Write)
-                    .map_err(|_| ExecutorError::Transport)?;
-                shut_write = true;
-                execution.request_finished_us = Some(microseconds(started.elapsed()));
+                if report.request_written == request_len {
+                    if program.resources.is_empty() {
+                        socket
+                            .shutdown(Shutdown::Write)
+                            .map_err(|_| ExecutorError::Transport)?;
+                    }
+                    execution.request_finished_us = Some(microseconds(started.elapsed()));
+                }
             }
             if !report.response_eof {
-                let read = received.read(&mut socket);
-                if execution.response_first_byte_us.is_none() {
-                    execution.response_first_byte_us = received
-                        .first_byte()
-                        .map(|observed| microseconds(observed.duration_since(started)));
-                }
-                match read? {
+                let mut socket = self.socket.as_ref().ok_or(ExecutorError::Transport)?;
+                match received.read(&mut socket, started, report, execution)? {
                     Some(0) => {
+                        if report.request_written == request_len {
+                            self.socket.take();
+                        }
                         report.response_eof = true;
                         execution.response_eof_us = Some(microseconds(started.elapsed()));
                         progress = true;
                     }
                     Some(_) => {
-                        report.response_received = received.received();
-                        report.response_frame_bytes = received.length();
-                        if execution.response_complete_us.is_none()
-                            && report.response_frame_bytes == Some(received.received())
-                        {
-                            execution.response_complete_us = Some(microseconds(started.elapsed()));
+                        if received.complete() {
+                            if let Some(bytes) = crate::resource::reply(program, received.bytes()) {
+                                received.reset(report, execution);
+                                let bytes = bytes?;
+                                if report.request_written != request_len {
+                                    return Err(ExecutorError::Protocol);
+                                }
+                                let sent = interactive::write(
+                                    &mut socket,
+                                    &mut [std::io::IoSlice::new(&bytes)],
+                                    deadline,
+                                    &|limit| {
+                                        check_control(started, limit, cancellation, report)
+                                            .map_err(ExecutorError::code)
+                                    },
+                                );
+                                check_control(started, deadline, cancellation, report)?;
+                                sent.map_err(|_| ExecutorError::Transport)?;
+                            } else {
+                                execution.response_complete_us =
+                                    Some(microseconds(started.elapsed()));
+                            }
                         }
                         progress = true;
                     }
@@ -274,6 +283,7 @@ impl WorkerProcess {
                 ))]
                 {
                     readiness.wait(
+                        self.socket.as_ref(),
                         report.request_written < request_len,
                         !report.response_eof,
                         timeout,
@@ -284,7 +294,7 @@ impl WorkerProcess {
                     exit_readiness.wait(timeout)?;
                 } else {
                     wait_for_io(
-                        socket,
+                        self.socket.as_ref(),
                         report.request_written < request_len,
                         !report.response_eof,
                         timeout,
@@ -300,7 +310,7 @@ impl WorkerProcess {
                     target_os = "openbsd"
                 )))]
                 wait_for_io(
-                    socket,
+                    self.socket.as_ref(),
                     report.request_written < request_len,
                     !report.response_eof,
                     timeout,
@@ -357,7 +367,7 @@ impl WorkerProcess {
     target_os = "openbsd"
 )))]
 fn wait_for_io(
-    socket: &UnixStream,
+    socket: Option<&UnixStream>,
     request_pending: bool,
     response_pending: bool,
     timeout: Duration,
@@ -368,6 +378,7 @@ fn wait_for_io(
         std::thread::sleep(timeout);
         return Ok(());
     }
+    let socket = socket.ok_or(ExecutorError::Transport)?;
     let mut events = PollFlags::POLLIN;
     if request_pending {
         events |= PollFlags::POLLOUT;

@@ -20,29 +20,31 @@ pub(super) fn read_response(
     }
 }
 pub(super) fn read_response_mode(
-    stream: &mut impl Read,
+    stream: &mut dyn Read,
     max: usize,
     control: &dyn Control,
     mode: Mode,
 ) -> Result<Response, &'static str> {
-    let (mut body, location) = read_framed(
+    read_get(stream, max, control, mode, |body| {
+        Ok(std::mem::take(&mut *body.collect()?))
+    })
+}
+
+pub(super) fn read_get<T>(
+    stream: &mut dyn Read,
+    max: usize,
+    control: &dyn Control,
+    mode: Mode,
+    receive: impl FnOnce(&mut Body<'_>) -> Result<T, &'static str>,
+) -> Result<Response<T>, &'static str> {
+    read_framed(
         stream,
         max,
         control,
-        mode != Mode::Strict,
-        mode == Mode::GithubAsset,
-        |status| {
-            if status == 200 {
-                Ok(())
-            } else {
-                Err("https_http_rejected")
-            }
-        },
-    )?;
-    Ok(match location {
-        Some(location) => Response::Redirect(location),
-        None => Response::Body(std::mem::take(&mut *body)),
-    })
+        mode,
+        |status| (status == 200).then_some(()).ok_or("https_http_rejected"),
+        receive,
+    )
 }
 
 /// Read bounded fixed-length or chunked HTTP/1.1. The caller interprets HTTP status.
@@ -53,19 +55,22 @@ pub fn read_body(
     control: &dyn Control,
     status: impl FnOnce(u16) -> Result<(), &'static str>,
 ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    read_framed(stream, max, control, true, false, status).map(|(body, _)| body)
+    match read_framed(stream, max, control, Mode::Json, status, |body| {
+        body.collect()
+    })? {
+        Response::Body(bytes) => Ok(bytes),
+        Response::Redirect(_) => Err("https_http_rejected"),
+    }
 }
 
-type FramedBody = (Zeroizing<Vec<u8>>, Option<String>);
-
-fn read_framed(
-    stream: &mut impl Read,
+fn read_framed<T>(
+    stream: &mut dyn Read,
     max: usize,
     control: &dyn Control,
-    allow_chunks: bool,
-    allow_redirect: bool,
+    mode: Mode,
     status: impl FnOnce(u16) -> Result<(), &'static str>,
-) -> Result<FramedBody, &'static str> {
+    receive: impl FnOnce(&mut Body<'_>) -> Result<T, &'static str>,
+) -> Result<Response<T>, &'static str> {
     // Reuse this clearing allocation for chunk framing. Fixed-length bodies
     // go straight to the destination after the last header read's suffix.
     let mut header = Zeroizing::new([0; HEADER_LIMIT]);
@@ -95,57 +100,49 @@ fn read_framed(
     let (length, location) = framing(
         &header[..header_end],
         max,
-        allow_chunks,
-        allow_redirect,
+        mode != Mode::Strict,
+        mode == Mode::GithubAsset,
         status,
     )?;
-    let mut input = BodyReader {
-        stream,
-        buffer: header.as_mut_slice(),
-        pending: header_end..used,
+    let mut body = Body {
+        input: BodyReader {
+            stream,
+            buffer: header.as_mut_slice(),
+            pending: header_end..used,
+        },
+        length,
+        remaining: length.unwrap_or(0),
+        received: 0,
+        download: location.is_none() && matches!(mode, Mode::Strict | Mode::GithubAsset),
+        finished: false,
+        max: if location.is_some() {
+            max.min(8192)
+        } else {
+            max
+        },
+        control,
     };
-    let body = if let Some(length) = length {
-        let mut bytes = Zeroizing::new(vec![0; length]);
-        let mut offset = 0;
-        let mut reported = 0;
-        let progress_step = length.div_ceil(8).max(8 * 1024);
-        while offset < length {
-            control.check()?;
-            let count = input
-                .read(&mut bytes[offset..])
-                .map_err(|_| "https_download_failed")?;
-            if count == 0 {
-                return Err("https_http_invalid");
-            }
-            offset += count;
-            if offset == length || offset - reported >= progress_step {
-                control.body_progress(offset, length)?;
-                reported = offset;
-            }
+    let result = match location {
+        Some(location) => {
+            body.collect()?;
+            Response::Redirect(location)
         }
-        bytes
-    } else {
-        chunked(
-            &mut input,
-            if location.is_some() {
-                8192.min(max)
-            } else {
-                max
-            },
-            control,
-        )?
+        None => Response::Body(receive(&mut body)?),
     };
     control.check()?;
-    if input
-        .read(&mut [0; 1])
-        .map_err(|_| "https_download_failed")?
-        != 0
+    if body.next_part()? != 0
+        || body
+            .input
+            .read(&mut [0; 1])
+            .map_err(|_| "https_download_failed")?
+            != 0
     {
         return Err("https_http_invalid");
     }
     control.check()?;
-    Ok((body, location))
+    Ok(result)
 }
+
 fn framing(
     header: &[u8],
     max: usize,
@@ -212,19 +209,25 @@ fn framing(
 }
 // Body bytes can go directly to their destination. Chunk delimiters are small
 // and frequent, so read ahead into the existing header buffer for those only.
-struct BodyReader<'a, R> {
-    stream: &'a mut R,
+struct BodyReader<'a> {
+    stream: &'a mut dyn Read,
     buffer: &'a mut [u8],
     pending: Range<usize>,
 }
 
-impl<R: Read> BodyReader<'_, R> {
+impl BodyReader<'_> {
     fn drain(&mut self, out: &mut [u8]) -> usize {
         let count = self.pending.len().min(out.len());
         let end = self.pending.start + count;
         out[..count].copy_from_slice(&self.buffer[self.pending.start..end]);
         self.pending.start = end;
         count
+    }
+
+    fn crlf(&mut self, control: &dyn Control) -> Result<(), &'static str> {
+        let mut end = [0; 2];
+        self.read_metadata(&mut end, control)?;
+        (end == *b"\r\n").then_some(()).ok_or("https_http_invalid")
     }
 
     fn read_metadata(
@@ -252,7 +255,7 @@ impl<R: Read> BodyReader<'_, R> {
     }
 }
 
-impl<R: Read> Read for BodyReader<'_, R> {
+impl Read for BodyReader<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.pending.is_empty() {
             self.stream.read(out)
@@ -262,14 +265,81 @@ impl<R: Read> Read for BodyReader<'_, R> {
     }
 }
 
-fn chunked(
-    input: &mut BodyReader<'_, impl Read>,
+/// A framed TLS response. Callers can fill bounded storage blocks without
+/// allocating the advertised length. The response is returned only after EOF.
+pub struct Body<'a> {
+    input: BodyReader<'a>,
+    length: Option<usize>,
+    remaining: usize,
+    received: usize,
+    download: bool,
+    finished: bool,
     max: usize,
-    control: &dyn Control,
-) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let mut bytes = Zeroizing::new(Vec::new());
-    for _ in 0..4096 {
+    control: &'a dyn Control,
+}
+
+impl Body<'_> {
+    pub fn length(&self) -> Option<usize> {
+        self.length
+    }
+
+    pub fn read_exact(&mut self, mut output: &mut [u8]) -> Result<(), &'static str> {
+        while !output.is_empty() {
+            self.control.check()?;
+            let part = self.next_part()?.min(output.len());
+            if part == 0 {
+                return Err("https_http_invalid");
+            }
+            let count = self
+                .input
+                .read(&mut output[..part])
+                .map_err(|_| "https_download_failed")?;
+            if count == 0 {
+                return Err("https_http_invalid");
+            }
+            self.remaining -= count;
+            self.received += count;
+            output = &mut output[count..];
+            if self.download {
+                self.control.body_progress(self.received, self.length)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn collect(&mut self) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        let mut bytes = Zeroizing::new(Vec::new());
+        // Every non-terminal part consumes at least one byte of the caller's
+        // budget. Transport fragmentation does not change the accepted body.
+        loop {
+            let count = self.next_part()?;
+            if count == 0 {
+                return Ok(bytes);
+            }
+            let start = bytes.len();
+            let total = start + count;
+            // Reallocating a private body must not release uncleared plaintext.
+            if total > bytes.capacity() {
+                let capacity = total.max(bytes.capacity().saturating_mul(2)).min(self.max);
+                let mut next = Zeroizing::new(Vec::with_capacity(capacity));
+                next.extend_from_slice(&bytes);
+                bytes = next;
+            }
+            bytes.resize(total, 0);
+            self.read_exact(&mut bytes[start..])?;
+        }
+    }
+
+    fn next_part(&mut self) -> Result<usize, &'static str> {
+        if self.remaining != 0 || self.length.is_some() || self.finished {
+            return Ok(self.remaining);
+        }
+        let input = &mut self.input;
+        let control = self.control;
         control.check()?;
+        if self.received != 0 {
+            input.crlf(control)?;
+        }
         let mut line = [0; 19];
         let mut used = 0;
         let size = loop {
@@ -291,43 +361,12 @@ fn chunked(
         )
         .map_err(|_| "https_download_too_large")?;
         if size == 0 {
-            let mut end = [0; 2];
-            input.read_metadata(&mut end, control)?;
-            if end != *b"\r\n" {
-                return Err("https_http_invalid");
-            }
-            return Ok(bytes);
+            input.crlf(control)?;
+            self.finished = true;
+        } else if size > self.max - self.received {
+            return Err("https_download_too_large");
         }
-        let total = bytes
-            .len()
-            .checked_add(size)
-            .filter(|s| *s <= max)
-            .ok_or("https_download_too_large")?;
-        let start = bytes.len();
-        // Growing Vec in place can release an allocation containing earlier plaintext.
-        if total > bytes.capacity() {
-            let capacity = total.max(bytes.capacity().saturating_mul(2)).min(max);
-            let mut next = Zeroizing::new(Vec::with_capacity(capacity));
-            next.extend_from_slice(&bytes);
-            bytes = next;
-        }
-        bytes.resize(total, 0);
-        let mut received = start;
-        while received < total {
-            control.check()?;
-            let count = input
-                .read(&mut bytes[received..])
-                .map_err(|_| "https_download_failed")?;
-            if count == 0 {
-                return Err("https_http_invalid");
-            }
-            received += count;
-        }
-        let mut end = [0; 2];
-        input.read_metadata(&mut end, control)?;
-        if end != *b"\r\n" {
-            return Err("https_http_invalid");
-        }
+        self.remaining = size;
+        Ok(size)
     }
-    Err("https_download_too_large")
 }

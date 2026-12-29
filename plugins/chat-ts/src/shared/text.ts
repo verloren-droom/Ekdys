@@ -1,11 +1,11 @@
-import { utf8Bytes, validUnicode } from "@ekdys/plugin-sdk";
+import { utf8Bytes, isValidUnicode } from "@ekdys/plugin-sdk";
 import { MAX_QUERY_BYTES } from "./limits.js";
 
 export function messageText(value: unknown, maxBytes: number): value is string {
   if (typeof value !== "string" || !value.trim() || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) {
     return false;
   }
-  return value.length <= maxBytes && validUnicode(value) && utf8Bytes(value) <= maxBytes;
+  return value.length <= maxBytes && isValidUnicode(value) && utf8Bytes(value) <= maxBytes;
 }
 
 export function normalizeForMatch(text: string): string {

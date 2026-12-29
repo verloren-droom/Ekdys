@@ -2,6 +2,7 @@
  * and cancellation. No raw socket, certificate/key or plugin selector is sent.
  * Each call requests its own peer/data release approval; it is never retried.
  */
+import { TransferDeadline, transportReply, validTransferOptions } from "./transfer.js";
 import { readUniqueJson } from "./json.js";
 import { dottedIdentifier, hexIdentifier, ownDataFields } from "./validation.js";
 
@@ -13,21 +14,23 @@ export interface PeerRequest {
   scope: string;
   payloadHex: string;
 }
-export interface PeerOptions {
-  mode: "connect" | "listen";
-  peerSha256: string;
-  scope: string;
-  data: Uint8Array;
+type PeerInput = Pick<PeerRequest, "mode" | "peerSha256" | "scope"> & { data: Uint8Array };
+export interface PeerOptions extends PeerInput {
   signal?: AbortSignal;
   /** Only tighten the original maximum lifetime; never refresh Rust's budget. */
   timeoutMs?: number;
+}
+/** Worker deadlines and cancellation belong to the parent process. */
+export interface WorkerPeerOptions extends PeerInput {
+  signal?: never;
+  timeoutMs?: never;
 }
 /** Supplied by trusted CLI assembly, which binds the real calling plugin and
  * routes its original request through Host on-use approval and final checks.
  * GUI and plugins cannot implement this binding as an authorization source.
  */
 export type PeerExchange = (request: PeerRequest, signal?: AbortSignal) => Promise<{ result: string } | { error: string }>;
-export interface PeerClient { exchange(options: PeerOptions): Promise<Uint8Array> }
+export interface PeerClient { exchange: (options: PeerOptions) => Promise<Uint8Array> }
 export class PeerError extends Error {
   constructor(readonly code: string) { super(code); this.name = "PeerError"; }
 }
@@ -97,14 +100,14 @@ function decodeHex(text: string): Uint8Array {
   return bytes;
 }
 /** Convert one validated wire snapshot to the binary input used by both clients. */
-export function decodePeerRequest(value: unknown): PeerOptions {
+export function decodePeerRequest(value: unknown): PeerInput {
   const {mode, peerSha256, scope, payloadHex} = validatePeerRequest(value);
   return {mode, peerSha256, scope, data: decodeHex(payloadHex)};
 }
 /** Snapshot binary input into the bounded immutable wire request. Hex is an
  * encoding for this JSON boundary, not compression or permission authority.
  */
-export function createPeerRequest(options: PeerOptions): PeerRequest {
+export function createPeerRequest(options: PeerInput): PeerRequest {
   const data = options.data;
   if (!(data instanceof Uint8Array) || data.length > MAX_PEER_BYTES) invalid();
   const payloadHex = encodeHex(data);
@@ -119,59 +122,38 @@ function decodeResult(input: string, expected: PeerRequest): Uint8Array {
   if (result.mode !== expected.mode || result.peerSha256 !== expected.peerSha256 || result.scope !== expected.scope) invalid();
   return decodeHex(result.payloadHex);
 }
+const MAX_EXCHANGE_TIMEOUT_MS = 15_000;
+
 export function createPeerClient(exchange: PeerExchange): PeerClient {
-  return { async exchange(options) {
-    const signal = options.signal, timeoutMs = options.timeoutMs ?? 15000;
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 15000
-      || signal !== undefined && (signal === null || typeof signal.aborted !== "boolean"
-        || typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) invalid();
-    if (signal?.aborted) throw new PeerError("peer_cancelled");
-    const deadline = performance.now() + timeoutMs;
-    const controller = new AbortController();
-    let dispatched = false, stopped: PeerError | undefined;
-    let rejectStop!: (e: PeerError) => void;
-    const stopping = new Promise<never>((_, reject) => { rejectStop = reject; });
-    void stopping.catch(() => {});
-    function stop() {
-      if (stopped) return;
-      stopped = new PeerError(dispatched ? "peer_exchange_unknown" : signal?.aborted ? "peer_cancelled" : "peer_deadline_exceeded");
-      rejectStop(stopped); controller.abort();
-    }
-    const check = () => {
-      if (signal?.aborted || performance.now() >= deadline) stop();
-      if (stopped) throw stopped;
-    };
-    const timer = setTimeout(stop, timeoutMs);
-    try {
-      signal?.addEventListener("abort", stop, { once: true });
-      const request = Object.freeze(createPeerRequest(options));
-      check();
-      const pending = Promise.resolve().then(() => {
-        check(); dispatched = true;
-        return exchange(request, controller.signal);
-      });
-      let response: Awaited<ReturnType<PeerExchange>>;
-      try { response = await Promise.race([pending, stopping]); }
-      catch { throw stopped ?? new PeerError("peer_exchange_unknown"); }
-      check();
-      if (response === null || typeof response !== "object") throw new PeerError("peer_exchange_unknown");
-      // Response fields also form a single own-data snapshot. Never invoke an
-      // accessor twice or allow its second value to become an error/message.
-      let fields: PropertyDescriptorMap;
-      try { fields = Object.getOwnPropertyDescriptors(response); }
-      catch { throw new PeerError("peer_exchange_unknown"); }
-      const one = Reflect.ownKeys(fields).length === 1;
-      if (one && fields.error?.enumerable && "value" in fields.error
-        && typeof fields.error.value === "string" && errors.has(fields.error.value)) throw new PeerError(fields.error.value);
-      if (!one || !fields.result?.enumerable || !("value" in fields.result)
-        || typeof fields.result.value !== "string") throw new PeerError("peer_exchange_unknown");
-      let bytes: Uint8Array;
-      try { bytes = decodeResult(fields.result.value, request); }
-      catch { throw new PeerError("peer_exchange_unknown"); }
-      try { check(); return bytes; }
-      catch (e) { bytes.fill(0); throw e; }
-    } finally { clearTimeout(timer); signal?.removeEventListener("abort", stop); }
-  } };
+  return {
+    async exchange(options) {
+      const { signal, timeoutMs = MAX_EXCHANGE_TIMEOUT_MS } = options;
+      if (!validTransferOptions(timeoutMs, MAX_EXCHANGE_TIMEOUT_MS, signal)) invalid();
+      if (signal?.aborted) throw new PeerError("peer_cancelled");
+      let dispatched = false;
+      const transfer = new TransferDeadline(signal, timeoutMs, reason =>
+        new PeerError(dispatched ? "peer_exchange_unknown" :
+          reason === "aborted" ? "peer_cancelled" : "peer_deadline_exceeded"));
+      try {
+        transfer.listen();
+        const request = Object.freeze(createPeerRequest(options));
+        const response = transportReply(await transfer.exchange(signal => {
+          dispatched = true;
+          return exchange(request, signal);
+        }).catch(() => { throw transfer.failure ?? new PeerError("peer_exchange_unknown"); }));
+        transfer.check();
+        if (!response) throw new PeerError("peer_exchange_unknown");
+        if ("error" in response) throw new PeerError(errors.has(response.error) ? response.error : "peer_exchange_unknown");
+        let bytes: Uint8Array;
+        try { bytes = decodeResult(response.result, request); }
+        catch { throw new PeerError("peer_exchange_unknown"); }
+        try { transfer.check(); return bytes; }
+        catch (error) { bytes.fill(0); throw error; }
+      } finally {
+        transfer.dispose();
+      }
+    },
+  };
 }
 
 /** Binding supplied only as the second handle argument by the isolated worker.
@@ -179,9 +161,9 @@ export function createPeerClient(exchange: PeerExchange): PeerClient {
  * This entry needs no browser timers, Node, process or ambient network API.
  */
 export type WorkerPeerExchange = (request: string) => string;
-export function createWorkerPeerClient(exchange: WorkerPeerExchange): Pick<PeerClient, "exchange"> {
+export function createWorkerPeerClient(exchange: WorkerPeerExchange) {
   let consumed = false;
-  return { async exchange(options) {
+  return { async exchange(options: WorkerPeerOptions): Promise<Uint8Array> {
     if (consumed) throw new PeerError("peer_binding_consumed");
     if (options.signal !== undefined || options.timeoutMs !== undefined || typeof exchange !== "function") invalid();
     const request = Object.freeze(createPeerRequest(options));

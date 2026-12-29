@@ -10,11 +10,14 @@ use zeroize::Zeroizing;
 /// One ingress-to-commit budget, including time in the original input queue.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
+type Check<'a> = dyn Fn() -> Result<(), &'static str> + 'a;
+
 /// This borrowed observation owns no session, authorization, task or worker.
 pub struct RequestControl<'a> {
     session: Option<Session<'a>>,
     deadline: Instant,
-    commit: Option<&'a dyn Fn() -> Result<(), &'static str>>,
+    commit: Option<&'a Check<'a>>,
+    data_write: Option<&'a Check<'a>>,
     #[cfg(feature = "sqlcipher")]
     cancellation: Option<&'a dyn ekdys_executor::CancellationSignal>,
 }
@@ -41,6 +44,7 @@ impl<'a> RequestControl<'a> {
             }),
             deadline,
             commit: None,
+            data_write: None,
             #[cfg(feature = "sqlcipher")]
             cancellation: None,
         }
@@ -52,6 +56,7 @@ impl<'a> RequestControl<'a> {
             session: None,
             deadline,
             commit: None,
+            data_write: None,
             #[cfg(feature = "sqlcipher")]
             cancellation: None,
         }
@@ -68,6 +73,7 @@ impl<'a> RequestControl<'a> {
             session: self.session,
             deadline: self.deadline.min(deadline),
             commit: self.commit,
+            data_write: self.data_write,
             cancellation: self.cancellation,
         }
     }
@@ -83,13 +89,29 @@ impl<'a> RequestControl<'a> {
 
     /// Trusted ingress attaches the original identity/current owner. It is
     /// checked at sensitive boundaries, never on every VM interrupt.
-    pub fn with_commit(mut self, current: &'a dyn Fn() -> Result<(), &'static str>) -> Self {
+    pub fn with_commit(self, current: &'a Check<'a>) -> Self {
+        self.with_data_checks(current, current)
+    }
+
+    /// A remote owner can serialize the final data write with revocation
+    /// without holding its lock across earlier checks and evaluations.
+    pub fn with_data_checks(mut self, current: &'a Check<'a>, write: &'a Check<'a>) -> Self {
         self.commit = Some(current);
+        self.data_write = Some(write);
         self
     }
+
     pub(super) fn check_commit(&self) -> Result<(), &'static str> {
+        self.authorize(self.commit)
+    }
+
+    pub(super) fn check_data_write(&self) -> Result<(), &'static str> {
+        self.authorize(self.data_write)
+    }
+
+    fn authorize(&self, check: Option<&Check<'_>>) -> Result<(), &'static str> {
         self.check()?;
-        if let Some(current) = self.commit {
+        if let Some(current) = check {
             current()?;
         }
         self.check()

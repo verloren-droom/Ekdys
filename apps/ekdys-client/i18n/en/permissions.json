@@ -27,6 +27,8 @@
   "permission": "Plugin permissions",
   "permissionClientAccountInvoke": "Use your signed-in account",
   "permissionClientAccountInvokeDescription": "Send plugin requests to the selected server using your signed-in account and share the replies with this plugin.",
+  "permissionClientBackgroundRun": "Allow background activity",
+  "permissionClientBackgroundRunDescription": "Let this plugin sync while the app is in the system tray, if the server allows it. System notifications require separate permission.",
   "permissionClientBluetoothScan": "Detect nearby Bluetooth broadcasts",
   "permissionClientBluetoothScanDescription": "Check once for nearby Bluetooth LE advertisements. The plugin receives only yes or no.",
   "permissionClientCameraCapture": "Take one photo",

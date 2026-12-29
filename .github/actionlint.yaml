@@ -1,0 +1,4 @@
+self-hosted-runner:
+  labels:
+    - ekdys-macos-arm64
+    - ekdys-windows-x64

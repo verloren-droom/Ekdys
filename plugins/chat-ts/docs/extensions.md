@@ -26,9 +26,9 @@
 使用 [未读查询消费者清单](../examples/unread-by-key/plugin.json) 和 [处理器](../examples/unread-by-key/plugin.js) 作为起点。受信账号调用方用 SDK 编码本次选择，再将结果作为 `plugincall.value` 发送。
 
 ```ts
-import { createPluginApiRequest } from "@ekdys/plugin-sdk";
+import { plugins } from "@ekdys/plugin-sdk";
 
-const value = createPluginApiRequest({
+const value = plugins.request({
   consumer: "dev.ekdys.test.chat-unread-by-key",
   scope: "api:dev.ekdys.chat-ts/conversation/1/unread-by-key",
   input: { key: selectedConversationKey },

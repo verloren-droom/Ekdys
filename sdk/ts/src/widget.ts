@@ -1,10 +1,11 @@
 /** Declarative plugin widgets. The SDK validates snapshots, the CLI authorizes
  * actions, and the graphical client renders accepted views. */
 import { isDeviceOperation, type Capability, type DeviceOperation } from "./manifest.js";
-import { MAX_WIDGET_ATTACHMENT_COUNT } from "./attachment.js";
+import { MAX_WIDGET_ATTACHMENT_COUNT, validAttachmentItem, type WidgetAttachmentItem } from "./attachment.js";
+import { isPlayerResource, type MediaPlayer } from "./media.js";
 import { parseJsonValue, type JsonValue } from "./json.js";
 import { MAX_HTTPS_ARGUMENT_BYTES, MAX_PLUGIN_INPUT_BYTES, boundedText, displayTitle, hasExactFields, shortIdentifier, utf8Bytes } from "./validation.js";
-import { isLocaleTag } from "./locale.js";
+import { isTag } from "./locale.js";
 import { isWidgetLabel } from "./widget-text.js";
 
 export const WIDGET_VERSION = 1 as const;
@@ -20,12 +21,13 @@ export type WidgetQuote = { id: string; author: string; text?: string };
 type TextRange = { start: number; end: number };
 export type WidgetQuoteSelection = { id: string; range?: TextRange };
 type ConversationMessage = { side: "incoming" | "outgoing"; sender?: string; senderId?: string; time?: string };
+type WithoutAttachment = { [K in keyof WidgetAttachmentItem]?: never };
 export type WidgetListItem = { id: string } & (
   | ConversationMessage & (
-      | { text: string; attachmentBytes?: number; attachmentSha256?: string; attachmentName?: string; emphasized?: true; highlights?: TextRange[]; menuAction?: ActionLabel; quoteAction?: string; canQuote?: true; quote?: WidgetQuote }
-      | { text: null; attachmentBytes?: never; attachmentSha256?: never; attachmentName?: never; canQuote?: never; quote?: never }
+      | { text: string; emphasized?: true; highlights?: TextRange[]; menuAction?: ActionLabel; quoteAction?: string; canQuote?: true; quote?: WidgetQuote } & (WidgetAttachmentItem | WithoutAttachment)
+      | { text: null; canQuote?: never; quote?: never } & WithoutAttachment
     )
-  | { text: string; side?: never; attachmentBytes?: never; attachmentSha256?: never; attachmentName?: never; sender?: never; senderId?: never; time?: never; canQuote?: never; quote?: never }
+  | { text: string; side?: never; sender?: never; senderId?: never; time?: never; canQuote?: never; quote?: never } & WithoutAttachment
 );
 export type WidgetNavigation = {
   id: string;
@@ -64,13 +66,14 @@ export type WidgetLocalization = {
   navigationEmptyText?: string;
   labels?: Record<string, string>;
 };
-export type WidgetView = {
+type WidgetPage = {
+  type: "compose" | "form" | "menu"; title: string; detail?: string; notice?: string;
+  headerAction?: string; backAction?: string; composerAction?: string; selectedAction?: string;
+  composerStatus?: { label: string; progress?: number };
+};
+export type WidgetContent = {
   text: string;
   actions: WidgetAction[];
-  page?: { type: "compose" | "form" | "menu"; title: string; detail?: string; notice?: string;
-    headerAction?: string; backAction?: string; composerAction?: string; selectedAction?: string;
-    composerStatus?: { label: string; progress?: number } };
-  layout?: "conversation";
   input?: WidgetTextInput;
   items?: WidgetListItem[];
   attachments?: WidgetAttachments;
@@ -79,17 +82,16 @@ export type WidgetView = {
   statusItems?: WidgetStatusItem[];
   badge?: WidgetBadge;
   settings?: WidgetSetting[];
-  localizations?: Record<string, WidgetLocalization>;
-  dialog?: WidgetDialog;
   syncAction?: string;
   notificationAction?: string;
   shortcutActions?: string[];
-};
-export type WidgetSnapshot = {
-  widgetVersion: 1;
-  state: JsonValue;
-  view: WidgetView;
-};
+} & (
+  | { media?: never; layout?: "conversation"; page?: WidgetPage; dialog?: WidgetDialog }
+  | { media: MediaPlayer; layout?: never; page?: never; dialog?: never }
+);
+export type WidgetView = WidgetContent & { localizations?: Record<string, WidgetLocalization> };
+export type WidgetFrame = { state: JsonValue; view: WidgetView };
+export type WidgetSnapshot = WidgetFrame & { widgetVersion: 1 };
 export type DeviceResult =
   | { status: "denied" | "unavailable" | "cancelled" | "timeout" | "failed" | "unknown" }
   | { status: "failed"; code: string }
@@ -113,10 +115,13 @@ export type WidgetInput = {
     | { value: string; quote: WidgetQuoteSelection }
   ));
 };
-export type WidgetHandler = (input: WidgetInput) => {
-  capability: "host.echo";
-  payload: WidgetSnapshot | { accountRequest: string; stagingReceipt?: string; readPart?: number } | { attachmentPart: string } | { attachmentStaged: true } | { actionRejected: true | "file_transfer_too_large" };
-};
+export type WidgetOutput =
+  | WidgetFrame
+  | { accountRequest: string; stagingReceipt?: string; readPart?: number }
+  | { attachmentPart: string }
+  | { attachmentStaged: true }
+  | { actionRejected: true | "file_transfer_too_large" };
+export type WidgetHandler = (input: WidgetInput) => WidgetOutput;
 
 export class WidgetValidationError extends Error {
   readonly code = "invalid_widget";
@@ -149,16 +154,18 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
   if (snapshot.widgetVersion !== WIDGET_VERSION) invalid();
   const rawView = snapshot.view!;
   const has = (field: string) => rawView !== null && typeof rawView === "object" && Object.hasOwn(rawView, field);
-  const optionalFields = ["input", "items", "navigation", "trayLabel", "statusItems", "badge", "settings", "localizations", "page", "layout", "dialog", "syncAction", "notificationAction", "shortcutActions", "attachments"].filter(has);
+  const optionalFields = ["input", "items", "navigation", "trayLabel", "statusItems", "badge", "settings", "localizations", "page", "layout", "dialog", "syncAction", "notificationAction", "shortcutActions", "attachments", "media"].filter(has);
   const view = object(rawView, ["text", "actions", ...optionalFields]);
   const conversation = view.layout === "conversation";
   if (has("layout") && (!conversation || !has("navigation"))) invalid();
+  if (has("media") && (conversation || has("page") || has("dialog") ||
+      !isPlayerResource(object(view.media!, ["resource"]).resource))) invalid();
   if (has("trayLabel") && !displayTitle(view.trayLabel)) invalid();
   if (has("localizations")) {
     const raw = view.localizations;
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) invalid();
     for (const [language, value] of Object.entries(raw)) {
-      if (!isLocaleTag(language)) invalid();
+      if (!isTag(language)) invalid();
       const fields = ["text", "trayLabel", "navigationLabel", "navigationEmptyText", "labels"]
         .filter(field => value !== null && typeof value === "object" && Object.hasOwn(value, field));
       const labels = object(value, fields);
@@ -271,14 +278,9 @@ export function parseWidgetSnapshot(source: string): WidgetSnapshot {
           ["sender", "time"].some(field => Object.hasOwn(item, field) && !displayTitle(item[field])))) invalid();
       if (fields.includes("senderId") && (!fields.includes("sender") ||
           typeof item.senderId !== "string" || !displayTitle(item.senderId) || utf8Bytes(item.senderId) > 64)) invalid();
-      if (fields.includes("attachmentBytes") !== fields.includes("attachmentSha256")) invalid();
-      if (fields.includes("attachmentName") && (!fields.includes("attachmentBytes") ||
-          !displayTitle(item.attachmentName, 64) || typeof item.attachmentName !== "string" ||
-          item.attachmentName.startsWith(".") || item.attachmentName !== item.attachmentName.trim() ||
-          /[\\/:*?"<>|\p{Cf}]/u.test(item.attachmentName))) invalid();
-      if (fields.includes("attachmentBytes") && (attachments === undefined || item.text === null ||
-          typeof item.attachmentBytes !== "number" || !Number.isSafeInteger(item.attachmentBytes) || item.attachmentBytes < 1 ||
-          typeof item.attachmentSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(item.attachmentSha256))) invalid();
+      if (fields.some(field => field.startsWith("attachment")) &&
+          (attachments === undefined || item.text === null ||
+            !validAttachmentItem(item.attachmentBytes, item.attachmentSha256, item.attachmentName))) invalid();
       if (fields.includes("menuAction")) {
         const action = object(item.menuAction!, ["id", "label"]);
         if (!conversation || item.text === null || !shortIdentifier(action.id) || !displayTitle(action.label) ||

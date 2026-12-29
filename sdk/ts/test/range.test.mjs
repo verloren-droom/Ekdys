@@ -1,9 +1,7 @@
+import { getEventListeners } from "node:events";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  DataValidationError, MAX_RECORD_BYTES, MAX_RECORD_RANGE_BYTES, RecordDownloadError, downloadRecord,
-  createDataRequest, parseDataResult, parseRecordRangeResult, parseStorageAction,
-} from "../dist/ekdys-sdk.js";
+import { DataValidationError, MAX_RECORD_BYTES, MAX_RECORD_RANGE_BYTES, RecordDownloadError, storage } from "../dist/ekdys-sdk.js";
 
 const maximumRevision = "9223372036854775807";
 const range = (id, revision, totalBytes, offset, bytes) => ({
@@ -11,7 +9,7 @@ const range = (id, revision, totalBytes, offset, bytes) => ({
   revision, totalBytes, offset, value: bytes === null ? null : Buffer.from(bytes).toString("base64"),
 });
 const failure = (id, code) => ({ version: 1, kind: "data_result", id, status: "rejected", code });
-const parseRange = value => parseRecordRangeResult(JSON.stringify(value));
+const parseRange = value => storage.parseRangeResult(JSON.stringify(value));
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -38,10 +36,10 @@ function expectErased(erased, length) {
 
 test("range declarations keep exact CAS revisions and reject ambiguous bounds or client-selected extra fields", () => {
   const base = { dataVersion: 1, operation: "read_range", record: "subject:alice", expected: null, offset: 0, length: 8192 };
-  assert.deepEqual(parseStorageAction(JSON.stringify(base)), base);
+  assert.deepEqual(storage.parseAction(JSON.stringify(base)), base);
   for (const [expected, offset, length] of [["1", 1, 1], [maximumRevision, 65536, 8192], ["7", 0, 8192]]) {
     const action = { ...base, expected, offset, length };
-    assert.deepEqual(parseStorageAction(JSON.stringify(action)), action);
+    assert.deepEqual(storage.parseAction(JSON.stringify(action)), action);
   }
   for (const candidate of [
     { ...base, offset: 1 }, { ...base, offset: -1 }, { ...base, offset: 65537 }, { ...base, offset: 0.5 },
@@ -49,13 +47,13 @@ test("range declarations keep exact CAS revisions and reject ambiguous bounds or
     { ...base, expected: "0" }, { ...base, expected: "01" }, { ...base, expected: "9223372036854775808" },
     { ...base, expected: 1 }, { ...base, value: "unused" }, { ...base, source: "subject:bob" },
     { ...base, path: "records.db" }, { ...base, record: "subject/alice" },
-  ]) assert.throws(() => parseStorageAction(JSON.stringify(candidate)), DataValidationError);
+  ]) assert.throws(() => storage.parseAction(JSON.stringify(candidate)), DataValidationError);
   for (const field of Object.keys(base)) {
     const candidate = { ...base };
     delete candidate[field];
-    assert.throws(() => parseStorageAction(JSON.stringify(candidate)), DataValidationError);
+    assert.throws(() => storage.parseAction(JSON.stringify(candidate)), DataValidationError);
   }
-  assert.throws(() => parseStorageAction(JSON.stringify(base).replace('"offset":0', '"offset":0,"offset":0')),
+  assert.throws(() => storage.parseAction(JSON.stringify(base).replace('"offset":0', '"offset":0,"offset":0')),
     DataValidationError);
   assert.equal(MAX_RECORD_BYTES, 65536);
   assert.equal(MAX_RECORD_RANGE_BYTES, 8192);
@@ -68,7 +66,7 @@ test("strict range receipts preserve binary and empty values and reject noncanon
     const decoded = parseRange(receipt);
     assert.deepEqual(decoded.result, receipt);
     assert.deepEqual(decoded.bytes, bytes);
-    assert.deepEqual(parseDataResult(JSON.stringify(receipt)), receipt);
+    assert.deepEqual(storage.parseResult(JSON.stringify(receipt)), receipt);
     decoded.bytes.fill(0);
   }
   const absent = range(2, null, null, 0, null);
@@ -86,10 +84,10 @@ test("strict range receipts preserve binary and empty values and reject noncanon
     { ...absent, offset: 1 }, { ...absent, totalBytes: 0 }, { ...absent, value: "" },
     { ...present, totalBytes: null }, { ...present, value: null },
   ]) assert.throws(() => parseRange(candidate), DataValidationError);
-  assert.throws(() => parseRecordRangeResult(JSON.stringify(present).replace('"id":3', '"id":3,"id":3')),
+  assert.throws(() => storage.parseRangeResult(JSON.stringify(present).replace('"id":3', '"id":3,"id":3')),
     DataValidationError);
-  assert.throws(() => parseRecordRangeResult(JSON.stringify(present).slice(0, -1)), DataValidationError);
-  assert.throws(() => parseRecordRangeResult(JSON.stringify({
+  assert.throws(() => storage.parseRangeResult(JSON.stringify(present).slice(0, -1)), DataValidationError);
+  assert.throws(() => storage.parseRangeResult(JSON.stringify({
     version: 1, kind: "data_result", id: 1, status: "read", operation: "read", revision: "1", value: "text",
   })), DataValidationError);
   assert.deepEqual(parseRange(failure(4, "permission_denied")), {
@@ -101,13 +99,14 @@ test("a maximum binary record downloads in eight sequential exchanges with trans
   const erased = erasures(context);
   const source = fixture(65536);
   const requests = [];
+  const caller = new AbortController();
   let active = 0, peak = 0, allocated = Number.MAX_SAFE_INTEGER - 8;
-  const value = await downloadRecord(async (request, signal) => {
+  const value = await storage.download(async (request, signal) => {
     const id = ++allocated;
     active++;
     peak = Math.max(peak, active);
     assert.equal(signal.aborted, false);
-    const wire = JSON.parse(createDataRequest({ id, revision: 7, inputRevision: 3, action: "record", value: JSON.stringify(request) }));
+    const wire = JSON.parse(storage.request({ id, revision: 7, inputRevision: 3, action: "record", value: JSON.stringify(request) }));
     assert.equal(wire.id, id);
     assert.deepEqual(JSON.parse(wire.value), request);
     requests.push({ ...request });
@@ -115,7 +114,8 @@ test("a maximum binary record downloads in eight sequential exchanges with trans
     active--;
     return { id, receipt: JSON.stringify(range(id, maximumRevision, source.length, request.offset,
       source.subarray(request.offset, request.offset + request.length))) };
-  });
+  }, { signal: caller.signal });
+  assert.deepEqual(getEventListeners(caller.signal, "abort"), []);
   assert.equal(peak, 1);
   assert.equal(active, 0);
   assert.equal(allocated, Number.MAX_SAFE_INTEGER);
@@ -137,7 +137,7 @@ test("short final ranges, empty existing records and missing records remain dist
     const source = fixture(size);
     const requests = [];
     let id = 10;
-    const downloaded = await downloadRecord(async request => {
+    const downloaded = await storage.download(async request => {
       const expectedId = ++id;
       requests.push({ ...request });
       return { id: expectedId, receipt: JSON.stringify(range(expectedId, "7", size, request.offset,
@@ -149,7 +149,7 @@ test("short final ranges, empty existing records and missing records remain dist
     downloaded.value.fill(0);
   }
   let calls = 0;
-  assert.deepEqual(await downloadRecord(async request => {
+  assert.deepEqual(await storage.download(async request => {
     calls++;
     assert.equal(request.offset, 0);
     return { id: 99, receipt: JSON.stringify(range(99, null, null, 0, null)) };
@@ -161,7 +161,7 @@ test("a concurrent record change rejects its pinned continuation, erases partial
   const erased = erasures(context);
   const original = fixture(8193);
   let calls = 0;
-  await assert.rejects(downloadRecord(async request => {
+  await assert.rejects(storage.download(async request => {
     const id = ++calls;
     if (id === 1) return { id, receipt: JSON.stringify(range(id, "3", original.length, 0, original.subarray(0, 8192))) };
     assert.deepEqual(request, { operation: "read_range", expected: "3", offset: 8192, length: 1 });
@@ -171,7 +171,7 @@ test("a concurrent record change rejects its pinned continuation, erases partial
   assert.equal(calls, 2, "conflict cannot retry or restart the read automatically");
   expectErased(erased, 8192);
   expectErased(erased, 8193);
-  const updated = await downloadRecord(async () => ({ id: 31,
+  const updated = await storage.download(async () => ({ id: 31,
     receipt: JSON.stringify(range(31, "4", 1, 0, Uint8Array.of(7))) }));
   assert.deepEqual(updated, { revision: "4", value: Uint8Array.of(7) });
 });
@@ -190,7 +190,7 @@ test("mismatched IDs, revisions, totals, offsets and incomplete chunks cannot de
     () => ({ version: 1, kind: "data_result", id: 2, status: "unknown", code: "storage_commit_unknown" }),
   ]) {
     let calls = 0;
-    await assert.rejects(downloadRecord(async request => {
+    await assert.rejects(storage.download(async request => {
       const id = ++calls;
       const receipt = range(id, "7", source.length, request.offset,
         source.subarray(request.offset, request.offset + request.length));
@@ -214,7 +214,7 @@ test("repeated or decreasing transport IDs abort partial downloads without retry
   ]) {
     const erasureStart = erased.length;
     let calls = 0, exchangeSignal;
-    await assert.rejects(downloadRecord(async (request, signal) => {
+    await assert.rejects(storage.download(async (request, signal) => {
       exchangeSignal = signal;
       const id = ids[calls++];
       assert.equal(signal.aborted, false);
@@ -231,7 +231,7 @@ test("repeated or decreasing transport IDs abort partial downloads without retry
     assert.ok(failedBuffers.every(bytes => bytes.every(byte => byte === 0)));
   }
   let id = 100, recoveredSignal;
-  const recovered = await downloadRecord(async (request, signal) => {
+  const recovered = await storage.download(async (request, signal) => {
     recoveredSignal = signal;
     id += 3; // Other request kinds may share this connection's allocator.
     return { id, receipt: JSON.stringify(range(id, "7", source.length, request.offset,
@@ -246,14 +246,23 @@ test("repeated or decreasing transport IDs abort partial downloads without retry
 
 test("a dropped bound connection exposes a static transport failure, erases partial bytes and performs no retry", async context => {
   const erased = erasures(context);
+  const cause = new Error("private socket description", { cause: new Error("private body") });
   let calls = 0, exchangeSignal;
-  await assert.rejects(downloadRecord(async (request, signal) => {
+  await assert.rejects(storage.download(async (request, signal) => {
     exchangeSignal = signal;
     const id = ++calls;
-    if (id === 2) throw new Error("transport diagnostic must not be exposed");
+    if (id === 2) throw cause;
     return { id, receipt: JSON.stringify(range(id, "1", 8193, request.offset, fixture(8192))) };
-  }), error => error instanceof RecordDownloadError && error.code === "record_download_failed" &&
-    error.message === "record_download_failed" && error.rejectionCode === undefined);
+  }), error => {
+    assert.ok(error instanceof RecordDownloadError);
+    assert.equal(error.code, "record_download_failed");
+    assert.equal(error.message, error.code);
+    assert.equal(error.rejectionCode, undefined);
+    assert.equal(error.cause, cause);
+    assert.equal(Object.prototype.propertyIsEnumerable.call(error, "cause"), false);
+    assert.doesNotMatch(JSON.stringify(error) + error.stack, /private (socket|body)/);
+    return true;
+  });
   assert.equal(calls, 2);
   assert.equal(exchangeSignal.aborted, true);
   expectErased(erased, 8193);
@@ -265,7 +274,7 @@ test("caller cancellation stops a noncooperative in-flight range and ignores bot
     const caller = new AbortController();
     const entered = deferred(), pending = deferred();
     let calls = 0, exchangeSignal, inspected = 0;
-    const result = downloadRecord(async (request, signal) => {
+    const result = storage.download(async (request, signal) => {
       exchangeSignal = signal;
       const id = ++calls;
       if (id === 1) return { id, receipt: JSON.stringify(range(id, "2", 8193, request.offset, fixture(8192))) };
@@ -289,7 +298,7 @@ test("the total deadline rejects even when the bound transport ignores cancellat
   const erased = erasures(context);
   const entered = deferred(), pending = deferred();
   let calls = 0, exchangeSignal;
-  const result = downloadRecord(async (request, signal) => {
+  const result = storage.download(async (request, signal) => {
     exchangeSignal = signal;
     const id = ++calls;
     if (id === 1) return { id, receipt: JSON.stringify(range(id, "2", 8193, request.offset, fixture(8192))) };
@@ -310,22 +319,22 @@ test("pre-cancelled and invalid consumers do not send and invalid first receipts
   const exchange = async () => { calls++; throw new Error("must not send"); };
   const caller = new AbortController();
   caller.abort();
-  await assert.rejects(downloadRecord(exchange, { signal: caller.signal }),
+  await assert.rejects(storage.download(exchange, { signal: caller.signal }),
     error => error instanceof RecordDownloadError && error.code === "record_download_aborted");
   for (const timeoutMs of [0, -1, 30001, 0.5, NaN, Infinity, "10", null]) {
-    await assert.rejects(downloadRecord(exchange, { timeoutMs }),
+    await assert.rejects(storage.download(exchange, { timeoutMs }),
       error => error instanceof RecordDownloadError && error.code === "invalid_record_download");
   }
-  await assert.rejects(downloadRecord(exchange, null), RecordDownloadError);
-  await assert.rejects(downloadRecord(exchange, { signal: null }), RecordDownloadError);
-  await assert.rejects(downloadRecord(null), RecordDownloadError);
+  await assert.rejects(storage.download(exchange, null), RecordDownloadError);
+  await assert.rejects(storage.download(exchange, { signal: null }), RecordDownloadError);
+  await assert.rejects(storage.download(null), RecordDownloadError);
   assert.equal(calls, 0);
   for (const reply of [null, { id: 0, receipt: "{}" }, { id: 1, receipt: 1 },
     { id: 1, receipt: JSON.stringify(range(2, "1", 0, 0, new Uint8Array())) },
     { id: 1, receipt: JSON.stringify(range(1, "1", 2, 0, Uint8Array.of(1))) }]) {
-    await assert.rejects(downloadRecord(async () => reply), DataValidationError);
+    await assert.rejects(storage.download(async () => reply), DataValidationError);
   }
-  const recovered = await downloadRecord(async () => ({ id: 33,
+  const recovered = await storage.download(async () => ({ id: 33,
     receipt: JSON.stringify(range(33, "1", 0, 0, new Uint8Array())) }), { timeoutMs: 30000 });
   assert.deepEqual(recovered, { revision: "1", value: new Uint8Array() });
 });

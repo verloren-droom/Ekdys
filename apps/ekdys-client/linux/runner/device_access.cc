@@ -10,11 +10,6 @@
 namespace {
 constexpr char kNotificationOperation[] = "client.notification.show";
 
-GApplication* window_application(GtkWindow* window) {
-  auto* app = window ? gtk_window_get_application(window) : nullptr;
-  return app ? G_APPLICATION(app) : nullptr;
-}
-
 struct Read;
 
 struct Clipboard {
@@ -107,13 +102,14 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto* args = fl_method_call_get_args(call);
   const char* method = fl_method_call_get_name(call);
   g_autoptr(GtkWindow) window = GTK_WINDOW(g_weak_ref_get(&state.window));
-  auto* app = window_application(window);
   if (strcmp(method, "available") == 0) {
     const char* op = string_value(args);
-    const bool available = op &&
-        (!strcmp(op, "client.clipboard.read") ||
-         !strcmp(op, "client.clipboard.write") ||
-         (!strcmp(op, kNotificationOperation) && plugin_notification_available(app)));
+    if (op && !strcmp(op, kNotificationOperation)) {
+      check_plugin_notification(window, call);
+      return;
+    }
+    const bool available = op && (!strcmp(op, "client.clipboard.read") ||
+                                  !strcmp(op, "client.clipboard.write"));
     g_autoptr(FlValue) reply = fl_value_new_bool(available);
     fl_method_call_respond_success(call, reply, nullptr);
     return;
@@ -123,12 +119,16 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     if (id && state.request == id && state.pending) {
       finish(state, "cancelled");
     }
-    if (id) cancel_plugin_notification(app, id);
+    if (id) cancel_plugin_notification(window, id);
     fl_method_call_respond_success(call, nullptr, nullptr);
     return;
   }
-  if ((strcmp(method, "perform") && strcmp(method, "authorize")) || !args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP ||
-      !state.foreground() || state.pending) { respond(call, "unavailable"); return; }
+  if ((strcmp(method, "perform") && strcmp(method, "authorize")) || !window ||
+      !gtk_window_get_application(window) ||
+      !args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    respond(call, "unavailable");
+    return;
+  }
   const char* op = string_value(fl_value_lookup_string(args, "capability"));
   const char* id = string_value(fl_value_lookup_string(args, "request"));
   auto* limit = fl_value_lookup_string(args, "timeoutMs");
@@ -139,10 +139,14 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   }
   const bool authorizing = !strcmp(method, "authorize");
   auto* passive = fl_value_lookup_string(args, "passive");
-  if (passive && (strcmp(op, kNotificationOperation) ||
-                  fl_value_get_type(passive) != FL_VALUE_TYPE_BOOL ||
+  if (passive && (fl_value_get_type(passive) != FL_VALUE_TYPE_BOOL ||
                   !fl_value_get_bool(passive))) {
     respond(call, "failed");
+    return;
+  }
+  if (passive ? strcmp(op, kNotificationOperation) != 0
+              : !state.foreground() || state.pending) {
+    respond(call, "unavailable");
     return;
   }
   if (!strcmp(op, kNotificationOperation)) {
@@ -150,10 +154,10 @@ void handle(FlMethodChannel*, FlMethodCall* call, gpointer data) {
         fl_value_get_length(args) != (authorizing ? 3u : 4u) + (passive ? 1u : 0u)) {
       respond(call, "failed");
     } else if (authorizing) {
-      respond(call, plugin_notification_available(app) ? "authorized" : "unavailable");
+      respond(call, plugin_notification_available(window) ? "authorized" : "unavailable");
     } else {
-      show_plugin_notification(app, call, fl_value_lookup_string(args, "notification"),
-                               id, static_cast<int>(fl_value_get_int(limit)));
+      show_plugin_notification(window, call, fl_value_lookup_string(args, "notification"),
+                               id, static_cast<int>(fl_value_get_int(limit)), passive != nullptr);
     }
     return;
   }
@@ -192,7 +196,7 @@ void register_device_access(GtkWindow* window, FlBinaryMessenger* messenger) {
   auto owner = std::make_shared<Clipboard>(window);
   on_client_blur(window, [owner, window] {
     finish(*owner, "cancelled");
-    cancel_plugin_notification(window_application(window), nullptr);
+    cancel_plugin_notification(window, nullptr);
   });
   fl_method_channel_set_method_call_handler(channel, handle, new Owner(owner),
       [](gpointer data) { delete static_cast<Owner*>(data); });

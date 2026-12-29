@@ -1,6 +1,6 @@
 //! Short-lived sessions bound to explicit bootstrap identities and revocation.
 
-use crate::bootstrap::credentials::{BootstrapCredentials, SUBJECT_COUNT};
+use crate::bootstrap::credentials::BootstrapCredentials;
 use std::{
     sync::{
         Arc, Mutex,
@@ -16,7 +16,7 @@ pub(super) const COOKIE: &str = "__Host-ekdys_session";
 
 pub(super) struct Sessions {
     pub(super) credentials: BootstrapCredentials,
-    pub(super) slots: [Slot; SUBJECT_COUNT],
+    pub(super) slots: Box<[Slot]>,
 }
 
 /// Trusted management of the current short-lived sessions, without network ownership.
@@ -87,7 +87,7 @@ pub(super) struct ConnectionBinding {
 impl ConnectionBinding {
     // The actor's local slot number refers to its independently configured subject.
     pub(super) fn subject(&self) -> u8 {
-        (self.index + 1) as u8
+        u8::try_from(self.index + 1).expect("verified bootstrap slot")
     }
 }
 
@@ -99,6 +99,13 @@ pub(super) enum BindError {
 }
 
 impl Sessions {
+    pub(super) fn new(credentials: BootstrapCredentials) -> Self {
+        let slots = (0..credentials.subject_count())
+            .map(|_| Slot::default())
+            .collect();
+        Self { credentials, slots }
+    }
+
     pub(super) fn bind_connection(
         &mut self,
         token: &str,

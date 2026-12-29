@@ -394,6 +394,11 @@ fn bootstrap_subject_configuration_rejects_old_or_ambiguous_inputs_before_execut
     let other = "b".repeat(64);
     let first = serde_json::json!({"id":"subject:alpha", "credentialHash":hash});
     let second = serde_json::json!({"id":"subject:beta", "credentialHash":other});
+    let third = serde_json::json!({"id":"subject:gamma", "credentialHash":"c".repeat(64)});
+    let valid = [
+        serde_json::json!({"subjects":[first]}).to_string(),
+        serde_json::json!({"subjects":[first,second,third]}).to_string(),
+    ];
     let invalid = [
         format!(r#"["{hash}","{other}"]"#),
         serde_json::json!({"credentialHashes":[hash,other]}).to_string(),
@@ -402,13 +407,14 @@ fn bootstrap_subject_configuration_rejects_old_or_ambiguous_inputs_before_execut
         serde_json::json!({"subjects":[first,first]}).to_string(),
         serde_json::json!({"subjects":[first,{"id":"subject:beta","credentialHash":hash}]}).to_string(),
         serde_json::json!({"subjects":[first,{"id":"subject:beta","credentialHash":other.to_uppercase()}]}).to_string(),
-        serde_json::json!({"subjects":[first]}).to_string(),
+        serde_json::json!({"subjects":[]}).to_string(),
         serde_json::json!({"subjects":[first,second,first]}).to_string(),
+        serde_json::json!({"subjects":[first,second,{"id":"subject:gamma","credentialHash":hash}]}).to_string(),
         serde_json::json!({"subjects":[first,{"id":"plugin.id","credentialHash":other}]}).to_string(),
         format!(r#"{{"subjects":[{{"id":"subject:alpha","id":"subject:beta","credentialHash":"{hash}"}},{second}]}}"#),
         serde_json::json!({"subjects":null}).to_string(),
     ];
-    let rejected = invalid.map(|document| {
+    let check_document = |document: String| {
         let document = match document.strip_prefix('{') {
             Some(rest) => format!(
                 r#"{{"administrator":{},"authorizationState":null,"authorization":[],{}"#,
@@ -434,14 +440,16 @@ fn bootstrap_subject_configuration_rejects_old_or_ambiguous_inputs_before_execut
             signed.as_bytes()
         );
         attempt
-    });
+    };
+    let accepted = valid.map(check_document);
+    let rejected = invalid.map(check_document);
     fixture.write("credentials.json", &original, 0o600);
     fixture.write_checkpoint(fixture.configuration_hash());
     let recovered = check(&fixture, None);
     let startup = fixture.run(None);
     drop(fixture);
 
-    for attempt in [normal, recovered] {
+    for attempt in [normal, recovered].into_iter().chain(accepted) {
         assert_attempt(&attempt, 0, b"config_ok\n", b"");
     }
     for attempt in rejected {

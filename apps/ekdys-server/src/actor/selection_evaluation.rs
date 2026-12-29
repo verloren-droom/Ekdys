@@ -1,6 +1,6 @@
 //! Actor-owned calculation slots. Authority and storage remain on the actor.
 //!
-//! At most two threads are created on demand and reused for pure calculation.
+//! Threads are created on demand within the deployment budget and reused.
 //! Each invocation still starts its own isolated worker/VM. The actor retains
 //! every thread's join owner until shutdown, including after a task panics.
 
@@ -112,39 +112,46 @@ impl Calculation {
     }
 }
 
-/// Fixed capacity, no threads until the first real calculation needs a slot.
-#[derive(Default)]
+/// No threads or slot storage until the first calculation needs them.
 pub(super) struct Calculations {
-    slots: [Option<Calculation>; 2],
+    slots: Vec<Calculation>,
+    limit: usize,
     failed: bool,
     closed: bool,
 }
 
 impl Calculations {
+    pub fn new(workers: std::num::NonZeroU32, subjects: usize) -> Self {
+        // Only one selection per authenticated subject can be in flight.
+        Self {
+            slots: Vec::new(),
+            limit: subjects.min(workers.get() as usize),
+            failed: false,
+            closed: false,
+        }
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
     fn submit(&mut self, task: Task, wake: Wake<Command>) -> Result<Rc<Cell<bool>>, &'static str> {
         if self.closed {
             return Err("worker_cancelled");
         }
-        let index = match self
-            .slots
-            .iter()
-            .position(|slot| slot.as_ref().is_some_and(|slot| slot.available.get()))
-        {
+        let index = match self.slots.iter().position(|slot| slot.available.get()) {
             Some(index) => index,
-            None => {
-                let index = self
-                    .slots
-                    .iter()
-                    .position(Option::is_none)
-                    .ok_or("worker_spawn")?;
-                self.slots[index] = Some(Calculation::start(wake.clone())?);
+            None if self.slots.len() < self.limit => {
+                let index = self.slots.len();
+                self.slots.push(Calculation::start(wake.clone())?);
                 index
             }
+            None => return Err("worker_spawn"),
         };
-        let slot = self.slots[index].as_mut().expect("calculation slot exists");
+        let slot = &mut self.slots[index];
         if slot.handle.as_ref().is_none_or(JoinHandle::is_finished) {
             // A failed thread is replaced only after its original join owner
-            // observes the real terminal state. Never briefly exceed two threads.
+            // observes the real terminal state. Stay within the budget.
             slot.stop();
             if let Some(handle) = slot.handle.take() {
                 self.failed |= handle.join().is_err();
@@ -164,10 +171,10 @@ impl Calculations {
     /// Stop every slot before joining any. Join all owners even after a panic.
     pub fn finish(&mut self) -> Result<(), &'static str> {
         self.closed = true;
-        for slot in self.slots.iter_mut().flatten() {
+        for slot in &mut self.slots {
             slot.stop();
         }
-        for slot in self.slots.iter_mut().flatten() {
+        for slot in &mut self.slots {
             if let Some(handle) = slot.handle.take() {
                 self.failed |= handle.join().is_err();
             }

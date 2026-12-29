@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) const MAX_REQUEST: usize = 4096;
 pub(crate) const MAX_RESPONSE: usize = 16_384;
-const MAX_CATALOG_RESPONSE: usize = 32_768;
+pub(crate) const MAX_CATALOG_RESPONSE: usize = 32_768;
 
 pub(crate) fn frame_length(prefix: [u8; 4], limit: usize) -> Result<usize, &'static str> {
     let length = u32::from_be_bytes(prefix) as usize;

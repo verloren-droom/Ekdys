@@ -1,3 +1,5 @@
+import 'package:ekdys_client/plugin_package.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -49,8 +51,7 @@ void main() {
       void update(int id) => tray.update(
         strings,
         keyboardPresent: false,
-        entryGeneration: id,
-        entryLabel: 'Plugin $id',
+        entry: (owner: tray, generation: id, label: 'Plugin $id'),
       );
       for (var id = 0; id < 200; id++) {
         update(id);
@@ -1719,7 +1720,7 @@ void main() {
       notice = message('f', 'dialog', 'Private announcement');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      await tester.pump();
+      await tester.pump(const Duration(minutes: 1));
       expect(posted, hasLength(3));
       expect(posted.last.arguments, prompt);
       expect(accepted, isNot(contains('f' * 32)));
@@ -1812,7 +1813,9 @@ void main() {
       'settings': [',', primaryMask, '$primary+,'],
       'accountAction': ['A', primaryMask | 4, '$primary+Shift+A'],
     });
-    expect((calls.single.arguments as Map)['accountActionId'], 'signIn');
+    final signIn = getMenu()['accountActionId'] as String;
+    expect(signIn, startsWith('signIn:'));
+    expect(getMenu()['switchAccountId'], isEmpty);
 
     Future<void> action(String value) async {
       final completed = Completer<void>();
@@ -1834,7 +1837,7 @@ void main() {
     }
     await action('switchAccount');
     expect(pages.last, 'settings');
-    await action('signIn');
+    await action(signIn);
     expect(pages.last, 'account');
     tray.update(
       ClientStrings.resolve(const Locale('en')),
@@ -1848,20 +1851,22 @@ void main() {
       primaryMask | 4,
       '$primary+Shift+A',
     ]);
-    expect((calls.last.arguments as Map)['accountActionId'], 'signOut');
+    final signOut = getMenu()['accountActionId'] as String;
+    final switchAccount = getMenu()['switchAccountId'] as String;
+    expect(signOut, startsWith('signOut:'));
+    expect(switchAccount, startsWith('switchAccount:'));
     final beforeStaleAccount = pages.length;
-    await action('signIn');
+    await action(signIn);
     expect(pages.length, beforeStaleAccount);
     expect(getMenu()['switchAccount'], 'Switch account');
-    await action('switchAccount');
+    await action(switchAccount);
     expect(pages.last, 'switchAccount');
-    await action('signOut');
+    await action(signOut);
     expect(pages.last, 'account');
     tray.update(
       ClientStrings.resolve(const Locale('en')),
       keyboardPresent: true,
-      entryGeneration: 1,
-      entryLabel: 'Counter',
+      entry: (owner: tray, generation: 1, label: 'Counter'),
     );
     await Future<void>.delayed(Duration.zero);
     final entry =
@@ -1873,8 +1878,7 @@ void main() {
     tray.update(
       ClientStrings.resolve(const Locale('en')),
       keyboardPresent: true,
-      entryGeneration: 1,
-      entryLabel: 'Counter',
+      entry: (owner: tray, generation: 1, label: 'Counter'),
     );
     await Future<void>.delayed(Duration.zero);
     expect(calls, hasLength(configured));
@@ -1884,8 +1888,7 @@ void main() {
     tray.update(
       ClientStrings.resolve(const Locale('en')),
       keyboardPresent: true,
-      entryGeneration: 2,
-      entryLabel: 'Counter',
+      entry: (owner: tray, generation: 2, label: 'Counter'),
     );
     await Future<void>.delayed(Duration.zero);
     final replacement =
@@ -1960,6 +1963,7 @@ class _ServerUpdateRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {

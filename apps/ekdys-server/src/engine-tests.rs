@@ -329,7 +329,7 @@ fn assert_management_status(
         engine.view.clone(),
         engine.revision(),
         engine.input_revision(),
-        engine.highest_request,
+        engine.highest_request.clone(),
         serde_json::to_value(engine.metrics()).unwrap(),
     );
     let lifecycle = || {
@@ -378,7 +378,7 @@ fn assert_management_status(
             engine.view.clone(),
             engine.revision(),
             engine.input_revision(),
-            engine.highest_request,
+            engine.highest_request.clone(),
             serde_json::to_value(engine.metrics()).unwrap(),
         ),
         business
@@ -404,7 +404,7 @@ fn management_status_tracks_expiry_dependencies_and_explicit_recovery_without_mu
     let peer = input(1, engine.revision(), "normal second subject event");
     engine.dispatch("subject:2", &peer).unwrap();
     assert!(drain(&mut engine)[0].is_ok());
-    assert_eq!(engine.highest_request, [1, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [1, 1]);
     assert_management_status(&engine, "enabled", None, Some(("enabled", None)));
     assert_eq!(engine.control("status"), Err("unknown_control"));
 
@@ -518,7 +518,7 @@ fn management_status_tracks_expiry_dependencies_and_explicit_recovery_without_mu
     .unwrap();
     assert!(drain(&mut engine)[0].is_ok());
     assert_eq!(engine.state["count"], 2);
-    assert_eq!(engine.highest_request, [2, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [2, 1]);
 
     let mut application_only = self::engine(false);
     send(&mut application_only, 1, "normal event without extension").unwrap();
@@ -542,7 +542,7 @@ fn management_status_rejects_missing_host_entries_without_hiding_installed_packa
         assert_eq!(engine.state, state);
         assert_eq!(engine.view, view);
         assert_eq!(engine.revision(), revision);
-        assert_eq!(engine.highest_request, [1, 0]);
+        assert_eq!(engine.highest_request.as_ref(), [1, 0]);
         assert_eq!(serde_json::to_value(engine.metrics()).unwrap(), execution);
     }
 }
@@ -773,7 +773,7 @@ fn execution_samples_distinguish_subjects_rejections_and_recovery_without_busine
         engine.state.clone(),
         engine.view.clone(),
         engine.revision(),
-        engine.highest_request,
+        engine.highest_request.clone(),
         serde_json::to_value(engine.metrics()).unwrap(),
     );
     let final_samples = serde_json::to_value(engine.executions()).unwrap();
@@ -784,7 +784,7 @@ fn execution_samples_distinguish_subjects_rejections_and_recovery_without_busine
             engine.state.clone(),
             engine.view.clone(),
             engine.revision(),
-            engine.highest_request,
+            engine.highest_request.clone(),
             serde_json::to_value(engine.metrics()).unwrap(),
         ),
         before_read
@@ -1856,9 +1856,9 @@ fn authorization_lock_cancels_delivery_and_requires_explicit_recovery() {
             (
                 engine.revision(),
                 engine.input_revision(),
-                engine.highest_request
+                engine.highest_request.as_ref()
             ),
-            (revision, input_revision, [3, 0])
+            (revision, input_revision, [3, 0].as_slice())
         );
         assert_eq!(
             ["dev.test.application", "dev.test.extension"].map(|id| engine
@@ -1910,9 +1910,9 @@ fn authorization_lock_cancels_delivery_and_requires_explicit_recovery() {
         (
             engine.revision(),
             engine.input_revision(),
-            engine.highest_request
+            engine.highest_request.as_ref()
         ),
-        (revision, input_revision, [4, 0])
+        (revision, input_revision, [4, 0].as_slice())
     );
     assert_eq!(
         engine.inflight.as_ref().unwrap().thread.thread().id(),
@@ -1936,7 +1936,7 @@ fn authorization_lock_cancels_delivery_and_requires_explicit_recovery() {
     assert_eq!(engine.state["count"], 0);
     assert_eq!(engine.revision(), revision + 1);
     assert_eq!(engine.input_revision(), revision + 1);
-    assert_eq!(engine.highest_request, [4, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [4, 0]);
     assert_eq!(engine.control("start extension"), Err("permission_denied"));
     send(&mut engine, 5, "application recovers before the extension").unwrap();
     assert_eq!(engine.state["count"], 1);
@@ -1979,7 +1979,7 @@ fn authorization_lock_cancels_delivery_and_requires_explicit_recovery() {
     assert_eq!(results.len(), 1);
     assert!(results[0].is_ok());
     assert_eq!(engine.state["count"], 3);
-    assert_eq!(engine.highest_request, [6, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [6, 0]);
     assert_eq!(engine.metrics().extension_committed, 2);
     assert_eq!(engine.metrics().extension_failed, 1);
     assert!(engine.inflight.is_none());
@@ -2006,9 +2006,9 @@ fn authorization_lock_without_extension_does_not_restore_application_data() {
         (
             engine.revision(),
             engine.input_revision(),
-            engine.highest_request
+            engine.highest_request.as_ref()
         ),
-        (revision, input_revision, [1, 0])
+        (revision, input_revision, [1, 0].as_slice())
     );
     assert_eq!(engine.metrics().application_execution, execution);
     assert_management_status(&engine, "disabled", Some("plugin_disabled"), None);
@@ -2024,7 +2024,7 @@ fn authorization_lock_without_extension_does_not_restore_application_data() {
     )
     .unwrap();
     assert_eq!(engine.state["count"], 1);
-    assert_eq!(engine.highest_request, [2, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [2, 0]);
     assert_management_status(&engine, "enabled", None, None);
 }
 
@@ -2410,7 +2410,7 @@ fn application_reapproval_preserves_expired_state_and_requires_start_when_stoppe
         send(&mut engine, 2, "observed after expiry").err(),
         Some("permission_denied")
     );
-    assert_eq!(engine.highest_request, [2, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [2, 1]);
     let expired = engine.host.status("dev.test.application").unwrap();
     assert_eq!(expired.state, ekdys_core::PluginState::Enabled);
     assert_eq!(engine.control("approve app"), Err("unknown_control"));
@@ -2434,7 +2434,7 @@ fn application_reapproval_preserves_expired_state_and_requires_start_when_stoppe
         (engine.revision(), engine.input_revision()),
         (revision, input_revision)
     );
-    assert_eq!(engine.highest_request, [2, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [2, 1]);
     assert_eq!(engine.metrics().application_execution, execution);
     assert_eq!(
         send(&mut engine, 2, "retry rejected request").err(),
@@ -2459,7 +2459,7 @@ fn application_reapproval_preserves_expired_state_and_requires_start_when_stoppe
         (engine.revision(), engine.input_revision()),
         (stopped_revision, stopped_input_revision)
     );
-    assert_eq!(engine.highest_request, [3, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [3, 1]);
     assert_eq!(engine.metrics().application_execution, stopped_execution);
     assert_eq!(
         send(&mut engine, 4, "approval did not start application").err(),
@@ -2475,7 +2475,7 @@ fn application_reapproval_preserves_expired_state_and_requires_start_when_stoppe
     );
     send(&mut engine, 5, "new input after explicit start").unwrap();
     assert_eq!(engine.state["count"], 1);
-    assert_eq!(engine.highest_request, [5, 1]);
+    assert_eq!(engine.highest_request.as_ref(), [5, 1]);
 }
 
 #[test]
@@ -2528,7 +2528,7 @@ fn application_reapproval_cancels_old_deliveries_without_replacing_their_owner()
         (engine.revision(), engine.input_revision()),
         (revision, input_revision)
     );
-    assert_eq!(engine.highest_request, [2, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [2, 0]);
     assert_eq!(engine.metrics().application_execution, execution);
     let unchanged = engine.host.status("dev.test.extension").unwrap();
     assert_eq!(unchanged.state, extension_status.state);
@@ -2575,7 +2575,7 @@ fn application_reapproval_cancels_old_deliveries_without_replacing_their_owner()
     next_extension_result(&mut engine).unwrap();
     assert_eq!(engine.state["count"], 4);
     assert_eq!(engine.revision(), revision + 2);
-    assert_eq!(engine.highest_request, [3, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [3, 0]);
     assert_eq!(engine.metrics().extension_failed, 2);
     assert_eq!(engine.metrics().extension_committed, 1);
 
@@ -2612,7 +2612,7 @@ fn extension_approval_rejects_invalid_targets_before_canceling_and_reclaims_old_
     }
     assert_eq!(application_only.state["count"], 1);
     assert_eq!(application_only.revision(), 2);
-    assert_eq!(application_only.highest_request, [1, 0]);
+    assert_eq!(application_only.highest_request.as_ref(), [1, 0]);
 
     for (capability, command) in EXTENSION_CAPS.into_iter().zip([
         "approve extension subscribe",
@@ -2694,7 +2694,7 @@ fn extension_approval_rejects_invalid_targets_before_canceling_and_reclaims_old_
         assert_eq!(engine.state, state);
         assert_eq!(engine.view, view);
         assert_eq!((engine.revision(), engine.input_revision()), revisions);
-        assert_eq!(engine.highest_request, [2, 0]);
+        assert_eq!(engine.highest_request.as_ref(), [2, 0]);
         assert_eq!(engine.metrics().application_execution, execution);
         assert!(engine.poll_extension().is_none());
         assert_eq!(deferred.started.try_recv(), Err(mpsc::TryRecvError::Empty));
@@ -2719,7 +2719,7 @@ fn extension_approval_rejects_invalid_targets_before_canceling_and_reclaims_old_
         next_extension_result(&mut engine).unwrap();
         assert_eq!(engine.state["count"], 4);
         assert_eq!(engine.revision(), revisions.0 + 2);
-        assert_eq!(engine.highest_request, [3, 0]);
+        assert_eq!(engine.highest_request.as_ref(), [3, 0]);
         assert_eq!(engine.metrics().extension_failed, 1);
         assert_eq!(engine.metrics().extension_committed, 1);
         assert_eq!(engine.shutdown_extension(), Ok(()));
@@ -2760,7 +2760,7 @@ fn extension_approval_restores_only_selected_revoked_permissions_and_keeps_start
         (engine.revision(), engine.input_revision()),
         (stopped_revision, stopped_input_revision)
     );
-    assert_eq!(engine.highest_request, [1, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [1, 0]);
     assert_eq!(engine.metrics().application_execution, stopped_execution);
     assert_eq!(
         engine
@@ -2794,7 +2794,7 @@ fn extension_approval_restores_only_selected_revoked_permissions_and_keeps_start
         assert_eq!(engine.state, state);
         assert_eq!(engine.view, view);
         assert_eq!((engine.revision(), engine.input_revision()), revisions);
-        assert_eq!(engine.highest_request, [1, 0]);
+        assert_eq!(engine.highest_request.as_ref(), [1, 0]);
         assert_eq!(engine.metrics().application_execution, execution);
         assert_eq!(
             engine
@@ -2820,7 +2820,7 @@ fn extension_approval_restores_only_selected_revoked_permissions_and_keeps_start
     send(&mut engine, 3, "new delivery after explicit start").unwrap();
     assert!(drain(&mut engine)[0].is_ok());
     assert_eq!(engine.state["count"], 3);
-    assert_eq!(engine.highest_request, [3, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [3, 0]);
     assert_eq!(engine.metrics().extension_committed, 2);
     assert_eq!(engine.metrics().extension_failed, 0);
 }
@@ -2899,7 +2899,7 @@ fn extension_approval_preserves_other_expired_permissions_and_resumes_enabled_de
         let view = engine.view.clone();
         let revisions = (engine.revision(), engine.input_revision());
         let execution = engine.metrics().application_execution;
-        let floor = engine.highest_request;
+        let floor = engine.highest_request.clone();
         engine.approve_extension(capability).unwrap();
         assert_eq!(engine.state, state);
         assert_eq!(engine.view, view);
@@ -2941,7 +2941,7 @@ fn extension_approval_preserves_other_expired_permissions_and_resumes_enabled_de
         }
     }
     assert_eq!(engine.state["count"], 7);
-    assert_eq!(engine.highest_request, [5, 0]);
+    assert_eq!(engine.highest_request.as_ref(), [5, 0]);
     assert_eq!(engine.metrics().extension_committed, 2);
     assert_eq!(engine.metrics().extension_failed, 0);
     assert_eq!(

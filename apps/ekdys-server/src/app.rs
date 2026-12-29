@@ -633,7 +633,10 @@ fn run_command(
         startup,
         std::net::Ipv4Addr::LOCALHOST,
         None,
-        Default::default(),
+        account_plugins
+            .as_ref()
+            .map(|endpoint| endpoint.runtime)
+            .unwrap_or_default(),
         account_plugins,
         #[cfg(feature = "media")]
         media,
@@ -834,6 +837,8 @@ fn run_startup(
     };
     let mut application = Some(actor::Application {
         engine,
+        #[cfg(all(feature = "sqlcipher", unix))]
+        selection_workers: limits.selection_workers,
         #[cfg(all(feature = "sqlcipher", unix))]
         accounts: account_plugins
             .as_ref()

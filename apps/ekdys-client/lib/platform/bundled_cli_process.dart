@@ -1,3 +1,5 @@
+import '../plugin_package.dart' show pluginTransferBytes;
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -117,7 +119,7 @@ final class BundledCliProcess {
 class _Input implements StreamConsumer<List<int>> {
   const _Input(this.process);
   final BundledCliProcess process;
-  static const _writeBytes = 256 * 1024;
+  static const _writeBytes = pluginTransferBytes;
 
   @override
   Future<void> addStream(Stream<List<int>> stream) async {

@@ -1,9 +1,6 @@
-// A type expression preserves a standalone script without runtime imports.
-var handle: import("../../../../sdk/ts/dist/ekdys-sdk.js").PluginHandler;
+import { widgets } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 
-globalThis.handle = (input) => {
-  if (input === null || typeof input !== "object" || Array.isArray(input) ||
-      input.widgetVersion !== 1) throw new Error("invalid_widget_input");
+widgets.register(input => {
   let count: number;
   if (input.state === null && input.event === null) {
     count = 0;
@@ -26,19 +23,15 @@ globalThis.handle = (input) => {
     }
   }
   return {
-    capability: "host.echo",
-    payload: {
-      widgetVersion: 1,
-      state: { count },
-      view: {
-        trayLabel: "Counter",
-        statusItems: [{ id: "counter", label: `Count: ${count}`, action: "increment" }],
-        text: `Count: ${count}`,
-        actions: [
-          { id: "increment", label: "Increment" },
-          { id: "reset", label: "Reset" },
-        ],
-      },
+    state: { count },
+    view: {
+      trayLabel: "Counter",
+      statusItems: [{ id: "counter", label: `Count: ${count}`, action: "increment" }],
+      text: `Count: ${count}`,
+      actions: [
+        { id: "increment", label: "Increment" },
+        { id: "reset", label: "Reset" },
+      ],
     },
   };
-};
+});

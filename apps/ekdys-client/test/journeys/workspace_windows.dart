@@ -7,6 +7,8 @@ import 'package:ekdys_client/platform/workspace_window.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'desktop_notifications.dart';
+
 Future<void> _verifyDocumentReview() async {
   const channel = MethodChannel('app.ekdys/client');
   if (await channel.invokeMethod<String>('reviewedDocumentMode') != 'local') {
@@ -133,6 +135,7 @@ Future<void> main() async {
     }
     stdout.writeln('Both workspace views closed and the main view survived');
     await open('Workspace open at application exit');
+    await verifyDesktopNotifications();
     if (binding.platformDispatcher.views.length != 2) {
       throw StateError('Expected one workspace alongside the main view');
     }

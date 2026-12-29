@@ -205,6 +205,7 @@ fn manifest(plugin: &str) -> Manifest {
         dependencies: Vec::new(),
         contributions: Vec::new(),
         resources: Vec::new(),
+        resource_packs: None,
         permissions: [
             Capability::RecordRead,
             Capability::RecordWrite,

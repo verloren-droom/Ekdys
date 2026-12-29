@@ -8,7 +8,8 @@
 namespace ekdys {
 
 inline constexpr const char* kAccountCapabilities[] = {
-    "ordinarySignIn", "jsonPayloads", "accountWorkspace", "administratorSignIn", "accountEmail"};
+    "ordinarySignIn", "jsonPayloads", "accountWorkspace", "administratorSignIn", "accountEmail",
+    "traySync"};
 
 // Only the UI thread touches platform callbacks or a form. The worker signals
 // the window without retaining a Flutter reply or calling into the engine.

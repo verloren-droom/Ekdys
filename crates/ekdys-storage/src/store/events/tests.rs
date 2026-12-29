@@ -145,6 +145,7 @@ fn fresh_host() -> Host {
         dependencies: Vec::new(),
         contributions: Vec::new(),
         resources: Vec::new(),
+        resource_packs: None,
         permissions: [Capability::StorageRead, Capability::StorageWrite]
             .into_iter()
             .map(|capability| Permission {

@@ -23,18 +23,28 @@ import io.flutter.plugin.platform.PlatformViewFactory
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private fun mediaInteger(value: Any?): Long? = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> null
+}
+
 internal class LocalMediaPlayback(private val messenger: BinaryMessenger) :
     PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val params = args as? Map<*, *>
-        val id = (params?.get("id") as? Number)?.toLong() ?: 0L
-        val size = (params?.get("size") as? Number)?.toLong() ?: 0L
+        val id = mediaInteger(params?.get("id")) ?: 0L
+        val size = mediaInteger(params?.get("size")) ?: 0L
         val format = params?.get("format")
         val channel = MethodChannel(messenger, "app.ekdys/media/$viewId")
         if (id <= 0 || size <= 0 || (format != "video" && format != "audio")) {
             return object : PlatformView {
                 private val empty = View(context)
-                init { channel.setMethodCallHandler { _, result -> result.success(mapOf("status" to "failed")) } }
+                init {
+                    channel.setMethodCallHandler { call, result ->
+                        result.success(if (call.method == "dispose") null else mapOf("status" to "failed"))
+                    }
+                }
                 override fun getView() = empty
                 override fun dispose() { channel.setMethodCallHandler(null) }
             }
@@ -64,11 +74,9 @@ private class MediaBytes(
             offset > buffer.size || size < 0 || size > buffer.size - offset) return -1
         if (Looper.myLooper() == Looper.getMainLooper()) throw IOException("media_thread")
         val read = CompletableFuture<ByteArray?>()
-        pending = read
-        try {
-            if (closed) return -1
-            val posted = main.post {
-                if (read.isDone) return@post
+        val request = Runnable {
+            if (read.isDone) return@Runnable
+            try {
                 channel.invokeMethod("read", listOf(id, position, size), object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         val bytes = result as? ByteArray
@@ -77,8 +85,14 @@ private class MediaBytes(
                     override fun error(code: String, message: String?, details: Any?) { read.complete(null) }
                     override fun notImplemented() { read.complete(null) }
                 })
+            } catch (_: RuntimeException) {
+                read.complete(null)
             }
-            if (!posted) throw IOException("media_unavailable")
+        }
+        pending = read
+        try {
+            if (closed) return -1
+            if (!main.post(request)) throw IOException("media_unavailable")
             val bytes = read.get(5, TimeUnit.SECONDS)
             if (closed) return -1
             if (bytes == null) throw IOException("media_unavailable")
@@ -92,7 +106,7 @@ private class MediaBytes(
             throw IOException("media_interrupted", error)
         } finally {
             // Exactly one owner wipes the bytes, even if the callback races a timeout.
-            read.complete(null)
+            if (read.complete(null) || closed) main.removeCallbacks(request)
             read.getNow(null)?.fill(0)
             pending = null
         }
@@ -119,16 +133,16 @@ private class PlaybackView(
     init {
         if (surface != null) {
             layout.addView(surface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-            layout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVideo() }
+            layout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePlayer { fitVideo(it) } }
             surface.holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
-                    player?.setDisplay(holder)
-                    if (ready && player?.isPlaying == false) {
-                        player?.let { it.seekTo(it.currentPosition) }
+                    updatePlayer {
+                        it.setDisplay(holder)
+                        if (ready && !it.isPlaying) it.seekTo(it.currentPosition)
                     }
                 }
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-                override fun surfaceDestroyed(holder: SurfaceHolder) { player?.setDisplay(null) }
+                override fun surfaceDestroyed(holder: SurfaceHolder) { updatePlayer { it.setDisplay(null) } }
             })
         }
         channel.setMethodCallHandler { call, result ->
@@ -145,6 +159,11 @@ private class PlaybackView(
             } else {
                 try {
                     val duration = current.duration
+                    if (duration <= 0) {
+                        closePlayer()
+                        result.success(mapOf("status" to "failed"))
+                        return@setMethodCallHandler
+                    }
                     var position = current.currentPosition.coerceIn(0, duration)
                     when (call.method) {
                         "play" -> {
@@ -160,11 +179,13 @@ private class PlaybackView(
                             playing = false
                         }
                         "seek" -> {
-                            val target = call.arguments as? Int
-                            if (target != null && target in 0..duration) {
-                                current.seekTo(target)
-                                position = target
+                            val target = mediaInteger(call.arguments)
+                            if (target == null || target < 0 || target > duration) {
+                                result.success(mapOf("status" to "failed"))
+                                return@setMethodCallHandler
                             }
+                            position = target.toInt()
+                            current.seekTo(position)
                         }
                         "state" -> Unit
                         else -> { result.notImplemented(); return@setMethodCallHandler }
@@ -188,20 +209,21 @@ private class PlaybackView(
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build())
-            current.setOnPreparedListener {
-                if (player !== it) return@setOnPreparedListener
-                if (it.duration <= 0) {
-                    closePlayer()
-                    return@setOnPreparedListener
-                }
-                ready = true
-                if (video) {
-                    fitVideo()
-                    it.seekTo(0)
+            current.setOnPreparedListener { prepared ->
+                updatePlayer(prepared) {
+                    if (it.duration <= 0) {
+                        closePlayer()
+                        return@updatePlayer
+                    }
+                    ready = true
+                    if (video) {
+                        fitVideo(it)
+                        it.seekTo(0)
+                    }
                 }
             }
             current.setOnVideoSizeChangedListener { changed, _, _ ->
-                if (player === changed) fitVideo()
+                updatePlayer(changed, ::fitVideo)
             }
             current.setOnErrorListener { failed, _, _ ->
                 if (player === failed) closePlayer()
@@ -215,9 +237,17 @@ private class PlaybackView(
         }
     }
 
-    private fun fitVideo() {
+    private inline fun updatePlayer(current: MediaPlayer? = player, update: (MediaPlayer) -> Unit) {
+        if (current == null || current !== player) return
+        try {
+            update(current)
+        } catch (_: IllegalStateException) {
+            if (current === player) closePlayer()
+        }
+    }
+
+    private fun fitVideo(current: MediaPlayer) {
         val videoView = surface ?: return
-        val current = player ?: return
         if (!ready || layout.width == 0 || layout.height == 0) return
         val sourceWidth = current.videoWidth
         val sourceHeight = current.videoHeight

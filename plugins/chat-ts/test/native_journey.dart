@@ -78,6 +78,7 @@ Future<bool> runChatJourney(
     final workspaceView = View.of(placeholder).viewId;
     await goToEnable(id, workspaceView);
     const accountPermission = 'client.account.invoke';
+    const backgroundPermission = 'client.background.run';
     const notificationPermission = 'client.notification.show';
     Future<void> startChatConsent() async {
       await tap('plugin-switch-$id');
@@ -91,8 +92,10 @@ Future<bool> runChatJourney(
             _ => null,
           };
       if (!required(accountPermission) ||
+          required(backgroundPermission) ||
           required(notificationPermission) ||
           checked(accountPermission) != true ||
+          checked(backgroundPermission) != false ||
           checked(notificationPermission) != false ||
           control('permission-host.echo') != null) {
         throw StateError('chat_consent_defaults_invalid');
@@ -795,6 +798,10 @@ Future<bool> runChatJourney(
   errorMessenger.removeCurrentSnackBar();
   await tap('plugin-menu-$id');
   await tap('storage-$id');
+  await waitFor(BridgeStatus.active);
+  if (control('clear-plugin-cache') == null) {
+    throw StateError('chat_storage_usage_missing');
+  }
   await snapshot('EKDYS_PLUGIN_CACHE_IMAGE');
   await tap('plugin-details-close');
   await tap('plugin-menu-$id');

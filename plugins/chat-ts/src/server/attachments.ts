@@ -1,5 +1,5 @@
-import { parseJsonValue, utf8Bytes, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput, type JsonValue } from "@ekdys/plugin-sdk";
-import { attachmentFormat, attachmentPartCount, isAttachmentPart, parseAttachmentReference, MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, isAttachmentSha256, isAttachmentName } from "../shared/attachments.js";
+import { attachments, parseJsonValue, utf8Bytes, WIDGET_ATTACHMENT_PAGE_PARTS, type DataInput, type JsonValue } from "@ekdys/plugin-sdk";
+import { attachmentFormat, MAX_ATTACHMENT_COUNT, parseAttachmentReference, parseSmallAttachmentFile, type AttachmentFile } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 import type { Message } from "./message.js";
 import { MODERATION, attachmentPolicy } from "./moderation.js";
@@ -13,7 +13,7 @@ type RecordInput = NonNullable<DataInput["record"]>;
 type ReadAttachment = { operation: "attachment_read"; sequence: number; slot: number; part: number; page: boolean };
 type AttachmentCommand =
   | { operation: "attachment_slot"; count: number }
-  | { operation: "attachment_append"; slot: number; token: string; count: number; index: number; part: number; bytes: number; data: string; sha256: string; name?: string }
+  | (AttachmentFile & { operation: "attachment_append"; slot: number; token: string; count: number; index: number; part: number; data: string })
   | { operation: "attachment_send"; slot: number; token: string; count: number }
   | { operation: "attachment_cancel"; slot: number; token: string }
   | ReadAttachment;
@@ -28,13 +28,15 @@ export function attachmentCommand(fields: Fields, selector: "group" | "peer"): A
     case "attachment_slot":
       if (exact(fields, ...keys, "count") && positiveSequence(count, MAX_ATTACHMENT_COUNT)) return { operation, count };
       break;
-    case "attachment_append":
-      if (exact(fields, ...keys, "slot", "token", "count", "index", "part", "bytes", "data", "sha256", ...(name === undefined ? [] : ["name"])) &&
-          positiveSequence(slot, MAX_MESSAGES) && identifier(token) && positiveSequence(count, MAX_ATTACHMENT_COUNT) && cursor(index, count - 1) && cursor(part) &&
-          positiveSequence(bytes, SMALL_ATTACHMENT_BYTES) && isAttachmentSha256(sha256) && (name === undefined || isAttachmentName(name)) && isAttachmentPart(data, bytes, part)) {
-        return { operation, slot, token, count, index, part, bytes, data, sha256, ...(name === undefined ? {} : { name }) };
-      }
-      break;
+    case "attachment_append": {
+      if (bytes === undefined || sha256 === undefined ||
+          !exact(fields, ...keys, "slot", "token", "count", "index", "part", "bytes", "data", "sha256", ...(name === undefined ? [] : ["name"])) ||
+          !positiveSequence(slot, MAX_MESSAGES) || !identifier(token) || !positiveSequence(count, MAX_ATTACHMENT_COUNT) ||
+          !cursor(index, count - 1) || !cursor(part)) invalid();
+      const file = parseSmallAttachmentFile({ bytes, sha256, ...(name === undefined ? {} : { name }) });
+      if (!file || !attachments.isPart(data, { bytes: file.bytes, part })) invalid();
+      return { operation, slot, token, count, index, part, data, ...file };
+    }
     case "attachment_send":
       if (exact(fields, ...keys, "slot", "token", "count") && positiveSequence(slot, MAX_MESSAGES) &&
           identifier(token) && positiveSequence(count, MAX_ATTACHMENT_COUNT)) return { operation, slot, token, count };
@@ -78,7 +80,7 @@ export function selectAttachmentPart<Sender extends string>(
   const message = messages[sequence - 1];
   const ref = message?.attachment;
   if (sequence <= joinedThrough || message?.text == null || !ref ||
-      (ref.batchSlot ?? ref.slot) !== slot || part >= attachmentPartCount(ref.bytes)) invalid();
+      (ref.batchSlot ?? ref.slot) !== slot || part >= attachments.partCount(ref.bytes)) invalid();
   if (fileTransferLimit !== undefined && ref.bytes > Number(fileTransferLimit)) return reply({ status: "attachment_too_large" });
   if (ref.paged) return selectBatchPart(conversation, command, senderId(message.from), message.token, ref);
   return {
@@ -104,7 +106,7 @@ export function readAttachmentPart(fields: Fields, projection: NonNullable<DataI
   const file = fileAt(stored, index);
   if (!file || token !== itemToken(stored.token, index) ||
       ref.bytes !== file.bytes || ref.sha256 !== file.sha256 || ref.name !== file.name ||
-      file.parts.length !== attachmentPartCount(file.bytes) || part >= file.parts.length) invalid();
+      file.parts.length !== attachments.partCount(file.bytes) || part >= file.parts.length) invalid();
   return reply({ part, data: command.page ? file.parts.join("") : file.parts[part]! });
 }
 
@@ -156,7 +158,7 @@ export function attachmentTransfer(
     const batch = stored.batch;
     const previous = fileAt(stored, index - 1);
     if (!batch || index !== batch.files.length + 1 || part !== 0 ||
-        !previous || previous.parts.length !== attachmentPartCount(previous.bytes)) invalid();
+        !previous || previous.parts.length !== attachments.partCount(previous.bytes)) invalid();
     batch.files.push(firstPart());
     return stage(stored);
   }
@@ -180,7 +182,7 @@ export function commitAttachments<Sender extends string>(
   if (!stored || stored.sender !== sender || stored.token !== token ||
       (stored.batch?.count ?? 1) !== count || (!known && (expired(stored) || slot !== nextAttachmentSlot(messages)))) invalid();
   const files = [stored, ...stored.batch?.files ?? []];
-  if (files.length !== count || files.some(file => file.parts.length !== attachmentPartCount(file.bytes))) invalid();
+  if (files.length !== count || files.some(file => file.parts.length !== attachments.partCount(file.bytes))) invalid();
   return publishAttachments(files, slot, token, guard, messages, sender, caller, displaySender, joinedThrough,
     known, first, checkFile);
 }

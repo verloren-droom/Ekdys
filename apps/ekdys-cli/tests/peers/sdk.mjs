@@ -2,7 +2,7 @@
 import { readSync, writeSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createPeerBinding } from "../../bindings/peer.mjs";
-import { createPeerClient, createPeerRequest } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { peers } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 const [cli, packageDir, mode, address, peerSha256, crlSha256, packageSha256, scenario, recordPath, recordSha256, deviceKey, deviceRevision] = process.argv.slice(2);
 function read(length) {
   const bytes = Buffer.alloc(length);
@@ -50,9 +50,9 @@ const binding = createPeerBinding({
 for (const buffer of [roots,crls,chain,key]) buffer.fill(0);
 const options = { mode, peerSha256, scope:"dev.ekdys.peer", data, signal:abort.signal };
 try {
-  const client = createPeerClient(binding.exchange);
+  const client = peers.bind(binding.exchange);
   // A target mismatch never consumes the original selected binding.
-  assert.deepEqual(await binding.exchange({...createPeerRequest(options), peerSha256:"0".repeat(64)}), {error:"peer_selection_mismatch"});
+  assert.deepEqual(await binding.exchange({...peers.request(options), peerSha256:"0".repeat(64)}), {error:"peer_selection_mismatch"});
   if (scenario === "normal") {
     const result = await client.exchange(options);
     frame(3, result); result.fill(0);
@@ -64,5 +64,5 @@ try {
     if (scenario === "device-mismatch") assert.equal(approvals,0);
     frame(8,Buffer.from(expected));
   }
-  assert.deepEqual(await binding.exchange(createPeerRequest(options)), {error:"peer_binding_consumed"});
+  assert.deepEqual(await binding.exchange(peers.request(options)), {error:"peer_binding_consumed"});
 } finally { await binding.close(); fields.forEach(b => b.fill(0)); }

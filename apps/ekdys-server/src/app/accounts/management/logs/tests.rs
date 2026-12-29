@@ -1,6 +1,21 @@
 use super::*;
 use std::{fs, path::PathBuf};
 
+#[test]
+fn runtime_policy_log_identifies_the_operation_without_recording_limits_or_revision() {
+    use management::{Action, RuntimePolicy, RuntimePolicyAction};
+    let read = Action::RuntimePolicy(RuntimePolicyAction::Read {});
+    let write = Action::RuntimePolicy(RuntimePolicyAction::Set {
+        revision: 42,
+        limits: RuntimePolicy {
+            workers: std::num::NonZeroU32::new(1234),
+            ..Default::default()
+        },
+    });
+    assert_eq!(action_name(&read), "runtime-policy.read");
+    assert_eq!(action_name(&write), "runtime-policy.set");
+}
+
 struct Fixture(PathBuf);
 
 impl Fixture {

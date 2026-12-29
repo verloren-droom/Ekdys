@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -30,11 +31,19 @@ void main() {
       manifest['contributions'] = [
         {'type': 'ui.administration'},
       ];
-      final package = (
-        manifest: utf8.encode(jsonEncode(manifest)),
-        source: await File.fromUri(server.resolve('plugin.js')).readAsBytes(),
-        resources: await File.fromUri(server.resolve('resources.bin'))
-            .readAsBytes(),
+      final source = await File.fromUri(server.resolve('plugin.js'))
+          .readAsBytes();
+      final resources = BytesBuilder(copy: false);
+      for (var part = 0; ; part++) {
+        final file = File.fromUri(server.resolve('resources-$part.bin'));
+        if (!await file.exists()) break;
+        resources.add(await file.readAsBytes());
+      }
+      final bytes = resources.takeBytes();
+      PluginFiles package() => PluginFiles(
+        utf8.encode(jsonEncode(manifest)),
+        source,
+        payload: bytes.isEmpty ? null : PluginPayload.bytes(bytes),
       );
       Future<ClientBridge> openPreview() async {
         final runtime = CliConnection(preview: true);
@@ -45,7 +54,7 @@ void main() {
         });
         await runtime.connect(cli);
         expect(runtime.capabilities, {'widget.echo', 'widget.preview'});
-        await bridge.preview(package, reset: false, locale: 'en');
+        await bridge.preview(package(), locale: 'en');
         expect(bridge.error, isNull);
         return bridge;
       }
@@ -76,7 +85,7 @@ void main() {
         'operation': 'word_add',
         'value': 'separate',
       });
-      await bridge.preview(package, reset: false, locale: 'zh');
+      await bridge.preview(package(), locale: 'zh');
       expect(bridge.administration!.description['title'], '聊天管理');
       await expectLater(
         bridge.previewCommand(initial.id, {'operation': 'account_list'}),
@@ -88,13 +97,13 @@ void main() {
       expect((await command('attachment_rules'))['maxCount'], 3);
       await command('unmute', user);
       expect((await command('mute_states'))['active'], isEmpty);
-      await bridge.preview(package, reset: true, locale: 'zh');
+      await bridge.resetPreview(locale: 'zh');
       expect((await command('term_list'))['entries'], isEmpty);
       expect((await command('window_status'))['retractMinutes'], 5);
       await bridge.stop();
       expect(bridge.administration, isNull);
       expect(await otherTerms(), ['separate']);
-      await bridge.preview(package, reset: false, locale: 'en');
+      await bridge.preview(package(), locale: 'en');
       expect((await command('term_list'))['entries'], isEmpty);
     },
     skip: skip,
@@ -121,12 +130,13 @@ void main() {
           await bridge.start(cli);
           final runtimePid = bridge.runtime.processId;
           await bridge.library.installSelection(
-            await bridge.library.selectPackage(const PluginDirectory(chat)),
+            await bridge.library.selectPackage(const PluginPath(chat)),
             null,
           );
           await bridge.enable(bridge.library.items.single);
           expect(bridge.permissions.map((p) => (p.capability, p.required)), [
             ('client.account.invoke', true),
+            ('client.background.run', false),
             ('client.notification.show', false),
           ]);
           expect(

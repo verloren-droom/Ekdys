@@ -210,12 +210,11 @@ fn malformed_out_of_order_repeated_and_cancelled_uploads_release_the_candidate_w
         "repeated",
         "duplicate_begin",
         "cancel",
-        "connection",
     ] {
         let size = if mode == "concatenated" { 4 } else { 1 };
         let upload = begin(&mut engine, "subject:1", 7, size, None);
         let mut request = append_request(&engine, "subject:1", upload, 0, b"a");
-        let mut connection = 7;
+        let connection = 7;
         let expected = match mode {
             "offset" => {
                 request["offset"] = json!(1);
@@ -254,10 +253,6 @@ fn malformed_out_of_order_repeated_and_cancelled_uploads_release_the_candidate_w
                 request["uploadId"] = json!(upload);
                 "upload_cancelled"
             }
-            "connection" => {
-                connection = 8;
-                "upload_missing"
-            }
             _ => unreachable!(),
         };
         if mode == "extra" {
@@ -294,6 +289,43 @@ fn malformed_out_of_order_repeated_and_cancelled_uploads_release_the_candidate_w
         "committed"
     );
     assert_record(&mut engine, "subject:1", 1, b"a");
+    engine.close_storage().unwrap();
+    fixture.assert_encrypted();
+}
+
+#[test]
+fn late_messages_leave_the_current_upload_with_its_owner() {
+    let fixture = Fixture::new();
+    let mut engine = upload_engine(&fixture, Arc::new(selected));
+    let subject = "subject:1";
+    let old = begin(&mut engine, subject, 7, 1, None);
+    engine.discard_connection_upload(1, 7);
+    let current = begin(&mut engine, subject, 8, 1, None);
+    for (connection, upload) in [(7, current), (8, old)] {
+        let append = append_request(&engine, subject, upload, 0, b"x");
+        assert_eq!(
+            dispatch(&mut engine, subject, connection, &append)["code"],
+            "upload_missing"
+        );
+        let mut cancel = envelope(&engine, subject, "cancel");
+        cancel["uploadId"] = json!(upload);
+        assert_eq!(
+            dispatch(&mut engine, subject, connection, &cancel)["code"],
+            "upload_missing"
+        );
+        assert_eq!(
+            dispatch(&mut engine, subject, connection, &cancel)["code"],
+            "request_repeated"
+        );
+    }
+    engine.discard_connection_upload(1, 7);
+    assert!(engine.read_storage(subject).unwrap().is_none());
+    let append = append_request(&engine, subject, current, 0, b"y");
+    assert_eq!(
+        dispatch(&mut engine, subject, 8, &append)["status"],
+        "committed"
+    );
+    assert_record(&mut engine, subject, 1, b"y");
     engine.close_storage().unwrap();
     fixture.assert_encrypted();
 }
@@ -364,7 +396,7 @@ fn final_selector_changes_failures_and_closed_requests_cannot_modify_records() {
         assert_eq!(result["code"], expected, "{mode}");
         assert_record(&mut engine, "subject:1", 1, ORIGINAL);
         assert!(engine.read_storage("subject:2").unwrap().is_none());
-        assert!(engine.uploads.iter().all(Option::is_none));
+        assert!(engine.uploads.is_empty());
         engine.close_storage().unwrap();
         fixture.assert_encrypted();
     }
@@ -419,7 +451,7 @@ fn original_request_deadline_and_input_tokens_cannot_be_refreshed_between_chunks
     let upload = begin(&mut engine, "subject:1", 7, 1, None);
     engine.view.as_mut().unwrap()["input"]["id"] = json!("changed");
     engine.prune_uploads();
-    assert!(engine.uploads[0].is_none());
+    assert!(!engine.uploads.contains_key(&0));
     let request = append_request(&engine, "subject:1", upload, 0, b"a");
     assert_eq!(
         dispatch(&mut engine, "subject:1", 7, &request)["code"],
@@ -448,7 +480,7 @@ fn authorization_and_storage_owner_changes_wipe_staged_uploads_before_recovery()
         match mode {
             "revoke" => {
                 engine.revoke_application(Capability::StorageWrite).unwrap();
-                assert!(engine.uploads[0].is_none());
+                assert!(!engine.uploads.contains_key(&0));
                 engine
                     .approve_application(Capability::StorageWrite)
                     .unwrap();
@@ -501,7 +533,7 @@ fn authorization_and_storage_owner_changes_wipe_staged_uploads_before_recovery()
             }
             _ => unreachable!(),
         }
-        assert!(engine.uploads[0].is_none(), "{mode}");
+        assert!(!engine.uploads.contains_key(&0), "{mode}");
         let request = append_request(&engine, "subject:1", upload, 0, b"a");
         assert_eq!(
             dispatch(&mut engine, "subject:1", 7, &request)["code"],
@@ -527,7 +559,7 @@ fn locked_and_retired_stores_refuse_uploads_and_prune_existing_candidates() {
             store.close().unwrap();
         }
         engine.prune_uploads();
-        assert!(engine.uploads[0].is_none());
+        assert!(!engine.uploads.contains_key(&0));
         let request = begin_request(&engine, "subject:1", 1, None);
         let result = dispatch(&mut engine, "subject:1", 7, &request);
         assert_eq!(result["status"], "rejected");
@@ -539,7 +571,7 @@ fn locked_and_retired_stores_refuse_uploads_and_prune_existing_candidates() {
                 "storage_unavailable"
             }
         );
-        assert!(engine.uploads[0].is_none());
+        assert!(!engine.uploads.contains_key(&0));
         if locked {
             engine.unlock_storage(fixture.key()).unwrap();
         } else {

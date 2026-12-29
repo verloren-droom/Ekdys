@@ -119,7 +119,7 @@ final class ServerManagement {
         _connection.session != null &&
         _connection._selection == selection;
     if (selection == null || !current() || _connection.busy) return null;
-    if (background && _connection._backgroundRead != null) return null;
+    if (background && _connection._backgroundOperation != null) return null;
     return _connection._withNativeChannel(() async {
       if (!current()) return null;
       try {

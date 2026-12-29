@@ -1,12 +1,13 @@
 //! Logical plugin sessions belong to one authenticated account conversation.
+use super::session::{CommandHeader, CommandSequence};
 use zeroize::Zeroizing;
 
-pub const MAX_SESSIONS: usize = 8;
 pub const OPEN: u8 = 5;
 pub const CHECK: u8 = 6;
 pub const CLOSE: u8 = 7;
 pub const FOREGROUND: u8 = 8;
 pub const CALL: u8 = 10;
+pub const ATTACHMENT: u8 = 17;
 pub const PROFILE: u8 = 12;
 pub const MAX_CALL_BYTES: usize = ekdys_core::MAX_PLUGIN_INPUT_BYTES;
 pub const MAX_ATTACHMENT_FRAME_BYTES: usize = 14 * 1024;
@@ -29,13 +30,6 @@ pub fn reply_limit(attachment: bool, read: bool) -> usize {
     } else {
         MAX_REPLY_BYTES
     }
-}
-
-fn frame_reply_limit(prefix: &[u8], status: u8) -> usize {
-    reply_limit(
-        prefix.len() == super::session::ATTACHMENT_COMMAND_BYTES,
-        status == 1,
-    )
 }
 
 pub enum OpenReply<T> {
@@ -98,13 +92,16 @@ pub fn parse_session(body: &[u8]) -> Result<(&PackageDigest, &SessionId), &'stat
     Ok((package, id))
 }
 
-pub(crate) fn call_payload(
-    prefix: &[u8],
+pub(super) fn call_payload(
+    sequence: &mut CommandSequence,
+    attachment: bool,
     package: &PackageDigest,
     id: &SessionId,
     value: &str,
-) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    validate_call(value, !prefix.is_empty())?;
+) -> Result<(CommandHeader, Zeroizing<Vec<u8>>), &'static str> {
+    validate_call(value, attachment)?;
+    let header = sequence.issue(if attachment { ATTACHMENT } else { CALL }, true)?;
+    let prefix = header.bytes();
     let mut body = Zeroizing::new(Vec::with_capacity(
         prefix.len() + SESSION_BYTES + value.len(),
     ));
@@ -112,11 +109,7 @@ pub(crate) fn call_payload(
     body.extend_from_slice(package);
     body.extend_from_slice(id);
     body.extend_from_slice(value.as_bytes());
-    Ok(body)
-}
-
-pub fn parse_call(body: &[u8]) -> Result<(&PackageDigest, &SessionId, &str), &'static str> {
-    parse_account_call(body, false)
+    Ok((header, body))
 }
 
 pub fn parse_account_call(
@@ -158,7 +151,7 @@ pub enum CallReply {
 }
 
 impl CallReply {
-    pub fn encode(&self, prefix: impl AsRef<[u8]>) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    pub(crate) fn encode(&self, header: CommandHeader) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         let (status, payload) = match self {
             Self::Denied => (0, ""),
             Self::Read(value) => (1, value.as_str()),
@@ -166,8 +159,8 @@ impl CallReply {
             Self::Rejected => (3, ""),
             Self::Unknown => (4, ""),
         };
-        let prefix = prefix.as_ref();
-        if payload.len() > frame_reply_limit(prefix, status) {
+        let prefix = header.bytes();
+        if payload.len() > reply_limit(header.attachment(), status == 1) {
             return Err("account_plugin_reply_invalid");
         }
         let mut frame = Zeroizing::new(Vec::with_capacity(prefix.len() + 1 + payload.len()));
@@ -177,15 +170,15 @@ impl CallReply {
         Ok(frame)
     }
 
-    pub(crate) fn parse(frame: &[u8], prefix: impl AsRef<[u8]>) -> Result<Self, &'static str> {
+    pub(crate) fn parse(frame: &[u8], header: CommandHeader) -> Result<Self, &'static str> {
         let invalid = "account_plugin_reply_invalid";
         let Some((&status, payload)) = frame
-            .strip_prefix(prefix.as_ref())
+            .strip_prefix(header.bytes())
             .and_then(|body| body.split_first())
         else {
             return Err(invalid);
         };
-        if payload.len() > frame_reply_limit(prefix.as_ref(), status) {
+        if payload.len() > reply_limit(header.attachment(), status == 1) {
             return Err(invalid);
         }
         match (status, payload) {
@@ -212,19 +205,22 @@ mod tests {
 
     #[test]
     fn only_attachment_reads_carry_full_pages() {
-        let prefix = [0, 0, 0, 0, 0, 0, 0, 0, 1, CALL];
+        let prefix = CommandHeader::new(1, ATTACHMENT);
         let page = Zeroizing::new("a".repeat(ekdys_core::MAX_ATTACHMENT_INPUT_BYTES));
         let read = CallReply::Read(page.clone());
         let mut frame = read.encode(prefix).unwrap();
         assert!(
             matches!(CallReply::parse(&frame, prefix), Ok(CallReply::Read(data)) if data == page)
         );
-        assert!(read.encode([1, CALL]).is_err());
-        assert!(CallReply::parse(&frame[prefix.len() - 2..], [1, CALL]).is_err());
+        let regular = CommandHeader::new(1, CALL);
+        assert!(read.encode(regular).is_err());
+        let mut oversized = frame.clone();
+        oversized[..regular.bytes().len()].copy_from_slice(regular.bytes());
+        assert!(CallReply::parse(&oversized, regular).is_err());
         assert!(CallReply::Committed(page).encode(prefix).is_err());
-        frame[prefix.len()] = 2;
+        frame[prefix.bytes().len()] = 2;
         assert!(CallReply::parse(&frame, prefix).is_err());
-        frame[prefix.len()] = 1;
+        frame[prefix.bytes().len()] = 1;
         frame.push(b'a');
         assert!(CallReply::parse(&frame, prefix).is_err());
     }
@@ -242,15 +238,21 @@ mod tests {
             parse_session(&session_payload(&package, &id)),
             Ok((&package, &id))
         );
-        let call = call_payload(&[], &package, &id, &value).unwrap();
-        assert_eq!(parse_call(&call), Ok((&package, &id, value.as_str())));
-        assert!(parse_session(&call).is_err());
-        assert!(parse_call(&call[..SESSION_BYTES - 1]).is_err());
+        let mut calls = CommandSequence::default();
+        assert!(call_payload(&mut calls, false, &package, &id, &format!("{value}a")).is_err());
+        let (prefix, frame) = call_payload(&mut calls, false, &package, &id, &value).unwrap();
+        let (accepted, call) = CommandSequence::default().accept(&frame, true).unwrap();
+        assert_eq!(prefix, accepted);
+        assert_eq!(
+            parse_account_call(call, false),
+            Ok((&package, &id, value.as_str()))
+        );
+        assert!(parse_session(call).is_err());
+        assert!(parse_account_call(&call[..SESSION_BYTES - 1], false).is_err());
         assert!(validate_call(&format!("{value}a"), false).is_err());
         for value in ["", "  ", "a\nb", "a\u{2028}b"] {
             assert!(validate_call(value, false).is_err());
         }
-        let prefix = [1, CALL];
         let text = "é".repeat(MAX_REPLY_BYTES / 2);
         let frame = CallReply::Committed(Zeroizing::new(text.clone()))
             .encode(prefix)
@@ -259,9 +261,12 @@ mod tests {
             CallReply::parse(&frame, prefix),
             Ok(CallReply::Committed(value)) if *value == text
         ));
-        assert!(CallReply::parse(&frame, [2, CALL]).is_err());
-        for malformed in [&[1, CALL, 0, b'a'][..], &[1, CALL, 1, 0xff], &[1, CALL, 5]] {
-            assert!(CallReply::parse(malformed, prefix).is_err());
+        assert!(CallReply::parse(&frame, CommandHeader::new(2, CALL)).is_err());
+        assert!(CallReply::parse(&frame, CommandHeader::new(1, ATTACHMENT)).is_err());
+        for malformed in [&[0, b'a'][..], &[1, 0xff], &[5]] {
+            assert!(
+                CallReply::parse(&[prefix.bytes().as_slice(), malformed].concat(), prefix).is_err()
+            );
         }
         assert!(
             CallReply::Read(Zeroizing::new(format!("{text}a")))

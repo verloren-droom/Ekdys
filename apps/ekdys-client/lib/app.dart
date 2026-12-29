@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account/account_action.dart';
 import 'account/account_capability.dart';
+import 'account/approval_poll.dart';
 import 'bridge/account_connection.dart';
 import 'bridge/cli_connection.dart';
 import 'bridge/client_bridge.dart';
@@ -57,6 +58,7 @@ import 'widgets/server/server_setup_dialog.dart';
 import 'widgets/settings/settings_panel.dart';
 import 'widgets/workspace/plugin_action_icon.dart';
 import 'widgets/workspace/plugin_workspace.dart';
+import 'workspace_owners.dart';
 import 'workspace_sync.dart';
 
 class EkdysClient extends StatefulWidget {
@@ -99,13 +101,24 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   bool _announcementPending = false;
   DialogRoute<bool>? _signInCheck;
   bool _accountPickerOpen = false;
+  final _pendingSelections = <Future<void>>{};
+  bool _detached = false;
   final _navigator = GlobalKey<NavigatorState>();
-  Timer? _registrationPoll;
-  final _workspaceSync = WorkspaceSync();
+  late final _approvalPoll = ApprovalPoll(
+    _accountConnection,
+    _notifications,
+    WidgetsBinding.instance.samplingClock.stopwatch(),
+    intervals: _preferences.polling.approvals,
+  );
+  late final _workspaceSync = WorkspaceSync(
+    WidgetsBinding.instance.samplingClock.stopwatch(),
+    intervals: _preferences.polling.workspaces,
+  );
   (int, int)? _registrationActivity;
   (int, Set<String>)? _avatarActivity;
   final _notifications = SystemNotifications();
-  bool _registrationNotificationInFlight = false;
+  final _pendingReviews = <ClientNotification, int>{};
+  final _postingReviews = <ClientNotification>{};
   DialogRoute<List<String>>? _consentRoute;
   (ClientBridge, int)? _consentGeneration;
   bool _consentSyncScheduled = false;
@@ -117,7 +130,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   bool _retainingTrayInterface = false;
   bool _trayIdleScheduled = false;
   final _sidebar = GlobalKey<SidebarLayoutState>();
-  final _workspaceKeys = <ClientBridge, GlobalKey>{};
+  final _workspaceKeys = Expando<GlobalKey>();
   final _serverSettingsKey = GlobalKey();
   late final WorkspaceWindow _workspaceWindow;
   final _windows =
@@ -125,39 +138,36 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   final _openingWindows = <String, ClientBridge>{};
   InstalledPlugin? _workspaceEntry;
   ({String id, String digest, Key key})? _pluginToEnable;
-  final _siblings = <ClientBridge>{};
+  int _enableIntent = 0;
+  late final _workspaces = WorkspaceOwners(_bridgeChanged);
+  late final _navigationChanges = Listenable.merge([
+    _workspaces,
+    widget.bridge.library,
+  ]);
+  List<ClientBridge> get _owners => _workspaces.all;
+  int? _workspaceSession;
   ClientBridge? _foreground;
   bool _canDetach = false;
 
   ClientBridge get bridge => _foreground ?? widget.bridge;
-  Iterable<ClientBridge> get _owners => [widget.bridge, ..._siblings];
   bool _inWindow(ClientBridge owner) =>
       _windows.values.any((w) => w.owner == owner);
-  ClientBridge _ownerFor(InstalledPlugin plugin) =>
+  ClientBridge? _assignedOwner(InstalledPlugin plugin) =>
       _windows[plugin.name]?.owner ??
-      _owners.where((owner) => owner.plugin == plugin.name).firstOrNull ??
-      bridge;
+      _openingWindows[plugin.name] ??
+      _workspaces.forPlugin(plugin.name);
+  ClientBridge _ownerFor(InstalledPlugin plugin) =>
+      _assignedOwner(plugin) ?? bridge;
 
   ClientBridge _chooseOwner(InstalledPlugin plugin, {bool focus = true}) {
-    var owner =
-        _windows[plugin.name]?.owner ??
-        _openingWindows[plugin.name] ??
-        _owners
-            .where((candidate) => candidate.plugin == plugin.name)
-            .firstOrNull;
-    owner ??= _owners
-        .where(
-          (candidate) =>
-              !_inWindow(candidate) &&
-              !_openingWindows.containsValue(candidate) &&
-              candidate.plugin.isEmpty &&
-              !candidate.busy,
-        )
-        .firstOrNull;
+    var owner = _assignedOwner(plugin);
+    owner ??= _workspaces.availableWhere(
+      (candidate) =>
+          !_inWindow(candidate) && !_openingWindows.containsValue(candidate),
+    );
     if (owner == null) {
-      owner = ClientBridge.forWindow(widget.bridge)
-        ..addListener(_bridgeChanged);
-      _siblings.add(owner);
+      owner = ClientBridge.forWindow(widget.bridge);
+      _workspaces.add(owner);
     }
     final chosen = owner;
     if (focus && chosen != bridge) setState(() => _foreground = chosen);
@@ -256,12 +266,15 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   }
 
   void _updateTray() {
+    if (_endingSession) return;
     final view = bridge.status == BridgeStatus.active ? bridge.view : null;
     final strings = _strings;
+    final label = view?.localizedTrayLabel(strings.localeTag);
     _tray.update(
       strings,
-      entryGeneration: view?.trayLabel == null ? null : bridge.widgetGeneration,
-      entryLabel: view?.localizedTrayLabel(strings.localeTag),
+      entry: label == null
+          ? null
+          : (owner: bridge, generation: bridge.widgetGeneration, label: label),
       accountAction: _accountAction,
       accountSession: _accountConnection.session,
       keymap: _preferences.keymap,
@@ -332,6 +345,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       return;
     }
     _accountOpen = true;
+    _scheduleApprovalPoll();
     final strings = _strings;
     try {
       final choice = await showAccountUpgrade(context, strings, upgrade.origin);
@@ -366,7 +380,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       }
     } finally {
       _accountOpen = false;
-      if (mounted) _scheduleRegistrationPoll();
+      if (mounted) _scheduleApprovalPoll();
     }
   }
 
@@ -403,66 +417,22 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
   }
 
-  int? _polledAdminSession;
-  bool _pollingApprovals = false;
+  bool get _reviewsEnabled =>
+      !_endingSession &&
+      !_suspending &&
+      !_accountOpen &&
+      !_detached &&
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
 
-  void _scheduleRegistrationPoll({bool resumed = false}) {
-    final connection = _accountConnection;
-    final session = connection.session;
-    if (_endingSession ||
-        _suspending ||
-        session == null ||
-        (connection.management?.status['registrationApprovals'] != true &&
-            connection.management?.status['userDirectory'] != true)) {
-      _registrationPoll?.cancel();
-      _registrationPoll = null;
-      _polledAdminSession = null;
-      return;
+  void _scheduleApprovalPoll() {
+    _approvalPoll.update(enabled: _reviewsEnabled, hidden: _windowHidden);
+    if (!_reviewsEnabled || _pendingReviews.isEmpty) return;
+    for (final kind in _pendingReviews.keys.toList()) {
+      if (_postingReviews.add(kind)) unawaited(_notifyReview(kind));
     }
-    if (resumed || _polledAdminSession != session) {
-      _registrationPoll?.cancel();
-      _registrationPoll = null;
-      _polledAdminSession = null;
-    }
-    if (_pollingApprovals || connection.busy || _accountOpen) return;
-    final delay = _polledAdminSession == null
-        ? Duration.zero
-        : Duration(seconds: _windowHidden ? 60 : 30);
-    _registrationPoll ??= Timer(delay, () async {
-      _registrationPoll = null;
-      bool current() =>
-          mounted &&
-          !_endingSession &&
-          !_suspending &&
-          !_accountOpen &&
-          connection.session == session &&
-          connection.administrator;
-      if (!current() || connection.busy) return;
-      _pollingApprovals = true;
-      _polledAdminSession = session;
-      try {
-        if (connection.management?.status['registrationApprovals'] == true) {
-          try {
-            await connection.management?.refreshRegistrationCount();
-          } on Exception {
-            // Retain the last confirmed count until the next successful read.
-          }
-        }
-        if (current() &&
-            !connection.busy &&
-            connection.management?.status['userDirectory'] == true) {
-          await connection.management?.refreshAvatarSubmissions();
-        }
-      } on Exception {
-        // Retain the last confirmed queue across temporary transport failures.
-      } finally {
-        _pollingApprovals = false;
-        if (mounted) _scheduleRegistrationPoll();
-      }
-    });
   }
 
-  void _registrationActivityChanged() {
+  void _reviewActivityChanged() {
     final session = _accountConnection.administrator
         ? _accountConnection.session
         : null;
@@ -474,13 +444,13 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (previousAvatars != null &&
         previousAvatars.$2.isNotEmpty &&
         (previousAvatars.$1 != session || avatars.isEmpty)) {
-      unawaited(_notifications.clear(ClientNotification.avatarReview));
+      _clearReview(ClientNotification.avatarReview);
     }
     if (session != null &&
         avatars.isNotEmpty &&
         (previousAvatars?.$1 != session ||
             !previousAvatars!.$2.containsAll(avatars))) {
-      unawaited(_notifyAvatarReview(session, avatars));
+      _pendingReviews[ClientNotification.avatarReview] = session;
       final context = _navigator.currentState?.overlay?.context;
       if (context != null && !_windowHidden && !_endingSession) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -507,70 +477,71 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (previous != null &&
         previous.$2 > 0 &&
         (previous.$1 != session || count == 0)) {
-      unawaited(_notifications.clear(ClientNotification.registration));
+      _clearReview(ClientNotification.registration);
     }
     if (session == null) return;
     final last = previous?.$1 == session ? previous!.$2 : 0;
-    if (count > last && !_registrationNotificationInFlight) {
-      unawaited(_notifyRegistration(session));
+    if (count > last && _page != ClientPage.registrationApplications) {
+      _pendingReviews[ClientNotification.registration] = session;
     }
   }
 
-  Future<void> _notifyAvatarReview(int session, Set<String> submissions) async {
-    bool current() =>
-        mounted &&
-        !_endingSession &&
-        _accountConnection.session == session &&
-        (_accountConnection.management?.pendingAvatarSubmissions ??
-                const <String>{})
-            .any(submissions.contains);
-    if (!current() || !await _notifications.requestPermission() || !current()) {
-      return;
-    }
-    await _notifications.show(
-      ClientNotification.avatarReview,
-      _strings.avatarReview,
-      _strings.avatarReviewNotice,
-    );
-    if (!current() &&
-        (_accountConnection.management?.pendingAvatarSubmissions ??
-                const <String>{})
-            .isEmpty) {
-      await _notifications.clear(ClientNotification.avatarReview);
-    }
+  void _clearReview(ClientNotification kind) {
+    _pendingReviews.remove(kind);
+    // Native clear invalidates the outstanding request for this category.
+    // A late reply must never clear the next administrator's reminder.
+    unawaited(_notifications.clear(kind));
   }
 
-  Future<void> _notifyRegistration(int session) async {
-    bool current() =>
-        mounted &&
-        !_endingSession &&
-        _accountConnection.administrator &&
-        _accountConnection.session == session &&
-        (_accountConnection.management?.pendingRegistrationCount ?? 0) > 0 &&
-        _page != ClientPage.registrationApplications;
-    if (!current() || _windowHidden || _accountOpen) return;
-    _registrationNotificationInFlight = true;
+  Future<void> _notifyReview(ClientNotification kind) async {
     try {
-      if (!await _notifications.requestPermission() || !current()) return;
-      final strings = _strings;
-      final posted = await _notifications.show(
-        ClientNotification.registration,
-        strings.registrationApplications,
-        strings.registrationNotificationPrompt,
-      );
-      if (posted && !current()) {
-        await _notifications.clear(ClientNotification.registration);
+      while (mounted && _reviewsEnabled) {
+        final session = _pendingReviews[kind];
+        if (session == null) return;
+        final allowed =
+            _windowHidden || await _notifications.requestPermission();
+        if (!mounted || !_reviewsEnabled) return;
+        if (_pendingReviews[kind] != session) continue;
+        _pendingReviews.remove(kind);
+        if (!allowed || _accountConnection.session != session) return;
+        final strings = _strings;
+        final avatar = kind == ClientNotification.avatarReview;
+        await _notifications.show(
+          kind,
+          avatar ? strings.avatarReview : strings.registrationApplications,
+          avatar
+              ? strings.avatarReviewNotice
+              : strings.registrationNotificationPrompt,
+        );
       }
     } finally {
-      _registrationNotificationInFlight = false;
+      _postingReviews.remove(kind);
     }
   }
 
   void _accountChanged() {
-    _scheduleRegistrationPoll();
-    _registrationActivityChanged();
-    for (final owner in _owners) {
-      owner.accountChanged();
+    _reviewActivityChanged();
+    _scheduleApprovalPoll();
+    _scheduleWorkspaceSync(resuming: true);
+    if (_workspaceSession != _accountConnection.session) {
+      final retiring = _workspaceSession != null;
+      _workspaceSession = _accountConnection.session;
+      for (final owner in _owners) {
+        owner.accountChanged();
+      }
+      if (retiring) {
+        // Let synchronous bridge notifications finish before disposing a peer.
+        scheduleMicrotask(() {
+          if (!mounted) return;
+          _workspaces.releaseUnused({
+            bridge,
+            ..._openingWindows.values,
+            for (final window in _windows.values) window.owner,
+          });
+        });
+      }
+      // A hidden window may not render another frame before a tray click.
+      _updateTray();
     }
     if (!_accountConnection.busy) _scheduleConsentDialog();
     _restoreServer();
@@ -584,9 +555,10 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
 
   int? _conversationWorkspaceGeneration;
 
-  void _bridgeChanged() {
+  void _bridgeChanged(ClientBridge owner) {
     _scheduleWorkspaceSync();
-    _scheduleTraySuspension();
+    if (owner.status != BridgeStatus.active) _scheduleTraySuspension();
+    if (owner != bridge) return;
     _restoreServer();
     _updateTray();
     _scheduleConsentDialog();
@@ -760,6 +732,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (pending == null || _consentGeneration != (owner, generation)) {
       final previous = _consentRoute;
       _consentRoute = null;
+      _consentGeneration = null;
       if (previous != null && previous.isActive) {
         navigator.removeRoute(previous);
       }
@@ -808,6 +781,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     final selected = await navigator.push(route);
     if (!mounted || !identical(_consentRoute, route)) return;
     _consentRoute = null;
+    _consentGeneration = null;
     if (!identical(bridge, owner) ||
         generation != bridge.widgetGeneration ||
         _page != ClientPage.plugins) {
@@ -869,17 +843,21 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       _focusWorkspace();
       return;
     }
-    if (owner.busy ||
-        owner.library.busy ||
-        !owner.library.items.contains(plugin)) {
-      return;
-    }
+    if (!owner.canManage(plugin)) return;
     _selectPage(ClientPage.plugins, pluginToEnable: _pluginToEnable);
+    // Separating the previous widget can wait behind an automatic sync.
+    // Navigating away and back must not resume an abandoned enable request.
+    final intent = _enableIntent;
+    final session = _workspaceSession;
     for (final other in _owners.where(
-      (candidate) =>
-          candidate != owner && candidate.status == BridgeStatus.active,
+      (candidate) => candidate != owner && candidate.needsSeparation,
     )) {
-      if (!await _separateWorkspace(other) || !mounted || bridge != owner) {
+      if (!await _separateWorkspace(other) ||
+          !mounted ||
+          intent != _enableIntent ||
+          session != _workspaceSession ||
+          bridge != owner ||
+          !owner.canManage(plugin)) {
         return;
       }
     }
@@ -924,8 +902,9 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
             bridge.status == BridgeStatus.consent);
     if (page != _page && !_inWindow(bridge)) bridge.cancelDevice();
     if (page == ClientPage.registrationApplications && page != _page) {
-      unawaited(_notifications.clear(ClientNotification.registration));
+      _clearReview(ClientNotification.registration);
     }
+    ++_enableIntent;
     setState(() {
       _page = page;
       _pluginToEnable = pluginToEnable;
@@ -1007,9 +986,11 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       suspensionCancelled: _traySuspensionCancelled,
       onRestoreAction: _restoreTrayAction,
       onHidden: _scheduleTraySuspension,
+      onAvailabilityChanged: _trayAvailabilityChanged,
     );
     _keyboard.addListener(_updateTray);
-    bridge.addListener(_bridgeChanged);
+    _workspaces.add(bridge);
+    _scheduleWorkspaceSync();
     bridge.library.addListener(_libraryChanged);
     final privacy = widget.screenPrivacy;
     final privacyRestoreFailed =
@@ -1084,7 +1065,6 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
         !_suspending) {
       _notifications.requestAtStartup();
     }
-    _workspaceSync.stop();
     _scheduleWorkspaceSync(resuming: state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.inactive) {
       for (final owner in _owners) {
@@ -1096,10 +1076,16 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached;
-    if (_windowHidden == hidden && state != AppLifecycleState.detached) return;
+    if (_windowHidden == hidden && state != AppLifecycleState.detached) {
+      // Hidden and paused share the same UI state but only the former polls.
+      if (hidden) _scheduleApprovalPoll();
+      return;
+    }
+    _detached = state == AppLifecycleState.detached;
     setState(() => _windowHidden = hidden);
-    _scheduleRegistrationPoll(resumed: !hidden);
+    _scheduleApprovalPoll();
     if (!hidden) {
+      _workspaces.setHidden(false);
       _retainingTrayInterface = false;
       _restoreServer();
       return;
@@ -1107,7 +1093,13 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     // Release unused decoded frames. Live images retain their owners so the
     // restored window can redraw without reloading its active images.
     PaintingBinding.instance.imageCache.clear();
-    _hideWindow(detached: state == AppLifecycleState.detached);
+    _hideWindow();
+  }
+
+  void _trayAvailabilityChanged() {
+    if (!mounted || _endingSession || _suspending) return;
+    if (_windowHidden && !_tray.available) _hideWindow();
+    _scheduleWorkspaceSync();
   }
 
   void _scheduleWorkspaceSync({bool resuming = false}) {
@@ -1115,58 +1107,67 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     final foreground =
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
     final tray =
-        !foreground &&
+        _tray.available &&
         (lifecycle == AppLifecycleState.inactive ||
             lifecycle == AppLifecycleState.hidden);
-    bool eligible(ClientBridge owner) =>
-        owner.usesAccount &&
-        owner.view?.syncAction != null &&
-        (foreground || (tray && owner.canSyncInTray));
-    if (_endingSession || _suspending || !_owners.any(eligible)) {
-      _workspaceSync.stop();
+    if (_endingSession ||
+        _suspending ||
+        _accountConnection.busy ||
+        (!foreground && !tray) ||
+        !_workspaces.hasWork(background: tray)) {
+      _workspaceSync.stop(
+        retainCadence:
+            !_endingSession && (!foreground || _accountConnection.busy),
+      );
       return;
     }
     _workspaceSync.start(
-      interval: Duration(seconds: tray ? 30 : 12),
-      first: resuming ? const Duration(seconds: 1) : null,
-      sync: (current) async {
-        for (final owner in _owners.where(eligible)) {
-          if (!current()) return;
-          if (owner.view case final view?) await owner.syncWorkspace(view);
-        }
-      },
+      background: tray,
+      resuming: resuming,
+      sync: (current) => _workspaces.sync(
+        background: tray,
+        currentRound: current,
+        restIfDue: _workspaceSync.restIfDue,
+      ),
     );
   }
 
-  void _hideWindow({bool detached = false}) {
+  void _hideWindow() {
     if (_suspending) return;
-    bool awaitingSelection(ClientBridge owner) =>
-        !detached && owner.selectingFile != null;
+    ++_enableIntent;
+    final detached = _detached;
+    final runsInTray = !detached && _tray.available;
+    _workspaces.setHidden(true, tray: runsInTray ? _accountConnection : null);
+    var selectingForAccount = false;
     for (final owner in _owners) {
-      if (awaitingSelection(owner)) {
-        unawaited(
-          owner.selectingFile!.then((_) {
-            if (mounted && _windowHidden && !_endingSession) _hideWindow();
-          }),
-        );
+      final selection = detached ? null : owner.selectingFile;
+      if (selection != null) {
+        selectingForAccount |= owner.usesAccount;
+        if (_pendingSelections.add(selection)) {
+          unawaited(
+            selection.then((_) {
+              _pendingSelections.remove(selection);
+              if (mounted && _windowHidden && !_endingSession && !_detached) {
+                _hideWindow();
+              }
+            }),
+          );
+        }
+      } else if (runsInTray) {
+        owner.cancelDevice(foregroundOnly: true);
       } else {
-        owner.cancelDevice();
+        unawaited(owner.stop());
       }
     }
     final check = _signInCheck;
     if (check != null && check.isActive) check.navigator?.removeRoute(check);
-    final runsInTray = _tray.available;
-    final keepsSession = _accountConnection.capabilities.contains(
-      AccountCapability.keepSessionWhenHidden,
-    );
-    if (runsInTray && _retainingTrayInterface) return;
-    for (final owner in _owners.where((owner) => !awaitingSelection(owner))) {
-      if (!runsInTray || owner.usesAccount) unawaited(owner.stop());
-    }
+    final keepsSession =
+        !detached &&
+        _accountConnection.capabilities.contains(
+          AccountCapability.keepSessionWhenHidden,
+        );
     if (!_accountPickerOpen &&
-        !_owners.any(
-          (owner) => awaitingSelection(owner) && owner.usesAccount,
-        ) &&
+        !selectingForAccount &&
         ((!runsInTray && !keepsSession) || _accountConnection.id == null)) {
       unawaited(_accountConnection.close());
     }
@@ -1187,11 +1188,12 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
 
   Future<void> _closeSession() async {
     _endingSession = true;
+    _approvalPoll.stop();
     final updatesClosed = _updates.close();
     _navigator.currentState?.popUntil((route) => route.isFirst);
     _workspaceSync.stop();
-    unawaited(_notifications.clear(ClientNotification.avatarReview));
-    unawaited(_notifications.clear(ClientNotification.registration));
+    _clearReview(ClientNotification.avatarReview);
+    _clearReview(ClientNotification.registration);
     for (final window in _windows.values.toList()) {
       await _workspaceWindow.close(window.view.viewId);
     }
@@ -1219,7 +1221,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
     setState(() => _suspending = true);
     _workspaceSync.stop();
-    _scheduleRegistrationPoll();
+    _scheduleApprovalPoll();
     try {
       await _preferences.flush();
       if (!mounted ||
@@ -1289,7 +1291,8 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _retainingTrayInterface = false;
     if (!_suspending) return;
     setState(() => _suspending = false);
-    _scheduleRegistrationPoll();
+    _scheduleApprovalPoll();
+    _scheduleWorkspaceSync();
     if (!_endingSession &&
         widget.startRuntime &&
         bridge.runtime.status == RuntimeStatus.disconnected) {
@@ -1300,13 +1303,13 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _registrationPoll?.cancel();
+    _approvalPoll.stop();
     _workspaceSync.stop();
     if (_avatarActivity != null) {
-      unawaited(_notifications.clear(ClientNotification.avatarReview));
+      _clearReview(ClientNotification.avatarReview);
     }
     if (_registrationActivity != null) {
-      unawaited(_notifications.clear(ClientNotification.registration));
+      _clearReview(ClientNotification.registration);
     }
     _themes.removeListener(_themeChanged);
     if (widget.themes == null) _themes.dispose();
@@ -1326,15 +1329,9 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     bridge.account = null;
     unawaited(_accountConnection.close());
     _accountConnection.dispose();
-    for (final owner in _owners) {
-      owner.removeListener(_bridgeChanged);
-    }
     bridge.library.removeListener(_libraryChanged);
     unawaited(_tray.close());
-    for (final sibling in _siblings) {
-      sibling.dispose();
-    }
-    widget.bridge.dispose();
+    _workspaces.dispose();
     super.dispose();
   }
 
@@ -1350,6 +1347,8 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   }
 
   void _preferencesChanged() {
+    _workspaceSync.intervals = _preferences.polling.workspaces;
+    _approvalPoll.intervals = _preferences.polling.approvals;
     _scheduleTraySuspension();
     setState(() {});
   }
@@ -1432,6 +1431,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   }) async {
     if (_accountOpen || _endingSession) return;
     _accountOpen = true;
+    _scheduleApprovalPoll();
     final accountSession = _accountConnection.session;
     final selected =
         workspace ??
@@ -1504,7 +1504,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       await showClientError(context, s, s.signInUnavailable, title: s.signIn);
     } finally {
       _accountOpen = false;
-      if (mounted) _scheduleRegistrationPoll();
+      if (mounted) _scheduleApprovalPoll();
     }
   }
 
@@ -1741,7 +1741,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
         mode: _preferences.themeMode,
         home: Builder(
           builder: (context) => ListenableBuilder(
-            listenable: Listenable.merge([..._owners, bridge.library]),
+            listenable: _navigationChanges,
             builder: (context, _) => LayoutBuilder(
               builder: (context, bounds) {
                 final appearance = ClientAppearance.of(context);
@@ -1943,7 +1943,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
                       !accountGrant.contains('client.account.invoke');
                   final signedIn = _accountConnection.id != null;
                   return PluginWorkspace(
-                    key: _workspaceKeys.putIfAbsent(owner, GlobalKey.new),
+                    key: _workspaceKeys[owner] ??= GlobalKey(),
                     bridge: owner,
                     strings: s,
                     serverWorkspace: serverWorkspace,

@@ -26,6 +26,8 @@ mod participant;
 mod plugins;
 #[cfg(unix)]
 mod registry;
+#[cfg(test)]
+mod tests;
 #[cfg(unix)]
 pub use registry::run_registered;
 #[derive(Deserialize)]
@@ -122,19 +124,20 @@ enum Command {
 }
 
 impl Command {
-    fn charge(&self, remaining: &mut u8, workspace: &Workspace<'_>) -> Result<bool, &'static str> {
-        if let Self::Workspace {
-            request: ekdys_core::JsonObject(request),
-            ..
-        } = self
-            && workspace.is_attachment_request(request)
-        {
-            return Ok(true);
+    fn prepare(
+        &self,
+        workspace: &mut Workspace<'_>,
+        session: &mut dyn account::PluginConnection,
+    ) -> Result<bool, &'static str> {
+        if matches!(self, Self::Whoami { .. }) {
+            workspace.sweep(session, Instant::now())?;
+        } else {
+            workspace.expire(session)?;
         }
-        *remaining = remaining
-            .checked_sub(1)
-            .ok_or("peer_account_logout_required")?;
-        Ok(false)
+        Ok(
+            matches!(self, Self::Workspace { request: ekdys_core::JsonObject(request), .. }
+            if workspace.is_attachment(request)),
+        )
     }
 
     fn sequence(&self) -> u32 {
@@ -398,11 +401,6 @@ fn run_login(
         current()?;
         reading.set(true);
         deliver_identity(identity(0, "logged-in"))?;
-        let limit = if lifetime.is_some() {
-            live::MAX_COMMANDS
-        } else {
-            MAX_COMMANDS
-        };
         #[cfg(unix)]
         let mut plugin_sessions = plugins::PluginSessions::new();
         let worker = worker_path
@@ -413,24 +411,27 @@ fn run_login(
             Workspace::with_decisions(store, deployment, user)
         });
         let mut plugin_mode = None;
-        let mut remaining = limit;
         let last_sequence = if lifetime.is_some() {
             u32::MAX
         } else {
-            u32::from(limit)
+            u32::from(MAX_COMMANDS)
         };
         for sequence in 1..=last_sequence {
             let payload = if let Some(lifetime) = lifetime.as_ref() {
-                loop {
-                    let next = request_live(&mut **channel.borrow_mut(), cipher, lifetime)?;
-                    if let Some(payload) = next {
-                        break payload;
-                    }
-                    current()?;
-                    workspace.expire(session)?;
-                    session.whoami()?;
-                    current()?;
-                }
+                request_live(
+                    &channel,
+                    cipher,
+                    lifetime,
+                    &mut workspace,
+                    |workspace, now, heartbeat| {
+                        current()?;
+                        workspace.sweep(session, now)?;
+                        if heartbeat {
+                            session.whoami()?;
+                        }
+                        current()
+                    },
+                )?
             } else {
                 request(&mut **channel.borrow_mut(), cipher)?
             };
@@ -453,8 +454,7 @@ fn run_login(
             if password_mode {
                 traffic.restart();
             }
-            workspace.expire(session)?;
-            let attachment = command.charge(&mut remaining, &workspace)?;
+            let attachment = command.prepare(&mut workspace, session)?;
             let mode = match command {
                 Command::Workspace {
                     request:
@@ -828,27 +828,42 @@ fn run_login(
     rotation.result(result)
 }
 
-fn request_live(
-    channel: &mut dyn Transport,
+fn request_live<'a>(
+    channel: &RefCell<&mut dyn Transport>,
     cipher: &LocalCipher,
     lifetime: &live::Lifetime,
-) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
-    let mut length = [0; 4];
-    channel.set_deadline(lifetime.end().min(Instant::now() + live::HEARTBEAT));
-    match channel.read_exact(&mut length[..1]) {
-        Ok(()) => {
-            lifetime.step();
-            channel.set_deadline(lifetime.deadline());
-            channel.read_exact(&mut length[1..]).map_err(input_error)?;
-            request_body(channel, cipher, length).map(Some)
+    workspace: &mut Workspace<'a>,
+    mut idle: impl FnMut(&mut Workspace<'a>, Instant, bool) -> Result<(), &'static str>,
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    let mut heartbeat = Instant::now() + live::HEARTBEAT;
+    loop {
+        let mut length = [0; 4];
+        let mut input = channel.borrow_mut();
+        input.set_deadline(lifetime.end().min(workspace.wake_at(heartbeat)));
+        match input.read_exact(&mut length[..1]) {
+            Ok(()) => {
+                lifetime.step();
+                input.set_deadline(lifetime.deadline());
+                input.read_exact(&mut length[1..]).map_err(input_error)?;
+                return request_body(&mut **input, cipher, length);
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::TimedOut && Instant::now() < lifetime.end() =>
+            {
+                lifetime.step();
+                input.set_deadline(lifetime.deadline());
+                // Releasing leases may observe the channel for cancellation.
+                drop(input);
+                let now = Instant::now();
+                let due = now >= heartbeat;
+                idle(workspace, now, due)?;
+                if due {
+                    // Use the same origin as the workspace sweep so an idle
+                    // account and its remembered grants share the next wake.
+                    heartbeat = now + live::HEARTBEAT;
+                }
+            }
+            Err(error) => return Err(input_error(error)),
         }
-        Err(error)
-            if error.kind() == io::ErrorKind::TimedOut && Instant::now() < lifetime.end() =>
-        {
-            lifetime.step();
-            channel.set_deadline(lifetime.deadline());
-            Ok(None)
-        }
-        Err(error) => Err(input_error(error)),
     }
 }

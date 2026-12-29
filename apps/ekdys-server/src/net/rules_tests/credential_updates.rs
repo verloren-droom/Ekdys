@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn three_live_sessions_keep_their_slots_across_reordering_and_targeted_revocation() {
+    let secrets = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
+    let initial = [
+        ("subject:alice", secrets[0].as_str()),
+        ("subject:bob", secrets[1].as_str()),
+        ("subject:carol", secrets[2].as_str()),
+    ];
+    let now = Instant::now();
+    let mut state = Sessions::new(from_subject_tokens(initial));
+    assert_eq!(state.slots.len(), initial.len());
+    let sessions_by_slot = initial.map(|(_, secret)| state.login(secret, now).unwrap());
+    let closes = initial.map(|_| Arc::new(AtomicBool::new(false)));
+    let bindings = std::array::from_fn::<_, 3, _>(|index| {
+        let binding = state
+            .bind_connection(
+                &sessions_by_slot[index],
+                index as u64 + 1,
+                &closes[index],
+                now,
+            )
+            .unwrap();
+        assert_eq!(usize::from(binding.subject()), index + 1);
+        binding
+    });
+    let sessions = Arc::new(Mutex::new(state));
+    let control = SessionControl::new(Arc::clone(&sessions));
+    let assert_active = |revoked: Option<usize>| {
+        let state = sessions.lock().unwrap();
+        assert_eq!(state.credentials.subject_ids(), initial.map(|(id, _)| id));
+        for (index, binding) in bindings.iter().enumerate() {
+            let active = Some(index) != revoked;
+            assert_eq!(state.is_current(binding, now), active);
+            assert_eq!(closes[index].load(Ordering::Acquire), !active);
+            assert_eq!(
+                state.subject_index(&sessions_by_slot[index], now),
+                active.then_some(index)
+            );
+        }
+    };
+
+    let extra = "4".repeat(64);
+    for mut candidate in [
+        from_subject_tokens([initial[0], initial[1]]),
+        from_subject_tokens([initial[0], initial[1], initial[2], ("subject:dave", &extra)]),
+    ] {
+        candidate.revoke(0);
+        assert_eq!(
+            control.apply_credentials(candidate),
+            Err("credential_subjects_changed")
+        );
+        assert_active(None);
+    }
+
+    let reordered = [initial[2], initial[0], initial[1]];
+    control
+        .apply_credentials(from_subject_tokens(reordered))
+        .unwrap();
+    assert_active(None);
+    let mut restricted = from_subject_tokens(reordered);
+    restricted.revoke(0);
+    control.apply_credentials(restricted).unwrap();
+    assert_active(Some(2));
+    assert_eq!(
+        control.apply_credentials(from_subject_tokens(initial)),
+        Err("credential_update_not_restrictive")
+    );
+    assert_eq!(
+        sessions.lock().unwrap().login(&secrets[2], now),
+        Err("unauthorized")
+    );
+    assert_active(Some(2));
+}
+
+#[test]
 fn whole_policy_restriction_preserves_slots_and_peer_before_all_revoked_and_poisoned_states() {
     let secrets = ["1".repeat(64), "2".repeat(64)];
     let initial = [
@@ -13,10 +87,7 @@ fn whole_policy_restriction_preserves_slots_and_peer_before_all_revoked_and_pois
         let target = credentials.index_for_id("subject:operator").unwrap();
         let peer = credentials.index_for_id("subject:peer").unwrap();
         let now = Instant::now();
-        let mut state = Sessions {
-            credentials,
-            slots: Default::default(),
-        };
+        let mut state = Sessions::new(credentials);
         let target_session = state.login(&secrets[0], now).unwrap();
         let peer_session = state.login(&secrets[1], now).unwrap();
         let closes = [
@@ -150,10 +221,7 @@ fn whole_policy_restriction_preserves_slots_and_peer_before_all_revoked_and_pois
             Err("session_lock_failed")
         );
         // Recovery requires a fresh owner; the old poisoned table stays unusable.
-        let mut fresh = Sessions {
-            credentials: all_revoked(),
-            slots: Default::default(),
-        };
+        let mut fresh = Sessions::new(all_revoked());
         assert_eq!(
             fresh.credentials.subject_ids(),
             ["subject:peer", "subject:operator"]
@@ -168,10 +236,7 @@ fn applying_policy_during_evaluation_rejects_candidate_and_peer_continues() {
     use crate::test_support::package;
     use serde_json::json;
 
-    let mut state = Sessions {
-        credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-        slots: Default::default(),
-    };
+    let mut state = Sessions::new(from_tokens([&"1".repeat(64), &"2".repeat(64)]));
     let subject_ids = state.credentials.subject_ids();
     let now = Instant::now();
     let tokens = [

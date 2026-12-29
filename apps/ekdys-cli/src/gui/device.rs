@@ -1,4 +1,4 @@
-//! One foreground device action, retained by the owning widget until its reply.
+//! One device action, bound to the owning widget and its execution mode.
 use super::*;
 use crate::host::widget::WidgetActionTicket;
 use ekdys_core::CallTicket;
@@ -17,8 +17,9 @@ pub(super) struct Pending {
     capability: Capability,
     permit: CallTicket,
     action: WidgetActionTicket,
-    deadline: Instant,
+    pub(super) deadline: Instant,
     system_allowed: bool,
+    pub(super) background: bool,
 }
 
 impl Runtime<'_> {
@@ -29,6 +30,7 @@ impl Runtime<'_> {
         capability: Capability,
         action: WidgetActionTicket,
         text: Option<String>,
+        background: bool,
     ) -> Result<Value, CallError> {
         let plugin = &self.package.manifest().name;
         let Ok(permit) = self.host.begin_call(plugin, capability) else {
@@ -66,6 +68,7 @@ impl Runtime<'_> {
             action,
             deadline,
             system_allowed: false,
+            background,
         });
         Ok(response)
     }
@@ -273,11 +276,21 @@ mod tests {
         runtime
     }
 
+    fn locate(revision: u64, device: Option<Reply>) -> WidgetAction {
+        WidgetAction {
+            widget_id: 1,
+            revision,
+            action: "locate".into(),
+            value: None,
+            quote: None,
+            device,
+            background: false,
+        }
+    }
+
     fn begin(runtime: &mut Runtime<'_>, revision: u64) -> Value {
         runtime
-            .action_with(revision, "locate", None, None, None, |_, _| {
-                panic!("early dispatch")
-            })
+            .action_with(locate(revision, None), |_, _| panic!("early dispatch"))
             .unwrap()
     }
 
@@ -287,7 +300,7 @@ mod tests {
             result: result.clone(),
         };
         runtime
-            .action_with(1, "locate", None, None, Some(reply), |_, input| {
+            .action_with(locate(1, Some(reply)), |_, input| {
                 assert_eq!(parse_json(input).unwrap()["event"]["deviceResult"], result);
                 Ok(projection().to_string())
             })
@@ -333,7 +346,7 @@ mod tests {
             result: json!({"status":"authorized"}),
         };
         let ready = runtime
-            .action_with(1, "locate", None, None, Some(approval), |_, _| {
+            .action_with(locate(1, Some(approval)), |_, _| {
                 panic!("hardware has not run")
             })
             .unwrap();
@@ -349,9 +362,7 @@ mod tests {
             request: start["request"].as_str().unwrap().into(),
             result: ok,
         };
-        let revoked = runtime.action_with(1, "locate", None, None, Some(reply), |_, _| {
-            panic!("revoked")
-        });
+        let revoked = runtime.action_with(locate(1, Some(reply)), |_, _| panic!("revoked"));
         assert!(revoked.is_err());
         assert_eq!(runtime.widget.as_ref().unwrap().revision(), 1);
     }

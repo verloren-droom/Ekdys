@@ -1,4 +1,4 @@
-import { type WidgetHandler, type WidgetInput, type JsonValue, parseJsonValue } from "@ekdys/plugin-sdk";
+import { type WidgetOutput, type WidgetInput, type JsonValue, parseJsonValue } from "@ekdys/plugin-sdk";
 import { CONTACT_SEARCH_PAGE_SIZE, FRIEND_PAGE_SIZE, MAX_FRIENDS, MAX_GROUP_MEMBERS } from "../shared/limits.js";
 import { accountName } from "./account-name.js";
 import { connected, resumableConversation } from "./connected.js";
@@ -12,7 +12,6 @@ import {
 import { formView, resultView } from "./social-view.js";
 
 type Reply = WidgetInput["accountResult"];
-type Payload = ReturnType<WidgetHandler>["payload"];
 const rejected = { actionRejected: true as const };
 const request = (value: JsonValue) => ({ accountRequest: JSON.stringify(value) });
 
@@ -107,7 +106,7 @@ function searchContacts(
   return show(matches, nextAfter);
 }
 
-function friendsPage(form: GroupForm, reply: Reply, self: string): Payload {
+function friendsPage(form: GroupForm, reply: Reply, self: string): WidgetOutput {
   if (!reply) return request({ operation: "friend_list", status: "friend", after: form.next });
   if (reply.status !== "read") return rejected;
   const data = object(parseJsonValue(reply.value));
@@ -129,7 +128,7 @@ function friendsPage(form: GroupForm, reply: Reply, self: string): Payload {
 
 function groupAction(
   form: GroupForm, action: string, value: string | undefined, reply: Reply, self: string,
-): Payload {
+): WidgetOutput {
   if (action === moreFriends && form.next) return friendsPage(form, reply, self);
   if (action === "select-member") {
     const index = form.friends.findIndex((_, i) => friendId(i) === value);
@@ -203,7 +202,7 @@ function changeContact(contact: Contact, action: string, reply: Reply):
   };
 }
 
-function updateSearch(form: SearchForm, action: string, value: string | undefined, reply: Reply): Payload {
+function updateSearch(form: SearchForm, action: string, value: string | undefined, reply: Reply): WidgetOutput {
   const { search } = form;
   if (!search) return rejected;
   const index = search.results.findIndex((_, i) => "result-" + i === value);
@@ -220,7 +219,7 @@ function updateSearch(form: SearchForm, action: string, value: string | undefine
   return formView({ ...form, search: { ...search, results } });
 }
 
-function updateRequests(requests: Requests, action: string, value: string | undefined, reply: Reply): Payload {
+function updateRequests(requests: Requests, action: string, value: string | undefined, reply: Reply): WidgetOutput {
   const selected = requests.entries.find((_, i) => value === "r" + i);
   if (!selected) return rejected;
   const result = changeContact({
@@ -234,7 +233,7 @@ function updateRequests(requests: Requests, action: string, value: string | unde
   return resultView({ ...list, entries, ...(notice ? { notice } : {}) });
 }
 
-function listRequests(direction: RequestDirection, after: string | null, reply: Reply): Payload {
+function listRequests(direction: RequestDirection, after: string | null, reply: Reply): WidgetOutput {
   if (!reply) return request({ operation: "friend_list", status: direction, after });
   if (reply.status !== "read") return rejected;
   const page = requestPage(object(parseJsonValue(reply.value)), direction, after);
@@ -244,7 +243,7 @@ function listRequests(direction: RequestDirection, after: string | null, reply: 
 function socialAction(
   state: FormState | null, event: NonNullable<WidgetInput["event"]>, account: NonNullable<WidgetInput["account"]>,
   reply: Reply,
-): Payload {
+): WidgetOutput {
   const { action, value } = event;
   if (action === "requests") return listRequests("incoming", null, reply);
   if (action === createGroup) return friendsPage({
@@ -280,7 +279,7 @@ function incomingRequest(state: FormState | null, value: string | undefined) {
     state.search?.results[Number(value.slice(7))]?.status === "incoming";
 }
 
-export function social(input: WidgetInput): Payload | undefined {
+export function social(input: WidgetInput): WidgetOutput | undefined {
   const { event, account, accountResult, state } = input;
   if (!event || !account) return;
   const { action, value } = event;

@@ -10,9 +10,10 @@ from scripts.checks.flutter_tests import run_flutter_tests
 class FlutterTestCompletionTests(unittest.TestCase):
     def run_events(self, *events):
         def execute(command):
-            self.assertEqual(command[:5], ["flutter", "--suppress-analytics", "test", "--no-pub", "--concurrency=1"])
+            self.assertEqual(command[:4], ["flutter", "--suppress-analytics", "test", "--no-pub"])
+            self.assertFalse(any(arg.startswith("--concurrency") for arg in command))
             self.assertEqual(command[-1], "test/example_test.dart")
-            path = Path(command[5].removeprefix("--file-reporter=json:"))
+            path = Path(command[4].removeprefix("--file-reporter=json:"))
             self.addCleanup(lambda: self.assertFalse(path.exists()))
             path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
 
@@ -34,7 +35,7 @@ class FlutterTestCompletionTests(unittest.TestCase):
 
         for data in [b'{"type":', b'{"type":"testDone"}', b'null', b'\xff']:
             def execute(command):
-                path = Path(command[5].removeprefix("--file-reporter=json:"))
+                path = Path(command[4].removeprefix("--file-reporter=json:"))
                 path.write_bytes(data)
 
             with self.subTest(data=data), self.assertRaisesRegex(RuntimeError, "Invalid Flutter test report"):

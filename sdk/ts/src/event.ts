@@ -1,7 +1,7 @@
 /** First-party event interfaces. No ambient host or browser APIs are granted by these types. */
-import { validInputSelection, type InputSelection } from "./event-input.js";
+import { inputFields, validInputSelection, type InputSelection } from "./event-input.js";
 import { parseJsonValue, parseJsonValueWithFieldBytes, type JsonValue } from "./json.js";
-import { MAX_PLUGIN_INPUT_BYTES, boundedText, errorCode, hexIdentifier, hasExactFields, safeInteger, shortIdentifier, utf8Bytes } from "./validation.js";
+import { MAX_PLUGIN_INPUT_BYTES, boundedText, errorCode, hexIdentifier, hasExactFields, operationOf, ownDataFields, safeInteger, shortIdentifier, utf8Bytes } from "./validation.js";
 
 export type EventView = {
   /** Bind input to the complete view or to its independently revised declaration. */
@@ -141,30 +141,28 @@ function parsePublication<T>(
   }
 }
 
-/** Construct a new publication with the current snapshot and an unused request
- * ID. Retain its key and exact action/value for explicit lookup or same-key
- * reconciliation; this builder provides no grant, replay queue or persistence.
- */
-export function createEventPublication(
-  id: number, key: EventKey, revision: number, inputRevision: number, action: string, value: string,
-): string {
+export type EventRequestOptions =
+  | Omit<EventPublicationRequest, "version" | "kind">
+  | Omit<EventLookupRequest, "version" | "kind">;
+
+/** Reconcile an uncertain publication by looking up its original key. */
+export function eventRequest(options: EventRequestOptions): string {
+  const operation = operationOf(options);
+  if (operation === "lookup") {
+    const fields = ownDataFields(options, ["operation", "id", "key"]);
+    if (!fields || fields.operation !== operation || !safeInteger(fields.id) || !eventKey(fields.key)) {
+      invalidPublication("invalid_event_lookup");
+    }
+    return JSON.stringify({ version: 1, kind: "event", ...fields });
+  }
   const code = "invalid_event_publication";
-  if (!eventKey(key) || !validInputSelection({ id, revision, inputRevision, action, value })) invalidPublication(code);
-  const request: EventPublicationRequest = { version: 1, kind: "event", id, operation: "publish", key,
-    revision, inputRevision, action, value };
-  const serialized = JSON.stringify(request);
+  const fields = ownDataFields(options, ["operation", "key", ...inputFields]);
+  if (!fields || fields.operation !== "publish" || !eventKey(fields.key) || !validInputSelection(fields)) {
+    invalidPublication(code);
+  }
+  const serialized = JSON.stringify({ version: 1, kind: "event", ...fields });
   if (utf8Bytes(serialized) > 16_384) invalidPublication(code);
   return serialized;
-}
-
-/** Look up only this authenticated subject's key for the exact admitted package.
- * A missing result describes the current selected database; it is not proof
- * that another copy never committed or that an in-flight operation was undone.
- */
-export function createEventLookup(id: number, key: EventKey): string {
-  if (!safeInteger(id) || !eventKey(key)) invalidPublication("invalid_event_lookup");
-  const request: EventLookupRequest = { version: 1, kind: "event", id, operation: "lookup", key };
-  return JSON.stringify(request);
 }
 
 /** Preflight the application's selected event using JavaScript's serialized

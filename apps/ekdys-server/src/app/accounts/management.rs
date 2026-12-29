@@ -536,6 +536,8 @@ impl Supervisor {
                                 | "management_status_busy"
                                 | "management_plan_mismatch"
                                 | "maintenance_changed"
+                                | "runtime_policy_changed"
+                                | "account_busy"
                                 | "announcement_busy"
                                 | "registration_approval_busy"
                                 | "registration_approval_changed"
@@ -842,6 +844,17 @@ impl Supervisor {
                     result => result,
                 }
             }
+            Action::RuntimePolicy(action) => {
+                let Some(directory) = self.directory() else {
+                    return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
+                };
+                match directory.manage_runtime_policy(&action, check) {
+                    Err(code @ ("runtime_policy_changed" | "account_busy")) => {
+                        Ok(json!({"state":"rejected","code":code}))
+                    }
+                    result => result,
+                }
+            }
             Action::ProfileModeration(action) => {
                 let Some(directory) = self.directory() else {
                     return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
@@ -990,11 +1003,16 @@ impl Supervisor {
         };
         let selected = args.get(4).ok_or("management_plan_invalid")?;
         let (generation, value, attachment) = match request {
-            Participant::Open { package } => {
-                return Ok(if &package == selected {
-                    json!({"state":"opened","generation":self.generation})
-                } else {
+            Participant::Open {
+                package,
+                background,
+            } => {
+                return Ok(if &package != selected {
                     json!({"state":"package-not-selected"})
+                } else if background && !child.plugin_background {
+                    denied()
+                } else {
+                    json!({"state":"opened","generation":self.generation})
                 });
             }
             Participant::Call {
@@ -1293,6 +1311,9 @@ impl Supervisor {
                 {
                     return Err("management_output_invalid");
                 }
+                child.plugin_background = offer["background"]
+                    .as_bool()
+                    .ok_or("management_output_invalid")?;
                 if registration {
                     child.expect_account_directory(instance);
                 }

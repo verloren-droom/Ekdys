@@ -1,17 +1,26 @@
 //! Package-specific adaptation of the single CLI HTTPS implementation.
 use super::Control;
 use crate::https;
-#[cfg(all(test, unix))]
+use ekdys_package::HashedPayload;
 use rustls::ClientConfig;
-#[cfg(all(test, unix))]
-use std::{net::Ipv4Addr, sync::Arc};
+use std::sync::Arc;
 impl https::Control for Control<'_> {
     fn deadline(&self) -> std::time::Instant {
-        self.deadline
+        self.deadline.get()
     }
-    fn body_progress(&self, received: usize, total: usize) -> Result<(), &'static str> {
-        if let (Some(file), Some(report)) = (self.file, self.progress) {
-            report(file, Some((received, total)))?;
+    fn body_progress(&self, received: usize, length: Option<usize>) -> Result<(), &'static str> {
+        let Some(file) = self.file else {
+            return Ok(());
+        };
+        self.advance()?;
+        if let (Some(report), Some(total)) = (&self.progress, file.total.or(length)) {
+            // The resource layout and the GitHub asset record already bound
+            // the reader to this part before it can report positive reads.
+            report.send(
+                file.stage,
+                Some((file.offset + received, total)),
+                std::time::Instant::now(),
+            )?;
         }
         Ok(())
     }
@@ -33,30 +42,40 @@ pub(super) fn error(error: &'static str) -> &'static str {
         other => other,
     }
 }
-#[cfg(all(test, unix))]
-pub(super) fn get(
-    host: &str,
-    address: Ipv4Addr,
-    port: u16,
+/// GitHub supplies an authenticated asset length, even for chunked replies.
+/// Direct HTTPS requires the response's own fixed length.
+pub(super) fn artifact(
+    request: https::Request<'_>,
     config: &Arc<ClientConfig>,
-    path: &str,
-    max: usize,
     control: &Control<'_>,
-) -> Result<Vec<u8>, &'static str> {
-    https::get(
-        https::Request {
-            host,
-            authority: host,
-            address,
-            port,
-            path,
-            max,
-            expected: None,
-        },
-        config,
-        control,
-    )
+    github: bool,
+    expected_bytes: Option<usize>,
+) -> Result<https::Response<HashedPayload>, &'static str> {
+    https::download(request, config, control, github, |body| {
+        if let (Some(actual), Some(expected)) = (body.length(), expected_bytes)
+            && actual != expected
+        {
+            return Err("package_archive_reference_mismatch");
+        }
+        let size = body
+            .length()
+            .or(expected_bytes)
+            .ok_or("package_http_invalid")?;
+        HashedPayload::receive(size, |chunk| body.read_exact(chunk))
+    })
     .map_err(error)
+}
+
+pub(super) fn direct(
+    request: https::Request<'_>,
+    config: &Arc<ClientConfig>,
+    control: &Control<'_>,
+    expected_bytes: Option<usize>,
+) -> Result<HashedPayload, &'static str> {
+    match artifact(request, config, control, false, expected_bytes)? {
+        https::Response::Body(bytes) => Ok(bytes),
+        https::Response::Redirect(_) => Err("package_http_rejected"),
+    }
 }
 #[cfg(all(test, unix))]
 pub(super) fn response_for_test(

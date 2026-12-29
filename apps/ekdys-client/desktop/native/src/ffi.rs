@@ -275,6 +275,7 @@ pub extern "C" fn ekdys_account_manage(
                     | Action::Announcement(_)
                     | Action::ProfileModeration(_)
                     | Action::FileTransferPolicy(_)
+                    | Action::RuntimePolicy(_)
                     | Action::NetworkPolicy(_)
                     | Action::Plugin(_)
                     | Action::ReviewPlugin(_)

@@ -27,6 +27,7 @@ fn child_stream() -> std::io::Result<(UnixStream, Stdio)> {
 
 pub(super) struct Process {
     pub(super) accounts: Option<ekdys_server::accounts::users::UserInspection>,
+    pub(super) plugin_background: bool,
     child: Option<Child>,
     input: Option<UnixStream>,
     output: UnixStream,
@@ -90,6 +91,7 @@ impl Process {
                 buffered: Zeroizing::new(Vec::new()),
                 eof: false,
                 resources: Resources::new(),
+                plugin_background: false,
                 registration_instance: None,
             })
         })?;
@@ -380,6 +382,7 @@ mod tests {
             buffered: Zeroizing::new(Vec::new()),
             eof: false,
             resources: Resources::new(),
+            plugin_background: false,
             registration_instance: None,
         };
         process

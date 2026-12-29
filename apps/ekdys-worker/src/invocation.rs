@@ -39,6 +39,7 @@ pub(super) fn run() -> Result<(), &'static str> {
     let mut request =
         ekdys_executor::read_request(io::stdin().lock()).map_err(|error| error.code())?;
     let request_read_us = elapsed();
+    let with_resources = !request.resources.is_empty();
     let result = evaluate_request(&mut request);
     drop(request);
     let evaluation_finished_us = elapsed();
@@ -60,10 +61,13 @@ pub(super) fn run() -> Result<(), &'static str> {
     {
         use std::os::fd::AsRawFd;
 
-        // End the response on the socket itself. Another reference to this
-        // endpoint must not defer EOF after the complete frame was flushed.
+        // Signal the end of output before waiting for the resource channel
+        // to close. The host must still confirm our exit before delivery.
         nix::sys::socket::shutdown(stdout.as_raw_fd(), nix::sys::socket::Shutdown::Write)
             .map_err(|_| ExecutorError::Transport.code())?;
+    }
+    if with_resources {
+        ekdys_executor::require_eof(io::stdin().lock()).map_err(ExecutorError::code)?;
     }
     Ok(())
 }
@@ -83,26 +87,34 @@ fn evaluate_request(
 ) -> Result<ekdys_core::JsonText, ekdys_runtime::RuntimeError> {
     use ekdys_runtime::{Invocation, ResourceBundle, RuntimeError};
     let evaluate = backend(request.main).ok_or(RuntimeError::BackendUnavailable)?;
-    let resources = if request.resources.is_empty() {
-        None
-    } else {
-        Some(
-            ResourceBundle::new(
-                std::mem::take(&mut request.resources),
-                std::mem::take(&mut request.resource_bytes),
-            )
-            .ok_or(RuntimeError::InvalidInput)?,
-        )
-    };
-    let mut call = Invocation::new(&request.source, request.input.as_validated(), vm_limits())?;
-    call.resources = resources;
+    let limits = vm_limits();
+    let mut call = Invocation::new(&request.source, request.input.as_validated(), limits)?;
+    let with_resources = !request.resources.is_empty();
+    if with_resources {
+        call.resources = Some(ResourceBundle::new(
+            std::mem::take(&mut request.resources),
+            limits.memory_bytes,
+            |index, offset, data| {
+                ekdys_executor::read_resource(
+                    io::stdin().lock(),
+                    io::stdout().lock(),
+                    index,
+                    offset,
+                    data,
+                )
+                .map_err(ExecutorError::code)
+            },
+        ));
+    }
     if request.mode == ekdys_executor::InvocationMode::Interactive {
-        call.exchange = Some(Box::new(|text| {
+        call.exchange = Some(Box::new(move |text| {
             ekdys_executor::write_interaction(io::stdout().lock(), text)
                 .map_err(ExecutorError::code)?;
             let result = ekdys_executor::read_interaction(io::stdin().lock())
                 .map_err(ExecutorError::code)?;
-            ekdys_executor::require_eof(io::stdin().lock()).map_err(ExecutorError::code)?;
+            if !with_resources {
+                ekdys_executor::require_eof(io::stdin().lock()).map_err(ExecutorError::code)?;
+            }
             Ok(result.into_string())
         }));
     }

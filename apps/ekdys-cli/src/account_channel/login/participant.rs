@@ -113,11 +113,12 @@ impl PluginConnection for ParticipantSession<'_> {
         package: &[u8; 32],
         background: bool,
     ) -> Result<OpenReply<Lease>, &'static str> {
-        if background || self.attached.is_some() {
+        if self.attached.is_some() {
             return Ok(OpenReply::Denied);
         }
         let reply = self.request(Participant::Open {
             package: encode_hex(package),
+            background,
         })?;
         match reply["state"].as_str() {
             Some("denied") => return Ok(OpenReply::Denied),
@@ -236,21 +237,24 @@ pub(super) fn run(
         2,
         &identity(0, "logged-in"),
     )?;
-    let mut remaining = live::MAX_COMMANDS;
     for sequence in 1..=u32::MAX {
-        let raw = loop {
-            if let Some(raw) = request_live(&mut **channel.borrow_mut(), cipher, &lifetime)? {
-                break raw;
-            }
-            session.check()?;
-            workspace.expire(&mut session)?;
-        };
+        let raw = request_live(
+            &channel,
+            cipher,
+            &lifetime,
+            &mut workspace,
+            |workspace, now, heartbeat| {
+                if heartbeat {
+                    session.check()?;
+                }
+                workspace.sweep(&mut session, now)
+            },
+        )?;
         let command = parse_request::<Command>(&raw)?;
         if command.sequence() != sequence {
             return Err("server_request_invalid");
         }
-        workspace.expire(&mut session)?;
-        let attachment = command.charge(&mut remaining, &workspace)?;
+        let attachment = command.prepare(&mut workspace, &mut session)?;
         match command {
             Command::Workspace {
                 request: ekdys_core::JsonObject(request),

@@ -233,7 +233,8 @@ fn selected_release_checks_directory_and_archive_then_recovers_after_rejections(
     assert!(published.stderr.is_empty());
     expect_result(check(&installed, false, &signature, &selected, "7"), None);
     expect_result(install("7"), Some("package_destination_exists"));
-    let (package, origin) = ekdys_package::Package::read_for_update(&installed, None).unwrap();
+    let (package, origin) =
+        ekdys_package::Package::read_for_update(&installed, None, &|| Ok(())).unwrap();
     assert_eq!(encode_hex(package.sha256()), expected_package);
     assert!(matches!(
         origin,

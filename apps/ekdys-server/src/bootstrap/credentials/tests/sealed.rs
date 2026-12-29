@@ -7,7 +7,14 @@ use zeroize::Zeroizing;
 fn sealed_binding_preserves_subject_order_and_credential_restriction_but_rejects_identity_rebinding()
  {
     let key = AuthorizationKey::new(Zeroizing::new([0x62; 32]));
-    let payload = configuration([("subject:alpha", HASHES[0]), ("subject:beta", HASHES[1])]);
+    let payload = configuration([
+        ("subject:alpha", HASHES[0]),
+        ("subject:beta", HASHES[1]),
+        (
+            "subject:gamma",
+            &encode_hex(&credential_hash(&"3".repeat(64))),
+        ),
+    ]);
     let (raw, trust) = signed_payload(&TEST_SEED, &payload);
     let original = BootstrapConfiguration::from_json(&raw, &trust).unwrap();
     let ciphertext = original.seal_authorization(&key, 1).unwrap();
@@ -26,7 +33,10 @@ fn sealed_binding_preserves_subject_order_and_credential_restriction_but_rejects
             .requires_authorization_key()
     );
     let mut reordered = sealed.clone();
-    reordered["subjects"].as_array_mut().unwrap().swap(0, 1);
+    reordered["subjects"]
+        .as_array_mut()
+        .unwrap()
+        .rotate_right(1);
     assert!(
         load(&reordered, &TEST_SEED)
             .unlock_authorization(&key)
@@ -45,7 +55,14 @@ fn sealed_binding_preserves_subject_order_and_credential_restriction_but_rejects
     other_subject["subjects"][0]["id"] = json!("subject:other");
     let mut other_administrator_key = sealed.clone();
     other_administrator_key["administrator"]["publicKey"] = json!("42".repeat(32));
-    for changed in [other_administrator, other_subject, other_administrator_key] {
+    let mut missing_subject = sealed.clone();
+    missing_subject["subjects"].as_array_mut().unwrap().pop();
+    for changed in [
+        other_administrator,
+        other_subject,
+        other_administrator_key,
+        missing_subject,
+    ] {
         assert_eq!(
             load(&changed, &TEST_SEED).unlock_authorization(&key).err(),
             Some("authorization_integrity")

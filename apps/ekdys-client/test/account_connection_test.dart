@@ -893,7 +893,7 @@ void main() {
                   'widgetId': 1,
                   'status': 'view',
                   'revision': 1,
-                  'pluginConnection': {'traffic': sample},
+                  'pluginConnection': {'traffic': sample, 'background': false},
                   'view': {
                     'text': 'Hello',
                     'actions': [

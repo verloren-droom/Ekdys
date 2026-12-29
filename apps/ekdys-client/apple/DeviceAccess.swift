@@ -7,7 +7,7 @@ import FlutterMacOS
 import Flutter
 #endif
 
-/// Managers and timers exist only while one foreground request is outstanding.
+/// Managers and timers exist only while one device request is outstanding.
 final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerDelegate {
   typealias NotificationAction = (Bool, Bool, [String]?, @escaping (String) -> Void) -> Void
   private static let notificationOperation = "client.notification.show"
@@ -39,9 +39,12 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
 
   private var current: Request?
   private let channel: FlutterMethodChannel
+  private let notifications: NotificationCenter
   private let notificationAction: NotificationAction
 
-  init(messenger: FlutterBinaryMessenger, notificationAction: @escaping NotificationAction) {
+  init(messenger: FlutterBinaryMessenger, notifications: NotificationCenter = .default,
+       notificationAction: @escaping NotificationAction) {
+    self.notifications = notifications
     self.notificationAction = notificationAction
     channel = FlutterMethodChannel(name: "app.ekdys/device", binaryMessenger: messenger)
     super.init()
@@ -49,8 +52,7 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
       guard let self else { reply(["status": "unavailable"]); return }
       self.handle(call, reply: reply)
     }
-    let notifications = NotificationCenter.default
-    notifications.addObserver(self, selector: #selector(cancel), name: DevicePlatform.didHide, object: nil)
+    notifications.addObserver(self, selector: #selector(cancelForeground), name: DevicePlatform.didHide, object: nil)
     notifications.addObserver(self, selector: #selector(resignedActive), name: DevicePlatform.resigned, object: nil)
     for name in DevicePlatform.activated {
       notifications.addObserver(self, selector: #selector(focusRestored), name: name, object: nil)
@@ -157,16 +159,20 @@ final class DeviceAccess: NSObject, CBCentralManagerDelegate, CLLocationManagerD
   }
 
   @objc private func resignedActive() {
-    if let request = current, !request.authorizing { finish(request, "cancelled") }
+    if current?.authorizing == false { cancelForeground() }
+  }
+
+  @objc func cancelForeground() {
+    if let request = current, !request.passive { finish(request, "cancelled") }
   }
 
   func close() {
-    NotificationCenter.default.removeObserver(self)
+    notifications.removeObserver(self)
     channel.setMethodCallHandler(nil)
     cancel()
   }
 
-  @objc func cancel() { if let request = current { finish(request, "cancelled") } }
+  func cancel() { if let request = current { finish(request, "cancelled") } }
 
   private func finish(_ request: Request, _ status: String, _ data: [String: Any] = [:]) {
     guard current === request else { return }

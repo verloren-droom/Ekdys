@@ -7,14 +7,10 @@
  * Returning send is a proposal to the app, not direct state mutation or I/O;
  * Rust rejects stale/revoked output and prevents recursive extension delivery.
  */
-import { createExtensionHandler } from "../../../../sdk/ts/dist/ekdys-sdk.js";
+import { events } from "../../../../sdk/ts/dist/ekdys-sdk.js";
 
-declare global {
-  var handle: import("../../../../sdk/ts/dist/ekdys-sdk.js").ExtensionHandler;
-}
-
-globalThis.handle = createExtensionHandler([
-  { id: "acknowledge-message", topic: "message", handle: () => ({
-    action: "send", value: "已收到合成消息",
-  }) },
-]);
+events.register({
+  id: "acknowledge-message",
+  topic: "message",
+  handle: () => ({ action: "send", value: "已收到合成消息" }),
+});

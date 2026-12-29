@@ -242,6 +242,33 @@ void main() {
     }
   });
 
+  test('only notifications can use the passive device path', () async {
+    final access = DeviceAccess();
+    var invocations = 0;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      invocations++;
+      return {'status': 'authorized'};
+    });
+    for (final capability in deviceOperations.difference({
+      notificationOperation,
+    })) {
+      for (final authorize in [true, false]) {
+        expect(
+          await access.perform(
+            'passive',
+            capability,
+            1000,
+            passive: true,
+            authorize: authorize,
+          ),
+          {'status': 'unavailable'},
+          reason: capability,
+        );
+      }
+    }
+    expect(invocations, 0);
+  });
+
   test('an expired operation never reaches the operating system', () async {
     var invocations = 0;
     messenger.setMockMethodCallHandler(channel, (_) async {

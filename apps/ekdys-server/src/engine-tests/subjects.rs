@@ -180,10 +180,16 @@ fn invalid_subject_bindings_reject_before_execution_then_corrected_startup_works
         Ok(application_output(raw))
     });
     for subjects in [
-        ["subject:alice".into(), "subject:alice".into()],
-        ["subject:alice".into(), "dev.test.extension".into()],
-        ["subject:alice".into(), "subject:".into()],
-        [
+        vec![],
+        (0..=u8::MAX).map(|i| format!("subject:{i}")).collect(),
+        vec![
+            "subject:alice".into(),
+            "subject:bob".into(),
+            "subject:alice".into(),
+        ],
+        vec!["subject:alice".into(), "dev.test.extension".into()],
+        vec!["subject:alice".into(), "subject:".into()],
+        vec![
             "subject:alice".into(),
             format!("subject:{}", "b".repeat(57)),
         ],
@@ -219,4 +225,33 @@ fn invalid_subject_bindings_reject_before_execution_then_corrected_startup_works
     assert_eq!(engine.request_floor("subject:alice"), Ok(1));
     assert_eq!(engine.request_floor("subject:bob"), Ok(0));
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn request_floors_follow_the_complete_startup_roster() {
+    for count in [1, 3, u8::MAX] {
+        let subjects = (1..=count)
+            .map(|id| format!("subject:{id}"))
+            .collect::<Vec<_>>();
+        let mut engine = crate::test_support::engine(
+            application(),
+            None,
+            Duration::from_secs(60),
+            Arc::new(|_, raw, _, _| Ok(application_output(raw))),
+            subjects.clone(),
+        )
+        .unwrap();
+        assert_eq!(engine.subject_count(), subjects.len());
+        assert_eq!(engine.subject_id(0), Err("invalid_subject"));
+        let last = engine.subject_id(count).unwrap().to_owned();
+        engine
+            .dispatch(&last, &input(7, engine.revision(), "only the last subject"))
+            .unwrap();
+        for subject in subjects {
+            assert_eq!(
+                engine.request_floor(&subject),
+                Ok(if subject == last { 7 } else { 0 })
+            );
+        }
+    }
 }

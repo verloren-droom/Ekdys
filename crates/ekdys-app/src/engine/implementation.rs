@@ -59,7 +59,7 @@ pub use upload::UploadResult;
 use crate::{
     CallError as ServerError, Policy,
     limits::{MAX_APPLICATION_OUTPUT_BYTES, MAX_APPLICATION_STATE_BYTES},
-    subjects::{SUBJECT_COUNT, valid_subject_id},
+    subjects::valid_subjects,
     timing::Timing,
 };
 use json_budget::fits_json_budget;
@@ -213,7 +213,7 @@ pub struct Engine {
     #[cfg(feature = "sqlcipher")]
     storage_generation: u64,
     #[cfg(feature = "sqlcipher")]
-    uploads: [Option<upload::Upload>; SUBJECT_COUNT],
+    uploads: std::collections::BTreeMap<usize, upload::Upload>,
     app: Arc<Package>,
     extension: Option<Arc<Package>>,
     evaluate: Arc<Evaluation>,
@@ -221,8 +221,8 @@ pub struct Engine {
     view: Option<Value>,
     revision: u64,
     input_revision: u64,
-    subject_ids: [String; SUBJECT_COUNT],
-    highest_request: [u64; SUBJECT_COUNT],
+    subject_ids: Box<[String]>,
+    highest_request: Box<[u64]>,
     participant_request: u64,
     queue: VecDeque<Delivery>,
     inflight: Option<InFlight>,
@@ -234,9 +234,9 @@ pub struct Engine {
 impl Engine {
     fn validate_startup_parameters(
         ttl: Duration,
-        subjects: &[String; SUBJECT_COUNT],
+        subjects: &[String],
     ) -> Result<(), ServerError> {
-        if subjects.iter().any(|subject| !valid_subject_id(subject)) || subjects[0] == subjects[1] {
+        if !valid_subjects(subjects.iter().map(String::as_str)) {
             return Err("invalid_subject".into());
         }
         if ttl.is_zero() || ttl > SERVER_GRANT_LIFETIME {
@@ -254,10 +254,11 @@ impl Engine {
         extension: Option<Package>,
         ttl: Duration,
         evaluate: Arc<Evaluation>,
-        subjects: [String; SUBJECT_COUNT],
+        subjects: impl Into<Vec<String>>,
         policy: impl Policy,
         startup_authorization: StartupAuthorization,
     ) -> Result<Self, ServerError> {
+        let subjects = subjects.into();
         Self::validate_startup_parameters(ttl, &subjects)?;
         let prepared = PreparedPlugins::new(app, extension, policy)?;
         Self::start_prepared(prepared, ttl, evaluate, subjects, startup_authorization)
@@ -269,9 +270,10 @@ impl Engine {
         prepared: PreparedPlugins,
         ttl: Duration,
         evaluate: Arc<Evaluation>,
-        subjects: [String; SUBJECT_COUNT],
+        subjects: impl Into<Vec<String>>,
         startup_authorization: StartupAuthorization,
     ) -> Result<Self, ServerError> {
+        let subjects = subjects.into();
         Self::validate_startup_parameters(ttl, &subjects)?;
         Self::start_prepared(prepared, ttl, evaluate, subjects, startup_authorization)
     }
@@ -280,7 +282,7 @@ impl Engine {
         prepared: PreparedPlugins,
         ttl: Duration,
         evaluate: Arc<Evaluation>,
-        subjects: [String; SUBJECT_COUNT],
+        subjects: Vec<String>,
         startup_authorization: StartupAuthorization,
     ) -> Result<Self, ServerError> {
         let PreparedPlugins {
@@ -346,7 +348,7 @@ impl Engine {
             #[cfg(feature = "sqlcipher")]
             storage_generation: 0,
             #[cfg(feature = "sqlcipher")]
-            uploads: std::array::from_fn(|_| None),
+            uploads: Default::default(),
             app: Arc::new(app.package),
             extension: extension.map(|prepared| Arc::new(prepared.package)),
             evaluate,
@@ -354,8 +356,8 @@ impl Engine {
             view: None,
             revision: 0,
             input_revision: 0,
-            subject_ids: subjects,
-            highest_request: [0; SUBJECT_COUNT],
+            highest_request: vec![0; subjects.len()].into_boxed_slice(),
+            subject_ids: subjects.into_boxed_slice(),
             participant_request: 0,
             queue: VecDeque::new(),
             inflight: None,
@@ -424,6 +426,10 @@ impl Engine {
     pub fn request_floor(&self, subject: &str) -> Result<u64, &'static str> {
         let index = self.subject_index(subject)?;
         Ok(self.highest_request[index])
+    }
+
+    pub fn subject_count(&self) -> usize {
+        self.subject_ids.len()
     }
 
     /// Resolve an authenticated transport slot through the trusted startup mapping.
@@ -551,7 +557,7 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> Result<DispatchResult, &'static str> {
         Self::check_request(control)?;
-        // These are the two authenticated session subjects, never a client field.
+        // The authenticated session determines the subject, never a client field.
         let subject_index = self.subject_index(subject)?;
         self.dispatch_parsed_inner(
             subject,

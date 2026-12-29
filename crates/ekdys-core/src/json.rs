@@ -10,7 +10,7 @@ pub use object::{JsonObject, deserialize_objects};
 
 pub const MAX_JSON_BYTES: usize = 65_536;
 pub const MAX_JSON_DEPTH: usize = 32;
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JsonError;

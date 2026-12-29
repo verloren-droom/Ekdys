@@ -1,7 +1,37 @@
-//! Bounded dependency metadata and instance bindings, without execution owners.
+//! Dependency metadata and instance bindings, without execution owners.
 
 use super::{Host, HostError, Manifest, Plugin, PluginState};
 use std::{collections::HashSet, time::Instant};
+
+#[derive(Default)]
+struct Readiness<'a> {
+    checked: HashSet<&'a str>,
+    pending: Vec<&'a Plugin>,
+}
+
+impl<'a> Readiness<'a> {
+    fn require(&mut self, provider: &'a Plugin, now: Instant) -> Result<(), HostError> {
+        if !self.checked.insert(&provider.manifest.name) {
+            return Ok(());
+        }
+        if provider.state != PluginState::Enabled
+            || provider.manifest.permissions.iter().any(|permission| {
+                permission.required
+                    && (!provider
+                        .allowed_capabilities
+                        .contains(&permission.capability)
+                        || provider
+                            .grants
+                            .get(&permission.capability)
+                            .is_none_or(|grant| now >= grant.expires))
+            })
+        {
+            return Err(HostError::DependencyUnavailable);
+        }
+        self.pending.push(provider);
+        Ok(())
+    }
+}
 
 impl Host {
     /// Installation may precede providers, but no installed edge may conflict.
@@ -19,44 +49,38 @@ impl Host {
                 return Err(HostError::DependencyConflict);
             }
         }
-        for consumer in self.plugins.values() {
-            if consumer.manifest.dependencies.iter().any(|dependency| {
-                dependency.name == candidate.name
-                    && (dependency.version != candidate.version
-                        || consumer.manifest.target != candidate.target)
-            }) {
+        // No incoming edge means no new cycle, even for a deep provider graph.
+        let Some(consumers) = self.consumers.get(&candidate.name) else {
+            return Ok(());
+        };
+        for id in consumers {
+            let consumer = &self.plugins[id].manifest;
+            if consumer.target != candidate.target
+                || consumer.dependencies.iter().any(|dependency| {
+                    dependency.name == candidate.name && dependency.version != candidate.version
+                })
+            {
                 return Err(HostError::DependencyConflict);
             }
         }
+        if candidate.dependencies.is_empty() {
+            return Ok(());
+        }
         let mut visited = HashSet::new();
-        for dependency in &candidate.dependencies {
-            if self.dependency_reaches(&dependency.name, &candidate.name, &mut visited) {
-                return Err(HostError::DependencyCycle);
+        let mut pending = vec![candidate];
+        while let Some(consumer) = pending.pop() {
+            for dependency in &consumer.dependencies {
+                if dependency.name == candidate.name {
+                    return Err(HostError::DependencyCycle);
+                }
+                if let Some(provider) = self.plugins.get(&dependency.name)
+                    && visited.insert(&provider.manifest.name)
+                {
+                    pending.push(&provider.manifest);
+                }
             }
         }
         Ok(())
-    }
-
-    fn dependency_reaches<'a>(
-        &'a self,
-        id: &'a str,
-        destination: &str,
-        visited: &mut HashSet<&'a str>,
-    ) -> bool {
-        if id == destination {
-            return true;
-        }
-        let Some(plugin) = self.plugins.get(id) else {
-            return false;
-        };
-        if !visited.insert(id) {
-            return false;
-        }
-        plugin
-            .manifest
-            .dependencies
-            .iter()
-            .any(|dependency| self.dependency_reaches(&dependency.name, destination, visited))
     }
 
     /// Binding is explicit and does not enable, approve or retain a provider.
@@ -70,7 +94,7 @@ impl Host {
             return Err(HostError::Exhausted);
         }
         let mut generations = Vec::new();
-        let mut checked = HashSet::new();
+        let mut readiness = Readiness::default();
         for dependency in &plugin.manifest.dependencies {
             let Some(provider) = self.plugins.get(&dependency.name) else {
                 if dependency.required {
@@ -84,7 +108,10 @@ impl Host {
                 return Err(HostError::DependencyConflict);
             }
             if dependency.required {
-                self.dependency_ready(provider, now, &mut checked)?;
+                // Check in declaration order, retaining completed providers
+                // across roots so a shared subtree is only traversed once.
+                readiness.require(provider, now)?;
+                self.check_bindings(&mut readiness, now)?;
                 generations.push(provider.generation);
             }
         }
@@ -107,60 +134,39 @@ impl Host {
         {
             return Ok(());
         }
-        self.dependency_bindings_ready(plugin, now, &mut HashSet::new())
+        let mut readiness = Readiness::default();
+        readiness.pending.push(plugin);
+        self.check_bindings(&mut readiness, now)
     }
 
-    fn dependency_ready<'a>(
+    fn check_bindings<'a>(
         &'a self,
-        plugin: &'a Plugin,
+        readiness: &mut Readiness<'a>,
         now: Instant,
-        checked: &mut HashSet<&'a str>,
     ) -> Result<(), HostError> {
-        if !checked.insert(&plugin.manifest.name) {
-            return Ok(());
-        }
-        if plugin.state != PluginState::Enabled
-            || self.next_generation.is_none()
-            || plugin.manifest.permissions.iter().any(|permission| {
-                permission.required
-                    && (!plugin.allowed_capabilities.contains(&permission.capability)
-                        || plugin
-                            .grants
-                            .get(&permission.capability)
-                            .is_none_or(|grant| now >= grant.expires))
-            })
-        {
-            return Err(HostError::DependencyUnavailable);
-        }
-        self.dependency_bindings_ready(plugin, now, checked)
-    }
-
-    fn dependency_bindings_ready<'a>(
-        &'a self,
-        plugin: &'a Plugin,
-        now: Instant,
-        checked: &mut HashSet<&'a str>,
-    ) -> Result<(), HostError> {
-        let mut generations = plugin.dependency_generations.iter();
-        for dependency in &plugin.manifest.dependencies {
-            if !dependency.required {
-                continue;
+        while let Some(plugin) = readiness.pending.pop() {
+            let mut generations = plugin.dependency_generations.iter();
+            for dependency in &plugin.manifest.dependencies {
+                if !dependency.required {
+                    continue;
+                }
+                let generation = generations.next().ok_or(HostError::DependencyUnavailable)?;
+                let provider = self
+                    .plugins
+                    .get(&dependency.name)
+                    .ok_or(HostError::DependencyUnavailable)?;
+                // Even shared providers can have stale incoming bindings.
+                if provider.generation != *generation
+                    || provider.manifest.version != dependency.version
+                    || provider.manifest.target != plugin.manifest.target
+                {
+                    return Err(HostError::DependencyUnavailable);
+                }
+                readiness.require(provider, now)?;
             }
-            let generation = generations.next().ok_or(HostError::DependencyUnavailable)?;
-            let provider = self
-                .plugins
-                .get(&dependency.name)
-                .ok_or(HostError::DependencyUnavailable)?;
-            if provider.generation != *generation
-                || provider.manifest.version != dependency.version
-                || provider.manifest.target != plugin.manifest.target
-            {
+            if generations.next().is_some() {
                 return Err(HostError::DependencyUnavailable);
             }
-            self.dependency_ready(provider, now, checked)?;
-        }
-        if generations.next().is_some() {
-            return Err(HostError::DependencyUnavailable);
         }
         Ok(())
     }

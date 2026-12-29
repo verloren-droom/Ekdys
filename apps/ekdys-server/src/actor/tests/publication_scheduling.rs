@@ -90,7 +90,7 @@ fn engine(evaluate: Arc<Evaluation>) -> Engine {
         None,
         Duration::from_secs(60),
         evaluate,
-        crate::test_support::subject_ids(),
+        ["subject:1", "subject:2", "subject:3"].map(str::to_owned),
     )
     .unwrap();
     for capability in [Capability::StorageRead, Capability::StorageWrite] {
@@ -119,7 +119,7 @@ impl Drop for Completed {
 }
 
 struct Gates {
-    release: [SyncSender<()>; 2],
+    release: [SyncSender<()>; 3],
     entered: Receiver<(u8, u64)>,
     finished: Receiver<(u8, u64)>,
     cancelled: Receiver<(u8, u64)>,
@@ -146,7 +146,7 @@ impl Gates {
 
 impl Drop for Gates {
     fn drop(&mut self) {
-        // Declared after the actor: release both evaluators before its Drop joins.
+        // Declared after the actor: release the evaluators before its Drop joins.
         for release in &self.release {
             let _ = release.try_send(());
         }
@@ -154,9 +154,12 @@ impl Drop for Gates {
 }
 
 fn start(fixture: &Fixture) -> (RunningActor, Gates) {
-    let (first_release, first_gate) = mpsc::sync_channel(1);
-    let (second_release, second_gate) = mpsc::sync_channel(1);
-    let gates = [Mutex::new(first_gate), Mutex::new(second_gate)];
+    start_with_workers(fixture, 2)
+}
+
+fn start_with_workers(fixture: &Fixture, workers: u32) -> (RunningActor, Gates) {
+    let [(tx1, rx1), (tx2, rx2), (tx3, rx3)] = std::array::from_fn(|_| mpsc::sync_channel(1));
+    let gates = [rx1, rx2, rx3].map(Mutex::new);
     let (entered, entries) = mpsc::sync_channel(8);
     let (finished, completions) = mpsc::sync_channel(8);
     let (cancelled, cancellations) = mpsc::sync_channel(8);
@@ -171,6 +174,7 @@ fn start(fixture: &Fixture) -> (RunningActor, Gates) {
         let subject = match input["request"]["source"].as_str().unwrap() {
             "subject:1" => 1_u8,
             "subject:2" => 2_u8,
+            "subject:3" => 3_u8,
             _ => panic!("publication lost its authenticated subject"),
         };
         // The production selector receives the declared value, never a test hook.
@@ -219,9 +223,15 @@ fn start(fixture: &Fixture) -> (RunningActor, Gates) {
         .create_storage(&fixture.database(), fixture.key(), fixture.context.clone())
         .unwrap();
     (
-        RunningActor::new(engine, first_release.clone()),
+        RunningActor::new(
+            Application {
+                selection_workers: std::num::NonZeroU32::new(workers).unwrap(),
+                ..engine.into()
+            },
+            tx1.clone(),
+        ),
         Gates {
-            release: [first_release, second_release],
+            release: [tx1, tx2, tx3],
             entered: entries,
             finished: completions,
             cancelled: cancellations,
@@ -297,6 +307,54 @@ fn assert_recovered(fixture: &Fixture, expected: [Option<&str>; 2]) {
             .unwrap()
             .starts_with(b"SQLite format 3\0")
     );
+}
+
+#[test]
+fn selection_budget_scales_to_the_roster_and_preserves_admission_order() {
+    for workers in [1, 3, u32::MAX] {
+        let fixture = Fixture::new(1);
+        let (mut actor, gates) = start_with_workers(&fixture, workers);
+        let readers = [1, 2, 3].map(|subject| {
+            let (reader, _) = actor.connect(subject, 1);
+            assert_eq!(receive(&reader)["kind"], "snapshot");
+            reader
+        });
+        for subject in 1..=3 {
+            actor.send(publication(subject, 1, true));
+            if subject == 1 || workers > 1 {
+                gates.entered(subject, 1);
+            }
+        }
+        if workers == 1 {
+            // The only store slot is consumed before the second preflight.
+            assert_eq!(gates.active.load(Ordering::SeqCst), 1);
+            gates.release(1, 1);
+        } else {
+            assert_eq!(gates.active.load(Ordering::SeqCst), 3);
+            gates.release(3, 1);
+            gates.release(2, 1);
+            assert!(readers.iter().all(|reader| reader.try_recv().is_err()));
+            gates.release(1, 1);
+        }
+        assert_result(
+            &readers[0],
+            1,
+            json!({"status":"committed","duplicate":false}),
+        );
+        for reader in &readers[1..] {
+            assert_result(
+                reader,
+                1,
+                json!({"status":"rejected","code":"storage_quota_exceeded"}),
+            );
+        }
+        assert_eq!(
+            actor.metrics()["pipeline"]["selection_inflight_peak"],
+            workers.min(3)
+        );
+        actor.stop();
+        assert_eq!(gates.active.load(Ordering::SeqCst), 0);
+    }
 }
 
 #[test]

@@ -123,6 +123,18 @@ Future<void> main(List<String> arguments) async {
         await Future<void>.delayed(const Duration(milliseconds: 80));
       }
     });
+    // Exercise the retained Flutter tree independently of native window mapping.
+    await phase('retained_window_20_resumes', () async {
+      final binding = WidgetsBinding.instance;
+      for (var i = 0; i < 20; i++) {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await nextFrame();
+      }
+    });
     final scroll = ScrollController();
     final selection = ValueNotifier(-1);
     var builtRows = 0;

@@ -8,7 +8,16 @@ SCRIPT_ENTRIES = ("plugin.js", "plugin.lua")
 MIB = 1024 * 1024
 MANIFEST_BYTES = 16 * 1024
 SOURCE_BYTES = MIB
-RESOURCE_BYTES = 4 * MIB
+
+
+def resource_packs(manifest):
+    """Yield pack names in logical order without materializing the full bundle."""
+    resources = manifest.get('resources', ())
+    if resources:
+        total = sum(entry['bytes'] for entry in resources)
+        size = manifest['resourcePacks']['bytes']
+        for number in range((total + size - 1) // size):
+            yield f'resources-{number}.bin'
 
 
 def package_sha256(manifest, script):

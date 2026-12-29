@@ -101,6 +101,71 @@ fn rejected(id: u64, code: &str) -> Value {
 }
 
 #[test]
+fn revoked_or_cancelled_publication_rolls_back_writes_and_transforms() {
+    for operation in ["write", "transform"] {
+        let fixture = Fixture::new();
+        let mut engine = data_engine(
+            StartupAuthorization::Approved,
+            false,
+            Arc::new(move |input| {
+                let output = if input.get("record").is_some() {
+                    json!({"dataVersion":1,"value":"committed","response":"done"})
+                } else if operation == "transform" {
+                    json!({"dataVersion":1,"operation":"transform","record":RECORD})
+                } else {
+                    json!({"dataVersion":1,"operation":"write","record":RECORD,
+                           "expected":null,"value":"committed"})
+                };
+                Ok(output.to_string())
+            }),
+        );
+        engine
+            .create_storage(&fixture.database(), fixture.key(), fixture.context.clone())
+            .unwrap();
+        let retained = fixture.database_hash();
+        let shutdown = AtomicBool::new(false);
+        for failure in [
+            Some("account_session_revoked"),
+            Some("session_closed"),
+            None,
+        ] {
+            let closed = AtomicBool::new(false);
+            let publish = || {
+                if failure == Some("account_session_revoked") {
+                    return Err("account_session_revoked");
+                }
+                // A successful owner check can race a stop before commit.
+                if failure == Some("session_closed") {
+                    closed.store(true, Ordering::Release);
+                }
+                Ok(())
+            };
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let control = RequestControl::new(&closed, deadline, &shutdown, deadline)
+                .with_data_checks(&|| Ok(()), &publish);
+            let id = engine.request_floor("subject:1").unwrap() + 1;
+            let result = engine
+                .dispatch_selected_data("subject:1", APPLICATION, "append", operation, &control)
+                .unwrap();
+            let result = serde_json::to_value(result).unwrap();
+            if let Some(code) = failure {
+                assert_eq!(result, rejected(id, code));
+                assert_eq!(fixture.database_hash(), retained);
+                assert!(engine.read_storage(RECORD).unwrap().is_none());
+            } else {
+                assert_eq!(result["status"], "committed");
+                assert_eq!(result["operation"], operation);
+                let record = engine.read_storage(RECORD).unwrap().unwrap();
+                assert_eq!(record.revision, 1);
+                assert_eq!(record.value.as_slice(), b"committed");
+            }
+        }
+        engine.close_storage().unwrap();
+        fixture.assert_encrypted();
+    }
+}
+
+#[test]
 fn unavailable_data_store_refuses_before_selection_and_fresh_operations_recover() {
     let mut completed = Vec::new();
     for deferred in [false, true] {

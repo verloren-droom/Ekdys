@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
+import '../diagnostics.dart';
 
 const cliIdentityTimeout = Duration(seconds: 5);
 
@@ -47,12 +47,8 @@ Future<T> awaitCliLaunch<T>(
                 // A failed launch acquired no child.
               },
             )
-            .onError((Object _, StackTrace _) {
-              FlutterError.reportError(
-                FlutterErrorDetails(
-                  exception: StateError('cli_cleanup_failed'),
-                ),
-              );
+            .onError((Object _, StackTrace stack) {
+              reportFailure('cli_cleanup_failed', stack);
             }),
       );
       throw TimeoutException('cli_start_timeout', timeout);

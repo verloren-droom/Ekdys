@@ -90,14 +90,14 @@ pub fn valid_nickname(value: &str) -> bool {
 
 pub(super) fn receive(
     conversation: &mut Conversation<'_, '_>,
-    prefix: [u8; 2],
+    prefix: super::session::CommandHeader,
 ) -> Result<Option<Profile>, &'static str> {
     let invalid = "account_profile_invalid";
     let response = conversation.receive()?;
-    match response.strip_prefix(&prefix) {
+    match response.strip_prefix(prefix.bytes()) {
         Some([0]) => Ok(None),
         Some([1, present @ (0 | 1), fields @ ..]) => {
-            let (mailbox, nickname) = if prefix[1] == READ {
+            let (mailbox, nickname) = if prefix.opcode() == READ {
                 let (&length, fields) = fields.split_first().ok_or(invalid)?;
                 let (mailbox, nickname) = fields
                     .split_at_checked(usize::from(length))
@@ -114,7 +114,7 @@ pub(super) fn receive(
             if !valid_nickname(nickname) {
                 return Err(invalid);
             }
-            let moderation = if prefix[1] == READ {
+            let moderation = if prefix.opcode() == READ {
                 let frame = conversation.receive()?;
                 let data: Moderation = serde_json::from_slice(&frame).map_err(|_| invalid)?;
                 if data.avatar_wait > CHANGE_COOLDOWN_SECONDS

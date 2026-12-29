@@ -16,9 +16,8 @@ pub use contributions::{
 pub use plugin_api::{ApiExport, ApiField, ApiScope, PLUGIN_API_REQUEST_PREFIX};
 pub use repository::Repository;
 pub use resources::{
-    MAX_PLUGIN_RESOURCE_BYTES, MAX_PLUGIN_RESOURCES, MAX_PLUGIN_RESOURCES_BYTES,
-    PLUGIN_RESOURCES_FILE, PluginProgram, PluginResource, plugin_resource_bytes,
-    valid_plugin_resource_name,
+    PluginProgram, PluginResource, RESOURCE_BLOCK_BYTES, ResourcePacks, ResourceReader,
+    plugin_resource_bytes, valid_plugin_resource_name,
 };
 
 pub const MAX_MANIFEST_BYTES: usize = 16_384;
@@ -42,6 +41,12 @@ fn version_one<'de, D: de::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     } else {
         Err(de::Error::custom("unsupported version"))
     }
+}
+
+fn read_resource_packs<'de, D: de::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ResourcePacks>, D::Error> {
+    crate::JsonObject::<ResourcePacks>::deserialize(d).map(|value| Some(value.0))
 }
 
 fn read_optional_string<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -93,6 +98,12 @@ pub struct Manifest {
         deserialize_with = "crate::deserialize_objects"
     )]
     pub resources: Vec<PluginResource>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_resource_packs"
+    )]
+    pub resource_packs: Option<ResourcePacks>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -157,6 +168,11 @@ impl Manifest {
             || self.permissions.len() > MAX_PERMISSIONS
             || self.dependencies.len() > MAX_DEPENDENCIES
             || plugin_resource_bytes(&self.resources).is_none()
+            || self.resource_packs.is_some() == self.resources.is_empty()
+            || self
+                .resource_packs
+                .as_ref()
+                .is_some_and(|packs| !packs.valid())
         {
             return Err(ManifestError);
         }

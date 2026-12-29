@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import test from "node:test";
 import * as sdk from "../dist/ekdys-sdk.js";
-import {
-  MAX_CONTRIBUTIONS, ValidationError, createExtensionHandler, createPluginApiRequest, parseManifest,
-} from "../dist/ekdys-sdk.js";
+import { MAX_CONTRIBUTIONS, ValidationError, events, plugins } from "../dist/ekdys-sdk.js";
 
 const manifestFields = { formatVersion: 1, version: "0.1.1",
   apiVersion: 1, target: "server", main: "plugin.js" };
@@ -26,15 +24,16 @@ const event = topic => ({
     topic, depth: 0, causation: null, payload: { text: "synthetic message" } },
 });
 
-test("the public SDK ships one build command, one runtime bundle and one declaration bundle", async () => {
-  assert.deepEqual((await readdir(new URL("../dist/", import.meta.url))).sort(), [
-    "ekdys-plugin.mjs", "ekdys-sdk.d.ts", "ekdys-sdk.js",
-  ]);
-  for (const name of ["createExtensionHandler", "parseManifest", "parseWidgetSnapshot", "parseEventView",
-    "createDataRequest", "downloadRecord", "uploadRecord", "utf8Bytes", "validUnicode"])
-    assert.equal(typeof sdk[name], "function", name);
-  for (const name of ["validateContributions", "hasExactFields", "shortIdentifier"])
+test("the SDK exposes a single entry with focused capability modules", async () => {
+  const { runtimeFiles } = await import("../build-tools.mjs");
+  const expected = ["ekdys-plugin.mjs", "ekdys-sdk.d.ts", "ekdys-sdk.js", ...runtimeFiles.map(file => file.slice(5))];
+  assert.deepEqual((await readdir(new URL("../dist/", import.meta.url))).sort(), expected.sort());
+  for (const group of ["widgets", "events", "peers", "clipboard", "media", "storage", "plugins", "resources", "locales", "attachments"]) {
+    assert.equal(typeof sdk[group], "object", group);
+  }
+  for (const name of ["validateContributions", "hasExactFields", "shortIdentifier"]) {
     assert.equal(Object.hasOwn(sdk, name), false, name);
+  }
 });
 
 test("plugin API exports require exact schemas and the caller binds a selected operation", () => {
@@ -51,7 +50,7 @@ test("plugin API exports require exact schemas and the caller binds a selected o
   const consumer = { ...manifestFields, name: "dev.example.reader",
     permissions: [{ capability: "host.app.invoke", scope, purpose: "Read a record title", required: true }],
     dependencies: [{ name: providerId, version: manifestFields.version, required: true }] };
-  const encode = manifest => parseManifest(JSON.stringify(manifest));
+  const encode = manifest => plugins.parseManifest(JSON.stringify(manifest));
   assert.deepEqual(encode(provider).contributions, provider.contributions);
   assert.deepEqual(encode(consumer).dependencies, consumer.dependencies);
   for (const invalid of [
@@ -67,21 +66,32 @@ test("plugin API exports require exact schemas and the caller binds a selected o
   assert.throws(() => encode({ ...provider, permissions: provider.permissions.slice(0, 1) }), ValidationError);
   assert.throws(() => encode({ ...consumer, dependencies: [] }), ValidationError);
   const selection = { consumer: consumer.name, scope, input: { id: "sample" } };
-  assert.equal(createPluginApiRequest(selection), "api " + JSON.stringify(selection));
-  assert.throws(() => createPluginApiRequest({ ...selection, scope: selection.scope.replace("/1/", "/2/") }));
-  assert.throws(() => createPluginApiRequest({ ...selection, input: { id: "\u200b" } }));
+  assert.equal(plugins.request(selection), "api " + JSON.stringify(selection));
+  let reads = 0;
+  for (const invalid of [
+    { ...selection, subject: "admin" },
+    { ...selection, get input() { reads++; return selection.input; } },
+    { ...selection, input: { get id() { reads++; return "hidden"; } } },
+  ]) assert.throws(() => plugins.request(invalid), /invalid_plugin_api_input/u);
+  assert.equal(reads, 0);
+  assert.throws(() => plugins.request({ ...selection, scope: selection.scope.replace("/1/", "/2/") }));
+  for (const id of ["\u200b", "\ud800", "\udc00", "a\ud800b"]) {
+    assert.throws(() => plugins.request({ ...selection, input: { id } }), /invalid_plugin_api_input/u);
+  }
+  const unicode = { ...selection, input: { id: "🧩" } };
+  assert.equal(plugins.request(unicode), "api " + JSON.stringify(unicode));
 });
 
 test("cross-app event permissions require an exact app scope and app handling requires self", () => {
   const [permission] = base.permissions;
-  const validate = scope => parseManifest(JSON.stringify({
+  const validate = scope => plugins.parseManifest(JSON.stringify({
     ...base, permissions: [{ ...permission, scope }], contributions: [],
   }));
   assert.equal(validate(sourceScope).permissions[0].scope, sourceScope);
   for (const scope of ["self", "app:*", `app:${sourceId}`, `app:${sourceId}/other`, "app:Upper.source/main"]) {
     assert.throws(() => validate(scope), ValidationError);
   }
-  const app = scope => parseManifest(JSON.stringify({
+  const app = scope => plugins.parseManifest(JSON.stringify({
     ...manifestFields, name: sourceId,
     permissions: [{ capability: "host.app.handle", scope, purpose: "Handle synthetic input", required: true }],
   }));
@@ -92,12 +102,12 @@ test("cross-app event permissions require an exact app scope and app handling re
 test("bounded subscription declarations preserve omission and validate their exact shared authorization scope", () => {
   const omitted = { ...base };
   delete omitted.contributions;
-  assert.equal(Object.hasOwn(parseManifest(JSON.stringify(omitted)), "contributions"), false);
-  assert.deepEqual(parseManifest(declaration([])).contributions, []);
+  assert.equal(Object.hasOwn(plugins.parseManifest(JSON.stringify(omitted)), "contributions"), false);
+  assert.deepEqual(plugins.parseManifest(declaration([])).contributions, []);
   const maximum = Array.from({ length: MAX_CONTRIBUTIONS }, (_, index) => ({
     ...contribution, id: `handler-${index}`, topic: `topic-${index}`,
   }));
-  assert.deepEqual(parseManifest(declaration(maximum)).contributions, maximum);
+  assert.deepEqual(plugins.parseManifest(declaration(maximum)).contributions, maximum);
   for (const contributions of [
     null, {}, true, "message", [null], [[]], ["message"],
     [...maximum, { ...contribution, id: "handler-over", topic: "topic-over" }],
@@ -112,7 +122,7 @@ test("bounded subscription declarations preserve omission and validate their exa
     [{ type: contribution.type, id: contribution.id }],
     [{ ...contribution, scope: "app:dev.ekdys.other/main" }],
   ]) {
-    assert.throws(() => parseManifest(declaration(contributions)), error => {
+    assert.throws(() => plugins.parseManifest(declaration(contributions)), error => {
       assert.ok(error instanceof ValidationError);
       assert.equal(error.code, "invalid_manifest");
       return true;
@@ -120,17 +130,27 @@ test("bounded subscription declarations preserve omission and validate their exa
   }
   for (const capability of ["host.event.subscribe", "host.event.read", "host.app.invoke"]) {
     const permissions = base.permissions.filter(permission => permission.capability !== capability);
-    assert.throws(() => parseManifest(JSON.stringify({ ...base, permissions, contributions: [contribution] })), ValidationError);
+    assert.throws(() => plugins.parseManifest(JSON.stringify({ ...base, permissions, contributions: [contribution] })), ValidationError);
     const mixedScopes = base.permissions.map(permission => permission.capability === capability
       ? { ...permission, scope: "app:dev.ekdys.other/main" } : permission);
-    assert.throws(() => parseManifest(JSON.stringify({ ...base, permissions: mixedScopes, contributions: [contribution] })), ValidationError);
+    assert.throws(() => plugins.parseManifest(JSON.stringify({ ...base, permissions: mixedScopes, contributions: [contribution] })), ValidationError);
   }
   // An empty declaration does not request subscription capabilities or imply a wildcard.
-  assert.deepEqual(parseManifest(JSON.stringify({ ...base, permissions: [], contributions: [] })).contributions, []);
+  assert.deepEqual(plugins.parseManifest(JSON.stringify({ ...base, permissions: [], contributions: [] })).contributions, []);
   const serialized = declaration([contribution]);
-  assert.throws(() => parseManifest(serialized.replace('"type":"event.subscription"',
+  assert.throws(() => plugins.parseManifest(serialized.replace('"type":"event.subscription"',
     '"type":"event.subscription","type":"event.subscription"')), ValidationError);
 });
+
+// Each registration below models a fresh worker.
+function extension(subscriptions) {
+  try {
+    events.register(...subscriptions);
+    return globalThis.handle;
+  } finally {
+    delete globalThis.handle;
+  }
+}
 
 test("extension composition dispatches one exact topic and snapshots registrations without ambient authority", () => {
   const observed = [];
@@ -144,7 +164,7 @@ test("extension composition dispatches one exact topic and snapshots registratio
       return null;
     } },
   ];
-  const handler = createExtensionHandler(registrations);
+  const handler = extension(registrations);
   registrations[0].topic = "changed";
   registrations[0].handle = () => { throw new Error("mutated registration"); };
   const message = event("message");
@@ -155,7 +175,7 @@ test("extension composition dispatches one exact topic and snapshots registratio
   assert.deepEqual(handler(event("notice")), { eventVersion: 1, invocation: null });
   assert.deepEqual(handler(event("unmatched")), { eventVersion: 1, invocation: null });
   assert.equal(observed.length, 2);
-  assert.deepEqual(createExtensionHandler([])(event("message")), { eventVersion: 1, invocation: null });
+  assert.deepEqual(extension([])(event("message")), { eventVersion: 1, invocation: null });
   for (const input of [
     null, {}, { ...message, eventVersion: 2 }, { ...message, state: {} },
     { ...message, event: null }, { ...message, event: [] },
@@ -168,7 +188,7 @@ test("extension composition dispatches one exact topic and snapshots registratio
 
 test("extension registrations validate and retain exactly the fields they read", () => {
   const reads = [];
-  const handler = createExtensionHandler([{
+  const handler = extension([{
     get id() { reads.push("id"); return "first"; },
     get topic() { reads.push("topic"); return "message"; },
     get handle() { reads.push("handle"); return () => ({ action: "send", value: "received" }); },
@@ -180,7 +200,7 @@ test("extension registrations validate and retain exactly the fields they read",
 test("extension registration conflicts and callback failures remain explicit", () => {
   const registration = { id: "first", topic: "message", handle: () => null };
   for (const registrations of [
-    null, {}, [null], [{ ...registration, handle: null }],
+    [null], [{}], [{ ...registration, handle: null }],
     [{ ...registration, topic: "Invalid" }], [{ ...registration, id: "x".repeat(33) }],
     [{ ...registration, extra: true }],
     [registration, { ...registration, topic: "notice" }],
@@ -188,9 +208,11 @@ test("extension registration conflicts and callback failures remain explicit", (
     Array.from({ length: MAX_CONTRIBUTIONS + 1 }, (_, index) => ({
       ...registration, id: `handler-${index}`, topic: `topic-${index}`,
     })),
-  ]) assert.throws(() => createExtensionHandler(registrations), /^Error: invalid_extension_registration$/u);
+  ]) assert.throws(() => extension(registrations), /^Error: invalid_extension_registration$/u);
+  const asynchronous = extension([{ ...registration, handle: async () => null }]);
+  assert.throws(() => asynchronous(event("message")), /invalid_extension_result/u);
   const failure = new Error("synthetic callback failure");
-  const handler = createExtensionHandler([{ ...registration, handle: () => { throw failure; } }]);
+  const handler = extension([{ ...registration, handle: () => { throw failure; } }]);
   assert.throws(() => handler(event("message")), error => error === failure);
   assert.deepEqual(handler(event("notice")), { eventVersion: 1, invocation: null });
 });

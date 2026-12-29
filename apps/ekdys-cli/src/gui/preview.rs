@@ -1,9 +1,9 @@
 //! Isolated development session. Only synthetic widget state crosses a reload.
 mod administration;
-pub(super) use administration::{close, command, mount};
+pub(super) use administration::{Administration, close, command, mount};
 
 use super::{
-    ApprovalStore, CallError, Channel, Connection, Instant, Operation, Package, Path, Runtime,
+    ApprovalStore, Arc, CallError, Channel, Connection, Instant, Operation, Package, Path, Runtime,
     Value, WIDGET_LIFETIME, WidgetAction, WidgetSession, run_gui,
 };
 
@@ -21,18 +21,71 @@ pub(super) fn allowed(operation: &Operation) -> bool {
     matches!(
         operation,
         Operation::Preview { .. }
+            | Operation::PreviewReset { .. }
             | Operation::PreviewCommand { .. }
             | Operation::Action(WidgetAction { device: None, .. })
+            | Operation::MediaRead(_)
             | Operation::Close { .. }
             | Operation::Shutdown {}
     )
 }
 
 impl<D: ApprovalStore> Connection<'_, D> {
-    pub(super) fn preview(
+    pub(super) fn reset_preview(
+        &mut self,
+        administration: &mut Option<Administration>,
+        sequence: u64,
+        id: u64,
+        locale: String,
+    ) -> Result<Value, CallError> {
+        let package = if let Some(admin) = administration {
+            admin.current(id)?;
+            admin.package.clone()
+        } else {
+            let active = self
+                .active
+                .as_ref()
+                .filter(|runtime| runtime.id == id)
+                .ok_or("gui_widget_stale")?;
+            active.current()?;
+            active.package.clone()
+        };
+        self.present_preview(administration, sequence, package, true, locale)
+    }
+
+    pub(super) fn present_preview(
+        &mut self,
+        administration: &mut Option<Administration>,
+        sequence: u64,
+        package: Arc<Package>,
+        reset: bool,
+        locale: String,
+    ) -> Result<Value, CallError> {
+        if !ekdys_core::valid_locale_tag(&locale) {
+            return Err("gui_language_invalid".into());
+        }
+        if package.manifest().has_administration() {
+            let result = mount(
+                administration,
+                self.worker,
+                sequence,
+                package,
+                reset,
+                locale,
+            )?;
+            self.active = None;
+            Ok(result)
+        } else {
+            let result = self.preview(sequence, package, reset)?;
+            *administration = None;
+            Ok(result)
+        }
+    }
+
+    fn preview(
         &mut self,
         sequence: u64,
-        package: Package,
+        package: Arc<Package>,
         reset: bool,
     ) -> Result<Value, CallError> {
         if !package.manifest().has_client_widget() {

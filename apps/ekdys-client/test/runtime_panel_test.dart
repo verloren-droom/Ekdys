@@ -1,3 +1,5 @@
+import 'package:crypto/crypto.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:ekdys_client/widgets/brand_logo.dart';
 
 import 'dart:convert';
@@ -1425,6 +1427,7 @@ class _PermissionDetailsConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -1541,6 +1544,11 @@ class _PermissionDetailsConnection extends CliConnection {
         return {
           'sequence': 5,
           'status': 'plugin_list',
+          'snapshot': sha256
+              .convert((updatedDigest ?? revokedDigest!).codeUnits)
+              .toString(),
+          'offset': 0,
+          'total': 1,
           'plugins': [
             {
               'name': 'dev.test.example',

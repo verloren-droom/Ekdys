@@ -12,8 +12,8 @@ pub(crate) mod current;
 pub(crate) mod peer_pki;
 
 /// Explicit identities for fixtures that are not exercising custom subject binding.
-pub(crate) fn subject_ids() -> [String; crate::bootstrap::credentials::SUBJECT_COUNT] {
-    ["subject:1".to_owned(), "subject:2".to_owned()]
+pub(crate) fn subject_ids() -> Vec<String> {
+    vec!["subject:1".to_owned(), "subject:2".to_owned()]
 }
 
 /// Explicitly trust just this synthetic fixture; production has no auto-trust path.
@@ -43,7 +43,7 @@ pub(crate) fn engine(
     extension: Option<Package>,
     ttl: Duration,
     evaluate: Arc<Evaluation>,
-    subjects: [String; crate::bootstrap::credentials::SUBJECT_COUNT],
+    subjects: impl Into<Vec<String>>,
 ) -> Result<Engine, ServerError> {
     let policy = authorization_policy(&app, extension.as_ref());
     Engine::new(

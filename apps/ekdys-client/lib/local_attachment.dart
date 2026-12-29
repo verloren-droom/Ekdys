@@ -51,7 +51,7 @@ const textFileFormats = ['txt', 'csv', 'json'];
 
 bool supportsFileAttachmentPreview(String name) =>
     textFileFormats.contains(attachmentExtension(name)) ||
-    attachmentMediaFormat(name) != null;
+    localMediaFormat(name) != null;
 
 String attachmentText(Uint8List bytes, {bool atStart = true}) {
   final text = utf8.decode(bytes);
@@ -146,9 +146,7 @@ Future<void> validateAttachmentFile(
   if (!name.contains('.')) {
     throw const FormatException('attachment_format_invalid');
   }
-  if (attachmentMediaFormat(name) case final format?) {
-    await openLocalMedia(content, format);
-  } else if (extension == 'pdf') {
+  if (extension == 'pdf') {
     final bytes = await content.readAt(0, 9);
     try {
       final header = String.fromCharCodes(bytes);

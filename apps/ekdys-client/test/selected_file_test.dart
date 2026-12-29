@@ -6,6 +6,7 @@ import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/selected_file.dart';
 import 'package:ekdys_client/platform/theme_picker.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,6 +41,61 @@ void main() {
       throwsA(isA<SelectionFailure>()),
     );
     expect(bytes, [0, 0, 0]);
+  });
+
+  test(
+    'normalizing a native failure preserves its original Dart stack',
+    () async {
+      final trace = StackTrace.current;
+      final error = PlatformException(
+        code: 'unreadable',
+        message: 'private path',
+      );
+      try {
+        await fileSelection<void>(() => Future.error(error, trace));
+        fail('expected a rejected selection');
+      } on SelectionFailure catch (failure, stack) {
+        expect(failure, SelectionFailure.failed);
+        expect(stack.toString(), trace.toString());
+      }
+    },
+  );
+
+  test('failure to cancel a stream does not replace a failed read or a cancellation', () async {
+    final previous = FlutterError.onError;
+    final errors = <FlutterErrorDetails>[];
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+    for (final cancelled in [false, true]) {
+      final chunks = StreamController<Uint8List>(
+        onCancel: () async => throw StateError('private path'),
+      );
+      var active = true;
+      final read = readSelectedFile(
+        _SelectedFile(chunks.stream),
+        limit: 2,
+        error: 'size',
+        current: () => active,
+      );
+      await Future<void>.delayed(Duration.zero);
+      active = !cancelled;
+      chunks.add(Uint8List(3));
+      if (cancelled) {
+        expect(await read, isNull);
+      } else {
+        await expectLater(read, throwsFormatException);
+      }
+      await chunks.close();
+    }
+    expect(errors, hasLength(2));
+    for (final error in errors) {
+      expect(
+        error.exceptionAsString(),
+        contains('file_selection_cancel_failed'),
+      );
+      expect(error.toString(), isNot(contains('private path')));
+      expect(error.stack, isNotNull);
+    }
   });
 
   test('theme selection and clipboard copy hide platform errors', () async {

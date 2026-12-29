@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const READ: u8 = 9;
 pub const MAX_TEXT_BYTES: usize = 1024;
-pub const MAX_BYTES: usize = 4094;
+pub const MAX_BYTES: usize = crate::conversation::FRAME_BYTES - super::session::HEADER_BYTES;
 pub const MAX_TITLE_BYTES: usize = 64;
 pub const MAX_RULES: usize = 12;
 pub const MAX_RECIPIENTS: usize = 12;
@@ -187,7 +187,7 @@ pub struct Delivery {
 }
 
 pub fn response(
-    prefix: &[u8; 2],
+    prefix: &[u8; super::session::HEADER_BYTES],
     delivery: &Option<Delivery>,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, &'static str> {
     super::json_frame(prefix, delivery, MAX_BYTES + prefix.len())

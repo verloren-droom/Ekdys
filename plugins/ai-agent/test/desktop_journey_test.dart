@@ -145,7 +145,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
   try {
     await bridge.start(cli);
     await bridge.library.installSelection(
-      await bridge.library.selectPackage(PluginDirectory(package)),
+      await bridge.library.selectPackage(PluginPath(package)),
       null,
     );
     expect(bridge.library.error, isNull);
@@ -163,7 +163,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     final png = await loaded.future
         .timeout(const Duration(seconds: 5))
         .whenComplete(() => logo.removeListener(observe));
-    expect(png, await File('$package/resources.bin').readAsBytes());
+    expect(png, await File('$package/resources-0.bin').readAsBytes());
     final codec = await ui.instantiateImageCodec(png);
     try {
       expect(codec.frameCount, 1);
@@ -178,7 +178,7 @@ Future<_Pages> _installedJourney(String cli, String package) async {
       await bridge.dispatch(
         bridge.view!.actions.singleWhere((a) => a.id == id),
       );
-      expect(bridge.error, isNull);
+      expect(bridge.error, isNull, reason: 'Action $id');
     }
 
     Future<void> open({
@@ -221,7 +221,11 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(bridge.view!.input, isNull);
     expect(bridge.view!.page!.notice, contains('cancelled'));
     await click('custom');
-    await bridge.submit(bridge.view!, demoGateway);
+    expect(
+      await bridge.submit(bridge.view!, demoGateway),
+      isTrue,
+      reason: bridge.error,
+    );
     expect(bridge.view!.input, isNull);
     await click('configure'); // no trusted prompt installed: cancelled
     expect(bridge.view!.actions.any((a) => a.id == 'configure'), isTrue);
@@ -288,7 +292,11 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     expect(invalidCatalogKey.every((byte) => byte == 0), isTrue);
     expect(utf8.decode(keys.last), 'synthetic-key');
     await click('back');
-    expect(await bridge.submit(bridge.view!, question), isTrue);
+    expect(
+      await bridge.submit(bridge.view!, question),
+      isTrue,
+      reason: bridge.error,
+    );
     expect(bridge.view!.text, answer);
     expect(
       bridge.view!.items.singleWhere((i) => i.id == 'question').text,
@@ -350,11 +358,19 @@ Future<_Pages> _installedJourney(String cli, String package) async {
     final modelSearch = bridge.view!;
     expect(modelSearch.input!.id, 'model-query');
     expect(modelSearch.input!.https, isNull);
-    expect(await bridge.submit(modelSearch, unmatchedQuery), isTrue);
+    expect(
+      await bridge.submit(modelSearch, unmatchedQuery),
+      isTrue,
+      reason: bridge.error,
+    );
     final noModelMatches = bridge.view!;
     expect(modelLabels(noModelMatches), isEmpty);
     expect(noModelMatches.text, 'No matches in the loaded model list.');
-    expect(await bridge.submit(noModelMatches, modelQuery), isTrue);
+    expect(
+      await bridge.submit(noModelMatches, modelQuery),
+      isTrue,
+      reason: bridge.error,
+    );
     final modelMatches = bridge.view!;
     expect(modelLabels(modelMatches), [secondModel]);
     expect(adapter.launches, beforeSearch);

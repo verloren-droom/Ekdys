@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
+import '../diagnostics.dart';
 import '../local_image.dart' show maxLocalImageBytes;
 import 'host_channel.dart';
 
@@ -10,29 +11,55 @@ import 'host_channel.dart';
 /// reads must not be mistaken for an empty selection and retried as text.
 enum SelectionFailure implements Exception { unavailable, cancelled, failed }
 
+const selectedFileReadBudget = Duration(seconds: 10);
+
 Future<T> fileSelection<T>(
   Future<T> Function() action, {
   String? formatError,
 }) async {
   try {
     return await action();
-  } on PlatformException catch (error) {
-    clearSelectedBytes(error.details);
-    if (error.code == formatError) throw FormatException(error.code);
-    throw switch (error.code) {
+  } on PlatformException catch (error, stack) {
+    // Failed commands may echo the current token. Only a returned selection
+    // transfers ownership of a native grant.
+    _wipeBuffers(error.details);
+    final failure = switch (error.code) {
+      final code when code == formatError => FormatException(code),
       'document_picker_unavailable' => SelectionFailure.unavailable,
       'document_picker_cancelled' ||
       'local_attachment_cancelled' => SelectionFailure.cancelled,
       _ => SelectionFailure.failed,
     };
-  } on MissingPluginException {
-    throw SelectionFailure.unavailable;
+    Error.throwWithStackTrace(failure, stack);
+  } on MissingPluginException catch (_, stack) {
+    Error.throwWithStackTrace(SelectionFailure.unavailable, stack);
   }
+}
+
+/// Attach one observer when revoking the token, even if no borrower remains.
+/// A borrower can still await the original result before accepting a package.
+Future<void> releasePluginInput(int token) {
+  final released = fileSelection<void>(
+    () => clientChannel.invokeMethod<void>('releasePluginInput', token),
+  ).timeout(selectedFileReadBudget);
+  unawaited(
+    released.onError((Object _, StackTrace stack) {
+      reportFailure('plugin_input_release_failed', stack);
+    }),
+  );
+  return released;
 }
 
 /// Native selections are flat maps of buffers and metadata. Only the owner
 /// that rejects or finishes consuming the selection may clear its buffers.
 void clearSelectedBytes(Object? files) {
+  if (files case {'pluginInput': final int token}) {
+    unawaited(releasePluginInput(token));
+  }
+  _wipeBuffers(files);
+}
+
+void _wipeBuffers(Object? files) {
   if (files is Uint8List) {
     files.fillRange(0, files.length, 0);
   } else if (files is Map || files is List) {
@@ -222,10 +249,9 @@ Future<Uint8List?> readSelectedFile(
   bool Function()? current,
 }) async {
   if (current?.call() == false) return null;
-  const budget = Duration(seconds: 10);
   final elapsed = Stopwatch()..start();
   Duration remaining() {
-    final left = budget - elapsed.elapsed;
+    final left = selectedFileReadBudget - elapsed.elapsed;
     if (left <= Duration.zero) throw TimeoutException(error);
     return left;
   }
@@ -249,7 +275,12 @@ Future<Uint8List?> readSelectedFile(
       if (current?.call() == false) return null;
       if (offset != length) throw FormatException(error);
     } finally {
-      await stream.cancel();
+      try {
+        await stream.cancel().timeout(selectedFileReadBudget);
+      } catch (_, stack) {
+        // Early exit already has an outcome (read failure or caller cancellation).
+        reportFailure('file_selection_cancel_failed', stack);
+      }
     }
     if (current?.call() == false) return null;
     delivered = true;

@@ -1,6 +1,31 @@
 part of 'account_connection.dart';
 
 extension ServerPolicies on ServerManagement {
+  Future<ServerRuntimePolicy?> runtimePolicy({
+    ServerRuntimePolicy? update,
+  }) async {
+    if (_status['userDirectory'] != true) return null;
+    return _request(
+      {
+        'runtime-policy': update == null
+            ? {'operation': 'read'}
+            : {
+                'operation': 'set',
+                'revision': update.revision,
+                'limits': update.toWire(),
+              },
+      },
+      mayCommit: update != null,
+      accept: (response) {
+        final receipt = ServerRuntimePolicy.parse(response);
+        if (update != null && !receipt.confirms(update)) {
+          throw const FormatException('runtime_policy_invalid');
+        }
+        return receipt;
+      },
+    );
+  }
+
   Future<ServerNetworkPolicy?> networkPolicy({
     ServerNetworkPolicy? update,
   }) async {

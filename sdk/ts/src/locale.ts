@@ -1,12 +1,12 @@
 /** The application and plugins use the same platform-independent tag syntax. */
 const locale = /^([a-z]{2,3})(?:-([A-Z][a-z]{3}))?(?:-([A-Z]{2}|[0-9]{3}))?$/u;
 
-export function isLocaleTag(value: unknown): value is string {
+export function isTag(value: unknown): value is string {
   return typeof value === "string" && locale.test(value);
 }
 
 /** Look up a translation without guessing another region or script. */
-export function matchLocale<T>(tag: string, translations: Readonly<Record<string, T>>): T | undefined {
+export function match<T>(tag: string, translations: Readonly<Record<string, T>>): T | undefined {
   if (typeof tag !== "string") return;
   const match = locale.exec(tag);
   if (!match) return;

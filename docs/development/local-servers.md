@@ -41,20 +41,23 @@ ekdys-server --serve-config startup.json EXPECTED_SHA256
 {
   "networkPolicy": {"allow": ["192.168.10.0/24"], "deny": [], "maxConnections": 128, "maxPerIp": 32},
   "runtimeLimits": {
-    "connections": {"workers": 64, "acceptsPerSecond": 32},
+    "workers": 64,
+    "acceptsPerSecond": 32,
     "loginsPerSecond": 16,
     "messagesPerSecond": 64,
     "inboundBytesPerSecond": 524288,
     "actorQueue": 128,
+    "selectionWorkers": 4,
     "outboundQueue": 16
   }
 }
 ```
 
 - `networkPolicy` 负责[来源和连接总量](../contracts/host/accounts.md#网络准入与在线用户详情)。独立服务省略时总量与单 IP 默认均为 8。选择无限总量仍执行单 IP 限额和运行预算。
-- `runtimeLimits` 及内部各字段均可省略。各数值为正的 32 位无符号整数，出站队列至少为 2，以便一次预留两个交付位置。未知字段、空值、浮点数及越界值均拒绝启动。队列和执行线程按实际需求增长。
+- 账号插件服务在启动时读取管理员界面的运行设置。独立服务从启动文件的 `runtimeLimits` 读取同名字段。留空或省略表示自动分配，重启对应服务后生效。各数值为正的 32 位无符号整数，出站队列至少为 2，以便一次预留两个交付位置。未知字段、空值、浮点数及越界值均拒绝启动。队列和执行线程按实际需求增长。
+- Unix SQLCipher 的 `selectionWorkers` 默认取系统可用并行度，读取失败时采用单线程。实际在途上限取该值与签名配置主体数的较小值。仅在需要纯计算时创建线程，同一主体的请求按序执行。
 - 每个监听的 `workers` 默认为可用并行度乘 8，无法取得时按一个逻辑处理器计算。它限制阻塞 I/O 的并发工作数。每秒接入和 HTTP 登录默认分别为 8 和 8。每条 WebSocket 每秒默认允许 32 条消息、262144 字节。业务输入队列默认 32，单连接出站队列默认 8。
-- 账号插件监听可在动作名之后、其他可选参数之前传 `--connection-limits WORKERS ACCEPTS_PER_SECOND`。共享注册目录的登录监听可在 `--login` 之后、`--publish-services` 之前传相同参数。两个数均为无前导零的正十进制整数，仅影响对应的账号登录监听。注册流程、密码验证和授权预算独立执行。
+- 账号插件监听可在动作名之后、其他可选参数之前传 `--connection-limits WORKERS ACCEPTS_PER_SECOND`。共享注册目录的登录监听可在 `--login` 之后、`--publish-services` 之前传相同参数。两个数均为无前导零的正十进制整数，仅覆盖对应账号登录监听的管理员设置。注册流程、密码验证和授权预算独立执行。
 - 网络准入、线程、速率和队列限制分别生效。线程已满时关闭新连接。每秒窗口按单调时间重置，连接退出归还并发额度。加大这些数值不会改变协议字段、单帧大小、认证期限或应用可用的身份数。
 
 

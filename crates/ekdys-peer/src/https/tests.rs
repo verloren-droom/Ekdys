@@ -1,6 +1,127 @@
 use super::{framing::read_response, *};
 
 #[test]
+fn streamed_artifacts_require_exact_bytes_and_eof_even_across_short_reads() {
+    let control = TestControl::new(&|| false);
+    let fixed = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef";
+    let chunked =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n4\r\ncdef\r\n0\r\n\r\n";
+    for wire in [fixed.as_slice(), chunked.as_slice()] {
+        for fragment in [1, 3, 1024] {
+            let read = |bytes: &[u8], request: usize| {
+                framing::read_get(
+                    &mut Fragmented { bytes, fragment },
+                    6,
+                    &control,
+                    Mode::GithubAsset,
+                    |body| {
+                        let mut result = vec![0; request];
+                        for part in result.chunks_mut(3) {
+                            body.read_exact(part)?;
+                        }
+                        Ok(result)
+                    },
+                )
+            };
+            assert!(matches!(read(wire, 6), Ok(Response::Body(data)) if data == b"abcdef"));
+            for request in [5, 7] {
+                assert_eq!(read(wire, request).err(), Some("https_http_invalid"));
+            }
+            assert_eq!(
+                read(&wire[..wire.len() - 1], 6).err(),
+                Some("https_http_invalid")
+            );
+            assert_eq!(
+                read(&[wire, b"!"].concat(), 6).err(),
+                Some("https_http_invalid")
+            );
+        }
+    }
+}
+
+#[test]
+fn only_the_asset_reports_progress_across_a_github_redirect() {
+    let control = TestControl::new(&|| false);
+    let redirect = b"HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/a\r\nContent-Length: 3\r\n\r\nabc";
+    let read = |mut bytes: &[u8], mode| {
+        framing::read_get::<()>(&mut bytes, 6, &control, mode, |_| {
+            panic!("redirect body reached artifact")
+        })
+    };
+    assert_eq!(
+        read(redirect, Mode::Strict).err(),
+        Some("https_http_rejected")
+    );
+    assert_eq!(
+        read(&redirect[..redirect.len() - 1], Mode::GithubAsset).err(),
+        Some("https_http_invalid")
+    );
+    assert_eq!(
+        read(&[redirect.as_slice(), b"!"].concat(), Mode::GithubAsset).err(),
+        Some("https_http_invalid")
+    );
+    assert!(matches!(
+        read(redirect, Mode::GithubAsset),
+        Ok(Response::Redirect(_))
+    ));
+    let chunked = b"HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+    assert!(matches!(
+        read(chunked, Mode::GithubAsset),
+        Ok(Response::Redirect(_))
+    ));
+    let asset = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef";
+    assert!(matches!(
+        read_response_mode(&mut asset.as_slice(), 6, &control, Mode::GithubMetadata),
+        Ok(Response::Body(_))
+    ));
+    assert_eq!(control.activity.get(), 0);
+    assert!(control.progress.borrow().is_empty());
+
+    assert_eq!(
+        read_response(&mut asset.as_slice(), 6, &control).unwrap(),
+        b"abcdef"
+    );
+    assert_eq!(control.activity.get(), 1);
+    assert_eq!(*control.progress.borrow(), [(6, Some(6))]);
+}
+
+#[test]
+fn fragmentation_uses_the_same_byte_budget_for_streamed_and_collected_bodies() {
+    let control = TestControl::new(&|| false);
+    let mut wire = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    const COUNT: usize = 4097;
+    for _ in 0..COUNT {
+        wire.extend_from_slice(b"1\r\nx\r\n");
+    }
+    wire.extend_from_slice(b"0\r\n\r\n");
+    let result = framing::read_get(
+        &mut wire.as_slice(),
+        COUNT,
+        &control,
+        Mode::GithubAsset,
+        |body| {
+            let mut data = [0; COUNT];
+            body.read_exact(&mut data)?;
+            Ok(data)
+        },
+    );
+    assert!(matches!(result, Ok(Response::Body(data)) if data == [b'x'; COUNT]));
+    assert_eq!(control.activity.get(), COUNT);
+    assert_eq!(control.progress.borrow().last(), Some(&(COUNT, None)));
+    assert_eq!(
+        read_body(&mut wire.as_slice(), COUNT, &control, |_| Ok(()))
+            .unwrap()
+            .as_slice(),
+        &[b'x'; COUNT],
+    );
+    assert_eq!(
+        read_body(&mut wire.as_slice(), COUNT - 1, &control, |_| Ok(())).err(),
+        Some("https_download_too_large")
+    );
+    assert_eq!(control.activity.get(), COUNT);
+}
+
+#[test]
 fn small_chunks_share_transport_reads_and_validate_buffered_eof() {
     struct CountReads<'a> {
         input: &'a [u8],
@@ -149,7 +270,7 @@ fn github_only_chunk_framing_and_single_redirect_are_bounded_and_strict_callers_
     );
 }
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     net::TcpListener,
     sync::{
         Arc,
@@ -160,6 +281,8 @@ use std::{
 struct TestControl<'a> {
     deadline: Instant,
     cancelled: &'a dyn Fn() -> bool,
+    activity: Cell<usize>,
+    progress: RefCell<Vec<(usize, Option<usize>)>>,
 }
 impl<'a> TestControl<'a> {
     fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
@@ -169,12 +292,19 @@ impl<'a> TestControl<'a> {
         Self {
             deadline,
             cancelled,
+            activity: Cell::new(0),
+            progress: RefCell::default(),
         }
     }
 }
 impl Control for TestControl<'_> {
     fn deadline(&self) -> Instant {
         self.deadline
+    }
+    fn body_progress(&self, received: usize, total: Option<usize>) -> Result<(), &'static str> {
+        self.activity.set(self.activity.get() + 1);
+        self.progress.borrow_mut().push((received, total));
+        Ok(())
     }
     fn check(&self) -> Result<(), &'static str> {
         if (self.cancelled)() {

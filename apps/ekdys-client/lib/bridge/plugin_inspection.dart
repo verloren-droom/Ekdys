@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../bounded_json.dart';
 import '../display_text.dart';
-import '../plugin_package.dart';
 import '../sha256.dart';
 import '../platform/bundled_cli_command.dart';
 import '../platform/cli_launcher.dart';
@@ -101,10 +100,7 @@ PluginInspection parsePluginInspection(Object? value, {required bool archive}) {
       }
       when report.length == (archive ? 7 : 6) &&
           bytes > 0 &&
-          bytes <=
-              maxPluginManifestBytes +
-                  maxPluginSourceBytes +
-                  maxPluginResourcesBytes &&
+          bytes <= maxPluginStorageBytes &&
           (labels == null || label is String) &&
           isPluginName(name) &&
           isPluginVersion(version) &&

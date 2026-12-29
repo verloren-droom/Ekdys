@@ -496,7 +496,7 @@ fn installed_desktop_worker_switches_profiles_and_cancels_before_delivery() {
                     serve(
                         listener.try_clone().unwrap(),
                         pki,
-                        b"ekdys-account-devices/2",
+                        ekdys_peer::account::live::ALPN,
                         |session| {
                             authenticate_subject(
                                 session,
@@ -672,7 +672,7 @@ fn public_password_login(
                 serve(
                     listener.try_clone()?,
                     &pki,
-                    b"ekdys-account-devices/2",
+                    ekdys_peer::account::live::ALPN,
                     |session| {
                         let selected = authenticate_subject(
                             session,
@@ -680,23 +680,29 @@ fn public_password_login(
                             |bytes| assert_eq!(bytes, *credential),
                             password::identity,
                         )?;
-                        assert_eq!(&*read_peer_frame(session)?, &[1, 1]);
-                        let mut identity = vec![1, 1];
+                        let command = |seq: u64, opcode: u8| {
+                            let mut prefix = vec![opcode];
+                            prefix.extend_from_slice(&seq.to_be_bytes());
+                            prefix
+                        };
+                        assert_eq!(&*read_peer_frame(session)?, &command(1, 1));
+                        let mut identity = command(1, 1);
                         identity.extend_from_slice(&password::identity(&selected).unwrap());
                         send_peer_frame(session, &identity)?;
-                        let mut presence = [2, presence::COMMAND].to_vec();
+                        let mut presence = command(2, presence::COMMAND);
                         assert_eq!(&*read_peer_frame(session)?, presence.as_slice());
                         assert_eq!(&*read_peer_frame(session)?, b"null");
                         presence.extend_from_slice(DEVICE_LISTING.as_bytes());
                         send_peer_frame(session, &presence)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[3, presence::CONNECTION]);
+                        assert_eq!(&*read_peer_frame(session)?, &command(3, presence::CONNECTION));
                         assert_eq!(&*read_peer_frame(session)?, br#"{"action":"status"}"#);
-                        let mut connection = vec![3, presence::CONNECTION];
+                        let mut connection = command(3, presence::CONNECTION);
                         connection.extend_from_slice(b"null");
                         send_peer_frame(session, &connection)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[4, account_profile_wire::READ]);
+                        assert_eq!(&*read_peer_frame(session)?, &command(4, account_profile_wire::READ));
                         let mailbox = b"member@example.test";
-                        let mut profile = vec![4, account_profile_wire::READ, 1, 1, mailbox.len() as u8];
+                        let mut profile = command(4, account_profile_wire::READ);
+                        profile.extend_from_slice(&[1, 1, mailbox.len() as u8]);
                         profile.extend_from_slice(mailbox);
                         profile.extend_from_slice(b"Member");
                         send_peer_frame(session, &profile)?;
@@ -707,31 +713,31 @@ fn public_password_login(
                         for chunk in pixels.chunks(4096) {
                             send_peer_frame(session, chunk)?;
                         }
-                        assert_eq!(&*read_peer_frame(session)?, &[5, account_profile_wire::WRITE_NICKNAME]);
+                        assert_eq!(&*read_peer_frame(session)?, &command(5, account_profile_wire::WRITE_NICKNAME));
                         assert_eq!(&*read_peer_frame(session)?, b"\x03New");
-                        send_peer_frame(session, &[5, account_profile_wire::WRITE_NICKNAME, 1])?;
-                        assert_eq!(&*read_peer_frame(session)?, &[6, avatar::WRITE]);
+                        send_peer_frame(session, &[command(5, account_profile_wire::WRITE_NICKNAME), vec![1]].concat())?;
+                        assert_eq!(&*read_peer_frame(session)?, &command(6, avatar::WRITE));
                         assert_eq!(&*read_peer_frame(session)?, &(pixels.len() as u32).to_be_bytes());
                         for chunk in pixels.chunks(4096) {
                             assert_eq!(&*read_peer_frame(session)?, chunk);
                         }
-                        send_peer_frame(session, &[6, avatar::WRITE, 2])?;
-                        assert_eq!(&*read_peer_frame(session)?, &[7, account_profile_wire::WITHDRAW_AVATAR]);
+                        send_peer_frame(session, &[command(6, avatar::WRITE), vec![2]].concat())?;
+                        assert_eq!(&*read_peer_frame(session)?, &command(7, account_profile_wire::WITHDRAW_AVATAR));
                         assert_eq!(&*read_peer_frame(session)?, &[8; 16]);
-                        send_peer_frame(session, &[7, account_profile_wire::WITHDRAW_AVATAR, 1])?;
-                        let poll = [8, announcement::READ];
+                        send_peer_frame(session, &[command(7, account_profile_wire::WITHDRAW_AVATAR), vec![1]].concat())?;
+                        let poll = command(8, announcement::READ);
                         assert_eq!(&*read_peer_frame(session)?, &poll);
                         assert_eq!(&*read_peer_frame(session)?, br#"{"ack":null,"showing":null}"#);
                         let mut notice = poll.to_vec();
                         notice.extend_from_slice(&announcement_fixture().to_string().into_bytes());
                         send_peer_frame(session, &notice)?;
-                        assert_eq!(&*read_peer_frame(session)?, &[9, rotation::REPLACE]);
+                        assert_eq!(&*read_peer_frame(session)?, &command(9, rotation::REPLACE));
                         let mut replacement = PASSWORD.as_bytes().to_vec();
                         replacement.extend_from_slice(b"\x01new-Passphrase");
                         assert_eq!(&*read_peer_frame(session)?, &replacement);
                         send_peer_frame(session, &[0])?;
-                        assert_eq!(&*read_peer_frame(session)?, &[10, 2]);
-                        send_peer_frame(session, &[10, 2])?;
+                        assert_eq!(&*read_peer_frame(session)?, &command(10, 2));
+                        send_peer_frame(session, &command(10, 2))?;
                         session.conn.send_close_notify();
                         session.flush()?;
                         assert_eq!(session.read(&mut [0; 1])?, 0);

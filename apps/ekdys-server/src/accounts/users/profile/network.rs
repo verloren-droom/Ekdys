@@ -1,11 +1,7 @@
 //! The directory owns the encrypted deployment policy. Only a new socket consults it.
+use super::policy::PolicyRecord;
 use super::*;
 use ekdys_peer::admission::{Admission, Change, Settings};
-use nix::{
-    errno::Errno,
-    fcntl::AtFlags,
-    sys::stat::{Mode, SFlag, fstatat, mkdirat},
-};
 use serde_json::{Value, json};
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Settings, &'static str> {
@@ -17,65 +13,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Settings, &'static str> {
     Ok(settings)
 }
 
-struct PolicyRecord {
-    record: Record,
-    marker: String,
-}
-
-impl PolicyRecord {
-    fn new(profiles: &Profiles<'_>) -> Result<Self, &'static str> {
-        let record = profiles.record("", Field::Network)?;
-        let marker = format!("network-policy-{}.configured", encode_hex(&record.binding));
-        Ok(Self { record, marker })
-    }
-
-    // A durable marker records the first successful policy publication.
-    // A missing ciphertext after that point must never restore permissive defaults.
-    fn unpublished(&self) -> Result<(), &'static str> {
-        match fstatat(
-            &self.record.target.directory,
-            self.marker.as_str(),
-            AtFlags::AT_SYMLINK_NOFOLLOW,
-        ) {
-            Err(Errno::ENOENT) => Ok(()),
-            _ => Err("network_policy_unavailable"),
-        }
-    }
-
-    fn confirm_publication(&self) -> Result<(), &'static str> {
-        let directory = &self.record.target.directory;
-        match mkdirat(directory, self.marker.as_str(), Mode::S_IRWXU) {
-            Ok(()) => (),
-            Err(Errno::EEXIST) => {
-                let entry = fstatat(
-                    directory,
-                    self.marker.as_str(),
-                    AtFlags::AT_SYMLINK_NOFOLLOW,
-                )
-                .map_err(|_| "network_policy_unknown")?;
-                if SFlag::from_bits_truncate(entry.st_mode) & SFlag::S_IFMT != SFlag::S_IFDIR {
-                    return Err("network_policy_unknown");
-                }
-            }
-            Err(_) => return Err("network_policy_unknown"),
-        }
-        directory.sync_all().map_err(|_| "network_policy_unknown")
-    }
-
-    fn load(&self) -> Result<Settings, &'static str> {
-        match self.record.target.read_optional()? {
-            Some((_, ciphertext)) => decode(&self.record.decrypt(&ciphertext)?),
-            None => {
-                self.unpublished()?;
-                Ok(Settings::default())
-            }
-        }
-    }
-}
-
 impl UserDirectory {
     pub fn connection_admission(&self) -> Result<Admission, &'static str> {
-        let policy = PolicyRecord::new(&Profiles::from(self.active()?))?;
+        let policy = PolicyRecord::new(&Profiles::from(self.active()?), Field::Network)?;
         let mut previous = None;
         let mut revision = 0;
         let mut rules = Arc::new(ekdys_peer::admission::Rules::default());
@@ -105,7 +45,7 @@ impl Profiles<'_> {
         change: &Change,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
-        let policy = PolicyRecord::new(self)?;
+        let policy = PolicyRecord::new(self, Field::Network)?;
         let scope = encode_hex(&policy.record.binding);
         let receipt = |settings: &Settings| json!({"scope":scope, "revision":settings.revision,"rules":settings.rules});
         let Change::Set {
@@ -114,7 +54,7 @@ impl Profiles<'_> {
             rules,
         } = change
         else {
-            return Ok(receipt(&policy.load()?));
+            return Ok(receipt(&policy.load(decode)?));
         };
         rules.validate()?;
         if expected != &scope {
@@ -125,7 +65,7 @@ impl Profiles<'_> {
             &policy.record.target.directory,
             "network-policy-write.lock",
             || {
-                let existing = policy.load()?;
+                let existing = policy.load(decode)?;
                 if existing.revision != *revision {
                     return Err("network_policy_changed");
                 }
@@ -206,7 +146,7 @@ mod tests {
         let record = profiles.record("", Field::Network).unwrap();
         // A first publication may have committed its ciphertext before its
         // marker was durable. Explicit confirmation must finish that step.
-        let marker = PolicyRecord::new(&profiles).unwrap().marker;
+        let marker = PolicyRecord::new(&profiles, Field::Network).unwrap().marker;
         std::fs::remove_dir(profiles.path.with_file_name(&marker)).unwrap();
         let Change::Set { scope, rules, .. } = save else {
             unreachable!()

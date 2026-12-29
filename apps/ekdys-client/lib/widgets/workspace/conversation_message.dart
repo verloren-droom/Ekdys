@@ -157,7 +157,7 @@ class ConversationMessage extends StatelessWidget {
     final image = attachmentPreview?.image;
     final text = attachmentPreview?.text;
     final media = attachmentPreview?.media;
-    final mediaFormat = attachmentMediaFormat(name ?? '');
+    final mediaFormat = localMediaFormat(name ?? '');
     final hasContent = _hasAttachmentContent;
     final expanded = attachmentPreview != null;
     final action = menuAction;

@@ -1,11 +1,7 @@
-import { displayTitle, MAX_WIDGET_ATTACHMENT_COUNT, type JsonValue } from "@ekdys/plugin-sdk";
+import { isDisplayTitle, MAX_WIDGET_ATTACHMENT_COUNT, SMALL_WIDGET_ATTACHMENT_BYTES, type JsonValue } from "@ekdys/plugin-sdk";
 import { MAX_MESSAGES } from "./limits.js";
 
-export {
-  MAX_WIDGET_ATTACHMENT_COUNT as MAX_ATTACHMENT_COUNT,
-  SMALL_WIDGET_ATTACHMENT_BYTES as SMALL_ATTACHMENT_BYTES,
-  attachmentPartCount, isAttachmentPart,
-} from "@ekdys/plugin-sdk";
+export { MAX_WIDGET_ATTACHMENT_COUNT as MAX_ATTACHMENT_COUNT };
 export const ATTACHMENT_MESSAGE = "Attachment";
 export const attachmentFormats = ["png", "txt", "csv", "json", "m4a", "mp4", "pdf", "jpeg"] as const;
 export type AttachmentFormat = typeof attachmentFormats[number];
@@ -24,7 +20,7 @@ export function formatsFromMask(mask: unknown): AttachmentFormat[] | null {
 export type AttachmentFile = { bytes: number; sha256: string; name?: string };
 export type AttachmentReference = AttachmentFile & { slot: number; batchSlot?: number; paged?: true | 8 };
 
-export function isAttachmentSha256(value: unknown): value is string {
+function isAttachmentSha256(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 }
 
@@ -32,8 +28,8 @@ export function isAttachmentFormat(value: unknown): value is AttachmentFormat {
   return attachmentFormats.some(format => value === format);
 }
 
-export function isAttachmentName(value: unknown): value is string {
-  if (!displayTitle(value, 64) || typeof value !== "string" || value !== value.trim() ||
+function isAttachmentName(value: unknown): value is string {
+  if (!isDisplayTitle(value, 64) || typeof value !== "string" || value !== value.trim() ||
       value.startsWith(".") || /[\\/:*?"<>|\p{Cf}]/u.test(value)) return false;
   return value.includes(".") && isAttachmentFormat(canonicalExtension(value));
 }
@@ -54,6 +50,11 @@ export function parseAttachmentFile(input: JsonValue | undefined): AttachmentFil
       typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1 ||
       !isAttachmentSha256(sha256) || (name !== undefined && !isAttachmentName(name))) return null;
   return { bytes, sha256, ...(name === undefined ? {} : { name }) };
+}
+
+export function parseSmallAttachmentFile(input: JsonValue | undefined): AttachmentFile | null {
+  const file = parseAttachmentFile(input);
+  return file && file.bytes <= SMALL_WIDGET_ATTACHMENT_BYTES ? file : null;
 }
 
 export function parseAttachmentReference(input: JsonValue | undefined): AttachmentReference | null {

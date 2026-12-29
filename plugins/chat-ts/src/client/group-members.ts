@@ -1,7 +1,7 @@
 import { MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES } from "../shared/limits.js";
 import { type Messages } from "./i18n/messages.js";
 import { accountName, accountRoleLabel } from "./account-name.js";
-import { displayTitle, parseJsonValue, type WidgetInput, type WidgetText, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
+import { isDisplayTitle, parseJsonValue, type WidgetInput, type WidgetText, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { canManageMember, isAssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
 import { contactId } from "./contact-id.js";
 
@@ -38,7 +38,7 @@ const labels = {
 
 export function parseGroupDetails(value: JsonValue, caller: string): GroupDetails | null {
   if (!value || typeof value !== "object" || Array.isArray(value) || value.status !== "member" ||
-      !displayTitle(value.name, MAX_GROUP_NAME_BYTES) || !groupRole(value.role) || !Array.isArray(value.members) ||
+      !isDisplayTitle(value.name, MAX_GROUP_NAME_BYTES) || !groupRole(value.role) || !Array.isArray(value.members) ||
       value.members.length < 1 || value.members.length > MAX_GROUP_MEMBERS) return null;
   const members: GroupMember[] = [];
   const ids = new Set<string>();

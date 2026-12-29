@@ -1,5 +1,5 @@
-import { parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
-import { attachmentPartCount, isAttachmentPart, isAttachmentSha256, isAttachmentName, SMALL_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, type AttachmentFile } from "../shared/attachments.js";
+import { attachments, parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
+import { MAX_ATTACHMENT_COUNT, parseSmallAttachmentFile, type AttachmentFile } from "../shared/attachments.js";
 import { exact, identifier, invalid, object, positiveSequence, type Fields } from "./records.js";
 
 type RecordInput = NonNullable<DataInput["record"]>;
@@ -15,13 +15,10 @@ export function attachmentKey(conversation: string, slot: number) {
     : `attachment:${BigInt("0x" + conversation).toString(36)}:${slot}`;
 }
 
-function storedFile(raw: Fields): StoredFile {
-  const { bytes, parts, sha256, name } = raw;
-  if (!exact(raw, "bytes", "parts", "sha256", ...(name === undefined ? [] : ["name"])) ||
-      !isAttachmentSha256(sha256) || !positiveSequence(bytes, SMALL_ATTACHMENT_BYTES) ||
-      (name !== undefined && !isAttachmentName(name)) || !Array.isArray(parts) || parts.length < 1 ||
-      parts.length > attachmentPartCount(bytes) || !parts.every((part, index) => isAttachmentPart(part, bytes, index))) invalid();
-  return { bytes, parts: parts as string[], sha256, ...(name === undefined ? {} : { name }) };
+function storedFile({ parts, ...metadata }: Fields): StoredFile {
+  const file = parseSmallAttachmentFile(metadata);
+  if (!file || !Array.isArray(parts) || parts.length === 0) invalid();
+  return { ...file, parts: attachments.validatePage(parts, { bytes: file.bytes, part: 0 }) };
 }
 
 export function storedAttachment(record: RecordInput): StoredAttachment | null {
@@ -32,11 +29,16 @@ export function storedAttachment(record: RecordInput): StoredAttachment | null {
   if (!identifier(sender) || !identifier(token) || !positiveSequence(startedAt)) invalid();
   const first = { sender, token, startedAt, ...storedFile(file) };
   if (batch === undefined) return first;
-  const { count, files } = object(batch);
-  if (!exact(object(batch), "count", "files") || !positiveSequence(count, MAX_ATTACHMENT_COUNT) ||
+  const group = object(batch);
+  const { count, files } = group;
+  if (!exact(group, "count", "files") || !positiveSequence(count, MAX_ATTACHMENT_COUNT) ||
       count < 2 || !Array.isArray(files) || files.length >= count) invalid();
-  const more = files.map(file => storedFile(object(file)));
-  if ([first, ...more].slice(0, -1).some(file => file.parts.length !== attachmentPartCount(file.bytes))) invalid();
+  const more: StoredFile[] = [];
+  for (const entry of files) {
+    const previous = more.at(-1) ?? first;
+    if (previous.parts.length !== attachments.partCount(previous.bytes)) invalid();
+    more.push(storedFile(object(entry)));
+  }
   return { ...first, batch: { count, files: more } };
 }
 

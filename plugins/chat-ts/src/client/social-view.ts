@@ -1,6 +1,6 @@
 import {
-  localizeWidget, type MessageKey, type WidgetInput, type WidgetNavigation,
-  type WidgetSnapshot, type WidgetText, type WidgetView,
+  widgets, type MessageKey, type WidgetInput, type WidgetNavigation, type WidgetFrame, type WidgetText,
+  type WidgetView,
 } from "@ekdys/plugin-sdk";
 import { MAX_GROUP_NAME_BYTES } from "../shared/limits.js";
 import { accountName } from "./account-name.js";
@@ -13,9 +13,9 @@ import { i18n, type Messages } from "./i18n/messages.js";
 
 type Text = WidgetText<Messages>;
 
-export function offline(input: WidgetInput): WidgetSnapshot {
+export function offline(input: WidgetInput): WidgetFrame {
   if (input.event !== null) throw new Error("chat_login_required");
-  const view = localizeWidget(i18n, text => ({
+  const view = widgets.localize(i18n, text => ({
     text: text("text", "unavailable"), trayLabel: text("trayLabel", "title"),
     layout: "conversation", actions: [],
     navigation: {
@@ -24,7 +24,7 @@ export function offline(input: WidgetInput): WidgetSnapshot {
       selected: null, items: [], toolbarActions: [], recentFirst: true,
     },
   }));
-  return { widgetVersion: 1, state: null, view };
+  return { state: null, view };
 }
 
 function groupForm(form: GroupForm, text: Text): WidgetView {
@@ -100,10 +100,10 @@ function searchForm(form: SearchForm, text: Text): WidgetView {
   };
 }
 
-export function formView(state: Form): WidgetSnapshot {
-  const view = localizeWidget(i18n, text =>
+export function formView(state: Form): WidgetFrame {
+  const view = widgets.localize(i18n, text =>
     state.page === createGroup ? groupForm(state, text) : searchForm(state, text));
-  return { widgetVersion: 1, state, view };
+  return { state, view };
 }
 
 function contactView(contact: Contact, text: Text): WidgetView {
@@ -151,8 +151,8 @@ function requestView(state: Requests, text: Text): WidgetView {
   };
 }
 
-export function resultView(state: Requests | Contact): WidgetSnapshot {
-  const view = localizeWidget(i18n, text =>
+export function resultView(state: Requests | Contact): WidgetFrame {
+  const view = widgets.localize(i18n, text =>
     state.kind === "requests" ? requestView(state, text) : contactView(state, text));
-  return { widgetVersion: 1, state, view };
+  return { state, view };
 }

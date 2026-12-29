@@ -1,31 +1,43 @@
 /** Plugin declarations and validation; the host remains the authorization authority. */
 import type { JsonValue } from "./json.js";
+import { load, size } from "./resources.js";
+
+export * as widgets from "./widgets.js";
+export * as attachments from "./attachments.js";
+export * as storage from "./storage.js";
+export * as events from "./events.js";
+export * as peers from "./peers.js";
+export * as clipboard from "./clipboard-api.js";
+export * as media from "./media-api.js";
+export * as plugins from "./plugins.js";
+export * as locales from "./locale.js";
+export type { RecordTransferOptions } from "./transfer.js";
 export type { InputSelection } from "./event-input.js";
-export { resources, type PluginResources } from "./resources.js";
+export type { ResourceLoadOptions } from "./resources.js";
+
+/** Read a resource or byte range, optionally decoded as strict UTF-8. */
+export const resources = { load, size } as const;
+export type PluginResources = typeof resources;
+
 export {
-  createMediaPreview, parseMediaPreview, MediaValidationError,
-  type MediaPreview, type MediaHandler, type MediaProfile,
+  MediaValidationError,
+  type MediaPlayer, type MediaPreviewOptions, type MediaPreview, type MediaHandler, type MediaProfile,
 } from "./media.js";
 export {
-  createEventClient, EventCallError,
+  EventCallError,
   type EventRoute, type EventInputRequest, type EventReceipt, type EventTransport,
 } from "./event-client.js";
 
 export {
-  MAX_PEER_BYTES, PeerError, createPeerClient, createWorkerPeerClient, createPeerRequest,
-  parsePeerRequest, validatePeerRequest, decodePeerRequest, parsePeerResult,
-  type PeerRequest, type PeerOptions, type PeerClient, type PeerExchange, type WorkerPeerExchange,
+  MAX_PEER_BYTES, PeerError, type PeerRequest, type PeerOptions, type PeerClient, type PeerExchange,
+  type WorkerPeerOptions, type WorkerPeerExchange,
 } from "./peer.js";
 
 export {
   MAX_CLIPBOARD_TEXT_BYTES,
   ClipboardValidationError,
   ClipboardError,
-  createClipboardClient,
-  createClipboardRead,
-  createClipboardWrite,
-  parseClipboardRequest,
-  parseClipboardResult,
+  type ClipboardRequestOptions,
   type ClipboardRequest,
   type ClipboardResult,
   type ClipboardClient,
@@ -44,13 +56,10 @@ export {
   API_VERSION,
   MANIFEST_VERSION,
   MAX_MANIFEST_BYTES,
-  MAX_PLUGIN_RESOURCES,
-  MAX_RESOURCE_BYTES,
-  MAX_RESOURCES_BYTES,
+  RESOURCE_BLOCK_BYTES,
   CAPABILITIES,
   DEVICE_OPERATIONS,
   type DeviceOperation,
-  parseManifest,
   type Capability,
   type PermissionRequest,
   type PluginDependency,
@@ -58,7 +67,6 @@ export {
   type PluginResource,
 } from "./manifest.js";
 export {
-  createPluginApiRequest,
   type PluginApiExport,
   type PluginApiField,
   type PluginApiFields,
@@ -70,24 +78,21 @@ export {
 } from "./plugin-api.js";
 export {
   MAX_CONTRIBUTIONS,
-  createExtensionHandler,
   type PluginContribution,
   type ExtensionRegistration,
 } from "./contribution.js";
-export { displayTitle, utf8Bytes, validUnicode } from "./validation.js";
-export { isLocaleTag, matchLocale, type Localization } from "./locale.js";
-export { localizeWidget, type MessageKey, type WidgetMessage, type WidgetText, type WidgetTextField } from "./widget-text.js";
+export { displayTitle as isDisplayTitle, utf8Bytes, validUnicode as isValidUnicode } from "./validation.js";
+export type { Localization } from "./locale.js";
+export { type MessageKey, type WidgetMessage, type WidgetText, type WidgetTextField } from "./widget-text.js";
 
 export {
+  type WidgetAttachmentItem,
+  type AttachmentPosition,
+  type AttachmentPageOptions,
   WIDGET_ATTACHMENT_PART_CHARS,
   MAX_WIDGET_ATTACHMENT_COUNT,
   SMALL_WIDGET_ATTACHMENT_BYTES,
   WIDGET_ATTACHMENT_PAGE_PARTS,
-  attachmentPageParts,
-  attachmentPartCount,
-  isAttachmentPart,
-  parseAttachmentPage,
-  validateAttachmentPageParts,
 } from "./attachment.js";
 export {
   WIDGET_VERSION,
@@ -95,7 +100,6 @@ export {
   MAX_WIDGET_LIST_VIEW_BYTES,
   type WidgetAttachments,
   WidgetValidationError,
-  parseWidgetSnapshot,
   type WidgetAction,
   type WidgetActionIcon,
   type WidgetTextInput,
@@ -111,17 +115,14 @@ export {
   type WidgetSetting,
   type WidgetDialog,
   type WidgetSnapshot,
+  type WidgetOutput,
+  type WidgetFrame,
   type WidgetInput,
   type DeviceResult,
   type WidgetHandler,
 } from "./widget.js";
 export {
   EventValidationError,
-  parseEventView,
-  createEventPublication,
-  createEventLookup,
-  parsePublishedEvent,
-  parseEventResult,
   type EventView,
   type AppEvent,
   type AppInput,
@@ -131,6 +132,7 @@ export {
   type ExtensionInvocation,
   type ExtensionHandler,
   type EventKey,
+  type EventRequestOptions,
   type EventPublicationRequest,
   type EventLookupRequest,
   type EventPublicationInput,
@@ -143,10 +145,6 @@ export {
   MAX_RECORD_BYTES,
   MAX_RECORD_RANGE_BYTES,
   DataValidationError,
-  createDataRequest,
-  parseStorageAction,
-  parseDataResult,
-  parseRecordRangeResult,
   type DataRequest,
   type DataInput,
   type DataRevision,
@@ -161,25 +159,18 @@ export {
 } from "./data.js";
 export {
   RecordDownloadError,
-  downloadRecord,
   type RecordRangeRequest,
   type RecordRangeExchange,
   type RecordDownload,
-  type RecordDownloadOptions,
 } from "./record-download.js";
 export {
   MAX_RECORD_UPLOAD_CHUNK_BYTES,
   RecordUploadValidationError,
   RecordUploadError,
-  createRecordUploadBeginRequest,
-  createRecordUploadAppendRequest,
-  createRecordUploadCancelRequest,
-  parseRecordUploadResult,
-  uploadRecord,
   type RecordUploadRequest,
   type RecordUploadExchange,
   type RecordUpload,
-  type RecordUploadOptions,
+  type UploadRequestOptions,
   type RecordUploadResult,
 } from "./record-upload.js";
 

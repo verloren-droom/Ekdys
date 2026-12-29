@@ -50,7 +50,7 @@ void FlutterWindow::RegisterClientServices(flutter::BinaryMessenger* messenger) 
   account_ = std::make_unique<AccountWindow>(GetHandle(), messenger);
   keyboard_ = std::make_unique<KeyboardPresence>(GetHandle(), messenger);
   media_ = std::make_unique<LocalMedia>(Engine(), messenger);
-  tray_ = std::make_unique<DesktopTray>(GetHandle(), messenger);
+  tray_ = std::make_shared<DesktopTray>(GetHandle(), messenger);
   devices_ = RegisterDeviceAccess(*workspaces_, *tray_, messenger);
   client_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -164,7 +164,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (account_ && account_->HandleMessage(message)) return 0;
   if (review_document_.HandleMessage(message)) return 0;
-  if (tray_ && tray_->HandleMessage(message, lparam)) return 0;
+  if (tray_ && tray_->HandleMessage(message, wparam, lparam)) return 0;
   if (plugin_runtime_ && plugin_runtime_->HandleMessage(message)) return 0;
   if (workspaces_) {
     if (message == WM_SHOWWINDOW) workspaces_->SetVisible(wparam != 0);

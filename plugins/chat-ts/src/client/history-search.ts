@@ -1,5 +1,5 @@
 import { i18n } from "./i18n/messages.js";
-import { localizeWidget, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
+import { widgets, type WidgetView, type JsonValue } from "@ekdys/plugin-sdk";
 import { MAX_QUERY_BYTES, MESSAGE_PAGE_SIZE } from "../shared/limits.js";
 
 export type SearchState = { query: string; before: number | null; matches: { sequence: number; text: string }[] };
@@ -41,7 +41,7 @@ export function searchView(page: SearchState): WidgetView {
     id: "m" + match.sequence, label: "#" + match.sequence,
     detail: preview(match.text),
   }));
-  return localizeWidget(i18n, text => {
+  return widgets.localize(i18n, text => {
     if (page.before !== null) rows.push(text.entry("more", "moreMatches"));
     return {
       text: "",

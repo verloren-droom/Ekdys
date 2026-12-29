@@ -17,6 +17,7 @@ import '../server/server_settings_row.dart';
 import 'device_visibility.dart';
 import 'keyboard_shortcuts_panel.dart';
 import 'launch_at_login_row.dart';
+import 'polling_settings.dart';
 import 'settings_action_button.dart';
 import 'settings_row.dart';
 import 'settings_select.dart';
@@ -155,6 +156,8 @@ class SettingsPanel extends StatelessWidget {
             ),
           ),
           LaunchAtLoginRow(strings: s),
+          const Divider(height: 1),
+          PollingSettingsRow(strings: s, preferences: preferences),
           if (keyboard case final presence?)
             KeyboardShortcutsPanel(
               strings: s,

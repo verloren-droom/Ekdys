@@ -1,3 +1,5 @@
+import 'package:ekdys_client/plugin_package.dart';
+
 import 'dart:convert';
 
 import 'package:ekdys_client/account/account_capability.dart';
@@ -33,6 +35,7 @@ class TestServerRuntime extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -107,6 +110,7 @@ class TestServerBundleRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) {

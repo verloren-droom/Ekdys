@@ -259,13 +259,14 @@ impl Engine {
         control: Option<&RequestControl<'_>>,
     ) -> Result<DataResult, &'static str> {
         Self::check_request(control)?;
-        let current = || {
-            if let Some(control) = control {
-                control.check_commit()?;
-            }
+        let validate = || {
             self.host
                 .validate_call(&self.app.manifest().name, &ticket, Capability::AppHandle)
                 .map_err(|error| error.code())
+        };
+        let current = || {
+            control.map_or(Ok(()), RequestControl::check_commit)?;
+            validate()
         };
         let outcome = match action {
             StorageAction::ReadTemporary { record } => self.temporary.read(
@@ -285,7 +286,10 @@ impl Engine {
                 subject,
                 record,
                 (expected, &value),
-                current,
+                || {
+                    control.map_or(Ok(()), RequestControl::check_data_write)?;
+                    validate()
+                },
             )?,
             #[cfg(feature = "sqlcipher")]
             StorageAction::WriteUpload { .. } | StorageAction::Transform { .. } => {
@@ -344,7 +348,7 @@ impl Engine {
                     &self.host,
                     &self.app.manifest().name,
                     &ticket,
-                    || control.map_or(Ok(()), RequestControl::check_commit),
+                    control,
                 )?;
                 Outcome::Committed {
                     operation: "write",
@@ -436,12 +440,14 @@ fn commit_write(
     host: &ekdys_core::Host,
     application: &str,
     ticket: &CallTicket,
-    current: impl FnOnce() -> Result<(), &'static str>,
+    control: Option<&RequestControl<'_>>,
 ) -> Result<u64, &'static str> {
-    let authorized = current().and_then(|()| {
-        host.validate_call(application, ticket, Capability::AppHandle)
-            .map_err(|error| error.code())
-    });
+    let authorized = control
+        .map_or(Ok(()), RequestControl::check_data_write)
+        .and_then(|()| {
+            host.validate_call(application, ticket, Capability::AppHandle)
+                .map_err(|error| error.code())
+        });
     if let Err(code) = authorized {
         pending.cancel()?;
         return Err(code);

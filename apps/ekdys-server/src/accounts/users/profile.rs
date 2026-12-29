@@ -2,12 +2,15 @@
 use super::*;
 mod moderation;
 mod network;
+mod policy;
+mod runtime;
 use ekdys_peer::{
     Conversation,
     account::{
         avatar,
         plugins::{DELETED_ACCOUNT_IDS, MAX_ACCOUNT_PROJECTION_REFS},
         profile,
+        session::CommandHeader,
     },
 };
 pub(super) use moderation::Profiles;
@@ -28,12 +31,14 @@ enum Field {
     Nickname,
     Policy,
     FileTransfer,
+    Runtime,
     Network,
 }
 
 impl Field {
     fn domain(self) -> &'static [u8] {
         match self {
+            Self::Runtime => b"Ekdys server runtime policy\0\x01",
             Self::Network => b"Ekdys server network policy\0\x01",
             Self::FileTransfer => b"Ekdys server file transfer policy\0\x01",
             Self::Avatar => b"Ekdys account avatar\0\x01",
@@ -45,6 +50,7 @@ impl Field {
     fn validate(self, data: &[u8]) -> Result<(), &'static str> {
         match self {
             Self::Avatar => moderation::Portrait::parse(data).map(|_| ()),
+            Self::Runtime => runtime::decode(data).map(|_| ()),
             Self::Network => network::decode(data).map(|_| ()),
             Self::FileTransfer => moderation::TransferSettings::decode(data).map(|_| ()),
             Self::Policy => moderation::Policy::decode(data).map(|_| ()),
@@ -430,7 +436,7 @@ pub(super) fn project_profiles(
 pub(super) fn deliver(
     active: &Active,
     subject: &UserIdentity,
-    command: [u8; 2],
+    command: CommandHeader,
     conversation: &mut Conversation<'_, '_>,
     current: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
@@ -441,7 +447,7 @@ pub(super) fn deliver(
         .unwrap_or_default();
     let portrait = moderation::Portrait::parse(&raw)?;
     let pixels = (!portrait.published.is_empty()).then_some(portrait.published);
-    let mailbox = if command[1] == profile::READ {
+    let mailbox = if command.opcode() == profile::READ {
         let id = subject
             .id()
             .strip_prefix("user:")
@@ -460,9 +466,13 @@ pub(super) fn deliver(
         None
     };
     let mut reply = Zeroizing::new(Vec::with_capacity(
-        4 + mailbox.map_or(0, |value| 1 + value.len()) + profile::MAX_NICKNAME_BYTES,
+        command.bytes().len()
+            + 2
+            + mailbox.map_or(0, |value| 1 + value.len())
+            + profile::MAX_NICKNAME_BYTES,
     ));
-    reply.extend_from_slice(&[command[0], command[1], 1, u8::from(pixels.is_some())]);
+    reply.extend_from_slice(command.bytes());
+    reply.extend_from_slice(&[1, u8::from(pixels.is_some())]);
     if let Some(mailbox) = mailbox {
         reply.push(u8::try_from(mailbox.len()).map_err(|_| "account_profile_invalid")?);
         reply.extend_from_slice(mailbox);
@@ -470,7 +480,7 @@ pub(super) fn deliver(
     reply.extend_from_slice(nickname.as_bytes());
     current()?;
     conversation.send(&reply)?;
-    if command[1] == profile::READ {
+    if command.opcode() == profile::READ {
         let status = moderation::status(&portrait, names.as_deref().map_or(&[], Vec::as_slice))?;
         let frame = serde_json::to_vec(&status).map_err(|_| "account_profile_invalid")?;
         current()?;
@@ -486,13 +496,13 @@ impl UserDirectory {
     pub(super) fn write_profile(
         &mut self,
         session: &mut UserSession,
-        command: [u8; 2],
+        command: CommandHeader,
         request: Zeroizing<Vec<u8>>,
         conversation: &mut Conversation<'_, '_>,
         control: &MailControl<'_>,
     ) -> Result<(), &'static str> {
         let committed = Cell::new(false);
-        let field = if command[1] == avatar::WRITE {
+        let field = if command.opcode() == avatar::WRITE {
             Field::Avatar
         } else {
             Field::Nickname
@@ -501,7 +511,9 @@ impl UserDirectory {
             self.with_active_session(session, control, &|_| Ok(()), |active, subject, current| {
                 let mut incoming = match field {
                     Field::Avatar => request,
-                    Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
+                    Field::Policy | Field::FileTransfer | Field::Network | Field::Runtime => {
+                        unreachable!()
+                    }
                     Field::Nickname => {
                         let valid = request.split_first().is_some_and(|(len, bytes)| {
                             usize::from(*len) == bytes.len()
@@ -509,7 +521,7 @@ impl UserDirectory {
                         });
                         if !valid {
                             current()?;
-                            return conversation.send(&[command[0], command[1], 0]);
+                            return conversation.send(&command.status(0));
                         }
                         let mut record = Zeroizing::new(vec![0; NICKNAME_RECORD_BYTES]);
                         record[..request.len()].copy_from_slice(&request);
@@ -540,7 +552,9 @@ impl UserDirectory {
                             moderation::now()?,
                             &check,
                         ),
-                        Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
+                        Field::Policy | Field::FileTransfer | Field::Network | Field::Runtime => {
+                            unreachable!()
+                        }
                     }
                 })?;
                 committed.set(changed);
@@ -552,13 +566,15 @@ impl UserDirectory {
                         .retain(|(owner, _, _)| owner != subject.id());
                 }
                 current()?;
-                conversation.send(&[command[0], command[1], outcome])
+                conversation.send(&command.status(outcome))
             });
         if committed.get() {
             result.map_err(|_| match field {
                 Field::Avatar => "account_avatar_unknown",
                 Field::Nickname => "account_nickname_unknown",
-                Field::Policy | Field::FileTransfer | Field::Network => unreachable!(),
+                Field::Policy | Field::FileTransfer | Field::Network | Field::Runtime => {
+                    unreachable!()
+                }
             })
         } else {
             result

@@ -37,11 +37,116 @@ void main() {
     return manifest;
   }
 
+  Uint8List packResources(
+    Map manifest,
+    Map<String, Uint8List> files,
+    int packSize,
+  ) {
+    manifest['resources'] = [
+      for (final MapEntry(:key, :value) in files.entries)
+        {
+          'name': key,
+          'bytes': value.length,
+          'sha256': sha256.convert(value).toString(),
+        },
+    ];
+    final body = BytesBuilder(copy: false);
+    files.values.forEach(body.add);
+    final resources = body.takeBytes();
+    Uint8List hashes(Uint8List bytes, int chunk) {
+      final digests = BytesBuilder(copy: false);
+      for (var start = 0; start < bytes.length; start += chunk) {
+        final end = (start + chunk).clamp(0, bytes.length);
+        digests.add(
+          sha256.convert(Uint8List.sublistView(bytes, start, end)).bytes,
+        );
+      }
+      return digests.takeBytes();
+    }
+
+    var root = hashes(resources, 64 * 1024);
+    while (root.length > 4096) {
+      root = hashes(root, 4096);
+    }
+    manifest['resourcePacks'] = {
+      'bytes': packSize,
+      'indexSha256': sha256.convert(root).toString(),
+    };
+    return resources;
+  }
+
+  test(
+    'preview media crosses a pack boundary and expires with the view',
+    () async {
+      final runtime = CliConnection(preview: true);
+      final bridge = ClientBridge(connection: runtime);
+      addTearDown(() async {
+        await bridge.close();
+        bridge.dispose();
+      });
+      await runtime.connect(cli);
+      final manifest = await previewManifest();
+      final original = await File('$package/plugin.js').readAsString();
+      final script =
+          '''
+$original
+const counter = globalThis.handle;
+globalThis.handle = input => {
+  const result = counter(input);
+  result.payload.view.media = {resource: "video.mp4"};
+  return result;
+};
+''';
+      const block = 64 * 1024;
+      final video = await File('../../tests/fixtures/media/playback.mp4')
+          .readAsBytes();
+      final payload = packResources(manifest, {
+        'padding.bin': Uint8List(block - 8),
+        'video.mp4': video,
+        'z.txt': utf8.encode('z'),
+      }, block);
+      await bridge.preview(
+        PluginFiles(
+          utf8.encode(jsonEncode(manifest)),
+          utf8.encode(script),
+          payload: PluginPayload.bytes(payload),
+        ),
+        locale: 'en',
+      );
+      expect(bridge.error, isNull);
+      final view = bridge.view!;
+      expect(view.media?.bytes, video.length);
+      final opening = bridge.openMedia(view);
+      final media = await opening.info;
+      expect(media.hasAudio, isFalse);
+      expect(media.aspectRatio, 16 / 9);
+      expect(await opening.source.readAt(4, 8), video.sublist(4, 12));
+      // The first accepted preview's widget id is its request sequence.
+      Future<void> rejected(int offset, int length, String code) => expectLater(
+        runtime.request('media_read', {
+          'widgetId': 1,
+          'revision': view.revision,
+          'range': {'offset': offset, 'length': length},
+        }),
+        throwsA(isA<CliOperationError>().having((e) => e.code, 'code', code)),
+      );
+      await rejected(video.length - 1, 2, 'package_resource_range');
+      await bridge.dispatch(view.actions.first, observedView: view);
+      expect(bridge.view?.text, 'Count: 1');
+      expect(opening.source.isOpen, isFalse);
+      await rejected(4, 8, 'gui_widget_stale');
+      final next = bridge.openMedia(bridge.view!);
+      await next.info;
+      expect(await next.source.readAt(4, 8), video.sublist(4, 12));
+    },
+    skip: skip,
+  );
+
   test('the SDK preview stream recovers through the real CLI after a failed build and rejected source', () async {
     final manifest = utf8.encode(jsonEncode(await previewManifest()));
     final script = await File('$package/plugin.js').readAsBytes();
     List<int> frame(Uint8List source) {
-      final header = ByteData(12)
+      final header = ByteData(16)
         ..setUint32(0, manifest.length)
         ..setUint32(4, source.length);
       return [...header.buffer.asUint8List(), ...manifest, ...source];
@@ -54,7 +159,7 @@ void main() {
     final preview = PreviewSession(runtime, (
       input: Stream.fromIterable([
         frame(script),
-        Uint8List(12),
+        Uint8List(16),
         frame(utf8.encode('invalid syntax')),
         frame(script),
       ]),
@@ -90,13 +195,8 @@ void main() {
     expect(runtime.capabilities, {'widget.echo', 'widget.preview'});
     final manifest = await previewManifest();
     final script = await File('$package/plugin.js').readAsString();
-    Future<void> save(String source, {bool reset = false}) => bridge.preview(
-      (
-        manifest: utf8.encode(jsonEncode(manifest)),
-        source: utf8.encode(source),
-        resources: Uint8List(0),
-      ),
-      reset: reset,
+    Future<void> save(String source) => bridge.preview(
+      PluginFiles(utf8.encode(jsonEncode(manifest)), utf8.encode(source)),
       locale: 'en',
     );
     await save(script);
@@ -129,7 +229,7 @@ void main() {
     await save(script);
     expect(bridge.error, isNull);
     expect(bridge.view?.text, 'Count: 2');
-    await save(script, reset: true);
+    await bridge.resetPreview(locale: 'en');
     expect(bridge.error, isNull);
     expect(bridge.view?.text, 'Count: 0');
     expect(bridge.widgetGeneration, isNot(generation));
@@ -200,14 +300,14 @@ $original
 const originalHandle = globalThis.handle;
 globalThis.handle = (input) => {
   const result = originalHandle(input);
-  const payload = __ekdysResources.readBytes("sample.bin");
+  const payload = __ekdysResources.load("sample.bin");
   if (payload.length !== 4 * 1024 * 1024 || payload[0] !== 0) throw Error("resource size");
-  const image = __ekdysResources.readBytes("logo.png");
+  const image = __ekdysResources.load("logo.png");
   if (!(image instanceof Uint8Array) || image[0] !== 137 ||
-      __ekdysResources.readBytes("../plugin.js") !== null) throw Error("resource");
+      __ekdysResources.load("../plugin.js") !== null) throw Error("resource");
   image[0] = 0;
-  if (__ekdysResources.readBytes("logo.png")[0] !== 137) throw Error("resource copied");
-  result.payload.view.text = __ekdysResources.readText("labels.txt");
+  if (__ekdysResources.load("logo.png")[0] !== 137) throw Error("resource copied");
+  result.payload.view.text = __ekdysResources.load("labels.txt", { type: "text" });
   return result;
 };
 ''';
@@ -222,20 +322,12 @@ globalThis.handle = (input) => {
       'labels.txt': labels,
       'logo.png': image,
       'sample.bin': Uint8List(resourceLimit),
-      'tail.bin': Uint8List(resourceLimit - labels.length - image.length),
+      'tail.bin': Uint8List(
+        7 * 1024 * 1024 - labels.length - image.length + 13,
+      ),
     };
-    manifest['resources'] = [
-      for (final MapEntry(:key, :value) in files.entries)
-        {
-          'name': key,
-          'bytes': value.length,
-          'sha256': sha256.convert(value).toString(),
-        },
-    ];
-    final resourceBody = BytesBuilder(copy: false);
-    files.values.forEach(resourceBody.add);
-    final resources = resourceBody.takeBytes();
-    expect(resources.length, maxPluginResourcesBytes);
+    const packSize = 8 * 1024 * 1024;
+    final resources = packResources(manifest, files, packSize);
     final manifestBytes = utf8.encode(
       jsonEncode(manifest).padRight(manifestLimit),
     );
@@ -247,7 +339,16 @@ globalThis.handle = (input) => {
       final tar = Archive()
         ..add(ArchiveFile('plugin.json', manifestBytes.length, manifestBytes))
         ..add(ArchiveFile('plugin.js', script.length, script))
-        ..add(ArchiveFile('resources.bin', bundle.length, bundle));
+        ..add(
+          ArchiveFile('resources-0.bin', packSize, bundle.sublist(0, packSize)),
+        )
+        ..add(
+          ArchiveFile(
+            'resources-1.bin',
+            bundle.length - packSize,
+            bundle.sublist(packSize),
+          ),
+        );
       final compressed = GZipCodec(level: 0).encode(TarEncoder().encode(tar));
       return compressed is Uint8List
           ? compressed
@@ -255,10 +356,7 @@ globalThis.handle = (input) => {
     }
 
     final bytes = buildArchive(sourceBytes, resources);
-    expect(
-      bytes.length,
-      inInclusiveRange(9 * 1024 * 1024, maxPluginArchiveBytes),
-    );
+    expect(bytes.length, greaterThan(10 * 1024 * 1024));
     final fingerprint = BytesBuilder()
       ..add(utf8.encode('Ekdys M1 plugin package\u0000\u0001'));
     for (final bytes in [manifestBytes, sourceBytes]) {
@@ -274,10 +372,64 @@ globalThis.handle = (input) => {
       String? expected,
     }) async {
       await expectLater(
-        bridge.library.selectPackage(PluginArchive(data), sha256: expected),
+        bridge.library.selectPackage(
+          PluginArchive(PluginPayload.bytes(data)),
+          sha256: expected,
+        ),
         throwsA(isA<CliOperationError>().having((e) => e.code, 'code', error)),
       );
     }
+
+    final runtime = bridge.runtime;
+    final generation = runtime.generation;
+    var requests = 0;
+    final tooLargeForVolume = PluginPayload((1 << 53) - 1, (_, count) async {
+      requests++;
+      throw const FormatException('unexpected_read');
+    });
+    await expectLater(
+      bridge.library.selectPackage(PluginArchive(tooLargeForVolume)),
+      throwsA(
+        isA<CliOperationError>().having(
+          (e) => e.code,
+          'code',
+          'package_disk_full',
+        ),
+      ),
+    );
+    expect(requests, 0);
+    final transferred = <PluginProgress>[];
+    final broken = PluginPayload(bytes.length, (offset, count) async {
+      requests++;
+      if (offset != 0) {
+        throw const FormatException('provider_closed');
+      }
+      return bytes.sublist(offset, offset + count);
+    });
+    await expectLater(
+      bridge.library.selectPackage(
+        PluginArchive(broken),
+        onProgress: transferred.add,
+      ),
+      throwsA(
+        isA<CliOperationError>().having(
+          (e) => e.code,
+          'code',
+          'package_unreadable',
+        ),
+      ),
+    );
+    expect(requests, 2);
+    expect(transferred.single, (
+      stage: PluginStage.reading,
+      received: pluginTransferBytes,
+      total: bytes.length,
+    ));
+    expect(runtime.generation, generation);
+    expect(runtime.status, RuntimeStatus.ready);
+    await bridge.library.refresh();
+    expect(bridge.library.items, isEmpty);
+    expect(bridge.library.error, isNull);
 
     await rejectArchive(
       bytes,
@@ -296,7 +448,9 @@ globalThis.handle = (input) => {
       buildArchive(sourceBytes, changedResource),
       'package_resource_mismatch',
     );
-    final stale = await bridge.library.selectPackage(PluginArchive(bytes));
+    final stale = await bridge.library.selectPackage(
+      PluginArchive(PluginPayload.bytes(bytes)),
+    );
     await bridge.library.discardSelection(stale);
     await bridge.library.installSelection(stale, null);
     expect(bridge.library.error, 'package_selection_invalid');
@@ -313,10 +467,24 @@ globalThis.handle = (input) => {
       PluginStage.installing,
     ];
     final installTime = Stopwatch()..start();
+    transferred.clear();
     final archive = await bridge.library.selectPackage(
-      PluginArchive(bytes),
+      PluginArchive(PluginPayload.bytes(bytes)),
       sha256: archiveDigest,
+      onProgress: transferred.add,
     );
+    void expectTransfer(int actualSize) {
+      var previous = 0;
+      for (final progress in transferred) {
+        expect(progress.stage, PluginStage.reading);
+        expect(progress.total, actualSize);
+        expect(progress.received, greaterThan(previous));
+        previous = progress.received!;
+      }
+      expect(previous, actualSize);
+    }
+
+    expectTransfer(bytes.length);
     expect(archive.package.sha256, packageDigest);
     expect(archive.archiveBytes, bytes.length);
     // Expire the owner during the initial progress callback, immediately
@@ -391,15 +559,20 @@ globalThis.handle = (input) => {
     expect(bridge.view, isNull);
     await entry.writeAsBytes(snapshot);
     final resource = File(
-      '${directory.path}/library/packages/$packageDigest/resources.bin',
+      '${directory.path}/library/packages/$packageDigest/resources-0.bin',
     );
     final resourceSnapshot = await resource.readAsBytes();
     final originalResource = await resource.rename(
-      '${directory.path}/verified-resources.bin',
+      '${directory.path}/verified-resources-0.bin',
     );
     await resource.writeAsBytes(Uint8List.fromList(resourceSnapshot)..[0] ^= 1);
+    // Enabling reads only metadata and the authenticated index. Corrupt
+    // resource data is refused when the worker first asks for that block.
     await bridge.enable(installed);
+    expect(bridge.status, BridgeStatus.consent);
+    expect(await bridge.consent(bridge.pendingConsent!, echo), isFalse);
     expect(bridge.error, 'package_resource_mismatch');
+    expect(bridge.runtime.status, RuntimeStatus.ready);
     expect(bridge.view, isNull);
     await resource.delete();
     await originalResource.rename(resource.path);
@@ -410,14 +583,30 @@ globalThis.handle = (input) => {
     final selected = await Directory('${directory.path}/selected').create();
     await File('${selected.path}/plugin.json').writeAsBytes(manifestBytes);
     await File('${selected.path}/plugin.js').writeAsBytes(sourceBytes);
-    await File('${selected.path}/resources.bin').writeAsBytes(resources);
+    await File('${selected.path}/resources-0.bin')
+        .writeAsBytes(resources.sublist(0, packSize));
+    await File('${selected.path}/resources-1.bin')
+        .writeAsBytes(resources.sublist(packSize));
     for (final directoryMode in [true, false]) {
       stages.clear();
+      transferred.clear();
       final candidate = await bridge.library.selectPackage(
         directoryMode
-            ? PluginDirectory(selected.path)
-            : PluginFiles(manifestBytes, sourceBytes, resources: resources),
+            ? PluginPath(selected.path)
+            : PluginFiles(
+                manifestBytes,
+                sourceBytes,
+                payload: PluginPayload.bytes(resources),
+              ),
+        onProgress: transferred.add,
       );
+      expectTransfer(directoryMode ? 0 : candidate.package.packageBytes);
+      if (!directoryMode) {
+        expect(
+          transferred.first.received,
+          manifestBytes.length + sourceBytes.length,
+        );
+      }
       expect(
         candidate.package.packageBytes,
         manifestBytes.length + sourceBytes.length + resources.length,

@@ -49,6 +49,8 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
         .as_ref()
         .map(|path| ekdys_package::Package::read(path).unwrap());
     let plugin_api = consumer.is_some();
+    let gui_probe =
+        std::env::var_os("EKDYS_TEST_ACCOUNT_GUI_PROBE").filter(|_| !registration && !plugin_api);
     let api_scope = consumer
         .as_ref()
         .map(|package| package.manifest().permissions[0].scope.as_str());
@@ -165,7 +167,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
     local
         .write_all(&ekdys_peer::account::plugins::open_payload(
             package.sha256(),
-            false,
+            gui_probe.is_some(),
         ))
         .unwrap();
     local
@@ -590,10 +592,7 @@ fn standalone_chat(registration: bool, api_operation: Option<&str>) {
 
     // A native build can also exercise the installed GUI catalog and the exact
     // anonymous native-account transport, including a message sent by a second process.
-    if !registration
-        && !plugin_api
-        && let Some(probe) = std::env::var_os("EKDYS_TEST_ACCOUNT_GUI_PROBE")
-    {
+    if let Some(probe) = gui_probe {
         local.write_all(b"start app\n").unwrap();
         assert_eq!(read(&mut child, &mut offset), "control_ok");
         let profile = json!({"id":"account","origin":format!("https://peer.ekdys.test:{}",address.port()),
@@ -718,12 +717,12 @@ pub(in super::super) fn install_other_chat_package(
     manifest["name"] = "dev.ekdys.chat-unselected".into();
     fs::write(other.join("plugin.json"), manifest.to_string()).unwrap();
     fs::copy(package.join("plugin.js"), other.join("plugin.js")).unwrap();
-    if !ekdys_package::Package::read(package)
+    let selected = ekdys_package::Package::read(package).unwrap();
+    for part in ekdys_package::ResourceLayout::for_manifest(selected.manifest())
         .unwrap()
-        .resources()
-        .is_empty()
+        .packs()
     {
-        fs::copy(package.join("resources.bin"), other.join("resources.bin")).unwrap();
+        fs::copy(package.join(&part.name), other.join(part.name)).unwrap();
     }
     let selected = ekdys_package::Package::read(&other).unwrap();
     let digest = hex(selected.sha256());
@@ -761,7 +760,7 @@ pub(in super::super) fn install_client_plugin(
     assert!(session.is_string());
     for (index, (mut request, expected)) in [
         (
-            json!({"operation":"plugin_select_local","directory":package}),
+            json!({"operation":"plugin_select_local","path":package,"archive":false}),
             "plugin_selection",
         ),
         (

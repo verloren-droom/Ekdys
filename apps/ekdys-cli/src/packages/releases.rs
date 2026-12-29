@@ -3,7 +3,7 @@
 use super::{Control, Stage, https, resolve_public};
 use crate::https::{Request, Response};
 use ekdys_core::{JsonObject, Repository, encoding::parse_hex, version_parts};
-use ekdys_package::{MAX_ARCHIVE_BYTES, Package, source::Origin};
+use ekdys_package::{HashedPayload, MAX_EXACT_BYTES, Package, source::Origin};
 use serde::Deserialize;
 #[cfg(any(unix, windows))]
 use std::path::Path;
@@ -142,20 +142,11 @@ impl<'a, 'c> Github<'a, 'c> {
         }
     }
 
-    fn download(
-        &mut self,
-        asset: &Asset,
-        sha256: &str,
-        stage: Stage,
-    ) -> Result<Vec<u8>, &'static str> {
-        let expected = parse_hex::<32>(sha256).ok_or(INVALID)?;
-        let control = Control {
-            file: Some(stage),
-            ..*self.control
-        };
+    fn download(&mut self, asset: &Asset, stage: Stage) -> Result<HashedPayload, &'static str> {
+        let control = self.control.download(stage, 0, Some(asset.size));
         self.control.stage(stage)?;
         let path = format!("/repos/{}/releases/assets/{}", self.repository, asset.id);
-        let response = crate::https::github(
+        let response = https::artifact(
             Request {
                 host: API,
                 authority: API,
@@ -168,10 +159,10 @@ impl<'a, 'c> Github<'a, 'c> {
             &self.tls,
             &control,
             true,
-        )
-        .map_err(https::error)?;
-        let bytes = match response {
-            Response::Body(bytes) => bytes,
+            Some(asset.size),
+        )?;
+        match response {
+            Response::Body(bytes) => Ok(bytes),
             Response::Redirect(location) => {
                 let path =
                     crate::https::github_asset_path(&location).ok_or("package_http_rejected")?;
@@ -183,7 +174,7 @@ impl<'a, 'c> Github<'a, 'c> {
                         address
                     }
                 };
-                crate::https::get(
+                https::direct(
                     Request {
                         host: CDN,
                         authority: CDN,
@@ -195,16 +186,10 @@ impl<'a, 'c> Github<'a, 'c> {
                     },
                     &self.tls,
                     &control,
+                    Some(asset.size),
                 )
-                .map_err(https::error)?
             }
-        };
-        if bytes.len() != asset.size
-            || ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref() != expected
-        {
-            return Err("package_archive_reference_mismatch");
         }
-        Ok(bytes)
     }
 }
 
@@ -214,7 +199,7 @@ fn acquire(
     expected: Option<&str>,
     repository: &str,
     control: &Control<'_>,
-    mut download: impl FnMut(&Asset, &str, Stage) -> Result<Vec<u8>, &'static str>,
+    mut download: impl FnMut(&Asset, Stage) -> Result<HashedPayload, &'static str>,
 ) -> Result<(Origin, Package), &'static str> {
     let (slug, version) = split_tag(&release.tag_name).ok_or(INVALID)?;
     if release.draft || release.prerelease || release.assets.len() > 64 {
@@ -222,10 +207,10 @@ fn acquire(
     }
     let archive_name = format!("{slug}-{target}-v{version}.tar.gz");
     let (record, record_digest) = release.asset("checksums.json", CHECKSUM_BYTES)?;
-    let (archive, archive_digest) = release.asset(&archive_name, MAX_ARCHIVE_BYTES)?;
-    let raw = download(record, record_digest, Stage::Manifest)?;
+    let (archive, archive_digest) = release.asset(&archive_name, MAX_EXACT_BYTES)?;
+    let raw = download(record, Stage::Manifest)?.verified(record_digest)?;
     let JsonObject(checksums) =
-        serde_json::from_slice::<JsonObject<Checksums>>(&raw).map_err(|_| INVALID)?;
+        serde_json::from_reader::<_, JsonObject<Checksums>>(raw.reader()).map_err(|_| INVALID)?;
     let package_digest = package_digest(
         checksums,
         slug,
@@ -237,10 +222,10 @@ fn acquire(
     if expected.is_some_and(|expected| expected != package_digest) {
         return Err("package_reference_mismatch");
     }
-    let bytes = download(archive, archive_digest, Stage::Archive)?;
+    let bytes = download(archive, Stage::Archive)?;
     control.stage(Stage::Verifying)?;
     let (package, _) =
-        Package::load_archive_bytes(bytes, Some(archive_digest), &|| control.check())?;
+        Package::load_archive_payload(bytes, Some(archive_digest), &|| control.advance())?;
     package.require_sha256(&package_digest)?;
     let manifest = package.manifest();
     let declared = manifest
@@ -324,7 +309,7 @@ pub(super) fn acquire_exact(
         expected,
         repository,
         control,
-        |asset, digest, stage| github.download(asset, digest, stage),
+        |asset, stage| github.download(asset, stage),
     )
 }
 
@@ -343,7 +328,7 @@ pub(super) fn acquire_client_listing(
         expected,
         repository,
         control,
-        |asset, digest, stage| github.download(asset, digest, stage),
+        |asset, stage| github.download(asset, stage),
     )
 }
 
@@ -368,7 +353,7 @@ fn latest_client_release(
                 || release.prerelease
                 || release.assets.len() > 64
                 || release.asset("checksums.json", CHECKSUM_BYTES).is_err()
-                || release.asset(&archive, MAX_ARCHIVE_BYTES).is_err()
+                || release.asset(&archive, MAX_EXACT_BYTES).is_err()
             {
                 continue;
             }
@@ -401,7 +386,7 @@ pub fn install_release(
     }
     let (origin, package) =
         acquire_exact(parse_release_url(url)?, target, Some(expected), control)?;
-    package.publish_new(destination, &origin, expected, &|| control.check())
+    package.publish_new(destination, &origin, expected, &|| control.advance())
 }
 
 fn newer_release(
@@ -465,7 +450,7 @@ pub(super) fn acquire_update(
         None,
         selection.repository,
         control,
-        |asset, digest, stage| github.download(asset, digest, stage),
+        |asset, stage| github.download(asset, stage),
     )?;
     Ok(Some((release.tag_name, origin, package)))
 }
@@ -555,9 +540,18 @@ mod tests {
             .decode(fixture["archiveHex"].as_str().unwrap().as_bytes())
             .unwrap();
         let control = Control::new(&|| false);
-        let (package, _) =
-            Package::load_archive_bytes(archive.clone(), Some(archive_digest), &|| control.check())
-                .unwrap();
+        let receive = |mut input: &[u8]| {
+            use std::io::Read;
+            HashedPayload::receive(input.len(), |chunk| {
+                input.read_exact(chunk).map_err(|_| INVALID)
+            })
+        };
+        let (package, _) = Package::load_archive_payload(
+            receive(&archive).unwrap(),
+            Some(archive_digest),
+            &|| control.advance(),
+        )
+        .unwrap();
         let version = &package.manifest().version;
         let target = &package.manifest().target;
         let archive_name = format!("chat-{target}-v{version}.tar.gz");
@@ -577,7 +571,12 @@ mod tests {
                     name: "checksums.json".into(),
                     state: "uploaded".into(),
                     size: raw.len(),
-                    digest: Some(format!("sha256:{}", "1".repeat(64))),
+                    digest: Some(format!(
+                        "sha256:{}",
+                        ekdys_core::encoding::encode_hex(
+                            ring::digest::digest(&ring::digest::SHA256, &raw).as_ref()
+                        )
+                    )),
                 },
                 Asset {
                     id: 2,
@@ -596,12 +595,12 @@ mod tests {
                 expected,
                 "example/plugins",
                 &control,
-                |asset, _, _| {
+                |asset, _| {
                     downloads += 1;
                     assert!(downloads <= max_downloads);
-                    Ok(match asset.id {
-                        1 => raw.clone(),
-                        2 => archive.clone(),
+                    receive(match asset.id {
+                        1 => &raw,
+                        2 => &archive,
                         _ => panic!("unexpected release asset"),
                     })
                 },

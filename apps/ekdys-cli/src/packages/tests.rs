@@ -1,6 +1,6 @@
 use super::*;
 use ekdys_core::MAX_MANIFEST_BYTES;
-use ekdys_package::{MAX_ARCHIVE_BYTES, MAX_SOURCE_BYTES, source::Origin};
+use ekdys_package::{MAX_EXACT_BYTES, MAX_SOURCE_BYTES, source::Origin};
 use std::{
     cell::Cell,
     fs,
@@ -330,6 +330,101 @@ fn bad_manifests_budgets_and_private_targets_fail_before_publication() {
 }
 
 #[test]
+fn download_progress_tracks_elapsed_time_and_aggregate_bytes_across_parts() {
+    use crate::https::Control as _;
+    let samples = std::cell::RefCell::new(Vec::new());
+    let report = |_, counts| {
+        samples.borrow_mut().push(counts);
+        Ok(())
+    };
+    let control = Control::new(&|| false).with_progress(Some(&report));
+    let progress = control.progress.as_ref().unwrap();
+    let start = Instant::now();
+    progress.send(Stage::Resources, None, start).unwrap();
+    progress
+        .send(Stage::Resources, Some((1, 100)), start)
+        .unwrap();
+    // No dependence on transport fragment count or wall-clock timing.
+    for received in 2..=50 {
+        progress
+            .send(
+                Stage::Resources,
+                Some((received, 100)),
+                start + ACQUISITION_TIMEOUT / 100 * received as u32,
+            )
+            .unwrap();
+    }
+    let last_pack = control.download(Stage::Resources, 50, Some(100));
+    last_pack.body_progress(50, Some(50)).unwrap();
+    control.stage(Stage::Verifying).unwrap();
+    control.stage(Stage::Verifying).unwrap();
+    let samples = samples.borrow();
+    assert_eq!(samples.len(), 52);
+    assert_eq!(samples[0], None);
+    assert_eq!(samples[1], Some((2, 100)));
+    assert_eq!(samples[49], Some((50, 100)));
+    assert_eq!(samples[50], Some((100, 100)));
+    assert_eq!(samples[51], None);
+}
+
+#[test]
+fn chunked_download_reports_the_verified_asset_size_and_propagates_refusal() {
+    use crate::https::Control as _;
+    let report = |_, counts| {
+        assert_eq!(counts, Some((123, 123)));
+        Err("test_closed")
+    };
+    let control = Control::new(&|| false)
+        .with_progress(Some(&report))
+        .download(Stage::Archive, 0, Some(123));
+    assert_eq!(control.body_progress(123, None), Err("test_closed"));
+}
+
+#[test]
+fn file_reads_renew_the_idle_deadline_independently_of_gui_samples() {
+    let activity = Cell::new(0);
+    let on_activity = || {
+        activity.set(activity.get() + 1);
+        Ok(())
+    };
+    let samples = Cell::new(0);
+    let report = |_, counts| {
+        if let Some((received, total)) = counts {
+            assert_eq!(total, 4096);
+            samples.set(received);
+        }
+        Ok(())
+    };
+    let control = Control::until(Instant::now() + ACQUISITION_TIMEOUT / 2, &|| false)
+        .with_activity(&on_activity)
+        .with_progress(Some(&report));
+    let wire = [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n".as_slice(),
+        &[b'x'; 4096],
+    ]
+    .concat();
+    let initial = control.deadline.get();
+    https::response_for_test(&wire, 4096, &control).unwrap();
+    assert_eq!(control.deadline.get(), initial);
+    assert_eq!((activity.get(), samples.get()), (0, 0));
+
+    let file = control.download(Stage::Source, 0, None);
+    file.stage(Stage::Source).unwrap();
+    https::response_for_test(&wire, 4096, &file).unwrap();
+    assert!(control.deadline.get() > initial);
+    assert!(activity.get() > 1);
+    assert_eq!(samples.get(), 4096);
+
+    let stopped = file
+        .with_progress(None)
+        .with_activity(&|| Err("test_closed"));
+    assert_eq!(
+        https::response_for_test(&wire, 4096, &stopped).err(),
+        Some("test_closed")
+    );
+}
+
+#[test]
 fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects() {
     use rustls::{
         RootCertStore, ServerConfig, ServerConnection, StreamOwned,
@@ -482,19 +577,22 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
             stream.conn.send_close_notify();
             stream.flush().is_ok()
         });
-        let selected = Control {
-            file: Some(Stage::Archive),
-            ..control
-        }
-        .with_progress(Some(&report));
-        let result = https::get(
-            host,
-            Ipv4Addr::LOCALHOST,
-            address.port(),
+        let selected = control
+            .download(Stage::Archive, 0, None)
+            .with_progress(Some(&report));
+        let result = https::direct(
+            crate::https::Request {
+                host,
+                authority: host,
+                address: Ipv4Addr::LOCALHOST,
+                port: address.port(),
+                path: &path,
+                max,
+                expected: None,
+            },
             config,
-            &path,
-            max,
             &selected,
+            None,
         );
         let served = owner.join().unwrap();
         (result, served)
@@ -503,15 +601,23 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
     for (path, size) in [
         ("/plugin.json", MAX_MANIFEST_BYTES),
         ("/plugin.js", MAX_SOURCE_BYTES),
-        ("/resources.bin", ekdys_core::MAX_PLUGIN_RESOURCES_BYTES),
+        ("/resources-0.bin", 12 * 1024 * 1024 + 17),
     ] {
         let body = vec![b' '; size];
         let (result, served) = fetch(path, &body, "localhost", &client, false, size);
         assert!(served);
-        assert_eq!(result.unwrap().len(), size);
+        let expected = ekdys_core::encoding::encode_hex(
+            ring::digest::digest(&ring::digest::SHA256, &body).as_ref(),
+        );
+        assert_eq!(result.unwrap().verified(&expected).unwrap().len(), size);
         assert_eq!(transferred.borrow().last(), Some(&(size, size)));
     }
-    assert!(transferred.borrow().len() + 5 <= 32);
+    for pair in transferred.borrow().windows(2) {
+        let [(previous, total), (received, next_total)] = pair else {
+            unreachable!()
+        };
+        assert!(total != next_total || received > previous);
+    }
     let (archive_bytes, archive_hash) = archive_fixture();
     for (label, hash, package_hash, error) in [
         ("archive", archive_hash.as_str(), expected.as_str(), None),
@@ -535,11 +641,12 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
             "localhost",
             &client,
             false,
-            MAX_ARCHIVE_BYTES,
+            MAX_EXACT_BYTES,
         );
         assert!(served);
         let result = result.and_then(|bytes| {
-            let (package, _) = Package::load_archive_bytes(bytes, Some(hash), &|| control.check())?;
+            let (package, _) =
+                Package::load_archive_payload(bytes, Some(hash), &|| control.check())?;
             package.publish_new(
                 &target,
                 &Origin::Archive {
@@ -570,15 +677,16 @@ fn verified_tls_downloads_real_bytes_and_rejects_wrong_names_roots_and_redirects
             host,
             config,
             redirect,
-            MAX_ARCHIVE_BYTES,
+            MAX_EXACT_BYTES,
         )
         .0;
-        assert_eq!(result, Err(error));
+        assert_eq!(result.err(), Some(error));
     }
-    assert_eq!(
-        fetch("/recover", b"ok", "localhost", &client, false, 2)
-            .0
-            .unwrap(),
-        b"ok"
+    let expected = ekdys_core::encoding::encode_hex(
+        ring::digest::digest(&ring::digest::SHA256, b"ok").as_ref(),
     );
+    let result = fetch("/recover", b"ok", "localhost", &client, false, 2)
+        .0
+        .unwrap();
+    assert_eq!(result.verified(&expected).unwrap().len(), 2);
 }

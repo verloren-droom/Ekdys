@@ -61,11 +61,16 @@ fn persistent_state_binding_survives_credential_restriction_but_not_target_or_id
     let mut value: serde_json::Value = serde_json::from_str(&configuration([
         ("subject:alice", HASHES[0]),
         ("subject:bob", HASHES[1]),
+        (
+            "subject:carol",
+            &encode_hex(&credential_hash(&"3".repeat(64))),
+        ),
     ]))
     .unwrap();
     value["authorizationState"] = json!("2".repeat(32));
     let original = load(&value).unwrap().authorization_state_binding().unwrap();
     value["subjects"][0]["credentialHash"] = serde_json::Value::Null;
+    value["subjects"][2]["credentialHash"] = serde_json::Value::Null;
     assert_eq!(
         load(&value).unwrap().authorization_state_binding().unwrap(),
         original
@@ -75,11 +80,19 @@ fn persistent_state_binding_survives_credential_restriction_but_not_target_or_id
         load(&value).unwrap().authorization_state_binding().unwrap(),
         original
     );
-    for field in ["authorizationState", "subject", "administrator"] {
+    for field in [
+        "authorizationState",
+        "subject",
+        "missing_subject",
+        "administrator",
+    ] {
         let mut candidate = value.clone();
         match field {
             "authorizationState" => candidate[field] = json!("3".repeat(32)),
             "subject" => candidate["subjects"][0]["id"] = json!("subject:other"),
+            "missing_subject" => {
+                candidate["subjects"].as_array_mut().unwrap().pop();
+            }
             _ => candidate["administrator"]["id"] = json!("administrator:other"),
         }
         assert_ne!(

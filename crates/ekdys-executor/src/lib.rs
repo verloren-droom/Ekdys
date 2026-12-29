@@ -10,6 +10,8 @@ pub mod local_channel;
 #[cfg(any(unix, windows))]
 mod process_dumps;
 mod protocol;
+mod resource;
+pub use resource::{RESOURCE_TRANSFER_BYTES, read_resource};
 mod report;
 #[cfg(any(unix, windows))]
 mod response;
@@ -178,6 +180,7 @@ pub enum ExecutorError {
     Unsupported,
     Spawn,
     Transport,
+    Resource(&'static str),
     Protocol,
     WorkerExited,
     LimitsUnavailable,
@@ -202,7 +205,7 @@ impl ExecutorError {
             Self::DeadlineExceeded(_) => "worker_deadline_exceeded",
             Self::Cancelled => "worker_cancelled",
             Self::CleanupFailed => "worker_cleanup_failed",
-            Self::Runtime(code) => code,
+            Self::Resource(code) | Self::Runtime(code) => code,
         }
     }
 }

@@ -25,7 +25,7 @@ use std::{
     fmt,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const MAX_CONFIRMATION_BYTES: usize = 128;
@@ -112,7 +112,7 @@ fn run_fixture(path: &Path) -> Result<(), CallError> {
     let manifest = package.manifest();
     let expected = match manifest.name.as_str() {
         "dev.ekdys.probe-js" => "6da4ebe6454ed744e5cdd316a8e46c0d185a45ef416b15e698273d59f7c06ab4",
-        "dev.ekdys.probe-ts" => "2c9c0c279b22003ba3bb0eb2d7962b0b24f7c89383f33fb018832806367fe875",
+        "dev.ekdys.probe-ts" => "cdd6955abe973180884350db3934b211a59b0a7c9d265bc540743ba0a92e1b52",
         _ => return Err("fixture_package_mismatch".into()),
     };
     package.require_sha256(expected)?;
@@ -256,7 +256,7 @@ fn run_widget_fixture(path: &Path) -> Result<(), CallError> {
     }
     // Only the original synthetic fixtures qualify for automatic test consent.
     const JS: &str = "cd1162ad9b9867b188a368fe7277a862a933bf87bcc3a55e21d020cd71c835f6";
-    const TS: &str = "0f7272d9e6a171245d943cfe00015c11bf7cc5718bba7ca44a39b26d07d22640";
+    const TS: &str = "a5b92abbd6aebfbf45a001afe6e338d110ee4c69d71577409f8b9a55df477d3d";
     if package.require_sha256(JS).is_err() {
         package.require_sha256(TS)?;
     }
@@ -348,19 +348,15 @@ fn read_inspected_package(
                 .ok_or("package_reference_invalid")
         })
         .transpose()?;
+    let control = ekdys_cli::packages::Control::new(&|| false);
     let (package, archive_digest) = if archive {
         let archive_sha256 = archive_sha256
             .map(|value| value.to_str().ok_or("package_archive_reference_invalid"))
             .transpose()?;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let (package, digest) = Package::read_archive(path, archive_sha256, &|| {
-            (Instant::now() < deadline)
-                .then_some(())
-                .ok_or("package_deadline_exceeded")
-        })?;
+        let (package, digest) = Package::read_archive(path, archive_sha256, &|| control.advance())?;
         (package, Some(digest))
     } else {
-        (Package::read(path)?, None)
+        (Package::read_checked(path, &|| control.advance())?, None)
     };
     if let Some(expected) = package_sha256 {
         package.require_sha256(expected)?;
@@ -542,12 +538,8 @@ fn verify_signed_package(path: &Path, options: &[OsString]) -> Result<(), &'stat
     use ekdys_cli::package_release::read_release;
     use ekdys_package::release::ReleaseSelection;
 
-    let deadline = Instant::now() + ekdys_cli::PACKAGE_OPERATION_TIMEOUT;
-    let check = || {
-        (Instant::now() < deadline)
-            .then_some(())
-            .ok_or("package_deadline_exceeded")
-    };
+    let control = ekdys_cli::packages::Control::new(&|| false);
+    let check = || control.advance();
     let archive = options.first().is_some_and(|option| option == "--archive");
     let options = if archive { &options[1..] } else { options };
     let [
@@ -578,7 +570,7 @@ fn verify_signed_package(path: &Path, options: &[OsString]) -> Result<(), &'stat
     if archive {
         release.load_archive(path, &check)?;
     } else {
-        release.verify_package(&Package::read(path)?)?;
+        release.verify_package(&Package::read_checked(path, &check)?)?;
     }
     release.require_current()?;
     check()

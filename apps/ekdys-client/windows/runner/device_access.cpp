@@ -40,9 +40,11 @@ Value Execute(const WorkspaceWindows& windows, DesktopTray& tray, const Fields& 
   if (!operation || !request || request->size() != 32 ||
       request->find_first_not_of("0123456789abcdef") != std::string::npos ||
       !timeout || *timeout < 1 || *timeout > 45000 ||
-      (passive && (!*passive || *operation != kNotify))) return Respond("failed");
-  const HWND window = windows.Active();
-  if (!window || !Available(tray, *operation)) return Respond("unavailable");
+      (passive && !*passive)) return Respond("failed");
+  if (passive && *operation != kNotify) return Respond("unavailable");
+  // Only a passive notification has no foreground window to borrow.
+  const HWND window = passive ? nullptr : windows.Active();
+  if ((!passive && !window) || !Available(tray, *operation)) return Respond("unavailable");
   const size_t expected = 3u + (passive ? 1u : 0u) +
                           (!authorize && *operation != kRead ? 1u : 0u);
   if (fields.size() != expected) return Respond("failed");
@@ -67,7 +69,7 @@ Value Execute(const WorkspaceWindows& windows, DesktopTray& tray, const Fields& 
   }
   if (status != "ok") return Respond(status.c_str());
   const bool expired = Clock::now() >= deadline;
-  if (expired || windows.Active() != window) {
+  if (expired || (!passive && windows.Active() != window)) {
     if (*operation != kRead) return Respond("unknown");
     return Respond(expired ? "timeout" : "cancelled");
   }

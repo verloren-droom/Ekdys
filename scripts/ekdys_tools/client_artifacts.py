@@ -1,5 +1,6 @@
 """Build identity and receipts shared by client CI and preview staging."""
 import json
+import re
 from hashlib import file_digest
 from pathlib import Path, PurePosixPath
 import shutil
@@ -117,7 +118,8 @@ def check_host_assets(names):
     """Check the same release boundary for packaged and unpacked clients."""
     for name in names:
         path = PurePosixPath(name)
-        if (path.name in {'plugin.json', 'plugin.js', 'plugin.lua', 'resources.bin', 'ekdys-plugin.tar.gz'}
+        if (path.name in {'plugin.json', 'plugin.js', 'plugin.lua', 'resources.idx', 'ekdys-plugin.tar.gz'}
+                or re.fullmatch(r'resources-[0-9]+\.bin', path.name)
                 or {'fixtures', 'synthetic-plugin', 'chat-journey-package'}.intersection(path.parts)
                 or '/flutter_assets/assets/plugins/' in '/' + path.as_posix() + '/'):
             raise RuntimeError(f'Plugin or test resource in product package: {path}')

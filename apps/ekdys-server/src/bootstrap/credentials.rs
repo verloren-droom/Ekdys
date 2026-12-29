@@ -6,17 +6,19 @@ use crate::{
     authorization::sealed::AuthorizationKey,
     encoding::{SignatureProof, encode_hex, parse_hex},
 };
+pub use ekdys_app::subjects::valid_subject_id;
+use ekdys_app::subjects::valid_subjects;
 use ekdys_core::parse_json;
 use ring::{
     digest::{Context, SHA256, digest},
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use subtle::ConstantTimeEq;
 
 const CREDENTIAL_DOMAIN: &[u8] = b"Ekdys bootstrap credential\0";
 const BOOTSTRAP_DOMAIN: &[u8] = b"Ekdys bootstrap configuration\0";
-pub use ekdys_app::subjects::{SUBJECT_COUNT, valid_subject_id};
 pub const MAX_BOOTSTRAP_BYTES: usize = 8192;
 pub const MAX_PAYLOAD_BYTES: usize = 4096;
 
@@ -74,7 +76,7 @@ pub struct BootstrapConfiguration {
 /// Own explicit startup subjects, their verifiers and process-local revocation.
 /// Raw login credentials are borrowed only for the duration of verification.
 pub struct BootstrapCredentials {
-    subjects: [SubjectCredential; SUBJECT_COUNT],
+    subjects: Box<[SubjectCredential]>,
 }
 
 struct SubjectCredential {
@@ -86,7 +88,8 @@ struct SubjectCredential {
 #[serde(deny_unknown_fields)]
 struct Configuration {
     administrator: ConfiguredAdministrator,
-    subjects: [ConfiguredSubject; SUBJECT_COUNT],
+    #[serde(deserialize_with = "ekdys_core::deserialize_objects")]
+    subjects: Vec<ConfiguredSubject>,
     authorization: serde_json::Value,
     #[serde(rename = "authorizationState")]
     authorization_state: ConfiguredAuthorizationState,
@@ -248,16 +251,11 @@ impl BootstrapConfiguration {
     pub fn into_authorization_update(
         self,
         current: &ControlIdentity,
-        subjects: &[String; SUBJECT_COUNT],
+        subjects: &[String],
     ) -> Result<AuthorizationPolicy, &'static str> {
         self.require_administrator(current)?;
-        if subjects[0] == subjects[1]
-            || subjects
-                .iter()
-                .any(|id| self.credentials.index_for_id(id).is_none())
-        {
-            return Err("credential_subjects_changed");
-        }
+        self.credentials
+            .ordered_subjects(subjects.iter().map(String::as_str))?;
         Ok(self.authorization)
     }
 
@@ -348,9 +346,10 @@ fn authorization_binding(
     context.update(administrator.as_bytes());
     let mut subjects = credentials
         .subjects
-        .each_ref()
-        .map(|subject| subject.id.as_bytes());
-    subjects.sort();
+        .iter()
+        .map(|subject| subject.id.as_bytes())
+        .collect::<Vec<_>>();
+    subjects.sort_unstable();
     for subject in subjects {
         context.update(&[subject.len() as u8]);
         context.update(subject);
@@ -404,8 +403,33 @@ fn verified_payload(raw: &str, root: &[u8; 32]) -> Result<(String, [u8; 32]), &'
 
 impl BootstrapCredentials {
     /// Copy only stable, non-secret routing metadata, not authentication state.
-    pub fn subject_ids(&self) -> [String; SUBJECT_COUNT] {
-        self.subjects.each_ref().map(|subject| subject.id.clone())
+    pub fn subject_ids(&self) -> Vec<String> {
+        self.subjects
+            .iter()
+            .map(|subject| subject.id.clone())
+            .collect()
+    }
+
+    pub(crate) fn subject_count(&self) -> usize {
+        self.subjects.len()
+    }
+
+    /// Match the entire signed set to the current slot order. Consuming each
+    /// match once also rejects repeated IDs supplied by the policy owner.
+    fn ordered_subjects<'a>(
+        &self,
+        ids: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<Vec<&SubjectCredential>, &'static str> {
+        if ids.len() != self.subject_count() {
+            return Err("credential_subjects_changed");
+        }
+        let mut by_id = self
+            .subjects
+            .iter()
+            .map(|subject| (subject.id.as_str(), subject))
+            .collect::<HashMap<_, _>>();
+        ids.map(|id| by_id.remove(id).ok_or("credential_subjects_changed"))
+            .collect()
     }
 
     /// Revocation removes the verifier, never the identity or its slot binding.
@@ -435,7 +459,7 @@ impl BootstrapCredentials {
     pub(crate) fn apply_restrictions(
         &mut self,
         candidate: Self,
-    ) -> Result<[bool; SUBJECT_COUNT], &'static str> {
+    ) -> Result<Vec<bool>, &'static str> {
         let revoked = self.restriction_flags(&candidate)?;
         for (index, revoke) in revoked.iter().enumerate() {
             if *revoke {
@@ -445,17 +469,14 @@ impl BootstrapCredentials {
         Ok(revoked)
     }
 
-    fn restriction_flags(&self, candidate: &Self) -> Result<[bool; SUBJECT_COUNT], &'static str> {
-        let mut revoked = [false; SUBJECT_COUNT];
-        for (index, subject) in self.subjects.iter().enumerate() {
-            let candidate_index = candidate
-                .index_for_id(&subject.id)
-                .ok_or("credential_subjects_changed")?;
-            let proposed = &candidate.subjects[candidate_index];
+    fn restriction_flags(&self, candidate: &Self) -> Result<Vec<bool>, &'static str> {
+        let ordered = candidate.ordered_subjects(self.subjects.iter().map(|s| s.id.as_str()))?;
+        let mut revoked = Vec::with_capacity(self.subject_count());
+        for (subject, proposed) in self.subjects.iter().zip(ordered) {
             if proposed.hash.is_some() && proposed.hash != subject.hash {
                 return Err("credential_update_not_restrictive");
             }
-            revoked[index] = proposed.hash.is_none();
+            revoked.push(proposed.hash.is_none());
         }
         Ok(revoked)
     }
@@ -495,26 +516,27 @@ fn parse_configuration(raw: &str, root: &[u8]) -> Result<ParsedConfiguration, &'
     if administrator_key.as_slice() == root {
         return Err("invalid_credentials");
     }
-    let [first, second] = configuration.subjects.map(|subject| {
-        if !valid_subject_id(&subject.id) {
-            return Err("invalid_credentials");
-        }
+    if !valid_subjects(configuration.subjects.iter().map(|s| s.id.as_str())) {
+        return Err("invalid_credentials");
+    }
+    let mut subjects = Vec::with_capacity(configuration.subjects.len());
+    for subject in configuration.subjects {
         let hash = match subject.credential_hash {
             ConfiguredCredentialHash::Active(value) => {
                 Some(parse_hex(&value).ok_or("invalid_credentials")?)
             }
             ConfiguredCredentialHash::Revoked(()) => None,
         };
-        Ok(SubjectCredential {
+        subjects.push(SubjectCredential {
             id: subject.id,
             hash,
-        })
-    });
-    let subjects = [first?, second?];
-    if subjects[0].id == subjects[1].id
-        || subjects[0].hash.is_some() && subjects[0].hash == subjects[1].hash
-    {
-        return Err("invalid_credentials");
+        });
+    }
+    let mut active_hashes = HashSet::new();
+    for hash in subjects.iter().filter_map(|subject| subject.hash.as_ref()) {
+        if !active_hashes.insert(hash) {
+            return Err("invalid_credentials");
+        }
     }
     let authorization = AuthorizationPolicy::from_value(configuration.authorization)?;
     let authorization_state_id = match configuration.authorization_state {
@@ -528,7 +550,9 @@ fn parse_configuration(raw: &str, root: &[u8]) -> Result<ParsedConfiguration, &'
         ConfiguredAuthorizationState::Volatile(()) => None,
     };
     Ok(ParsedConfiguration {
-        credentials: BootstrapCredentials { subjects },
+        credentials: BootstrapCredentials {
+            subjects: subjects.into_boxed_slice(),
+        },
         administrator: configuration.administrator.id,
         administrator_key,
         authorization,

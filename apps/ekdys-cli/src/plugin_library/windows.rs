@@ -1,8 +1,8 @@
-use super::{Catalog, INVALID, MAX_CATALOG_BYTES};
+use super::{Catalog, INVALID, catalog_budget};
 use ekdys_core::encoding::encode_hex;
 use ekdys_private::files::{
     self, PrivateSecurity, delete_owned, local_ntfs_path, open_directory, open_directory_lease,
-    remove_private_file, rename_owned,
+    rename_owned,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
@@ -61,20 +61,39 @@ impl Selection {
         Ok(())
     }
 
-    pub(super) fn read(&self) -> Result<Option<Vec<u8>>, &'static str> {
+    pub(super) fn read(&self, packages: &Path) -> Result<Option<Vec<u8>>, &'static str> {
         let path = self.path.join("catalog.json");
         match fs::symlink_metadata(&path) {
-            Ok(_) => files::read(&path, MAX_CATALOG_BYTES, true)
-                .map(Some)
-                .map_err(|_| INVALID),
+            Ok(metadata) => {
+                let mut limit = ekdys_core::MAX_JSON_BYTES;
+                if metadata.len() > limit as u64 {
+                    limit = catalog_budget(packages)?;
+                }
+                files::read(&path, limit, true)
+                    .map(Some)
+                    .map_err(|_| INVALID)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(UNAVAILABLE),
         }
     }
 
+    pub(super) fn create(&self, bytes: &[u8]) -> Result<(), &'static str> {
+        self.publish(bytes, false, &|| Ok(()))
+    }
+
     pub(super) fn replace_checked(
         &self,
         bytes: &[u8],
+        check: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.publish(bytes, true, check)
+    }
+
+    fn publish(
+        &self,
+        bytes: &[u8],
+        replace: bool,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         if self.lock.is_none() || !self.security.owns(&self.root) {
@@ -106,7 +125,7 @@ impl Selection {
         }
         // After an attempted replacement the candidate is retained for explicit
         // reconciliation if Windows cannot confirm the result.
-        rename_owned(&file, &self.path.join("catalog.json"), true)
+        rename_owned(&file, &self.path.join("catalog.json"), replace)
             .and_then(|()| file.sync_all())
             .map_err(|_| UNKNOWN)
     }
@@ -185,34 +204,4 @@ pub(super) fn private_directory(path: &Path) -> Result<File, &'static str> {
         path,
         &PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?,
     )
-}
-
-pub(super) fn retire(installed: &Path, retired: &Path, names: &[&str]) -> Result<(), &'static str> {
-    let security = PrivateSecurity::current_user().map_err(|_| UNAVAILABLE)?;
-    let parent =
-        open_directory(retired.parent().ok_or(INVALID)?, false).map_err(|_| UNAVAILABLE)?;
-    if !security.owns(&parent) {
-        return Err("plugin_library_private_required");
-    }
-    let retired = local_ntfs_path(&parent)
-        .map_err(|_| UNAVAILABLE)?
-        .join(retired.file_name().ok_or(INVALID)?);
-    match fs::symlink_metadata(&retired) {
-        Ok(_) => return Err("plugin_uninstall_recovery_required"),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return Err(UNAVAILABLE),
-    }
-    let directory = open_directory(installed, true).map_err(|_| UNAVAILABLE)?;
-    if !security.owns(&directory) {
-        return Err("plugin_library_private_required");
-    }
-    rename_owned(&directory, &retired, false).map_err(|_| "plugin_uninstall_unknown")?;
-    for name in names {
-        remove_private_file(&retired.join(name), &security)
-            .map_err(|_| "plugin_uninstall_cleanup_failed")?;
-    }
-    if !delete_owned(&directory) {
-        return Err("plugin_uninstall_cleanup_failed");
-    }
-    Ok(())
 }

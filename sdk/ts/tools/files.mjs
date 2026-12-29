@@ -4,9 +4,9 @@ import { MAX_JSON_BYTES, parseJsonValue } from "../src/json.ts";
 
 const decode = new TextDecoder("utf-8", { fatal: true });
 
-export async function info(path) {
+export async function info(path, options) {
   try {
-    return await lstat(path);
+    return await lstat(path, options);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -18,16 +18,31 @@ export async function fileInfo(path) {
   return metadata;
 }
 
-export async function withRegularFile(path, read) {
+async function openInput(path) {
   if (!constants.O_NOFOLLOW) await fileInfo(path);
-  const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile()) throw new Error(`${path}: expected a regular file`);
-    return await read(file, metadata);
-  } finally {
-    await file.close();
+  return open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+}
+
+export async function* readBlocks(path, length, block) {
+  await using file = await openInput(path);
+  const metadata = await file.stat({ bigint: true });
+  if (!metadata.isFile() || metadata.size !== BigInt(length)) throw new Error(path + ": unexpected file or length");
+  for (let remaining = length; remaining > 0; remaining -= block) {
+    yield await readExactly(file, path, Buffer.allocUnsafe(Math.min(block, remaining)));
   }
+  const after = await file.stat({ bigint: true });
+  const current = await lstat(path, { bigint: true });
+  if (after.size !== metadata.size || metadata.mtimeNs !== after.mtimeNs ||
+      current.dev !== metadata.dev || current.ino !== metadata.ino) {
+    throw new Error(path + ": file changed while reading");
+  }
+}
+
+export async function withRegularFile(path, read) {
+  await using file = await openInput(path);
+  const metadata = await file.stat();
+  if (!metadata.isFile()) throw new Error(`${path}: expected a regular file`);
+  return await read(file, metadata);
 }
 
 export async function readExactly(file, path, data) {
@@ -40,13 +55,12 @@ export async function readExactly(file, path, data) {
   return data;
 }
 
-// Fill an existing resource slice or allocate the exact size of an individual input.
-export async function readBytes(path, limit, buffer) {
+export async function readBytes(path, limit) {
   return withRegularFile(path, async (file, { size }) => {
-    if (!size || size > limit || (buffer && buffer.length !== size)) {
+    if (!size || size > limit) {
       throw new Error(`${path}: expected a regular file of 1 to ${limit} bytes`);
     }
-    const data = await readExactly(file, path, buffer ?? Buffer.allocUnsafe(size));
+    const data = await readExactly(file, path, Buffer.allocUnsafe(size));
     if ((await file.stat()).size !== size) throw new Error(`${path}: size changed while reading`);
     return data;
   });

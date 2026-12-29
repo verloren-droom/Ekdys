@@ -553,6 +553,85 @@ fn valid_data_round_trip_and_vm_errors_keep_their_boundaries() {
 }
 
 #[test]
+fn resources_remain_available_until_the_terminal_frame_then_the_channel_closes() {
+    use ekdys_core::{PluginProgram, PluginResource, ResourceReader};
+
+    struct Reader(Result<(), &'static str>);
+    impl ResourceReader for Reader {
+        fn read_exact_at(&self, _: usize, output: &mut [u8]) -> Result<(), &'static str> {
+            output.fill(b'x');
+            self.0
+        }
+    }
+    let resources = [PluginResource {
+        name: "item".into(),
+        bytes: 1,
+        sha256: "a".repeat(64),
+    }];
+    let program = PluginProgram {
+        resources: &resources,
+        reader: Some(&Reader(Ok(()))),
+        ..SOURCE.into()
+    };
+    for interactive in [false, true] {
+        let mut report = ExecutionReport::default();
+        let cancellation = Cancellation::default();
+        let result = if interactive {
+            ekdys_executor::execute_interactive(
+                fixture("interactive-resource-ok"),
+                program,
+                "null",
+                Instant::now() + TIMEOUT,
+                &cancellation,
+                &mut report,
+                |_| Ok(r#"{"reply":true}"#.into()),
+            )
+        } else {
+            execute(
+                fixture("resource-ok"),
+                program,
+                "null",
+                TIMEOUT,
+                &cancellation,
+                &mut report,
+            )
+            .map_err(ExecutorError::code)
+        };
+        assert_eq!(result.unwrap(), "true");
+        assert!(report.response_eof_us.is_some());
+        assert!(report.worker_exited_us.is_some());
+        assert!(report.cleanup_finished_us.is_some());
+    }
+
+    // A resource request alone can never satisfy the terminal response.
+    for read in [
+        Ok(()),
+        Err("package_resources_missing"),
+        Err("package_resource_mismatch"),
+    ] {
+        let mut report = ExecutionReport::default();
+        let result = execute(
+            fixture("resource-no-terminal"),
+            PluginProgram {
+                reader: Some(&Reader(read)),
+                ..program
+            },
+            "null",
+            TIMEOUT,
+            &Cancellation::default(),
+            &mut report,
+        );
+        assert_eq!(
+            result.unwrap_err().code(),
+            read.err().unwrap_or("worker_protocol")
+        );
+        assert_eq!(report.response_first_byte_us, None);
+        assert_eq!(report.response_complete_us, None);
+        assert!(report.cleanup_finished_us.is_some());
+    }
+}
+
+#[test]
 fn fragmented_response_preserves_the_complete_value_and_following_calls_recover() {
     let directory = TestDirectory::new();
     let pid_file = directory.pid_file();

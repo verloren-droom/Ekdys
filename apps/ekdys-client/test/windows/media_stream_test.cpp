@@ -6,6 +6,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -50,6 +51,31 @@ class Fixture : public flutter::BinaryMessenger {
   mutable flutter::BinaryReply pending;
 };
 
+void ExpectCancelled(const auto& read) {
+  using winrt::Windows::Foundation::AsyncStatus;
+  if (read.wait_for(std::chrono::seconds(5)) == AsyncStatus::Started) {
+    throw winrt::hresult_error(E_UNEXPECTED);
+  }
+  try {
+    read.get();
+  } catch (const winrt::hresult_canceled&) {
+    return;
+  }
+  throw winrt::hresult_error(E_UNEXPECTED);
+}
+
+void VerifyLateReply(Fixture& fixture, const Buffer& buffer) {
+  const Value bytes(std::vector<uint8_t>(buffer.Capacity(), 1));
+  const auto reply = flutter::StandardMethodCodec::GetInstance().EncodeSuccessEnvelope(&bytes);
+  fixture.pending(reply->data(), reply->size());
+  fixture.pending = nullptr;
+  fixture.delay = false;
+  if (buffer.Length() || !std::all_of(buffer.data(), buffer.data() + buffer.Capacity(),
+                                    [](uint8_t value) { return value == 0x55; })) {
+    throw winrt::hresult_error(E_UNEXPECTED);
+  }
+}
+
 void VerifyCancellation(Fixture& fixture) {
   fixture.delay = true;
   Buffer buffer(16);
@@ -62,22 +88,66 @@ void VerifyCancellation(Fixture& fixture) {
     if (!fixture.pending) throw winrt::hresult_error(E_UNEXPECTED);
     source->Close();
     source->Close();
-    try {
-      read.get();
-      throw winrt::hresult_error(E_UNEXPECTED);
-    } catch (const winrt::hresult_error& error) {
-      if (error.code() != E_FAIL) throw;
-    }
+    ExpectCancelled(read);
   }
   if (!weak.expired()) throw winrt::hresult_error(E_UNEXPECTED);
-  const Value bytes(std::vector<uint8_t>(16, 1));
-  const auto reply = flutter::StandardMethodCodec::GetInstance().EncodeSuccessEnvelope(&bytes);
-  fixture.pending(reply->data(), reply->size());
+  VerifyLateReply(fixture, buffer);
+}
+
+void ExpectClosed(const auto& operation) {
+  try {
+    operation();
+  } catch (const winrt::hresult_illegal_method_call&) {
+    return;
+  }
+  throw winrt::hresult_error(E_UNEXPECTED);
+}
+
+void VerifyCursorCancellation(Fixture& fixture) {
+  auto source = std::make_shared<MediaSourceBytes>(&fixture, 1, fixture.data.size());
+  const auto cursor = source->Open();
+  const auto sibling = cursor.CloneStream();
+  const auto cancelRead = [&](const auto& interrupt) {
+    fixture.delay = true;
+    Buffer buffer(16);
+    std::fill_n(buffer.data(), buffer.Capacity(), uint8_t{0x55});
+    const auto read = cursor.ReadAsync(buffer, buffer.Capacity(), InputStreamOptions::None);
+    if (!fixture.pending) throw winrt::hresult_error(E_UNEXPECTED);
+    fixture.delay = false;
+    interrupt(read);
+    ExpectCancelled(read);
+    VerifyLateReply(fixture, buffer);
+  };
+  cancelRead([](const auto& read) { read.Cancel(); });
+  cancelRead([&](const auto&) { cursor.Seek(5); });
+  if (cursor.Position() != 5) throw winrt::hresult_error(E_UNEXPECTED);
+  cancelRead([&](const auto&) {
+    const auto next = cursor.ReadAsync(Buffer(1), 1, InputStreamOptions::None).get();
+    if (next.Length() != 1 || next.data()[0] != fixture.data[5]) throw winrt::hresult_error(E_UNEXPECTED);
+  });
+  cancelRead([&](const auto&) { cursor.Close(); });
+  if (cursor.CanRead()) throw winrt::hresult_error(E_UNEXPECTED);
+  ExpectClosed([&]() { static_cast<void>(cursor.CloneStream()); });
+  ExpectClosed([&]() { static_cast<void>(cursor.GetInputStreamAt(0)); });
+  const auto next = sibling.ReadAsync(Buffer(1), 1, InputStreamOptions::None).get();
+  if (next.Length() != 1 || next.data()[0] != fixture.data[0]) throw winrt::hresult_error(E_UNEXPECTED);
+  source->Close();
+}
+
+void VerifyFailedRead(Fixture& fixture) {
+  auto source = std::make_shared<MediaSourceBytes>(&fixture, 1, fixture.data.size());
+  fixture.delay = true;
+  const auto read = source->Read(Buffer(1), 0, 1);
+  if (!fixture.pending) throw winrt::hresult_error(E_UNEXPECTED);
+  const auto error = flutter::StandardMethodCodec::GetInstance().EncodeErrorEnvelope("media_unavailable");
+  fixture.pending(error->data(), error->size());
   fixture.pending = nullptr;
   fixture.delay = false;
-  if (!std::all_of(buffer.data(), buffer.data() + buffer.Capacity(),
-                   [](uint8_t value) { return value == 0x55; })) {
+  try {
+    read.get();
     throw winrt::hresult_error(E_UNEXPECTED);
+  } catch (const winrt::hresult_error& failure) {
+    if (failure.code() != E_FAIL) throw;
   }
 }
 
@@ -118,7 +188,9 @@ int main() {
     fixture.data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     if (fixture.data.empty()) return 1;
     VerifyCancellation(fixture);
-    std::puts("Verified cancelled read ownership and late reply");
+    VerifyCursorCancellation(fixture);
+    VerifyFailedRead(fixture);
+    std::puts("Verified independent cursors, cancelled reads, late replies and media errors");
     winrt::check_hresult(MFStartup(MF_VERSION));
     DecodeAudio(fixture);
     winrt::check_hresult(MFShutdown());

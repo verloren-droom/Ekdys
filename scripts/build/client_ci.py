@@ -150,16 +150,23 @@ def main():
         run_flutter_tests(flutter, 'test/bundled_cli_process_test.dart', 'test/platform_adapters_test.dart',
                           'test/platform_boundaries_test.dart',
                           'test/server_profile_test.dart', 'test/account_channel_test.dart',
+                          'test/server_network_test.dart', 'test/server_runtime_policy_test.dart',
                           'test/https_request_test.dart', 'test/device_channel_test.dart',
                           'test/release_transport_test.dart', 'test/attachment_content_test.dart',
                           'test/frames_test.dart', 'test/preview_session_test.dart',
+                          'test/background_activity_test.dart', 'test/workspace_owners_test.dart',
+                          'test/workspace_sync_test.dart', 'test/workspace_foreground_test.dart',
+                          'test/workspace_notification_test.dart', 'test/desktop_tray_test.dart',
+                          'test/plugin_preview_test.dart', 'test/plugin_progress_test.dart',
+                          'test/plugin_library_test.dart',
+                          'test/plugin_media_test.dart', 'test/media_surface_test.dart',
                           'test/document_review_test.dart',
                           'test/control_theme_test.dart', 'test/theme_variants_test.dart',
                           'test/selected_file_test.dart', 'test/file_export_test.dart', execute=partial(run, cwd=APP))
     if args.platform in ('linux', 'windows'):
         run_flutter_tests(flutter, '--name',
                           'a dropped attachment path|workspaces probe clipboard|returning to a recipient|'
-                          'closing a workspace retires',
+                          'closing a workspace retires|sync settings',
                           'test/client_test.dart', execute=partial(run, cwd=APP))
     output = ROOT / ('android-candidate' if args.android_unsigned else 'client-artifact')
     output.mkdir()

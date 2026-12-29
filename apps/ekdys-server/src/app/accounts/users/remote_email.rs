@@ -194,7 +194,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         return Err("account_input_invalid");
     };
     let registration = mode == "--serve-registration";
-    let (budget, login_limits, publish_services) = match budget {
+    let (budget, with_login, login_limits, publish_services) = match budget {
         [_, _, flag, options @ ..] if registration && flag == "--login" => {
             let (limits, options) = listeners::limits(options)?;
             let publish = match options {
@@ -202,11 +202,10 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 [flag] if flag == "--publish-services" => true,
                 _ => return Err("account_input_invalid"),
             };
-            (&budget[..2], Some(limits), publish)
+            (&budget[..2], true, limits, publish)
         }
-        budget => (budget, None, false),
+        budget => (budget, false, None, false),
     };
-    let with_login = login_limits.is_some();
     let (workflows, lifetime) = match budget {
         [] => (1, email::LIFETIME),
         [workflows, seconds] => {
@@ -320,15 +319,23 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                 let transport = registration_tls
                     .as_ref()
                     .ok_or("account_admission_required")?;
+                let limits = match login_limits {
+                    Some(limits) => limits,
+                    None => {
+                        ekdys_server::net::RuntimeLimits::resolve(owner.runtime_policy()?)?
+                            .connections
+                    }
+                };
                 Ok::<_, &'static str>((
                     Listener::bind(address, &network)?.with_admission(admission),
                     transport.clone(),
+                    limits,
                 ))
             })
             .transpose()?;
         let deadline = channel.started + lifetime;
         let mut ready = serde_json::json!({"state":"ready", "address":address.to_string(), "instance":owner.authority_instance()?});
-        if let Some((listener, _)) = &login_endpoint {
+        if let Some((listener, _, _)) = &login_endpoint {
             let login = listener.local_addr()?;
             let mut selection = if publish_services {
                 let mut length = [0; 4];
@@ -397,8 +404,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             channel.deadline = deadline;
             let directory = &directory;
             let login_thread = login_endpoint
-                .zip(login_limits)
-                .map(|((listener, transport), limits)| {
+                .map(|(listener, transport, limits)| {
                     let supervisor = input.as_fd();
                     let (control, stopped, listeners) = (&control, &stopped, &listeners);
                     std::thread::Builder::new()

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, ensureSdk } from "../sdk/ts/build-tools.mjs";
+import { ensureSdk } from "../sdk/ts/build-tools.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
 const selection = await readFile(join(root, "packages.txt"), "utf8");
@@ -26,7 +26,6 @@ for (const plugin of requested.length ? new Set(requested) : packages.keys()) {
   const project = join(root, plugin);
   const { check } = await import(`./${plugin}/test/build.mjs`);
   await buildPlugin(project, {
-    beforeCompile: () => compile(join(project, "tsconfig.json")),
     output: "dist", replace: true, check, expectedTargets: packages.get(plugin),
   });
 }

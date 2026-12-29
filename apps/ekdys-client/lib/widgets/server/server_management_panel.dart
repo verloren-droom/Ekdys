@@ -30,6 +30,7 @@ import 'server_network_policy.dart';
 import 'server_native_update.dart';
 import 'server_plugin_administration.dart';
 import 'server_registration_panel.dart';
+import 'server_runtime_policy.dart';
 import 'server_user_list.dart';
 
 typedef AdministrationTarget = ({ServerPluginPackage package, int generation});
@@ -383,7 +384,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                           Icons.groups_outlined,
                           busy,
                         ),
-                        if (management['userDirectory'] == true)
+                        if (management['userDirectory'] == true) ...[
                           ListTile(
                             leading: const Icon(Icons.shield_outlined),
                             title: Text(s.serverNetworkPolicy),
@@ -396,7 +397,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                                     s,
                                   ),
                           ),
-                        if (management['userDirectory'] == true)
                           ListTile(
                             leading: const Icon(Icons.swap_vert),
                             title: Text(s.serverFileLimit),
@@ -409,6 +409,20 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                                     s,
                                   ),
                           ),
+                          ListTile(
+                            key: const ValueKey('open-runtime-policy'),
+                            leading: const Icon(Icons.tune),
+                            title: Text(s.serverRuntimePolicy),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: busy
+                                ? null
+                                : () => editServerRuntimePolicy(
+                                    context,
+                                    connection,
+                                    s,
+                                  ),
+                          ),
+                        ],
                         if (management['maintenancePending'] is bool)
                           ListTile(
                             key: const ValueKey('open-serverMaintenance'),

@@ -1,3 +1,6 @@
+import 'package:crypto/crypto.dart';
+import 'package:ekdys_client/plugin_package.dart';
+
 import 'dart:async';
 
 import 'package:ekdys_client/bridge/cli_connection.dart';
@@ -24,6 +27,7 @@ class _Catalog extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -31,6 +35,9 @@ class _Catalog extends CliConnection {
     return {
       'sequence': 1,
       'status': 'plugin_list',
+      'snapshot': sha256.convert(digests.join().codeUnits).toString(),
+      'offset': 0,
+      'total': digests.length,
       'plugins': [
         for (final digest in digests)
           {

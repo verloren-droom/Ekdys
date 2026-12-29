@@ -9,10 +9,8 @@ use std::{
 };
 
 pub(super) struct Directory {
-    #[cfg(unix)]
-    file: File,
-    #[cfg(windows)]
-    file: File,
+    #[cfg(any(unix, windows))]
+    pub(crate) file: File,
     #[cfg(not(unix))]
     path: std::path::PathBuf,
 }
@@ -123,9 +121,12 @@ impl Directory {
         read_text(&file, &metadata, max)
     }
 
-    pub(super) fn read_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>, &'static str> {
-        let (file, metadata) = self.open_regular(name, max)?;
-        read_bytes(&file, &metadata, max)
+    pub(super) fn exact_file(&self, name: &str, size: usize) -> Result<File, &'static str> {
+        let (file, metadata) = self.open_regular(name, size)?;
+        if metadata.len() != size as u64 {
+            return Err("package_resources_missing");
+        }
+        Ok(file)
     }
 
     pub(super) fn open_regular(
@@ -136,10 +137,9 @@ impl Directory {
         // Package readers open only fixed filenames relative to the held directory.
         if !matches!(
             name,
-            crate::PLUGIN_MANIFEST_FILE
-                | ekdys_core::PLUGIN_RESOURCES_FILE
-                | crate::INSTALL_RECEIPT_FILE
-        ) && ekdys_core::PluginEntry::from_filename(name).is_none()
+            crate::PLUGIN_MANIFEST_FILE | crate::RESOURCE_INDEX | crate::INSTALL_RECEIPT_FILE
+        ) && !crate::resources::is_pack(name)
+            && ekdys_core::PluginEntry::from_filename(name).is_none()
         {
             return Err("package_file_rejected");
         }
@@ -227,42 +227,6 @@ fn read_bytes(file: &File, metadata: &Metadata, max: usize) -> Result<Vec<u8>, &
     Ok(bytes)
 }
 
-#[cfg(any(unix, windows))]
-pub(super) fn verify_resource_file(
-    directory: &Directory,
-    resources: &[ekdys_core::PluginResource],
-    size: usize,
-) -> Result<(), &'static str> {
-    use std::io::{BufRead, BufReader, ErrorKind};
-
-    let (file, _) = directory.open_regular(ekdys_core::PLUGIN_RESOURCES_FILE, size)?;
-    let mut reader = BufReader::with_capacity(32 * 1024, file.take(size as u64 + 1));
-    for resource in resources {
-        let expected =
-            ekdys_core::encoding::parse_hex::<32>(&resource.sha256).ok_or("invalid_manifest")?;
-        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-        let mut remaining = resource.bytes;
-        while remaining != 0 {
-            let bytes = reader.fill_buf().map_err(|_| "package_unreadable")?;
-            if bytes.is_empty() {
-                return Err("package_resources_missing");
-            }
-            let count = bytes.len().min(remaining);
-            digest.update(&bytes[..count]);
-            reader.consume(count);
-            remaining -= count;
-        }
-        if digest.finish().as_ref() != expected {
-            return Err("package_resource_mismatch");
-        }
-    }
-    match reader.read_exact(&mut [0]) {
-        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(()),
-        Err(_) => Err("package_unreadable"),
-        Ok(()) => Err("package_file_rejected"),
-    }
-}
-
 #[cfg(unix)]
 pub(super) fn validate_installed_manifest(
     file: &File,
@@ -295,13 +259,13 @@ pub(super) fn validate_installed_manifest(
 }
 
 #[cfg(unix)]
-pub(super) fn read_range(file: File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
+pub(super) fn read_range(file: &mut File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
     use std::os::unix::fs::FileExt;
     file.read_exact_at(output, offset)
 }
 
-#[cfg(windows)]
-pub(super) fn read_range(mut file: File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
+#[cfg(not(unix))]
+pub(super) fn read_range(file: &mut File, offset: u64, output: &mut [u8]) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(output)

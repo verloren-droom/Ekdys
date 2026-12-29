@@ -86,7 +86,7 @@ fn successful_child_exit_does_not_substitute_for_response_eof_and_fresh_exchange
     // after the direct child has already exited successfully; no descendant
     // or inherited descriptor is needed to exercise the independent boundary.
     let result = worker.exchange(
-        (request, &[]),
+        (request, "".into()),
         started,
         started + Duration::from_millis(80),
         &Cancellation::default(),
@@ -110,7 +110,7 @@ fn successful_child_exit_does_not_substitute_for_response_eof_and_fresh_exchange
     let mut recovered_report = report(request.len());
     let mut recovered_execution = ExecutionReport::default();
     let recovered = fresh.exchange(
-        (request, &[]),
+        (request, "".into()),
         started,
         started + Duration::from_secs(2),
         &Cancellation::default(),
@@ -247,7 +247,7 @@ fn borrowed_stop_flags_and_deadlines_cancel_live_transport_then_a_new_exchange_r
             // the executor allocates no cancellation Arc or watcher thread.
             let stop = || cancelled.load(Ordering::Acquire) || Instant::now() >= request_deadline;
             let result = worker.exchange(
-                (&request, &[]),
+                (&request, "".into()),
                 started,
                 started + Duration::from_secs(1),
                 &stop,
@@ -279,7 +279,7 @@ fn borrowed_stop_flags_and_deadlines_cancel_live_transport_then_a_new_exchange_r
     let mut recovered_report = report(request.len());
     let mut execution = ExecutionReport::default();
     let result = fresh.exchange(
-        (&request, &[]),
+        (&request, "".into()),
         started,
         started + Duration::from_secs(2),
         &|| false,
@@ -382,7 +382,7 @@ fn response_eof_from_a_living_child_preserves_cancellation_deadline_and_cleanup(
         };
         let mut observed = report(request.len());
         let result = worker.exchange(
-            (request, &[]),
+            (request, "".into()),
             started,
             started + Duration::from_secs(1),
             &stop,
@@ -432,7 +432,7 @@ fn complete_response_and_eof_still_wait_for_the_owned_child_successful_exit() {
     let mut observed = report(request.len());
     let mut execution = ExecutionReport::default();
     let result = worker.exchange(
-        (request, &[]),
+        (request, "".into()),
         started,
         started + Duration::from_secs(1),
         &|| false,

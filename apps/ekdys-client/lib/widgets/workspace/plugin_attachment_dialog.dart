@@ -18,6 +18,7 @@ class PluginAttachmentDialog extends StatefulWidget {
     required this.current,
     required this.fileName,
     this.byteLength,
+    this.media,
   });
 
   final ClientStrings strings;
@@ -26,6 +27,7 @@ class PluginAttachmentDialog extends StatefulWidget {
   final bool Function() current;
   final String fileName;
   final int? byteLength;
+  final LocalMedia? media;
 
   @override
   State<PluginAttachmentDialog> createState() => _PluginAttachmentDialogState();
@@ -58,6 +60,7 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
       _invalidated = false;
       _start();
     } else if (oldWidget.fileName != widget.fileName ||
+        oldWidget.media != widget.media ||
         oldWidget.byteLength != widget.byteLength) {
       _start();
     } else {
@@ -96,8 +99,8 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
     LocalMedia? media;
     ({AttachmentText? text, int length})? file;
     try {
-      if (attachmentMediaFormat(name) case final format?) {
-        media = await openLocalMedia(content, format);
+      if (localMediaFormat(name) != null) {
+        if (identical(widget.media?.content, content)) media = widget.media;
       } else {
         final text = supportsFileAttachmentPreview(name)
             ? await attachmentTextPreview(content)
@@ -166,7 +169,7 @@ class _PluginAttachmentDialogState extends State<PluginAttachmentDialog> {
     final file = _file;
     final fileName = widget.fileName;
     final strings = widget.strings;
-    final mediaFormat = attachmentMediaFormat(fileName);
+    final mediaFormat = localMediaFormat(fileName);
     if (mediaFormat != null) {
       return _mediaDialog(context, mediaFormat);
     }

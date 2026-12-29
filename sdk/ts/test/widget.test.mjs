@@ -2,12 +2,88 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { MAX_JSON_BYTES, parseManifest, WidgetValidationError, parseWidgetSnapshot } from "../dist/ekdys-sdk.js";
+import { attachments, MAX_JSON_BYTES, plugins, WidgetValidationError, widgets } from "../dist/ekdys-sdk.js";
 
 const root = new URL("../../../", import.meta.url);
 const read = (relative) => readFile(new URL(relative, root), "utf8");
 const snapshot = (state = null, text = "", actions = []) => ({ widgetVersion: 1, state, view: { text, actions } });
-const parse = (value) => parseWidgetSnapshot(JSON.stringify(value));
+const parse = (value) => widgets.parseSnapshot(JSON.stringify(value));
+
+test("attachment items expose only validated display metadata", () => {
+  const file = { bytes: 4609, sha256: "b".repeat(64) };
+  const item = { attachmentBytes: file.bytes, attachmentSha256: file.sha256 };
+  const view = value => parse({ ...snapshot(), view: {
+    text: "", actions: [], layout: "conversation",
+    navigation: { id: "nav", label: "Chats", emptyText: "Empty", selected: "chat", items: [{ id: "chat", label: "Chat" }] },
+    input: { id: "message", label: "Send", maxBytes: 100 },
+    attachments: { send: "upload", read: "open", label: "Open", maxBytes: null, maxCount: 1, formats: ["mp4"] },
+    items: [{ id: "one", side: "incoming", text: "File", ...value }],
+  } });
+  assert.deepEqual(attachments.item(file), item);
+  const display = attachments.item({ ...file, name: "演示.mp4", slot: 12, batchSlot: 11, paged: true });
+  assert.deepEqual(display, { ...item, attachmentName: "演示.mp4" });
+  assert.doesNotThrow(() => view(display));
+  for (const invalid of [{ bytes: 0 }, { bytes: 1.5 }, { sha256: "a".repeat(63) }, { sha256: "A".repeat(64) },
+    { name: " a" }, { name: "file/clip" }, { name: ".hidden" }, { name: "a".repeat(65) }]) {
+    const data = { ...file, ...invalid };
+    assert.throws(() => attachments.item(data), /invalid_attachment_item/u);
+    assert.throws(() => view({ attachmentBytes: data.bytes, attachmentSha256: data.sha256,
+      attachmentName: data.name }), WidgetValidationError);
+  }
+  for (const invalid of [{ attachmentBytes: 1 }, { attachmentName: "x" }, { attachmentSha256: file.sha256 }]) {
+    assert.throws(() => view(invalid), WidgetValidationError);
+  }
+});
+
+test("one worker owns one handler and rejects asynchronous widget results", t => {
+  t.after(() => { delete globalThis.handle; });
+  widgets.register(async () => ({ state: null, view: { text: "", actions: [] } }));
+  const first = globalThis.handle;
+  assert.throws(() => first({ widgetVersion: 1 }), /invalid_widget_output/u);
+  assert.throws(() => plugins.register(() => null), /duplicate_plugin_handler/u);
+  assert.throws(() => widgets.register(() => null), /duplicate_plugin_handler/u);
+  assert.equal(globalThis.handle, first);
+});
+
+test("attachment page operations agree on full pages, explicit strides and the tail", () => {
+  const full = "A".repeat(1536);
+  const bytes = 8 * 1152 + 1;
+  for (const options of [{}, { pageParts: 4 }]) {
+    const stride = options.pageParts ?? 8;
+    for (let part = 0; part <= 8; part += stride) {
+      const position = { bytes, part, ...options };
+      const parts = part === 8 ? ["AQ=="] : Array(stride).fill(full);
+      const page = attachments.splitPage(parts.join(""), position);
+      assert.deepEqual(page, parts);
+      assert.deepEqual(attachments.validatePage(page, position), parts);
+      const text = JSON.stringify({ generation: 1, parts: page });
+      assert.deepEqual(attachments.parsePage(text, { ...position, generation: 1 }), parts);
+    }
+  }
+  const wrong = { bytes, part: 0, pageParts: 3 };
+  assert.equal(attachments.splitPage(full.repeat(8), wrong), null);
+  assert.throws(() => attachments.validatePage([], wrong), /invalid_attachment_page/u);
+});
+
+test("attachment pages check positions even for empty and sparse parts", () => {
+  const position = { bytes: 1, part: 0 };
+  const data = ["AQ=="];
+  assert.deepEqual(attachments.splitPage(data[0], position), data);
+  assert.deepEqual(attachments.validatePage([], position), []);
+  assert.deepEqual(attachments.parsePage('{"generation":1,"parts":["AQ=="]}', { ...position, generation: 1 }), data);
+  assert.deepEqual(attachments.parsePage('{"generation":1,"parts":["AQ=="]}', { ...position, generation: 2 }), []);
+  assert.throws(() => attachments.validatePage(new Array(1), position), /invalid_attachment_page/u);
+  for (const invalid of [{ bytes: NaN }, { bytes: 0 }, { part: -1 }, { part: 1 }, { part: 0.1 }]) {
+    const options = { ...position, ...invalid };
+    assert.equal(attachments.splitPage("", options), null);
+    assert.throws(() => attachments.validatePage([], options), /invalid_attachment_page/u);
+  }
+});
+
+test("background access is never a device operation", () => {
+  const action = { id: "run", label: "Run", device: "client.background.run" };
+  assert.throws(() => parse(snapshot(null, "", [action])), WidgetValidationError);
+});
 
 test("shortcut menu accepts only distinct declared actions", () => {
   const value = snapshot(null, "", [{ id: "refresh", label: "Refresh" }]);
@@ -23,8 +99,8 @@ test("widget raw fixtures agree with the SDK validator", async () => {
   const fixtures = JSON.parse(await read("tests/fixtures/widgets.json"));
   assert.ok(fixtures.length > 0);
   for (const fixture of fixtures) {
-    if (fixture.valid) assert.doesNotThrow(() => parseWidgetSnapshot(fixture.text), fixture.name);
-    else assert.throws(() => parseWidgetSnapshot(fixture.text), WidgetValidationError, fixture.name);
+    if (fixture.valid) assert.doesNotThrow(() => widgets.parseSnapshot(fixture.text), fixture.name);
+    else assert.throws(() => widgets.parseSnapshot(fixture.text), WidgetValidationError, fixture.name);
   }
 });
 
@@ -68,14 +144,14 @@ test("widget total JSON and depth budgets include the snapshot envelope", () => 
   assert.throws(() => parse(exact), WidgetValidationError);
   const nested = (depth) => "[".repeat(depth) + "null" + "]".repeat(depth);
   const withState = (depth) => JSON.stringify(snapshot()).replace('"state":null', `"state":${nested(depth)}`);
-  assert.doesNotThrow(() => parseWidgetSnapshot(withState(31)));
-  assert.throws(() => parseWidgetSnapshot(withState(32)), WidgetValidationError);
+  assert.doesNotThrow(() => widgets.parseSnapshot(withState(31)));
+  assert.throws(() => widgets.parseSnapshot(withState(32)), WidgetValidationError);
 });
 
 test("widget diagnostics are static and omit untrusted data", () => {
   const marker = "untrusted-widget-value";
   for (const source of [`${marker} malformed input`, JSON.stringify(snapshot(null, `${marker}\u0000text`))]) {
-    assert.throws(() => parseWidgetSnapshot(source), (error) => {
+    assert.throws(() => widgets.parseSnapshot(source), (error) => {
       assert.ok(error instanceof WidgetValidationError);
       assert.equal(error.code, "invalid_widget");
       assert.equal(error.message, "invalid_widget");
@@ -89,7 +165,7 @@ test("JS and compiled TS widgets produce the same mount and action transitions",
   const states = [];
   for (const directory of ["widget-js", "widget-ts"]) {
     const source = await read(`tests/fixtures/plugins/${directory}/plugin.js`);
-    const manifest = parseManifest(await read(`tests/fixtures/plugins/${directory}/plugin.json`));
+    const manifest = plugins.parseManifest(await read(`tests/fixtures/plugins/${directory}/plugin.json`));
     assert.equal(manifest.name, "dev.ekdys.widget");
     assert.deepEqual(manifest.permissions.map(({ capability, scope, required }) => ({ capability, scope, required })), [
       { capability: "host.echo", scope: "self", required: true },

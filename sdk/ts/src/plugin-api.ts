@@ -1,4 +1,4 @@
-import { displayTitle, dottedIdentifier, hasExactFields, shortIdentifier, utf8Bytes } from "./validation.js";
+import { displayTitle, dottedIdentifier, hasExactFields, ownDataFields, shortIdentifier, utf8Bytes } from "./validation.js";
 
 export type PluginApiScope = `api:${string}/${string}/1/${string}`;
 export type PluginApiFields = Record<string, string>;
@@ -55,15 +55,16 @@ export function validApiExport(value: Record<string, unknown>): value is PluginA
 
 /** Encode a selected plugin API operation for the trusted account plugincall input. */
 export function createPluginApiRequest(selection: PluginApiSelection): string {
-  const { consumer, scope, input } = selection;
-  if (!dottedIdentifier(consumer) || !apiProvider(scope) ||
-      input === null || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid_plugin_api_input");
-  const fields = Object.entries(input);
-  if (fields.length < 1 || fields.length > 8 ||
-      !fields.every(([name, value]) => shortIdentifier(name) && displayTitle(value))) {
+  const selected = ownDataFields(selection, ["consumer", "scope", "input"]);
+  if (!selected || !dottedIdentifier(selected.consumer) || !apiProvider(selected.scope) ||
+      !selected.input || typeof selected.input !== "object") throw new Error("invalid_plugin_api_input");
+  const names = Object.keys(selected.input);
+  if (names.length < 1 || names.length > 8) throw new Error("invalid_plugin_api_input");
+  const input = ownDataFields(selected.input, names);
+  if (!input || !names.every(name => shortIdentifier(name) && displayTitle(input[name]))) {
     throw new Error("invalid_plugin_api_input");
   }
-  const request = "api " + JSON.stringify({ consumer, scope, input: Object.fromEntries(fields) });
+  const request = "api " + JSON.stringify({ ...selected, input });
   if (utf8Bytes(request) > 512) throw new Error("invalid_plugin_api_input");
   return request;
 }

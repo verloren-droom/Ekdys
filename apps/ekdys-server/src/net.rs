@@ -202,10 +202,7 @@ impl Net {
                 current: crate::current::files::active(),
                 tls: Arc::new(config.tls),
                 authority: Self::configured_authority(address),
-                sessions: Arc::new(Mutex::new(Sessions {
-                    credentials: config.credentials,
-                    slots: Default::default(),
-                })),
+                sessions: Arc::new(Mutex::new(Sessions::new(config.credentials))),
                 login_rate_limit: Mutex::new(RateLimit::new(limits.logins_per_second)),
                 limits,
                 bus,

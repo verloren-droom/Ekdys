@@ -1,4 +1,4 @@
-import { isLocaleTag, type DataInput, type ManagementDirectory } from "@ekdys/plugin-sdk";
+import { locales, type DataInput, type ManagementDirectory } from "@ekdys/plugin-sdk";
 import { adminView } from "./admin-view.js";
 import { manageGroup } from "./groups.js";
 import { managePolicy } from "./moderation.js";
@@ -8,7 +8,7 @@ export function manageChat(fields: Fields, record: DataInput["record"]) {
   switch (fields.operation) {
     case "describe": {
       const { locale } = fields;
-      if (!exact(fields, "operation", "locale") || !isLocaleTag(locale)) invalid();
+      if (!exact(fields, "operation", "locale") || !locales.isTag(locale)) invalid();
       return { dataVersion: 1, description: adminView(locale) } as const;
     }
     case "account_list":

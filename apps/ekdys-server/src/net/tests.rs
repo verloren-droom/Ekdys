@@ -140,10 +140,7 @@ impl Fixture {
                 current: None,
                 tls: Arc::new(tls),
                 authority: format!("localhost:{}", address.port()),
-                sessions: Arc::new(Mutex::new(Sessions {
-                    credentials,
-                    slots: Default::default(),
-                })),
+                sessions: Arc::new(Mutex::new(Sessions::new(credentials))),
                 login_rate_limit: Mutex::new(RateLimit::new(limits.logins_per_second)),
                 limits,
                 bus,
@@ -512,8 +509,9 @@ fn real_tls_hashes_cannot_replace_sessions_and_revoked_raw_tokens_stay_rejected(
         let sessions = fixture.shared.sessions.lock().unwrap();
         sessions
             .slots
-            .each_ref()
+            .iter()
             .map(|slot| slot.session.as_ref().unwrap().expires)
+            .collect::<Vec<_>>()
     };
     let login = |credential: &str| {
         fixture.request(

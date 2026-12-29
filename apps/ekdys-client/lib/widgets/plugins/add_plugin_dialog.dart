@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,11 +37,15 @@ class AddPluginDialog extends StatefulWidget {
 
 class _AddPluginDialogState extends State<AddPluginDialog> {
   final _form = GlobalKey<FormState>();
+  final _picker = PluginFilePicker();
+  final _readProgress = ValueNotifier<PluginProgress?>(null);
   final _address = TextEditingController();
   final _digest = TextEditingController();
   SelectedPlugin? _selection;
+  LocalPluginSelection? _readingSelection;
   PluginSelection? _candidate;
   String? _inspectedPath;
+  bool _closed = false;
   bool _choosing = false;
   bool _reading = false;
   bool get _busy => _working || _choosing || _reading;
@@ -55,15 +61,15 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     if (widget.selection case final selection?) {
       _reading = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _readLocal(selection);
+        if (mounted && !_closed) _readLocal(selection);
       });
     }
   }
 
   @override
   void dispose() {
-    widget.selection?.clear();
-    _releaseCandidate();
+    _closePicker();
+    _readProgress.dispose();
     _address.dispose();
     _digest.dispose();
     super.dispose();
@@ -71,14 +77,14 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
 
   Future<void> _loadDirectorySelection() async {
     final mode = await pluginDirectorySelection();
-    if (mounted && mode != null) setState(() => _directory = mode);
+    if (mounted && !_closed && mode != null) setState(() => _directory = mode);
   }
 
   void _releaseCandidate() {
     final candidate = _candidate;
     _candidate = null;
     if (candidate != null) {
-      widget.library.discardSelection(candidate).ignore();
+      unawaited(widget.library.discardSelection(candidate));
     }
   }
 
@@ -90,20 +96,38 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     _digest.clear();
   }
 
+  void _closePicker() {
+    if (_closed) return;
+    _closed = true;
+    _picker.cancel();
+    _readingSelection?.clear();
+    widget.selection?.clear();
+    _releaseCandidate();
+  }
+
   bool _current(PluginLibrary library, int generation) =>
       mounted &&
+      !_closed &&
       widget.library == library &&
       library.runtime.generation == generation;
 
   Future<void> _chooseLocal({bool folder = false}) async {
     final library = widget.library;
     final generation = library.runtime.generation;
+    bool current() => _current(library, generation);
+    void cancelIfStale() {
+      if (!current()) _picker.cancel();
+    }
+
     setState(() => _choosing = true);
+    library.runtime.addListener(cancelIfStale);
     try {
-      final selection = await pickLocalPlugin(
-        folder: folder,
-        current: () => _current(library, generation),
-      );
+      final LocalPluginSelection? selection;
+      try {
+        selection = await _picker.pick(folder: folder, current: current);
+      } finally {
+        library.runtime.removeListener(cancelIfStale);
+      }
       if (selection == null) return;
       if (!_current(library, generation)) {
         selection.clear();
@@ -125,15 +149,18 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         await _reportFailure(widget.strings.addPlugin, error.message);
       }
     } finally {
-      if (mounted) setState(() => _choosing = false);
+      if (mounted && !_closed) setState(() => _choosing = false);
     }
   }
 
   Future<void> _readLocal(LocalPluginSelection selection) async {
+    _readingSelection = selection;
+    _readProgress.value = null;
     setState(() => _reading = true);
     final library = widget.library;
     final generation = library.runtime.generation;
     final inspector = widget.inspector;
+    PluginSelection? pending;
     String? failure;
     try {
       final PluginInspection report;
@@ -145,19 +172,22 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       } else {
         bool current() => _current(library, generation);
         final digest = _digest.text.trim().toLowerCase();
-        final candidate = await selection.withPackage(
-          (input) => library.selectPackage(
+        // The CLI already owns a candidate while the native grant is being
+        // released. Transfer it to the dialog only after both steps succeed.
+        await selection.withPackage((input) async {
+          pending = await library.selectPackage(
             input,
             sha256: isSha256Hex(digest) ? digest : null,
             current: current,
-          ),
-          current: current,
-        );
-        if (!_current(library, candidate.generation)) {
-          library.discardSelection(candidate).ignore();
-          return;
-        }
+            onProgress: (progress) {
+              if (current()) _readProgress.value = progress;
+            },
+          );
+        }, current: current);
+        final candidate = pending!;
+        if (!_current(library, candidate.generation)) return;
         _candidate = candidate;
+        pending = null;
         report = candidate.package;
       }
       _selection = (
@@ -172,8 +202,12 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     } on Exception {
       failure = 'package_unreadable';
     } finally {
+      if (pending case final candidate?) {
+        unawaited(library.discardSelection(candidate));
+      }
       selection.clear();
-      if (mounted) setState(() => _reading = false);
+      _readingSelection = null;
+      if (mounted && !_closed) setState(() => _reading = false);
     }
     if (_current(library, generation) && failure != null) {
       setState(() => _showSources = true);
@@ -211,7 +245,13 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         );
       } else if (candidate != null) {
         await library.installSelection(candidate, digest, current: current);
-        if (library.error == null) _candidate = null;
+        // A busy runtime may refuse the install before the CLI consumes the
+        // candidate. Discard by sequence only for the failed attempt.
+        if (library.error == null) {
+          _candidate = null;
+        } else if (current()) {
+          _removeSelection();
+        }
       } else {
         return;
       }
@@ -418,8 +458,12 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         ? _address.text.trim().isNotEmpty
         : _selection != null;
     final title = inspecting ? s.inspectLocalPlugin : s.addPlugin;
+    final canCancel = !_working;
     return PopScope(
-      canPop: !_busy,
+      canPop: canCancel,
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) _closePicker();
+      },
       child: AlertDialog(
         title: Text(title),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -474,8 +518,8 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
                 _digestInput(s),
                 if (_working || _reading)
                   PluginProgressIndicator(
-                    progress: _reading || inspecting
-                        ? null
+                    progress: _reading
+                        ? _readProgress
                         : widget.library.progress,
                     initial: _network
                         ? PluginStage.checking
@@ -508,7 +552,7 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            onPressed: canCancel ? () => Navigator.of(context).pop() : null,
             child: Text(s.cancel),
           ),
           FilledButton(

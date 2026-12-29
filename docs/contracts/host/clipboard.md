@@ -32,7 +32,7 @@ CLI准备对象持有原Host调用票据、原插件身份、原请求、取消�
 
 写入前最终检查，系统调用一旦开始就可能产生副作用。调用失败、取消／期限在调用中发生或成功后最终检查失败均返回`clipboard_write_unknown`，不自动重试、读回、清空或恢复旧剪贴板；旧内容可能属于另一个应用。读取失败不交付部分文字。原生适配是可信装配依赖，业务插件不得自行替换适配或执行原生代码。原生拒绝、不可用和类型／大小错误保持静态错误，不回显系统异常或文字。
 
-macOS适配使用NSPasteboard的纯文字操作，由显式选择的可信helper承担阻塞系统调用；复用原executor的匿名有界通道、清空环境、期限／取消和直接child回收，不另建常驻进程或监控线程。helper不是计算worker，不接受JS、设备句柄或任意选择器；产物路径必须由可信安装装配固定，不能取自插件。helper在读取文字前关闭并回读core dump限制，不以系统剪贴板替代加密持久化。
+macOS适配使用NSPasteboard的纯文字操作，由显式选择的可信helper承担阻塞系统调用；复用原executor的匿名有界通道、清空环境、期限／取消和直接child回收，不另建常驻进程或监控线程。只接受执行器的 `call` 模式和固定标识 `ekdys.clipboard.v1`。helper不是计算worker，不接受JS、设备句柄或任意选择器；产物路径必须由可信安装装配固定，不能取自插件。helper在读取文字前关闭并回读core dump限制，不以系统剪贴板替代加密持久化。
 
 Android适配属于CLI的平台部分，使用前台Activity的ClipboardManager；只接受原生String纯文字，不调用`coerceToText`，不读取URI／Intent／HTML。读写前检查主线程、Activity存活、resumed且有窗口焦点；后台、失焦、销毁或OS拒绝均拒绝。Java适配由可信Android装配调用，不注册WebView JavaScript接口、导出组件或广播入口。Rust与Android图形客户端的实际桥接／对端绑定和设备运行分别验收；适配源码存在不表示已接通安装客户端。
 
@@ -52,7 +52,7 @@ Rust与平台代码分工不依赖GUI工具包，逐插件许可由Host持有。
 
 ## SDK便捷入口与申请装配
 
-`createClipboardClient(trustedExchange)`提供异步`getClipboardData({maxBytes?,signal?})`及`setClipboardData(text,{signal?})`。SDK一次提交对应请求，并严格校验结果或固定错误码；当前exchange参数由受信客户端装配提供，不是已实现的全局OS／GUI接口。宿主在同一次操作内根据原用户动作按需申请、复用有效grant、检查并执行；SDK不先查询权限、不另发重试或维护授权状态。拒绝明确抛出`ClipboardError`，原生空剪贴板才可为null；未知写入独立报错。底层请求构造／解析仍供组合使用。
+`clipboard.bind(trustedExchange)`提供异步`read({maxBytes?,signal?})`及`write(text,{signal?})`。SDK一次提交对应请求，并严格校验结果或固定错误码；当前exchange参数由受信客户端装配提供，不是已实现的全局OS／GUI接口。宿主在同一次操作内根据原用户动作按需申请、复用有效grant、检查并执行；SDK不先查询权限、不另发重试或维护授权状态。拒绝明确抛出`ClipboardError`，原生空剪贴板才可为null；未知写入独立报错。底层请求构造／解析仍供组合使用。
 
 正式图形申请须遵循[两层批准](../../security/permissions.md#宿主批准与系统批准)、[次数与期限](../../security/permissions.md#次数期限与可用条件)。CLI的`request_on_use`供受信装配在已验证的用户主动操作中使用：严格解析一次，已有有效grant返回Ready，否则仅对已启用、已声明且未明确拒绝的可选剪贴板能力返回Pending。普通`Prepared::new`用于无交互调用，缺grant直接拒绝。Pending只持有原请求和Host不透明申请，不产生grant、设备访问或后台任务；可信界面经`details`取得当前manifest的身份、操作、用途、self范围及字节上限，不展示正文。界面和OS核验完成后才调用`decide`；允许由Host消费原申请并返回本次票据，CLI直接继续原操作，不让SDK重发。
 

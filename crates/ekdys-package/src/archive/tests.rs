@@ -1,6 +1,7 @@
 use super::*;
 use crate::package_sha256;
 use flate2::{Compression, write::GzEncoder};
+use ring::digest::digest;
 use std::{
     cell::Cell,
     fs,
@@ -11,6 +12,19 @@ use std::{
 
 const MANIFEST: &str = include_str!("../../../../tests/fixtures/plugins/probe-js/plugin.json");
 const SOURCE: &str = include_str!("../../../../tests/fixtures/plugins/probe-js/plugin.js");
+
+fn load_bytes(
+    bytes: Vec<u8>,
+    expected: Option<&str>,
+    check: &dyn Fn() -> Result<(), &'static str>,
+) -> Result<(Package, [u8; 32]), &'static str> {
+    let mut input = bytes.as_slice();
+    let payload = HashedPayload::receive(input.len(), |chunk| {
+        check()?;
+        input.read_exact(chunk).map_err(|_| INVALID)
+    })?;
+    Package::load_archive_payload(payload, expected, check)
+}
 
 struct Input(PathBuf);
 impl Input {
@@ -75,7 +89,7 @@ fn archive_binds_the_single_script_filename_to_the_manifest_in_either_order() {
     let declared = ("plugin.json", tar::EntryType::Regular, manifest.as_bytes());
     for entries in [[declared, script], [script, declared]] {
         let bytes = compress(&tar(&entries));
-        let (package, _) = Package::load_archive_bytes(bytes, None, &|| Ok(())).unwrap();
+        let (package, _) = load_bytes(bytes, None, &|| Ok(())).unwrap();
         assert_eq!(package.program().main, ekdys_core::PluginEntry::Lua);
         assert_eq!(package.source().as_bytes(), text);
     }
@@ -85,7 +99,7 @@ fn archive_binds_the_single_script_filename_to_the_manifest_in_either_order() {
         &[declared, script, js],
     ] {
         assert_eq!(
-            Package::load_archive_bytes(compress(&tar(entries)), None, &|| Ok(())).unwrap_err(),
+            load_bytes(compress(&tar(entries)), None, &|| Ok(())).unwrap_err(),
             INVALID
         );
     }
@@ -106,14 +120,13 @@ fn downloaded_bytes_share_archive_authentication_bounds_and_recovery() {
             "0".repeat(64),
             "package_archive_reference_mismatch",
         ),
-        (vec![0; MAX_ARCHIVE_BYTES + 1], "0".repeat(64), TOO_LARGE),
     ] {
         assert_eq!(
-            Package::load_archive_bytes(bytes, Some(&reference), &|| Ok(())).unwrap_err(),
+            load_bytes(bytes, Some(&reference), &|| Ok(())).unwrap_err(),
             error
         );
         assert_eq!(
-            Package::load_archive_bytes(valid.clone(), Some(&expected), &|| Ok(()))
+            load_bytes(valid.clone(), Some(&expected), &|| Ok(()))
                 .unwrap()
                 .0
                 .source(),
@@ -121,11 +134,10 @@ fn downloaded_bytes_share_archive_authentication_bounds_and_recovery() {
         );
     }
     assert_eq!(
-        Package::load_archive_bytes(valid.clone(), Some(&expected), &|| Err("package_cancelled"))
-            .unwrap_err(),
+        load_bytes(valid.clone(), Some(&expected), &|| Err("package_cancelled")).unwrap_err(),
         "package_cancelled"
     );
-    let (package, observed) = Package::load_archive_bytes(valid, None, &|| Ok(())).unwrap();
+    let (package, observed) = load_bytes(valid, None, &|| Ok(())).unwrap();
     assert_eq!(package.source(), SOURCE);
     assert_eq!(ekdys_core::encoding::encode_hex(&observed), expected);
 }
@@ -195,11 +207,6 @@ fn independent_reference_precedes_decode_and_unsafe_files_fail_then_recover() {
         "package_archive_reference_mismatch"
     );
     assert_eq!(input.load(b"not gzip", &|| Ok(())).unwrap_err(), INVALID);
-    fs::write(&path, vec![0; MAX_ARCHIVE_BYTES + 1]).unwrap();
-    assert_eq!(
-        Package::load_archive(&path, &"0".repeat(64), &|| Ok(())).unwrap_err(),
-        TOO_LARGE
-    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
@@ -331,13 +338,21 @@ fn archive_structure_and_expansion_refusals_preserve_later_recovery() {
     }
     assert_eq!(
         input
-            .load(&compress(&vec![0; MAX_TAR_BYTES + 1]), &|| Ok(()))
+            .load(
+                &compress(&[plain.as_slice(), &vec![0; MAX_PADDING as usize + 1]].concat()),
+                &|| Ok(())
+            )
             .unwrap_err(),
         TOO_LARGE
     );
-    // Absolute output and expansion ratio are independent limits.
+    // Padding and expansion ratio are independent limits.
     assert_eq!(
-        archive_files(&compress(&vec![0; 64 * 1024]), &|| Ok(())).unwrap_err(),
+        load_bytes(
+            compress(&[plain.as_slice(), &vec![0; 64 * 1024]].concat()),
+            None,
+            &|| Ok(())
+        )
+        .unwrap_err(),
         TOO_LARGE
     );
     assert!(input.load(&valid(), &|| Ok(())).is_ok());
@@ -349,14 +364,14 @@ fn exact_expanded_budget_includes_verified_padding_and_gzip_trailer() {
         ("plugin.json", tar::EntryType::Regular, MANIFEST.as_bytes()),
         ("plugin.js", tar::EntryType::Regular, SOURCE.as_bytes()),
     ]);
-    plain.resize(MAX_TAR_BYTES, 0);
+    plain.resize(plain.len() - 1024 + MAX_PADDING as usize, 0);
     for expected in [Ok(()), Err(TOO_LARGE)] {
         // Stored DEFLATE blocks keep the independent ratio budget out of this case.
         let mut encoder = GzEncoder::new(Vec::new(), Compression::none());
         encoder.write_all(&plain).unwrap();
         let compressed = encoder.finish().unwrap();
         assert_eq!(
-            Package::load_archive_bytes(compressed, None, &|| Ok(())).map(|_| ()),
+            load_bytes(compressed, None, &|| Ok(())).map(|_| ()),
             expected
         );
         plain.push(0);
@@ -398,7 +413,7 @@ fn byte_boundaries_and_cancellation_remain_bounded_then_recover() {
     ] {
         let oversized = tar(&[(name, tar::EntryType::Regular, &vec![b'x'; size])]);
         assert_eq!(
-            archive_files(&compress(&oversized), &|| Ok(())).unwrap_err(),
+            load_bytes(compress(&oversized), None, &|| Ok(())).unwrap_err(),
             TOO_LARGE
         );
     }
@@ -428,4 +443,148 @@ fn byte_boundaries_and_cancellation_remain_bounded_then_recover() {
         );
     }
     assert!(input.load(&valid, &|| Ok(())).is_ok());
+}
+
+#[test]
+fn archive_requires_exact_pack_names_order_sizes_and_index_commitment() {
+    let size = ekdys_core::RESOURCE_BLOCK_BYTES;
+    let resource = vec![1; size + 3];
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["resources"] = serde_json::json!([
+        {"name": "asset", "bytes":resource.len(), "sha256": hash(&resource)}
+    ]);
+    crate::tests::packs(&mut manifest, &resource, size);
+    let first = (
+        "resources-0.bin",
+        tar::EntryType::Regular,
+        &resource[..size],
+    );
+    let last = (
+        "resources-1.bin",
+        tar::EntryType::Regular,
+        &resource[size..],
+    );
+    let file = |manifest: &serde_json::Value, packs: &[(&str, tar::EntryType, &[u8])]| {
+        let text = manifest.to_string();
+        let mut entries = vec![
+            ("plugin.json", tar::EntryType::Regular, text.as_bytes()),
+            ("plugin.js", tar::EntryType::Regular, SOURCE.as_bytes()),
+        ];
+        entries.extend_from_slice(packs);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::none());
+        encoder.write_all(&tar(&entries)).unwrap();
+        load_bytes(encoder.finish().unwrap(), None, &|| Ok(()))
+    };
+    for bad in [
+        vec![first],
+        vec![last, first],
+        vec![first, first],
+        vec![first, last, last],
+        vec![("resources-00.bin", first.1, first.2), last],
+        vec![first, ("resources-2.bin", last.1, last.2)],
+        vec![first, (last.0, last.1, &resource[..2])],
+        vec![first, (last.0, last.1, &resource[..4])],
+        vec![first, last, ("resources.idx", last.1, last.2)],
+    ] {
+        assert_eq!(file(&manifest, &bad).unwrap_err(), INVALID);
+    }
+    let mut wrong = manifest.clone();
+    wrong["resourcePacks"]["indexSha256"] = "0".repeat(64).into();
+    assert_eq!(
+        file(&wrong, &[first, last]).unwrap_err(),
+        "package_resource_mismatch"
+    );
+    assert!(file(&manifest, &[first, last]).is_ok());
+}
+
+#[test]
+fn large_bundle_is_verified_published_and_reopened_without_a_package_ceiling() {
+    let input = Input::new();
+    let resource = vec![37u8; 11 * 1024 * 1024 + 17];
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["resources"] = serde_json::json!([
+        {"name": "maps.bin", "bytes": resource.len(), "sha256": hash(&resource)}
+    ]);
+    let split = 8 * 1024 * 1024;
+    crate::tests::packs(&mut manifest, &resource, split);
+    let manifest = manifest.to_string();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::none());
+    encoder
+        .write_all(&tar(&[
+            ("plugin.json", tar::EntryType::Regular, manifest.as_bytes()),
+            ("plugin.js", tar::EntryType::Regular, SOURCE.as_bytes()),
+            (
+                "resources-0.bin",
+                tar::EntryType::Regular,
+                &resource[..split],
+            ),
+            (
+                "resources-1.bin",
+                tar::EntryType::Regular,
+                &resource[split..],
+            ),
+        ]))
+        .unwrap();
+    let bytes = encoder.finish().unwrap();
+    assert!(bytes.len() > 10 * 1024 * 1024);
+    let package = input.load(&bytes, &|| Ok(())).unwrap();
+    assert_eq!(
+        package.byte_len(),
+        manifest.len() + SOURCE.len() + resource.len()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&input.0, fs::Permissions::from_mode(0o700)).unwrap();
+        let installed = input.0.join("installed");
+        let expected = package_sha256(&manifest, SOURCE).unwrap();
+        let seen = Cell::new(0);
+        let interrupted = package.publish_new(
+            &installed,
+            &crate::source::Origin::Local,
+            &expected,
+            &|| {
+                seen.set(seen.get() + 1);
+                if seen.get() == 12 {
+                    Err("package_cancelled")
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(interrupted, Err("package_cancelled"));
+        assert!(!installed.exists());
+        package
+            .publish_new(
+                &installed,
+                &crate::source::Origin::Local,
+                &expected,
+                &|| Ok(()),
+            )
+            .unwrap();
+        let reopened = Package::read_installed(&installed, &expected).unwrap();
+        assert_eq!(reopened.byte_len(), package.byte_len());
+        assert_eq!(
+            fs::read(installed.join("resources-0.bin")).unwrap(),
+            &resource[..split]
+        );
+        assert_eq!(
+            fs::read(installed.join("resources-1.bin")).unwrap(),
+            &resource[split..]
+        );
+        let mut boundary = [0; 4];
+        reopened
+            .program()
+            .reader
+            .unwrap()
+            .read_exact_at(split - 2, &mut boundary)
+            .unwrap();
+        assert_eq!(boundary, [37; 4]);
+    }
+    assert_eq!(
+        input
+            .load(&bytes[..bytes.len() - 2], &|| Ok(()))
+            .unwrap_err(),
+        INVALID
+    );
 }

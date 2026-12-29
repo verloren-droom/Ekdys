@@ -55,6 +55,16 @@ const std::string* TextField(const flutter::EncodableMap& map,
   return entry == map.end() ? nullptr
                             : std::get_if<std::string>(&entry->second);
 }
+
+HMENU AppendSubmenu(HMENU parent, const std::wstring& label) {
+  HMENU submenu = CreatePopupMenu();
+  if (!submenu) return nullptr;
+  // DestroyMenu(parent) owns the submenu only after a successful insertion.
+  if (AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu),
+                  label.c_str())) return submenu;
+  DestroyMenu(submenu);
+  return nullptr;
+}
 }  // namespace
 
 DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
@@ -70,7 +80,7 @@ DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
           call.arguments()
               ? std::get_if<flutter::EncodableMap>(call.arguments())
               : nullptr;
-      if (!map || map->size() != kActionCount + 6) {
+      if (!map || map->size() != kActionCount + 7) {
         result->Error("invalid_tray_menu");
         return;
       }
@@ -86,10 +96,11 @@ DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
       const auto* account = TextField(*map, "accountAction");
       const auto* account_action = TextField(*map, "accountActionId");
       const auto* switch_account = TextField(*map, "switchAccount");
+      const auto* switch_action = TextField(*map, "switchAccountId");
       std::wstring account_label = account ? WideLabel(*account) : L"";
       std::wstring switch_account_label = switch_account ? WideLabel(*switch_account) : L"";
-      if (account_label.empty() || switch_account_label.empty() || !account_action ||
-          (*account_action != "signIn" && *account_action != "signOut")) {
+      if (account_label.empty() || switch_account_label.empty() ||
+          !account_action || account_action->empty() || !switch_action) {
         result->Error("invalid_tray_menu");
         return;
       }
@@ -159,7 +170,9 @@ DesktopTray::DesktopTray(HWND window, flutter::BinaryMessenger* messenger)
       account_label_ = std::move(account_label);
       switch_account_label_ = std::move(switch_account_label);
       account_action_ = *account_action;
+      switch_account_action_ = *switch_action;
       entries_ = std::move(entries);
+      ++menu_revision_;
       result->Success(flutter::EncodableValue(visible_ || AddIcon()));
       return;
     }
@@ -195,17 +208,21 @@ bool DesktopTray::AddIcon() {
   icon.cbSize = sizeof(icon);
   icon.hWnd = window_;
   icon.uID = kTrayId;
-  icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   icon.uCallbackMessage = kTrayMessage;
   icon.hIcon =
       LoadIconW(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
   wcscpy_s(icon.szTip, L"Ekdys");
-  visible_ = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
-  if (visible_) {
-    icon.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &icon);
+  if (!Shell_NotifyIconW(NIM_ADD, &icon)) return false;
+  // Only hide the window once the shell can send version 4 activation
+  // events. Keep the menu so a later TaskbarCreated can register it again.
+  icon.uVersion = NOTIFYICON_VERSION_4;
+  if (!Shell_NotifyIconW(NIM_SETVERSION, &icon)) {
+    Shell_NotifyIconW(NIM_DELETE, &icon);
+    return false;
   }
-  return visible_;
+  visible_ = true;
+  return true;
 }
 
 bool DesktopTray::CanNotify() const {
@@ -268,6 +285,9 @@ bool DesktopTray::HandleNotification(const flutter::MethodCall<flutter::Encodabl
 }
 
 void DesktopTray::RemoveIcon() {
+  // A later TaskbarCreated must not bring back a disposed menu.
+  labels_[0].clear();
+  entries_.clear();
   if (!visible_) return;
   NOTIFYICONDATAW icon{};
   icon.cbSize = sizeof(icon);
@@ -283,87 +303,91 @@ void DesktopTray::Action(const char* action) {
                          std::make_unique<flutter::EncodableValue>(action));
 }
 
-void DesktopTray::OpenMenu() {
+void DesktopTray::OpenMenu(POINT anchor) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
-  // Keep the menu's IDs bound to this snapshot while its nested event loop
-  // runs.
-  const auto entries = entries_;
-  const auto account_action = account_action_;
-  if (!entries.empty()) {
-    HMENU submenu = CreatePopupMenu();
+  if (!entries_.empty()) {
+    HMENU submenu = AppendSubmenu(menu, entries_label_);
     if (!submenu) {
       DestroyMenu(menu);
       return;
     }
-    for (size_t i = 0; i < entries.size(); ++i) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
       AppendMenuW(submenu, MF_STRING,
                   static_cast<UINT_PTR>(kFirstPluginCommand + i),
-                  entries[i].second.c_str());
+                  entries_[i].second.c_str());
     }
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu),
-                entries_label_.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
   for (size_t i = 0; i < kActionCount; ++i) {
     if (i == kActionCount - 1) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (i == 2) {
-      HMENU account = CreatePopupMenu();
+      HMENU account = AppendSubmenu(menu, labels_[i]);
       if (!account) {
         DestroyMenu(menu);
         return;
       }
-      if (account_action == "signOut") {
+      if (!switch_account_action_.empty()) {
         AppendMenuW(account, MF_STRING, kSwitchAccountCommand, switch_account_label_.c_str());
       }
       AppendMenuW(account, MF_STRING, static_cast<UINT_PTR>(i + 1), account_label_.c_str());
-      AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(account), labels_[i].c_str());
       continue;
     }
     AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(i + 1),
                 labels_[i].c_str());
   }
-  POINT point{};
-  GetCursorPos(&point);
-  SetForegroundWindow(window_);
+  // The nested message loop can destroy the window, replace the menu, or
+  // restart the shell. Do not keep the Flutter channel alive through teardown.
+  const auto owner = weak_from_this();
+  const auto revision = menu_revision_;
+  const auto window = window_;
+  SetForegroundWindow(window);
   const UINT command =
       TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                     point.x, point.y, 0, window_, nullptr);
+                     anchor.x, anchor.y, 0, window, nullptr);
   DestroyMenu(menu);
-  PostMessageW(window_, WM_NULL, 0, 0);
+  const auto tray = owner.lock();
+  if (!tray) return;
+  PostMessageW(window, WM_NULL, 0, 0);
+  if (!tray->visible_ || tray->quit_requested_ || tray->menu_revision_ != revision) return;
   if (command == 3)
-    Action(account_action.c_str());
-  else if (command == kSwitchAccountCommand && account_action == "signOut")
-    Action("switchAccount");
+    tray->Action(tray->account_action_.c_str());
+  else if (command == kSwitchAccountCommand && !tray->switch_account_action_.empty())
+    tray->Action(tray->switch_account_action_.c_str());
   else if (command >= 1 && command <= kActionCount)
-    Action(kActions[command - 1]);
-  else if (command >= kFirstPluginCommand && command - kFirstPluginCommand < entries.size()) {
-    Action(entries[command - kFirstPluginCommand].first.c_str());
+    tray->Action(kActions[command - 1]);
+  else if (command >= kFirstPluginCommand && command - kFirstPluginCommand < tray->entries_.size()) {
+    tray->Action(tray->entries_[command - kFirstPluginCommand].first.c_str());
   }
 }
 
-bool DesktopTray::HandleMessage(UINT message, LPARAM lparam) {
-  if (taskbar_created_ && message == taskbar_created_ && !labels_[0].empty()) {
+bool DesktopTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (taskbar_created_ && message == taskbar_created_ && !quit_requested_ &&
+      !labels_[0].empty()) {
+    ++menu_revision_;
     visible_ = false;
     notification_kind_.clear();
     if (!AddIcon() && !IsWindowVisible(window_)) ShowWindow(window_, SW_SHOW);
+    channel_->InvokeMethod("trayAvailabilityChanged",
+                           std::make_unique<flutter::EncodableValue>(visible_));
     return true;
   }
   if (message == WM_CLOSE && visible_ && !quit_requested_) {
     ShowWindow(window_, SW_HIDE);
     return true;
   }
-  if (message != kTrayMessage) return false;
+  if (message != kTrayMessage || HIWORD(lparam) != kTrayId ||
+      !visible_ || quit_requested_) return false;
+  // The shell reports both mouse messages and semantic activation events.
+  // Use the latter for both keyboard and mouse input.
   switch (LOWORD(lparam)) {
     case NIN_SELECT:
     case NIN_KEYSELECT:
     case NIN_BALLOONUSERCLICK:
-    case WM_LBUTTONUP:
       Action("show");
       break;
     case WM_CONTEXTMENU:
-    case WM_RBUTTONUP:
-      OpenMenu();
+      OpenMenu({static_cast<short>(LOWORD(wparam)), static_cast<short>(HIWORD(wparam))});
       break;
   }
   return true;

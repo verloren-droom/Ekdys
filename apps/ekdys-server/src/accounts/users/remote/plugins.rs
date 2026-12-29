@@ -5,7 +5,7 @@ use crate::engine::{Engine, RequestControl};
 use crate::{Command, queue::Sender};
 mod dispatch;
 pub use dispatch::AccountData;
-use ekdys_peer::account::plugins as protocol;
+use ekdys_peer::account::plugins::{self as protocol, CallReply};
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
@@ -77,6 +77,97 @@ impl<'a> PluginApplication<'a> {
     pub(super) fn admitted_by(&self, policy: &PluginSessionPolicy) -> bool {
         policy.admits(&self.package, false)
     }
+
+    fn invoke(
+        &mut self,
+        caller: &mut Caller<'_, '_>,
+        value: &str,
+    ) -> Result<CallReply, &'static str> {
+        match &mut self.target {
+            #[cfg(test)]
+            ApplicationTarget::Direct {
+                engine,
+                application,
+                action,
+            } => caller.directory.with(caller.control, |owner| {
+                owner.with_session(caller.session, caller.control, |identity, current| {
+                    let Ok(subject) = crate::subjects::account_subject(identity.id()) else {
+                        return Ok(CallReply::Rejected);
+                    };
+                    let stopped = AtomicBool::new(false);
+                    let control =
+                        RequestControl::new(&stopped, caller.deadline, &stopped, caller.deadline)
+                            .with_commit(current);
+                    Ok(dispatch::reply(engine.dispatch_selected_data(
+                        &subject,
+                        application,
+                        action,
+                        value,
+                        &control,
+                    )))
+                })
+            }),
+            ApplicationTarget::Actor {
+                bus,
+                application,
+                action,
+            } => AccountData::submit(
+                bus,
+                self.registered_accounts,
+                (application, action),
+                value,
+                caller,
+            ),
+        }
+    }
+}
+
+/// A call borrows the connection's unique session. The actor only gets the ID.
+pub(super) struct Caller<'a, 'd> {
+    pub(super) directory: &'a mut DirectoryAccess<'d>,
+    pub(super) session: &'a mut UserSession,
+    pub(super) control: &'a MailControl<'a>,
+    pub(super) deadline: Instant,
+}
+
+impl Caller<'_, '_> {
+    fn authorize<T>(
+        &mut self,
+        operation: impl FnOnce(&UserIdentity) -> T,
+    ) -> Result<T, &'static str> {
+        self.directory.with(self.control, |owner| {
+            let identity = owner.current_identity(self.session, self.control)?;
+            Ok(operation(identity))
+        })
+    }
+
+    fn deliver(
+        self,
+        mut reply: CallReply,
+        attachment: bool,
+        send: impl FnOnce(CallReply) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if !attachment
+            && matches!(&reply, CallReply::Read(value) if value.len() > protocol::MAX_REPLY_BYTES)
+        {
+            reply = CallReply::Rejected;
+        }
+        self.directory.with(self.control, |owner| {
+            if let CallReply::Read(value) | CallReply::Committed(value) = &mut reply
+                && profile::has_projection(value)
+            {
+                owner.current_identity(self.session, self.control)?;
+                if profile::project_profiles(value, Some(owner.active()?), None).is_err() {
+                    reply = match reply {
+                        CallReply::Committed(_) => CallReply::Unknown,
+                        _ => CallReply::Rejected,
+                    };
+                }
+            }
+            owner.current_identity(self.session, self.control)?;
+            send(reply)
+        })
+    }
 }
 
 /// A deployment supervisor explicitly admits package digests on authenticated
@@ -100,9 +191,6 @@ impl PluginSessionPolicy {
         let mut count = [0];
         input.read_exact(&mut count).map_err(read_error)?;
         let count = usize::from(count[0]);
-        if count > protocol::MAX_SESSIONS {
-            return Err("account_plugin_policy_invalid");
-        }
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             let mut entry = [0; protocol::OPEN_BYTES];
@@ -155,14 +243,14 @@ impl<'a> PluginSessions<'a> {
 
     pub(super) fn respond(
         &mut self,
-        prefix: [u8; 2],
+        prefix: ekdys_peer::account::session::CommandHeader,
         request: &[u8],
         conversation: &mut Conversation<'_, '_>,
         current: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         current()?;
-        let mut response = Zeroizing::new(prefix.to_vec());
-        match prefix[1] {
+        let mut response = Zeroizing::new(prefix.bytes().to_vec());
+        match prefix.opcode() {
             protocol::OPEN => {
                 let (package, background) = protocol::parse_open(request)?;
                 match self.open(*package, background)? {
@@ -182,7 +270,7 @@ impl<'a> PluginSessions<'a> {
             protocol::CHECK | protocol::CLOSE => {
                 let (package, id) = protocol::parse_session(request)?;
                 let found = self.find(package, id);
-                if prefix[1] == protocol::CLOSE
+                if prefix.opcode() == protocol::CLOSE
                     && let Some(index) = found
                 {
                     self.leases.swap_remove(index);
@@ -224,59 +312,25 @@ impl<'a> PluginSessions<'a> {
 
     pub(super) fn call(
         &self,
+        mut caller: Caller<'_, '_>,
         request: &[u8],
         attachment: bool,
-        deadline: Instant,
-        identity: &UserIdentity,
-        current: &dyn Fn() -> Result<(), &'static str>,
         application: Option<&mut PluginApplication<'_>>,
-    ) -> protocol::CallReply {
-        match (
+        send: impl FnOnce(CallReply) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let reply = match (
             protocol::parse_account_call(request, attachment),
             application,
         ) {
             (Ok((package, lease, value)), Some(route))
                 if package == &route.package && self.find(package, lease).is_some() =>
             {
-                match &mut route.target {
-                    #[cfg(test)]
-                    ApplicationTarget::Direct {
-                        engine,
-                        application,
-                        action,
-                    } => {
-                        let Ok(subject) = crate::subjects::account_subject(identity.id()) else {
-                            return protocol::CallReply::Rejected;
-                        };
-                        let stopped = AtomicBool::new(false);
-                        let control = RequestControl::new(&stopped, deadline, &stopped, deadline)
-                            .with_commit(current);
-                        dispatch::reply(engine.dispatch_selected_data(
-                            &subject,
-                            application,
-                            action,
-                            value,
-                            &control,
-                        ))
-                    }
-                    ApplicationTarget::Actor {
-                        bus,
-                        application,
-                        action,
-                    } => AccountData::submit(
-                        bus,
-                        identity.id().to_owned(),
-                        route.registered_accounts,
-                        (application, action),
-                        value,
-                        deadline,
-                        current,
-                    ),
-                }
+                route.invoke(&mut caller, value)?
             }
-            (Err(_), _) => protocol::CallReply::Rejected,
-            _ => protocol::CallReply::Denied,
-        }
+            (Err(_), _) => CallReply::Rejected,
+            _ => CallReply::Denied,
+        };
+        caller.deliver(reply, attachment, send)
     }
 
     fn open(
@@ -305,9 +359,6 @@ impl<'a> PluginSessions<'a> {
             } else {
                 OpenReply::Denied
             });
-        }
-        if self.leases.len() == protocol::MAX_SESSIONS {
-            return Ok(OpenReply::Denied);
         }
         let mut id = Zeroizing::new([0; 32]);
         SystemRandom::new()

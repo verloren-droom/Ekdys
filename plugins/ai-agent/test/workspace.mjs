@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { parseWidgetSnapshot } from "@ekdys/plugin-sdk";
+import { widgets } from "@ekdys/plugin-sdk";
 
 const routes = {
   openai: ["https://api.openai.com", "/v1/models", "/v1/responses", "bearer"],
@@ -77,7 +77,7 @@ function loadWorkspace(script) {
     const output = JSON.parse(invoke.runInContext(context, { timeout: 100 }));
     assert.equal(output.capability, "host.echo");
     if (output.payload.actionRejected) return output.payload;
-    return parseWidgetSnapshot(JSON.stringify(output.payload));
+    return widgets.parseSnapshot(JSON.stringify(output.payload));
   }
   return dispatch;
 }
@@ -124,7 +124,7 @@ export function checkWorkspace(script) {
     assert.equal(snap.view.localizations.zh.labels["action.settings"],"选择提供方");
     assert.equal(snap.view.localizations.zh.text,"想使用哪个模型？");
     for (const fields of [{page:{...snap.view.page,headerAction:"absent"}}, {settings:[]}]) {
-      assert.throws(()=>parseWidgetSnapshot(JSON.stringify({...snap,view:{...snap.view,...fields}})));
+      assert.throws(()=>widgets.parseSnapshot(JSON.stringify({...snap,view:{...snap.view,...fields}})));
     }
     assert.deepEqual(snap.view.actions.map(a=>a.id),["settings"]);
     assert.equal(snap.view.actions[0].https,undefined);

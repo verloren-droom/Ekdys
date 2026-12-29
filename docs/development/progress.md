@@ -1,6 +1,6 @@
 # 实施进度
 
-更新于 2026-12-20。当前重点是插件运行、客户端和统一账号（M3／M4）。[路线图](roadmap.md)列出各阶段的验收条件，[平台矩阵](../clients/platforms.md)列出可用功能和实机覆盖范围。
+当前重点是插件运行、客户端和统一账号（M3／M4）。[路线图](roadmap.md)列出各阶段的验收条件，[平台矩阵](../clients/platforms.md)列出可用功能和实机覆盖范围。
 
 ## 当前结论与下一步
 
@@ -13,9 +13,7 @@
 
 ### 已发布版本
 
-[v0.1.1](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1) 的四份发布共 17 个附件由 [`d49e8db`](https://github.com/verloren-droom/Ekdys/commit/d49e8db4406282dd1024cd5e395377c9e3cd3547) 构建，保留原 Git 标签。通过发布接口和公开下载核对了大小及 SHA-256。主题编辑器属于[未发布改动](../../CHANGELOG.md#未发布)。
-
-Android ARM64 使用原发行证书，macOS ARM64 使用临时签名，iOS ARM64、Windows x64 和 Linux x64 为未签名构建。[五端构建](https://github.com/verloren-droom/Ekdys/actions/runs/50577335166) · [Android 签名](https://github.com/verloren-droom/Ekdys/actions/runs/50578145122)
+[v0.1.1](https://github.com/verloren-droom/Ekdys/releases/tag/v0.1.1) 的功能变化见[更新日志](../../CHANGELOG.md)。各平台的构建、签名及安装验证范围见[平台矩阵](../clients/platforms.md)。
 
 ## 剩余交付出口
 

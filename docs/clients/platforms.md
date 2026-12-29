@@ -18,7 +18,7 @@
 
 [主题编辑器](../../apps/ekdys-client/themes/README.md)的组件测试覆盖五种平台设置、中英文和多窗口。文件选择、拖放和辅助功能仍需在各端实测。
 
-[防窥模式](../contracts/host/client-ui.md#应用设置)由窗口报告能力。macOS、Android 和支持桌面合成的 Windows 提供窗口保护，iOS 支持场景遮挡，Linux 暂无适配。
+[防窥模式](../contracts/host/client-ui.md#应用设置)由窗口报告能力。macOS、Android 和支持桌面合成的 Windows 提供窗口保护，iOS 支持场景遮挡。Linux 的 GTK 窗口未提供可确认的防捕获能力，隐藏开关和状态标识。
 
 ### Windows x64 正式版验收
 
@@ -31,11 +31,11 @@
 
 ### Linux 桌面验收
 
-ARM64 虚拟机通过 D-Bus 通知投递、替换、点击和取消，以及 Secret Service 跨进程读写、清除和锁定检查。Wayland 与 X11 分别验证 GTK 拖放、剪贴板、键盘和托盘。媒体播放依赖系统 GStreamer。[桌面适配记录](https://github.com/verloren-droom/Ekdys/blob/d49e8db4406282dd1024cd5e395377c9e3cd3547/docs/development/progress.md?plain=1#L169-L182)
+ARM64 虚拟机通过 D-Bus 通知投递、替换、点击和取消，以及 Secret Service 跨进程读写、清除和锁定检查。Xvfb 下用真实 Flutter 窗口和测试面板验证关闭到托盘、点击通知恢复和面板断开恢复。实际 Wayland 与 X11 桌面上的托盘、拖放、剪贴板和键盘仍需分别实测。媒体播放依赖系统 GStreamer。[桌面适配记录](https://github.com/verloren-droom/Ekdys/blob/d49e8db4406282dd1024cd5e395377c9e3cd3547/docs/development/progress.md?plain=1#L169-L182)
 
 ## 客户端开发基线
 
-宿主管理导航、授权、设置、账号和插件生命周期。[插件](../../plugins/README.md)提供业务操作和视图。支持独立工作区的桌面端共用 Flutter 引擎。macOS 关闭到[托盘](../contracts/host/client-ui.md#系统托盘)时可保留 CLI。
+宿主管理导航、授权、设置、账号和插件生命周期。[插件](../../plugins/README.md)提供业务操作和视图。桌面三端的主窗口与独立工作区共用 Flutter 引擎。收起到[托盘](../contracts/host/client-ui.md#系统托盘)后，用户和服务端均允许后台运行的账号工作区可继续同步。系统通知另行授权。Linux 需要可用的 AppIndicator 库和已连接的桌面面板。
 
 - 认证、连接、授权、撤销和受控数据读写由 CLI 或进程内 Rust 宿主执行。图形界面和系统适配器仅接收获准交付的内容。[客户端契约](../contracts/host/client-ui.md) · [数据保护](../security/data-protection.md)
 - [文字剪贴板](../contracts/host/clipboard.md)读写分权，按操作申请。原生接口和完整的插件授权流程分别验收。
@@ -79,9 +79,9 @@ Windows 原生网络和控制通道已接入适配，完整服务启动、监督
 | macOS | CoreBluetooth、CoreLocation、AppKit 触感与文字剪贴板、AVFoundation 单帧拍照与短时录音、系统通知。触感由系统设备决定，NFC 返回不可用。 |
 | Linux 桌面 | 支持 GTK 前台文字剪贴板读写和可用时的 Freedesktop 插件通知。设备采集返回不可用。Linux 构建会在 Flutter 同目录安装 CLI 和 worker。GNU ARM64 双程序已在 512 MiB Linux VM 用四个合成插件验证。X11／Wayland 图形剪贴板、通知呈现及交互另验。 |
 | iOS | CoreLocation 前台粗略位置、UIKit 本机文本与附件剪贴板、CoreBluetooth、Core NFC、触感、AVFoundation 相机与短时音频、系统通知适配。模拟器通过合成定位、取消／拒绝、私有剪贴板和格式测试；相机、麦克风、BLE、NFC 及触感在模拟器报告不可用。真机待验。产品缺少可安全运行本地第三方插件的 CLI 宿主，当前只提供受限界面。 |
-| Windows | 前台纯文本剪贴板读写和系统托盘通知。需要当前窗口可交互，通知还要求托盘已就绪且系统可接收通知。设备采集返回不可用，图形交互待实机验证。 |
+| Windows | 前台纯文本剪贴板读写和系统托盘通知。自动通知要求托盘已就绪且系统可接收通知。设备采集返回不可用，图形交互待实机验证。 |
 
-五端账号提醒支持服务器公告、注册审批和头像审核，iOS 与 Windows 的系统呈现和点击恢复待实机验证。Windows 与 Linux 的桌面账号桥接共用登录会话绑定、插件工作区与设备在线目录。插件操作通过随包 CLI 复核安装摘要与账号授权。两端的自动通知当前限于前台同步。
+五端账号提醒支持服务器公告、注册审批和头像审核，iOS 与 Windows 的系统呈现和点击恢复待实机验证。Windows 与 Linux 的桌面账号桥接共用登录会话绑定、插件工作区与设备在线目录。插件操作通过随包 CLI 复核安装摘要与账号授权。自动通知只显示宿主的通用提示。
 
 文本导入共用 Flutter 选择与校验逻辑。Android 通过系统文档选择器读取用户指定的单个文件，其他平台复用已注册的文件选择器。文档审阅支持逐段应用和撤销。macOS 和 iOS 通过文件协调写回原文档。Windows 和 Linux 共享文件身份及修订校验。只读文件、多硬链接和无法保留访问权限的文件使用副本。Android 通过系统文档提供方保存副本。入口仍需可运行插件的本地宿主。
 

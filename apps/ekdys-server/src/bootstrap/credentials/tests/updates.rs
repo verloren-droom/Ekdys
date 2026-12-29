@@ -30,7 +30,7 @@ fn authenticated_administrator_applies_reordered_revocation_without_accepting_re
             .unwrap()
             .into_credential_update(&authenticated)
             .unwrap();
-        assert_eq!(current.apply_restrictions(update), Ok([true, false]));
+        assert_eq!(current.apply_restrictions(update), Ok(vec![true, false]));
         assert_eq!(current.subject_ids(), ["subject:1", "subject:2"]);
         assert_eq!(current.subject_index(&"1".repeat(64)), None);
         assert_eq!(current.subject_index(&"2".repeat(64)), Some(1));
@@ -57,7 +57,7 @@ fn authenticated_administrator_applies_reordered_revocation_without_accepting_re
         .unwrap()
         .into_credential_update(&authenticated)
         .unwrap();
-    assert_eq!(current.apply_restrictions(update), Ok([true, true]));
+    assert_eq!(current.apply_restrictions(update), Ok(vec![true, true]));
     assert_eq!(current.subject_index(&"2".repeat(64)), None);
 }
 
@@ -118,7 +118,7 @@ fn online_policy_keeps_the_original_root_and_administrator_before_valid_recovery
         .unwrap()
         .into_credential_update(&authenticated)
         .unwrap();
-    assert_eq!(current.apply_restrictions(update), Ok([true, false]));
+    assert_eq!(current.apply_restrictions(update), Ok(vec![true, false]));
     assert_eq!(current.subject_index(&"1".repeat(64)), None);
     assert_eq!(current.subject_index(&"2".repeat(64)), Some(1));
 }

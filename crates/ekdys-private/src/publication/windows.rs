@@ -93,6 +93,14 @@ impl<P: Policy> Target<P> {
     }
 
     pub fn read(&self) -> Result<(File, String), &'static str> {
+        self.read_with_budget(|| Err(ReadFailure::TooLarge))
+    }
+
+    /// Compute a larger trusted budget only when the opened record needs it.
+    pub fn read_with_budget(
+        &self,
+        extended: impl FnOnce() -> Result<usize, ReadFailure>,
+    ) -> Result<(File, String), &'static str> {
         let file = File::options()
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
@@ -106,7 +114,11 @@ impl<P: Policy> Target<P> {
         {
             return Err(self.role.invalid_target());
         }
-        read_record(file, self.role.max_bytes()).map_err(|error| self.role.read_error(error))
+        let mut limit = self.role.max_bytes();
+        if metadata.len() > limit as u64 {
+            limit = extended().map_err(|error| self.role.read_error(error))?;
+        }
+        read_record(file, limit).map_err(|error| self.role.read_error(error))
     }
 
     pub fn create_checked(

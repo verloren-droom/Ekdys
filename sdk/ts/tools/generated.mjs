@@ -1,3 +1,4 @@
+import { withCleanup } from "./errors.mjs";
 import { randomUUID } from "node:crypto";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -44,12 +45,8 @@ export async function writeGenerated(path, body, { check = false, verify } = {})
   }
   const temporary = join(dirname(path), `.${basename(path)}-${randomUUID()}.tmp`);
   const file = await open(temporary, "wx");
-  try {
-    try {
-      await file.writeFile(contents);
-    } finally {
-      await file.close();
-    }
+  return withCleanup(async () => {
+    await withCleanup(() => file.writeFile(contents), () => file.close());
     if (previous === undefined) {
       try {
         // Atomic creation must not replace a file created during compilation.
@@ -62,9 +59,7 @@ export async function writeGenerated(path, body, { check = false, verify } = {})
     if (latest === equal) return;
     if (latest !== previous) throw new Error(`${path}: translations changed during generation`);
     await rename(temporary, path);
-  } finally {
-    await removeIfPresent(temporary);
-  }
+  }, () => removeIfPresent(temporary));
 }
 
 async function removeIfPresent(path) {

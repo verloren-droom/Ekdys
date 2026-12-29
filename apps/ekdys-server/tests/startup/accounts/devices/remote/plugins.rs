@@ -12,9 +12,8 @@ fn server_rejects_plugin_ids_from_other_packages_or_connections() {
     let identity = fixture(&directory);
     let foreground = [17; 32];
     let background = [18; 32];
-    let siblings: [[u8; 32]; plugins::MAX_SESSIONS - 2] =
-        std::array::from_fn(|index| [32 + index as u8; 32]);
-    let mut policy = vec![plugins::MAX_SESSIONS as u8];
+    let siblings: [[u8; 32]; 12] = std::array::from_fn(|index| [32 + index as u8; 32]);
+    let mut policy = vec![u8::try_from(siblings.len() + 2).unwrap()];
     policy.extend(plugins::open_payload(&foreground, false));
     policy.extend(plugins::open_payload(&background, true));
     for sibling in &siblings {
@@ -41,10 +40,9 @@ fn server_rejects_plugin_ids_from_other_packages_or_connections() {
                     &selected,
                     Zeroizing::new(identity["password"].as_str().unwrap().to_owned()),
                     |session| {
-                        assert_eq!(
-                            session.device_presence(None),
-                            Err("account_presence_unavailable")
-                        );
+                        let listing = session.device_presence(None)?;
+                        assert!(!listing.visible);
+                        assert!(listing.connection_status.is_some());
                         assert!(session.open_plugin(&[19; 32], false)?.lease().is_none());
                         if policy.is_none() {
                             assert!(session.open_plugin(&foreground, false)?.lease().is_none());

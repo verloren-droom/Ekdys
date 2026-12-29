@@ -6,6 +6,10 @@ import 'platform/desktop_platform.dart';
 import 'shortcuts.dart';
 import 'strings.dart';
 
+// Generations are local to a workspace. Two open plugins can share both
+// the same counter and the same localized label.
+typedef TrayEntry = ({Object owner, int generation, String label});
+
 /// Owns the desktop tray and routes window actions through GUI cleanup.
 final class DesktopTray {
   DesktopTray({
@@ -16,6 +20,7 @@ final class DesktopTray {
     Future<void> Function(String action, (String, String)? account)?
     onRestoreAction,
     VoidCallback? onHidden,
+    VoidCallback? onAvailabilityChanged,
   }) {
     _platform = DesktopPlatform(
       onAction: _action,
@@ -23,6 +28,7 @@ final class DesktopTray {
       suspensionCancelled: suspensionCancelled,
       onRestoreAction: onRestoreAction,
       onHidden: onHidden,
+      onAvailabilityChanged: onAvailabilityChanged,
     );
   }
 
@@ -33,36 +39,35 @@ final class DesktopTray {
   ClientLanguage? _language;
   ClientKeymap? _keymap;
   bool? _keyboardPresent;
-  int? _entryGeneration;
-  String? _entryLabel;
+  TrayEntry? _entry;
   String? _entryToken;
   // An action from a retired window must never match its replacement.
   static int _entrySerial = 0;
+  static int _accountSerial = 0;
   bool get available => _platform.available;
   bool _busy = false;
-  AccountAction? _accountAction;
-  int? _accountSession;
+  (AccountAction, int?)? _account;
+  String? _accountToken;
+  String? _switchToken;
   Map<String, (String, int, String)> _shortcutHints = const {};
 
   void update(
     ClientStrings strings, {
-    int? entryGeneration,
-    String? entryLabel,
+    TrayEntry? entry,
     AccountAction accountAction = AccountAction.signIn,
     int? accountSession,
     ClientKeymap keymap = const ClientKeymap(),
     required bool keyboardPresent,
   }) {
     if (_language != null && !_platform.current) return;
-    _accountSession = accountSession;
+    final account = (accountAction, accountSession);
     final language = strings.selectedLanguage;
     final sameLanguage = identical(language, _language);
-    final sameEntry =
-        entryGeneration == _entryGeneration && entryLabel == _entryLabel;
-    final sameAction = accountAction == _accountAction;
+    final sameEntry = entry == _entry;
+    final sameAccount = account == _account;
     if (sameLanguage &&
         sameEntry &&
-        sameAction &&
+        sameAccount &&
         identical(keymap, _keymap) &&
         keyboardPresent == _keyboardPresent) {
       return;
@@ -74,8 +79,7 @@ final class DesktopTray {
       'plugins': ClientCommand.plugins,
       'settings': ClientCommand.settings,
       'accountAction': ClientCommand.account,
-      if (entryGeneration != null && entryLabel != null)
-        'workspace': ClientCommand.workspace,
+      if (entry != null) 'workspace': ClientCommand.workspace,
     };
     final hints = {
       if (keyboardPresent)
@@ -84,31 +88,36 @@ final class DesktopTray {
             entry.key: _shortcut(chord, platform),
     };
     if (sameLanguage &&
-        sameAction &&
+        sameAccount &&
         sameEntry &&
         mapEquals(hints, _shortcutHints)) {
       return;
     }
     if (!sameEntry) {
-      _entryGeneration = entryGeneration;
-      _entryLabel = entryLabel;
-      _entryToken =
-          entryGeneration != null &&
-              entryLabel != null &&
-              _entrySerial < 9007199254740991
+      _entry = entry;
+      _entryToken = entry != null && _entrySerial < 9007199254740991
           ? 'entry:${++_entrySerial}'
           : null;
     }
+    if (!sameAccount) {
+      // A direct account switch keeps the same labels and shortcut.
+      _account = account;
+      final serial = ++_accountSerial;
+      _accountToken = '${accountAction.name}:$serial';
+      _switchToken = accountAction == AccountAction.signOut
+          ? 'switchAccount:$serial'
+          : null;
+    }
     _language = language;
-    _accountAction = accountAction;
     _shortcutHints = hints;
     _platform.configure({
       'plugins': strings.plugins,
       'settings': strings.settings,
       'account': strings.user,
       'accountAction': accountAction.label(strings),
-      'accountActionId': accountAction.name,
+      'accountActionId': _accountToken,
       'switchAccount': strings.switchAccount,
+      'switchAccountId': _switchToken ?? '',
       'quit': strings.quit,
       'pluginEntries': strings.pluginEntries,
       'shortcuts': {
@@ -116,7 +125,7 @@ final class DesktopTray {
           entry.key: [entry.value.$1, entry.value.$2, entry.value.$3],
       },
       'entries': [
-        if (_entryToken != null) {'id': _entryToken!, 'label': _entryLabel!},
+        if (_entryToken != null) {'id': _entryToken!, 'label': entry!.label},
       ],
     });
   }
@@ -136,18 +145,18 @@ final class DesktopTray {
     return (key.trigger.keyLabel, modifiers, chord.label(platform));
   }
 
+  String? _page(String token) {
+    if (token == _accountToken) return 'account';
+    if (token == _switchToken) return 'switchAccount';
+    if (token == _entryToken) return 'plugin';
+    if (token == 'plugins' || token == 'settings') return token;
+    return null;
+  }
+
   Future<void> _action(String token) async {
     if (!available || _busy) return;
-    final accountAction = token == _accountAction?.name;
-    final switchesAccount = token == 'switchAccount';
-    final pluginEntry = token == _entryToken;
-    if (switchesAccount && _accountAction != AccountAction.signOut) return;
-    if (!accountAction &&
-        !pluginEntry &&
-        !switchesAccount &&
-        !const {'show', 'plugins', 'settings', 'quit'}.contains(token)) {
-      return;
-    }
+    final page = _page(token);
+    if (page == null && token != 'show' && token != 'quit') return;
     _busy = true;
     try {
       if (token == 'quit') {
@@ -155,22 +164,9 @@ final class DesktopTray {
         if (_platform.current) await _platform.quit();
         return;
       }
-      final session = _accountSession;
-      await _platform.show();
-      if (!_platform.current || token == 'show') return;
-      if ((accountAction || switchesAccount) && session != _accountSession) {
-        return;
+      if (await _platform.show() && page != null && _page(token) == page) {
+        onOpen(page);
       }
-      if (accountAction && token != _accountAction?.name) return;
-      if (switchesAccount && _accountAction != AccountAction.signOut) return;
-      if (pluginEntry && token != _entryToken) return;
-      onOpen(
-        pluginEntry
-            ? 'plugin'
-            : accountAction
-            ? 'account'
-            : token,
-      );
     } finally {
       _busy = false;
     }

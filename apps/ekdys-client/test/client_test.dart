@@ -11,18 +11,22 @@ import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
 import 'package:ekdys_client/bridge/plugin_attachments.dart';
+import 'package:ekdys_client/transfer_page.dart';
 import 'package:ekdys_client/bridge/plugin_inspection.dart';
 import 'package:ekdys_client/bridge/plugin_library.dart';
 import 'package:ekdys_client/bridge/plugin_metadata.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/bridge/plugin_view.dart';
 import 'package:ekdys_client/local_image.dart';
+import 'package:ekdys_client/local_media.dart';
+import 'package:ekdys_client/media_source.dart';
 import 'package:ekdys_client/navigation/navigation_badge.dart';
 import 'package:ekdys_client/navigation/navigation_folder.dart';
 import 'package:ekdys_client/platform/attachment_picker.dart';
 import 'package:ekdys_client/platform/plugin_file_picker.dart';
 import 'package:ekdys_client/platform/screen_privacy.dart';
 import 'package:ekdys_client/plugin_package.dart';
+import 'package:ekdys_client/polling.dart';
 import 'package:ekdys_client/preferences.dart';
 import 'package:ekdys_client/presentation_preferences.dart';
 import 'package:ekdys_client/shortcuts.dart';
@@ -271,6 +275,19 @@ class _ImageWorkspaceBridge extends _WorkspaceBridge {
 
   final Uint8List bytes;
   final Map<String, Uint8List> attachmentBytes;
+
+  @override
+  Future<LocalMedia> inspectAttachment(
+    MediaSource source,
+    LocalMediaFormat format, {
+    required bool upload,
+    required bool Function() current,
+  }) async {
+    expect(current(), isTrue);
+    expect(format, LocalMediaFormat.video);
+    return LocalMedia(source, hasAudio: false, aspectRatio: 128 / 72);
+  }
+
   bool get observed => hasListeners;
   int reads = 0;
   final cached = <String>{};
@@ -533,6 +550,7 @@ class _AttachmentPauseConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -591,6 +609,7 @@ class _NavigationShortcutConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -664,10 +683,13 @@ class _InstallConnection extends CliConnection {
   List<Uint8List>? archiveBody;
   List<Uint8List>? borrowedArchive;
   bool invalidInspection = false;
+  bool failDiscard = false;
   int? discardedSelection;
+  String? localSelectionError;
   String? networkInstallError;
   String? uninstallError;
   bool failList = false;
+  bool cleanupPending = false;
   Completer<void>? finishInstall;
   Completer<void>? finishRefresh;
   Completer<void>? finishEnable;
@@ -684,6 +706,7 @@ class _InstallConnection extends CliConnection {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {
@@ -691,7 +714,15 @@ class _InstallConnection extends CliConnection {
     if (operation == 'plugin_list') {
       await finishRefresh?.future;
       if (failList) throw const CliOperationError('plugin_list_failed');
-      return {'sequence': 2, 'status': 'plugin_list', 'plugins': []};
+      return {
+        'sequence': 2,
+        'status': 'plugin_list',
+        'snapshot': sha256.convert(const <int>[]).toString(),
+        'offset': 0,
+        'total': 0,
+        'plugins': [],
+        if (cleanupPending) 'cleanupPending': true,
+      };
     }
     if (operation == 'plugin_uninstall') {
       if (uninstallError case final error?) throw CliOperationError(error);
@@ -713,6 +744,7 @@ class _InstallConnection extends CliConnection {
     }
     if (operation == 'plugin_discard_selection') {
       discardedSelection = fields['selection'] as int;
+      if (failDiscard) throw StateError('private path');
       return {'sequence': operations.length, 'status': 'plugin_discarded'};
     }
     if (operation == 'plugin_install_selection') {
@@ -722,12 +754,27 @@ class _InstallConnection extends CliConnection {
       return {'sequence': operations.length, 'status': 'plugin_changed'};
     }
     localSelectionRequest = fields;
+    if (localSelectionError case final error?) throw CliOperationError(error);
     if (operation == 'plugin_select_local') {
       expect(body, isEmpty);
     } else if (operation == 'plugin_select_archive') {
-      expect(body, hasLength(1));
-      borrowedArchive = body;
-      archiveBody = body.map(Uint8List.fromList).toList();
+      expect(body, isEmpty);
+      expect(input!.length, fields['archiveBytes']);
+      borrowedArchive = [];
+      archiveBody = [];
+      while (input.remaining > 0) {
+        final block = await input.read(
+          input.remaining.clamp(1, pluginTransferBytes),
+        );
+        borrowedArchive!.add(block);
+        archiveBody!.add(Uint8List.fromList(block));
+        input.releaseBlock(block);
+        onProgress?.call((
+          stage: PluginStage.reading,
+          received: input.length - input.remaining,
+          total: input.length,
+        ));
+      }
     } else {
       expect(operation, 'plugin_select_files');
       expect(body, hasLength(2));
@@ -795,6 +842,26 @@ class _InspectionConnection extends CliConnection {
           navigationLabels: const <String, String>{},
         );
       };
+}
+
+Future<void> Function() _mockTraySignIn(WidgetTester tester) {
+  const desktop = MethodChannel('app.ekdys/desktop');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  late String action;
+  messenger.setMockMethodCallHandler(desktop, (call) async {
+    if (call.method != 'configure') return null;
+    action = call.arguments['accountActionId'] as String;
+    return true;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
+  return () async {
+    expect(action, startsWith('signIn:'));
+    await messenger.handlePlatformMessage(
+      desktop.name,
+      desktop.codec.encodeMethodCall(MethodCall('action', action)),
+      (_) {},
+    );
+  };
 }
 
 void main() {
@@ -1080,10 +1147,17 @@ void main() {
       expect(find.text(strings.emptyTitle), findsNothing);
       expect(find.text(strings.pluginListUnavailable), findsOneWidget);
       runtime.failList = false;
+      runtime.cleanupPending = true;
       await tester.tap(find.text(strings.refreshPluginList));
       await tester.pumpAndSettle();
       expect(find.text(strings.emptyTitle), findsOneWidget);
-      expect(runtime.operations, ['plugin_list', 'plugin_list']);
+      expect(find.text(strings.pluginCleanupFailed), findsOneWidget);
+      expect(bridge.library.error, isNull);
+      runtime.cleanupPending = false;
+      await bridge.library.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text(strings.pluginCleanupFailed), findsNothing);
+      expect(runtime.operations, ['plugin_list', 'plugin_list', 'plugin_list']);
       await tester.pumpWidget(const SizedBox.shrink());
       bridge.dispose();
     },
@@ -1481,8 +1555,7 @@ void main() {
         }
 
         const account = MethodChannel('app.ekdys/account');
-        const desktop = MethodChannel('app.ekdys/desktop');
-        const codec = StandardMethodCodec();
+        final traySignIn = _mockTraySignIn(tester);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final signInRequests = <Map>[];
@@ -1492,12 +1565,7 @@ void main() {
           signInRequests.add(call.arguments as Map);
           return null;
         });
-        messenger.setMockMethodCallHandler(
-          desktop,
-          (call) async => call.method == 'configure' ? true : null,
-        );
         addTearDown(() => messenger.setMockMethodCallHandler(account, null));
-        addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
         await tester.pumpWidget(
           EkdysClient(
             bridge: ClientBridge(connection: runtime),
@@ -1559,11 +1627,7 @@ void main() {
         runtime
           ..errorCode = null
           ..beforeCheck = () => response.future;
-        await messenger.handlePlatformMessage(
-          desktop.name,
-          codec.encodeMethodCall(const MethodCall('action', 'signIn')),
-          (_) {},
-        );
+        await traySignIn();
         await tester.pump(const Duration(milliseconds: 300));
         expect(
           find.text(s.serverStatusLabel(ServerStatus.checking)),
@@ -1614,7 +1678,7 @@ void main() {
         };
       final storage = TestServerPreferences();
       const account = MethodChannel('app.ekdys/account');
-      const desktop = MethodChannel('app.ekdys/desktop');
+      final traySignIn = _mockTraySignIn(tester);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final requests = <MethodCall>[];
@@ -1633,11 +1697,7 @@ void main() {
         requests.add(call);
         return null;
       });
-      messenger.setMockMethodCallHandler(desktop, (call) async {
-        return call.method == 'configure' ? true : null;
-      });
       addTearDown(() => messenger.setMockMethodCallHandler(account, null));
-      addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
       await tester.pumpWidget(
         EkdysClient(
           bridge: ClientBridge(connection: runtime),
@@ -1648,13 +1708,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> openSignIn() async {
-        await messenger.handlePlatformMessage(
-          desktop.name,
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('action', 'signIn'),
-          ),
-          (_) {},
-        );
+        await traySignIn();
         await tester.pumpAndSettle();
       }
 
@@ -1769,10 +1823,12 @@ void main() {
         if (call.method == 'manageAdministrator') {
           final action = call.arguments['action'] as Map;
           if (action['profile-moderation'] != null) {
-            expect(action['profile-moderation'], {'operation': 'pending'});
+            expectSync(action['profile-moderation'], {'operation': 'pending'});
             return {'submissions': avatars};
           }
-          expect(action['registration'], {'operation': 'get-pending-count'});
+          expectSync(action['registration'], {
+            'operation': 'get-pending-count',
+          });
           reads++;
           return {'state': 'pending-count', 'pending': pending};
         }
@@ -1930,6 +1986,12 @@ void main() {
       const account = MethodChannel('app.ekdys/account');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const desktop = MethodChannel('app.ekdys/desktop');
+      messenger.setMockMethodCallHandler(desktop, (call) async {
+        if (call.method == 'configure') return true;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
       final operations = <String>[];
       const device = MethodChannel('app.ekdys/device');
       const notification = 'client.notification.show';
@@ -1937,10 +1999,17 @@ void main() {
       messenger.setMockMethodCallHandler(device, (call) async {
         delivery.add(call.method);
         if (call.method == 'available') return call.arguments == notification;
-        expect(call.arguments['passive'], isTrue);
-        expect(call.arguments['capability'], notification);
+        expectSync(call.arguments['passive'], isTrue);
+        expectSync(call.arguments['capability'], notification);
         if (call.method == 'authorize') return {'status': 'authorized'};
-        if (call.method == 'perform') return {'status': 'ok'};
+        if (call.method == 'perform') {
+          final strings = ClientStrings.resolve(const Locale('en'));
+          expectSync(call.arguments['notification'], [
+            strings.pluginNotificationTitle,
+            strings.pluginNotificationPrompt,
+          ]);
+          return {'status': 'ok'};
+        }
         throw StateError(call.method);
       });
       addTearDown(() => messenger.setMockMethodCallHandler(device, null));
@@ -2023,6 +2092,12 @@ void main() {
                     'required': false,
                   },
                   {
+                    'capability': 'client.background.run',
+                    'scope': 'self',
+                    'purpose': 'Sync messages in the tray',
+                    'required': false,
+                  },
+                  {
                     'capability': notification,
                     'scope': 'self',
                     'purpose': 'New messages',
@@ -2032,8 +2107,9 @@ void main() {
               });
             }
             if (operation == 'consent') {
-              expect(requested['selected'], [
+              expectSync(requested['selected'], [
                 'client.account.invoke',
+                'client.background.run',
                 notification,
               ]);
               return jsonEncode({
@@ -2043,7 +2119,7 @@ void main() {
                 'revision': 1,
                 'pluginConnection': denied
                     ? {'reason': 'package_not_selected'}
-                    : {'traffic': traffic},
+                    : {'traffic': traffic, 'background': true},
                 'view': !denied
                     ? chatView()
                     : {
@@ -2066,18 +2142,20 @@ void main() {
             if (operation == 'action') {
               const requestId = '1234567890abcdef1234567890abcdef';
               final action = requested['action'];
+              expectSync(requested['background'], isTrue);
               if (action == 'sync') {
-                expect(requested['revision'], 1);
+                expectSync(requested['revision'], 1);
                 return jsonEncode({
                   'sequence': 3,
                   'status': 'view',
                   'widgetId': 1,
                   'revision': 2,
+                  'pluginConnection': {'traffic': null, 'background': true},
                   'view': chatView(notify: true),
                 });
               }
-              expect(action, 'notify');
-              expect(requested['revision'], 2);
+              expectSync(action, 'notify');
+              expectSync(requested['revision'], 2);
               final reply = requested['device'] as Map?;
               return jsonEncode(switch (reply?['result']['status']) {
                 null => {
@@ -2102,6 +2180,7 @@ void main() {
                   'status': 'view',
                   'widgetId': 1,
                   'revision': 3,
+                  'pluginConnection': {'traffic': null, 'background': true},
                   'view': chatView(),
                 },
                 final status => throw StateError('$status'),
@@ -2116,7 +2195,10 @@ void main() {
       await tester.pumpWidget(
         EkdysClient(
           bridge: bridge,
-          accountCapabilities: testAccountCapabilities,
+          accountCapabilities: {
+            ...testAccountCapabilities,
+            AccountCapability.traySync,
+          },
           accountStorage: TestServerPreferences(),
         ),
       );
@@ -2166,10 +2248,45 @@ void main() {
       expect(bridge.pluginConnected, isTrue);
       expect(bridge.pluginConnectionIssue, isNull);
       expect(find.text('Signed-in chat directory'), findsOneWidget);
-      await bridge.syncWorkspace(bridge.view!);
-      expect(delivery, ['available', 'authorize', 'perform']);
+      final session = bridge.account!.session;
+      final generation = bridge.widgetGeneration;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(const Duration(seconds: 29));
+      expect(bridge.usesAccount, isTrue);
+      expect(bridge.canSyncInTray, isTrue);
+      expect(delivery, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(
+        delivery,
+        ['available', 'authorize', 'perform'],
+        reason:
+            'operations: $operations, revision: ${bridge.view?.revision}, '
+            'busy: ${bridge.busy}, error: ${bridge.error}',
+      );
       expect(bridge.view!.notificationAction, isNull);
       expect(bridge.view!.revision, 3);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(bridge.account!.session, session);
+      expect(bridge.widgetGeneration, generation);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await messenger.handlePlatformMessage(
+        desktop.name,
+        desktop.codec.encodeMethodCall(
+          const MethodCall('trayAvailabilityChanged', false),
+        ),
+        null,
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(bridge.usesAccount, isFalse);
+      expect(bridge.account!.session, isNull);
+      expect(delivery, ['available', 'authorize', 'perform']);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -2533,6 +2650,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
         expect(runtime.networkRequest, {'url': url});
         runtime.reportProgress!((
+          stage: PluginStage.manifest,
+          received: 29,
+          total: 100,
+        ));
+        await tester.pump();
+        expect(find.text('29%'), findsOneWidget);
+        runtime.reportProgress!((
           stage: PluginStage.archive,
           received: 5 * 1024 * 1024,
           total: 8 * 1024 * 1024,
@@ -2574,6 +2698,288 @@ void main() {
     },
   );
 
+  for (final scenario in ['selected', 'rejected', 'closed']) {
+    testWidgets('a failed input release after plugin selection ($scenario)', (
+      tester,
+    ) async {
+      const platform = MethodChannel('app.ekdys/client');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final release = Completer<void>();
+      final releases = <int>[];
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'pluginDirectorySelection') return 'scoped';
+        if (call.method == 'readPluginInput') return Uint8List(3);
+        expect(call.method, 'releasePluginInput');
+        releases.add(call.arguments as int);
+        await release.future;
+        throw PlatformException(code: 'release_failed');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      final runtime = _InstallConnection();
+      if (scenario == 'rejected') {
+        runtime.localSelectionError = 'package_archive_reference_mismatch';
+      }
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      final strings = ClientStrings.resolve(const Locale('en'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AddPluginDialog(
+            library: library,
+            strings: strings,
+            selection: localPluginFiles('fixture.tgz', {
+              'pluginInput': 37,
+              'archiveBytes': 3,
+            }),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(runtime.operations, ['plugin_select_archive']);
+      expect(releases, [37]);
+      if (scenario == 'closed') {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(
+        tester.takeException(),
+        isA<StateError>().having(
+          (error) => error.message,
+          'code',
+          'plugin_input_release_failed',
+        ),
+      );
+      if (scenario != 'closed') {
+        final code = runtime.localSelectionError ?? 'package_unreadable';
+        expect(find.text(strings.pluginLibraryError(code)), findsOneWidget);
+        expect(find.text('Chat'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      expect(releases, [37]);
+      expect(runtime.operations, [
+        'plugin_select_archive',
+        if (scenario != 'rejected') 'plugin_discard_selection',
+      ]);
+      expect(runtime.discardedSelection, scenario == 'rejected' ? null : 1);
+    });
+  }
+
+  testWidgets('a rejected install releases its unconsumed CLI selection', (
+    tester,
+  ) async {
+    final runtime = _InstallConnection();
+    final library = PluginLibrary(runtime);
+    addTearDown(runtime.dispose);
+    addTearDown(library.dispose);
+    final strings = ClientStrings.resolve(const Locale('en'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AddPluginDialog(
+          library: library,
+          strings: strings,
+          selection: localPluginPath('/fixture', directory: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(runtime.operations, ['plugin_select_local']);
+    library.busy = true;
+    await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(strings.pluginLibraryError('plugin_library_busy')),
+      findsOneWidget,
+    );
+    expect(runtime.operations, [
+      'plugin_select_local',
+      'plugin_discard_selection',
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(runtime.discardedSelection, 1);
+  });
+
+  testWidgets(
+    'closing a selected package reports a failed discard without exposing private details',
+    (tester) async {
+      final runtime = _InstallConnection()..failDiscard = true;
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AddPluginDialog(
+            library: library,
+            strings: ClientStrings.resolve(const Locale('en')),
+            selection: localPluginPath('/fixture', directory: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(runtime.operations, ['plugin_select_local']);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(runtime.discardedSelection, 1);
+      expect(
+        tester.takeException(),
+        isA<StateError>().having(
+          (error) => error.message,
+          'code',
+          'plugin_selection_discard_failed',
+        ),
+      );
+    },
+  );
+
+  testWidgets(
+    'cancelling a large plugin import revokes its reader and drops late bytes',
+    (tester) async {
+      const channel = MethodChannel('app.ekdys/client');
+      const total = 2 * pluginTransferBytes;
+      final pending = Completer<Uint8List>();
+      final released = <Object?>[];
+      final reads = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pluginDirectorySelection':
+            return 'folder';
+          case 'releasePluginInput':
+            released.add(call.arguments);
+            return null;
+          case 'readPluginInput':
+            reads.add(call.arguments);
+            return reads.length == 1
+                ? Uint8List(pluginTransferBytes)
+                : pending.future;
+          default:
+            throw MissingPluginException();
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final runtime = _InstallConnection();
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      final strings = ClientStrings.resolve(const Locale('en'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => AddPluginDialog(
+                    library: library,
+                    strings: strings,
+                    selection: localPluginFiles('fixture.tgz', {
+                      'pluginInput': 37,
+                      'archiveBytes': total,
+                    }),
+                  ),
+                ),
+                child: const Text('Open installation'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open installation'));
+      await tester.pumpAndSettle();
+      expect(find.text('50%'), findsOneWidget);
+      expect(
+        find.text(
+          '${strings.storageSize(pluginTransferBytes)} / ${strings.storageSize(total)}',
+        ),
+        findsOneWidget,
+      );
+      expect(reads, [
+        [37, -1, total, 0, pluginTransferBytes],
+        [37, -1, total, pluginTransferBytes, pluginTransferBytes],
+      ]);
+      await tester.tap(find.text(strings.cancel));
+      await tester.pump();
+      expect(released, [37]);
+      pending.complete(Uint8List(pluginTransferBytes));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AddPluginDialog), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(released, [37]);
+      expect(runtime.archiveBody, hasLength(1));
+      expect(runtime.operations, ['plugin_select_archive']);
+    },
+  );
+
+  testWidgets(
+    'closing a picker cancels its own request and releases any late grant',
+    (tester) async {
+      const platform = MethodChannel('app.ekdys/client');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final completion = Completer<Object?>();
+      final cancelled = <Object?>[];
+      final released = <Object?>[];
+      Object? selected;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        switch (call.method) {
+          case 'pluginDirectorySelection':
+            return 'folder';
+          case 'selectLocalPlugin':
+            selected = call.arguments;
+            return completion.future;
+          case 'cancelLocalPluginSelection':
+            cancelled.add(call.arguments);
+            return null;
+          case 'releasePluginInput':
+            released.add(call.arguments);
+            return null;
+          default:
+            throw MissingPluginException();
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      final runtime = _InstallConnection();
+      final library = PluginLibrary(runtime);
+      addTearDown(runtime.dispose);
+      addTearDown(library.dispose);
+      final strings = ClientStrings.resolve(const Locale('en'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) =>
+                      AddPluginDialog(library: library, strings: strings),
+                ),
+                child: const Text('Open installation'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open installation'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(strings.choosePluginFile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(strings.cancel));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddPluginDialog), findsNothing);
+      expect(selected, {'selection': isPositive, 'timeoutMs': 10000});
+      expect(cancelled, [(selected as Map)['selection']]);
+      completion.complete({
+        'name': 'late.tgz',
+        'files': {'pluginInput': 34, 'archiveBytes': 1},
+      });
+      await tester.pumpAndSettle();
+      expect(released, [34]);
+      expect(runtime.operations, isEmpty);
+    },
+  );
+
   testWidgets(
     'desktop archive selection sends only the chosen bytes and archive digest',
     (tester) async {
@@ -2584,13 +2990,21 @@ void main() {
       var selections = 0;
       messenger.setMockMethodCallHandler(platform, (call) async {
         if (call.method == 'pluginDirectorySelection') return 'scoped';
+        if (call.method == 'readPluginInput') {
+          expect(call.arguments, [31, -1, 3, 0, 3]);
+          return archive;
+        }
+        if (call.method == 'releasePluginInput') {
+          expect(call.arguments, 31);
+          return null;
+        }
         expect(call.method, 'selectLocalPlugin');
-        expect(call.arguments, isNull);
+        expect(call.arguments, {'selection': isPositive, 'timeoutMs': 10000});
         return ++selections == 1
             ? null
             : {
                 'name': 'fixture.tgz',
-                'files': {'archive': archive},
+                'files': {'pluginInput': 31, 'archiveBytes': archive.length},
               };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
@@ -2712,6 +3126,13 @@ void main() {
       expect(pluginHighlight, findsNothing);
       final bytes = Uint8List.fromList([1, 2, 3]);
       final manifest = utf8.encode('{"name":"dev.ekdys.chat-ts"}');
+      const client = MethodChannel('app.ekdys/client');
+      messenger.setMockMethodCallHandler(client, (call) async {
+        if (call.method == 'readPluginInput') return bytes;
+        if (call.method == 'releasePluginInput') return null;
+        throw MissingPluginException();
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(client, null));
       for (final archive in [false, true]) {
         final current = pluginRegion();
         if (archive) expect(current, isNot(destination));
@@ -2721,7 +3142,7 @@ void main() {
             MethodCall('drop', {
               'id': current,
               'files': archive
-                  ? {'archive': bytes}
+                  ? {'pluginInput': 39, 'archiveBytes': bytes.length}
                   : {'manifest': manifest, 'source': bytes},
             }),
           ),
@@ -2848,7 +3269,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('submit-add-plugin')));
       await tester.pumpAndSettle();
       await dropped;
-      expect(runtime.localSelectionRequest, {'directory': folder});
+      expect(runtime.localSelectionRequest, {'path': folder, 'archive': false});
       expect(runtime.localInstallRequest, {'selection': 1, 'sha256': 'a' * 64});
       expect(runtime.operations, [
         'plugin_select_local',
@@ -2946,6 +3367,33 @@ void main() {
     },
   );
 
+  test('discard failure does not replace an invalid inspection or expose provider details', () async {
+    final runtime = _InstallConnection()
+      ..invalidInspection = true
+      ..failDiscard = true;
+    final library = PluginLibrary(runtime);
+    addTearDown(runtime.dispose);
+    addTearDown(library.dispose);
+    final previous = FlutterError.onError;
+    final errors = <FlutterErrorDetails>[];
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+    await expectLater(
+      library.selectPackage(const PluginPath('/fixture')),
+      throwsFormatException,
+    );
+    expect(runtime.discardedSelection, 1);
+    expect(
+      errors.single.exceptionAsString(),
+      contains('plugin_selection_discard_failed'),
+    );
+    expect(
+      errors.single.stack.toString(),
+      contains('_InstallConnection.request'),
+    );
+    expect(errors.single.toString(), isNot(contains('private path')));
+  });
+
   test(
     'an invalid inspection releases the newly allocated CLI selection',
     () async {
@@ -2954,7 +3402,7 @@ void main() {
       addTearDown(runtime.dispose);
       addTearDown(library.dispose);
       await expectLater(
-        library.selectPackage(const PluginDirectory('/fixture')),
+        library.selectPackage(const PluginPath('/fixture')),
         throwsFormatException,
       );
       expect(runtime.operations, [
@@ -2974,16 +3422,14 @@ void main() {
       addTearDown(library.dispose);
       var active = true;
       final select = library.selectPackage(
-        const PluginDirectory('/fixture'),
+        const PluginPath('/fixture'),
         current: () => active,
       );
       active = false;
       runtime.setBusy(false);
       await expectLater(select, throwsA(isA<CliOperationError>()));
       expect(runtime.operations, isEmpty);
-      final candidate = await library.selectPackage(
-        const PluginDirectory('/new'),
-      );
+      final candidate = await library.selectPackage(const PluginPath('/new'));
       runtime.setBusy(true);
       active = true;
       final install = library.installSelection(
@@ -3007,7 +3453,7 @@ void main() {
     addTearDown(library.dispose);
     var active = true;
     final candidate = library.selectPackage(
-      const PluginDirectory('/fixture'),
+      const PluginPath('/fixture'),
       current: () => active,
     );
     active = false;
@@ -3039,7 +3485,7 @@ void main() {
     addTearDown(runtime.dispose);
     addTearDown(library.dispose);
     final selection = await library.selectPackage(
-      PluginArchive(Uint8List.fromList([1])),
+      PluginArchive(PluginPayload.bytes(Uint8List.fromList([1]))),
     );
     runtime.setBusy(true);
     final install = library.installSelection(selection, 'b' * 64);
@@ -3396,6 +3842,117 @@ void main() {
       expect((await load()).language, isNull);
     },
   );
+
+  testWidgets(
+    'sync settings validate, store one draft and return to automatic',
+    (tester) async {
+      final store = _PreferenceStore();
+      Future<PresentationPreferences> load() async {
+        final value = await PresentationPreferences.load(storage: store);
+        addTearDown(value.dispose);
+        return value;
+      }
+
+      final preferences = await load();
+      await tester.pumpWidget(
+        EkdysClient(
+          bridge: ClientBridge(connection: _InstallConnection()),
+          preferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String key) async {
+        final finder = find.byKey(ValueKey(key));
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> enter(PollPeriod period, String value) async {
+        final field = find.byKey(ValueKey('sync-${period.name}'));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      bool canSave() =>
+          tester
+              .widget<FilledButton>(find.byKey(const ValueKey('sync-save')))
+              .onPressed !=
+          null;
+      await tap('navigation-settings');
+      await tap('sync-intervals');
+      for (final value in ['0', '-2', '1.5', '${PollPeriod.maxSeconds + 1}']) {
+        await enter(PollPeriod.workspaceForeground, value);
+        expect(canSave(), isFalse);
+      }
+      await enter(PollPeriod.workspaceForeground, '45');
+      expect(find.text('Automatic · 45 s'), findsOneWidget);
+      await enter(PollPeriod.workspaceBackground, '44');
+      expect(canSave(), isFalse);
+      await enter(PollPeriod.workspaceBackground, '65');
+      await enter(PollPeriod.approvalForeground, '10');
+      await enter(PollPeriod.approvalBackground, '22');
+      expect(store.values, isEmpty);
+      await tap('sync-save');
+      expect(store.values.keys, ['sync.intervals']);
+      expect((await load()).polling.overrides, {
+        PollPeriod.workspaceForeground: 45,
+        PollPeriod.workspaceBackground: 65,
+        PollPeriod.approvalForeground: 10,
+        PollPeriod.approvalBackground: 22,
+      });
+      await tap('sync-intervals');
+      await enter(PollPeriod.workspaceBackground, '');
+      await tap('sync-save');
+      final reloaded = (await load()).polling;
+      expect(
+        reloaded.overrides,
+        isNot(contains(PollPeriod.workspaceBackground)),
+      );
+      expect(reloaded.workspaces.background.inSeconds, 45);
+      await tap('sync-intervals');
+      await tap('sync-reset');
+      expect(preferences.polling.overrides, isNotEmpty);
+      await tap('sync-save');
+      expect((await load()).polling.overrides, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('sync settings publish only durable, valid intervals', () async {
+    final store = _PreferenceStore();
+    store.values['appearance.locale-tag'] = 'zh';
+    for (final invalid in [
+      '[]',
+      '{',
+      '{"approvalForeground":"5"}',
+      '{"workspaceForeground":1.5}',
+      '{"workspaceBackground":1}',
+      '{"approvalForeground":0}',
+      '{"approvalBackground":${PollPeriod.maxSeconds + 1}}',
+    ]) {
+      store.values['sync.intervals'] = invalid;
+      final settings = await PresentationPreferences.load(storage: store);
+      expect(settings.language?.tag, 'zh');
+      expect(settings.polling.overrides, isEmpty);
+      settings.dispose();
+    }
+    final pending = Completer<void>();
+    final settings = PresentationPreferences(persist: (_, _) => pending.future);
+    addTearDown(settings.dispose);
+    final previous = settings.polling;
+    final write = settings.savePolling(
+      PollingSettings({PollPeriod.workspaceForeground: 45}),
+    );
+    expect(settings.polling, same(previous));
+    expect(settings.busy, isTrue);
+    pending.completeError(StateError('write_failed'));
+    await expectLater(write, throwsStateError);
+    expect(settings.polling, same(previous));
+    expect(settings.busy, isFalse);
+  });
 
   testWidgets('plugin folders, pins and visibility share saved preferences', (
     tester,
@@ -4131,6 +4688,56 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('Linux hides screen privacy without native protection', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const native = MethodChannel('app.ekdys/client');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    final preferences = PresentationPreferences();
+    addTearDown(preferences.dispose);
+    await preferences.setScreenPrivacy(true, (_) async {});
+    final commands = <Object?>[];
+    for (final result in ['unsupported', null, 'missing']) {
+      messenger.setMockMethodCallHandler(native, (call) async {
+        if (call.method == 'setScreenPrivacy') commands.add(call.arguments);
+        if (call.method == 'screenPrivacyCoverage' && result != 'missing') {
+          return result;
+        }
+        throw MissingPluginException();
+      });
+      final privacy = await ScreenPrivacy.restore(preferences.screenPrivacy);
+      expect(privacy, isNull);
+      if (result != 'missing') continue;
+      await tester.pumpWidget(
+        EkdysClient(
+          bridge: ClientBridge(),
+          preferences: preferences,
+          screenPrivacy: privacy,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('navigation-settings')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-screen-privacy')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('status-screen-privacy')), findsNothing);
+      expect(find.text('Screen privacy could not be confirmed.'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    expect(commands, isEmpty);
+    expect(preferences.screenPrivacy, isTrue);
+  });
+
   testWidgets('screen privacy retries an unconfirmed startup restore', (
     tester,
   ) async {
@@ -4486,7 +5093,7 @@ void main() {
       await tester.tap(toolbarItem);
       await tester.pumpAndSettle();
       expect(bridge.dispatchedAction, 'add-friend');
-      bridge.pluginConnected = true;
+      bridge.pluginConnection = PluginConnectionMode.foreground;
       bridge.show('alice', pending: 2);
       await tester.pumpAndSettle();
       expect(
@@ -4757,6 +5364,33 @@ void main() {
     },
   );
 
+  test(
+    'hiding interrupts reads without a control and blocks new user actions',
+    () async {
+      final runtime = _AttachmentPauseConnection(paged: true);
+      final bridge = ClientBridge(connection: runtime);
+      addTearDown(bridge.dispose);
+      await bridge.enable(
+        InstalledPlugin('dev.example.fixture', '0.1.1', 'a' * 64, true),
+      );
+      final view = bridge.view!;
+      Future<AttachmentContent?> read() =>
+          bridge.readAttachment(view, view.items.single, current: () => true);
+      final download = read();
+      await runtime.firstReadStarted.future.timeout(const Duration(seconds: 2));
+      bridge.hidden = true;
+      bridge.hidden = false;
+      runtime.firstRead.complete();
+      expect(await download, isNull);
+      bridge.hidden = true;
+      expect(await read(), isNull);
+      expect(await bridge.submit(view, 'Hello'), isFalse);
+      expect(runtime.actions, ['file:0:page']);
+      expect(bridge.status, BridgeStatus.active);
+      expect(bridge.busy, isFalse);
+    },
+  );
+
   for (final outcome in [
     'resume',
     'page',
@@ -4917,9 +5551,9 @@ void main() {
   test(
     'the image cache shares read-only snapshots for matching contexts',
     () async {
-      expect(decodePluginAttachmentPart('AQI='), [1, 2]);
-      expect(() => decodePluginAttachmentPart('AQJ='), throwsFormatException);
-      expect(() => decodePluginAttachmentPart('AQI'), throwsFormatException);
+      expect(decodeTransferPage('AQI='), [1, 2]);
+      expect(() => decodeTransferPage('AQJ='), throwsFormatException);
+      expect(() => decodeTransferPage('AQI'), throwsFormatException);
       final cache = PluginAttachmentCache();
       addTearDown(cache.clear);
       final bytes = Uint8List.fromList([1, 2, 3, 4]);

@@ -39,7 +39,7 @@ class PluginProgressIndicator extends StatelessWidget {
         ? received / total
         : null;
     final style = Theme.of(context).textTheme.bodySmall;
-    if (initial == PluginStage.reading) {
+    if (initial == PluginStage.reading && fraction == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Semantics(liveRegion: true, child: Text(label, style: style)),
@@ -57,9 +57,9 @@ class PluginProgressIndicator extends StatelessWidget {
             Row(
               children: [
                 Expanded(child: Text(label, style: style)),
-                if (fraction != null)
+                if (received != null && total != null)
                   Text(
-                    '${(fraction * 100).floor()}%',
+                    '${received * 100 ~/ total}%',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
               ],

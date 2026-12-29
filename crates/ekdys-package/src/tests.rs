@@ -62,10 +62,10 @@ fn source_acquisition_validates_manifest_before_fetch_and_checks_exact_bytes() {
     );
 }
 
-struct TestPackage(PathBuf);
+pub(crate) struct TestPackage(pub(crate) PathBuf);
 
 impl TestPackage {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let fixture = loop {
             let path = std::env::temp_dir().join(format!(
@@ -96,6 +96,50 @@ impl Drop for TestPackage {
             cleanup.expect("test directory cleanup failed");
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn descriptor_exhaustion_cannot_leave_a_directory_blocking_reinstallation() {
+    use crate::source::Origin;
+    use nix::sys::resource::{Resource, getrlimit, setrlimit};
+    use std::{cell::Cell, os::unix::fs::PermissionsExt};
+
+    // Process-wide limits must never affect concurrently running tests.
+    const CHILD: &str = "EKDYS_TEST_PUBLICATION_NOFILE";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::descriptor_exhaustion_cannot_leave_a_directory_blocking_reinstallation",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    let root = TestPackage::new();
+    fs::set_permissions(&root.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = root.0.join("install");
+    let package = Package::from_parts(MANIFEST, SOURCE.into()).unwrap();
+    let expected = package_sha256(MANIFEST, SOURCE).unwrap();
+    let original = getrlimit(Resource::RLIMIT_NOFILE).unwrap();
+    let calls = Cell::new(0);
+    let result = package.publish_new(&path, &Origin::Local, &expected, &|| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            // The parent is locked, but no additional handles are available.
+            setrlimit(Resource::RLIMIT_NOFILE, 0, original.1).unwrap();
+        }
+        Ok(())
+    });
+    setrlimit(Resource::RLIMIT_NOFILE, original.0, original.1).unwrap();
+    assert!(!path.exists());
+    assert_eq!(result, Err("package_publication_failed"));
+    package
+        .publish_new(&path, &Origin::Local, &expected, &|| Ok(()))
+        .unwrap();
 }
 
 #[test]
@@ -556,6 +600,27 @@ fn sha256_check_requires_the_exact_fingerprint() {
     }
 }
 
+pub(crate) fn packs(manifest: &mut serde_json::Value, data: &[u8], bytes: usize) -> Vec<u8> {
+    use ring::digest::{SHA256, digest};
+    let mut index = Vec::new();
+    for chunk in data.chunks(ekdys_core::RESOURCE_BLOCK_BYTES) {
+        index.extend_from_slice(digest(&SHA256, chunk).as_ref());
+    }
+    let mut start = 0;
+    while index.len() - start > 4096 {
+        let mut next = Vec::new();
+        for page in index[start..].chunks(4096) {
+            next.extend_from_slice(digest(&SHA256, page).as_ref());
+        }
+        start = index.len();
+        index.extend(next);
+    }
+    manifest["resourcePacks"] = serde_json::json!({
+        "bytes": bytes, "indexSha256": ekdys_core::encoding::encode_hex(digest(&SHA256, &index[start..]).as_ref()),
+    });
+    index
+}
+
 #[test]
 fn logo_selects_only_the_named_bounded_package_resource() {
     use ring::digest::{SHA256, digest};
@@ -568,21 +633,29 @@ fn logo_selects_only_the_named_bounded_package_resource() {
         let logo = vec![3; size];
         let entry = |name, bytes: &[u8]| serde_json::json!({"name":name, "bytes":bytes.len(), "sha256":ekdys_core::encoding::encode_hex(digest(&SHA256, bytes).as_ref())});
         manifest["resources"] = serde_json::json!([entry("first.bin", b"ab"), entry(name, &logo)]);
-        let packaged = Package::from_parts_with_resources(
+        let data = [b"ab".as_slice(), &logo].concat();
+        let _index = packs(&mut manifest, &data, ekdys_core::RESOURCE_BLOCK_BYTES);
+        let packaged = Package::read_with_resources(
             manifest.to_string(),
-            SOURCE.into(),
-            [b"ab".as_slice(), &logo].concat(),
+            |_| Ok(SOURCE.into()),
+            |writer| {
+                writer.receive("resources-0.bin", data.len(), |chunk| {
+                    chunk.copy_from_slice(&data);
+                    Ok(())
+                })
+            },
+            &|| Ok(()),
         )
         .unwrap();
         #[cfg(unix)]
         {
-            use ekdys_core::{PLUGIN_RESOURCES_FILE, encoding::encode_hex};
+            use ekdys_core::encoding::encode_hex;
             use std::os::unix::fs::PermissionsExt;
             let fixture = TestPackage::new();
             fs::set_permissions(&fixture.0, fs::Permissions::from_mode(0o700)).unwrap();
             fs::write(fixture.0.join(PLUGIN_MANIFEST_FILE), manifest.to_string()).unwrap();
-            let resources = fixture.0.join(PLUGIN_RESOURCES_FILE);
-            fs::write(&resources, packaged.resources()).unwrap();
+            let resources = fixture.0.join("resources-0.bin");
+            fs::write(&resources, &data).unwrap();
             let expected = encode_hex(packaged.sha256());
             assert_eq!(
                 Package::read_installed_logo(&fixture.0, &expected).unwrap(),
@@ -593,9 +666,12 @@ fn logo_selects_only_the_named_bounded_package_resource() {
                 Err("package_reference_mismatch")
             );
             if visible {
-                let mut damaged = packaged.resources().to_vec();
+                fs::write(fixture.0.join(crate::RESOURCE_INDEX), &_index).unwrap();
+                let installed = Package::read_installed(&fixture.0, &expected).unwrap();
+                let mut damaged = data.clone();
                 damaged[2] ^= 1;
                 fs::write(resources, damaged).unwrap();
+                assert_eq!(installed.logo(), Err("package_resource_mismatch"));
                 assert_eq!(
                     Package::read_installed_logo(&fixture.0, &expected),
                     Err("package_resource_mismatch")
@@ -603,14 +679,65 @@ fn logo_selects_only_the_named_bounded_package_resource() {
             }
         }
         assert_eq!(declares_logo(packaged.manifest()), visible);
-        assert_eq!(packaged.logo(), visible.then_some(logo.as_slice()));
+        assert_eq!(
+            packaged.logo().unwrap().as_deref(),
+            visible.then_some(logo.as_slice())
+        );
     }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn deployment_metadata_and_logo_do_not_admit_or_stage_unrelated_packs() {
+    use ekdys_core::{RESOURCE_BLOCK_BYTES as BLOCK, encoding::encode_hex};
+    use ring::digest::{SHA256, digest};
+
+    let fixture = TestPackage::new();
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    let mut data = vec![1; 2 * BLOCK - 1];
+    let logo = b"logo";
+    let hash = |bytes: &[u8]| encode_hex(digest(&SHA256, bytes).as_ref());
+    manifest["resources"] = serde_json::json!([
+        {"name":"first.bin", "bytes":data.len(), "sha256":hash(&data)},
+        {"name":"logo.png", "bytes":logo.len(), "sha256":hash(logo)}
+    ]);
+    data.extend_from_slice(logo);
+    packs(&mut manifest, &data, BLOCK);
+    let text = manifest.to_string();
+    let path = &fixture.0;
+    fs::write(path.join(PLUGIN_MANIFEST_FILE), &text).unwrap();
+    let (manifest, bytes, sha256) = Package::read_metadata(path).unwrap();
+    let expected = package_sha256(&text, SOURCE).unwrap();
+    assert!(declares_logo(&manifest));
+    assert_eq!(encode_hex(&sha256), expected);
+    assert_eq!(bytes, text.len() + SOURCE.len() + data.len());
+
+    // The icon straddles two packs. The first pack and index are absent.
+    fs::write(path.join("resources-1.bin"), &data[BLOCK..2 * BLOCK]).unwrap();
+    let last = path.join("resources-2.bin");
+    fs::write(&last, &data[2 * BLOCK..]).unwrap();
+    assert_eq!(
+        Package::read_logo(path, &expected).unwrap().as_deref(),
+        Some(logo.as_slice())
+    );
+    assert_eq!(Package::read(path).unwrap_err(), "package_unreadable");
+    fs::write(&last, b"bad").unwrap();
+    assert_eq!(
+        Package::read_logo(path, &expected),
+        Err("package_resource_mismatch")
+    );
+    fs::write(path.join("plugin.js"), format!("{SOURCE}\n")).unwrap();
+    assert_eq!(
+        Package::read_logo(path, &expected),
+        Err("package_reference_mismatch")
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn installed_catalog_verifies_each_resource_without_loading_the_archive() {
-    use ekdys_core::{PLUGIN_RESOURCES_FILE, encoding::encode_hex};
+fn installed_resources_authenticate_the_index_then_only_the_requested_blocks() {
+    use ekdys_core::ResourceReader;
+    use ekdys_core::encoding::encode_hex;
     use ring::digest::{SHA256, digest};
     use std::os::unix::fs::PermissionsExt;
 
@@ -628,11 +755,15 @@ fn installed_catalog_verifies_each_resource_without_loading_the_archive() {
             })
             .collect::<Vec<_>>()
     );
+    let bytes = parts.concat();
+    let size = ekdys_core::RESOURCE_BLOCK_BYTES;
+    let mut index = packs(&mut manifest, &bytes, size);
     let manifest = manifest.to_string();
     let expected = package_sha256(&manifest, SOURCE).unwrap();
     fs::write(fixture.0.join(PLUGIN_MANIFEST_FILE), &manifest).unwrap();
-    let path = fixture.0.join(PLUGIN_RESOURCES_FILE);
-    // Reject a stale selection before opening the (as yet absent) resource file.
+    let first = fixture.0.join("resources-0.bin");
+    let second = fixture.0.join("resources-1.bin");
+    let index_path = fixture.0.join(crate::RESOURCE_INDEX);
     let stale = "0".repeat(64);
     assert_eq!(
         Package::read_installed_metadata(&fixture.0, &stale).unwrap_err(),
@@ -643,43 +774,52 @@ fn installed_catalog_verifies_each_resource_without_loading_the_archive() {
         "package_reference_mismatch"
     );
     assert_eq!(
-        Package::read_for_update(&fixture.0, Some(&stale)).err(),
+        Package::read_for_update(&fixture.0, Some(&stale), &|| Ok(())).err(),
         Some("package_reference_mismatch")
     );
-    let mut bytes = parts.concat();
-    fs::write(&path, &bytes).unwrap();
+
+    fs::write(&index_path, &index).unwrap();
     let (selected, package_bytes) =
         Package::read_installed_metadata(&fixture.0, &expected).unwrap();
-    assert_eq!(
-        package_bytes,
-        Package::read_installed(&fixture.0, &expected)
-            .unwrap()
-            .byte_len()
-    );
     assert_eq!(selected.resources.len(), 2);
-
-    bytes[parts[0].len()] ^= 1;
-    fs::write(&path, &bytes).unwrap();
+    let package = Package::read_installed(&fixture.0, &expected).unwrap();
+    assert_eq!(package_bytes, package.byte_len());
+    let resources = &package.resources;
+    // Neither pack existed at open. The untouched second one is still unnecessary.
+    fs::write(&first, &bytes[..size]).unwrap();
+    let mut range = [0; 4];
+    resources.read_exact_at(size - 4, &mut range).unwrap();
+    assert_eq!(range, [2; 4]);
+    assert!(resources.read_exact_at(size - 2, &mut range).is_err());
+    fs::write(&second, &bytes[size..]).unwrap();
+    resources.read_exact_at(size - 2, &mut range).unwrap();
+    assert_eq!(range, [2; 4]);
+    fs::write(&second, [9, 2]).unwrap();
     assert_eq!(
-        Package::read_installed_metadata(&fixture.0, &expected)
-            .err()
-            .unwrap(),
+        resources.read_exact_at(size - 2, &mut range),
+        Err("package_resource_mismatch")
+    );
+    assert_eq!(
+        Package::read(&fixture.0).unwrap_err(),
         "package_resource_mismatch"
     );
-    bytes.pop();
-    fs::write(&path, &bytes).unwrap();
+    fs::write(&second, [2]).unwrap();
     assert_eq!(
-        Package::read_installed_metadata(&fixture.0, &expected)
-            .err()
-            .unwrap(),
-        "package_resources_missing"
+        resources.read_exact_at(size, &mut range[..1]),
+        Err("package_resources_missing")
     );
-    bytes.extend([2, 3]);
-    fs::write(&path, &bytes).unwrap();
+    fs::write(&second, [2, 2, 3]).unwrap();
     assert_eq!(
-        Package::read_installed_metadata(&fixture.0, &expected)
-            .err()
-            .unwrap(),
-        "package_file_rejected"
+        resources.read_exact_at(size, &mut range[..1]),
+        Err("package_file_rejected")
     );
+    fs::write(&second, [2, 2]).unwrap();
+    index[0] ^= 1;
+    fs::write(&index_path, &index).unwrap();
+    assert_eq!(
+        Package::read_installed(&fixture.0, &expected).unwrap_err(),
+        "package_resource_mismatch"
+    );
+    // A changed index is not substituted into a running package.
+    resources.read_exact_at(size - 2, &mut range).unwrap();
 }

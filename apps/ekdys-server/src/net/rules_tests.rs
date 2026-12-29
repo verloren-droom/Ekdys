@@ -107,10 +107,7 @@ fn strict_cookie_and_random_token_encoding() {
 fn connection_binding_cannot_survive_relogin_or_release_its_replacement() {
     use super::session::BindError;
     let credential = "1".repeat(64);
-    let mut sessions = Sessions {
-        credentials: from_tokens([&credential, &"2".repeat(64)]),
-        slots: Default::default(),
-    };
+    let mut sessions = Sessions::new(from_tokens([&credential, &"2".repeat(64)]));
     let now = Instant::now();
     let token = sessions.login(&credential, now).unwrap();
     let closing = Arc::new(AtomicBool::new(false));
@@ -138,10 +135,7 @@ fn connection_binding_cannot_survive_relogin_or_release_its_replacement() {
 
 #[test]
 fn two_subjects_preserve_failed_login_then_replace_logout_expire_and_recover() {
-    let mut sessions = Sessions {
-        credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-        slots: Default::default(),
-    };
+    let mut sessions = Sessions::new(from_tokens([&"1".repeat(64), &"2".repeat(64)]));
     let started = Instant::now();
     let first = sessions.login(&"1".repeat(64), started).unwrap();
     let second_login = started + Duration::from_secs(2);
@@ -263,10 +257,7 @@ fn two_subjects_preserve_failed_login_then_replace_logout_expire_and_recover() {
 }
 #[test]
 fn trusted_session_revocation_preserves_other_subject_and_owner_then_recovers_from_poison() {
-    let mut sessions = Sessions {
-        credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-        slots: Default::default(),
-    };
+    let mut sessions = Sessions::new(from_tokens([&"1".repeat(64), &"2".repeat(64)]));
     let now = Instant::now();
     let tokens = [
         sessions.login(&"1".repeat(64), now).unwrap(),
@@ -361,10 +352,10 @@ fn trusted_session_revocation_preserves_other_subject_and_owner_then_recovers_fr
         assert!(sessions.slots[1].session.is_none());
         assert_eq!(sessions.slots[1].active.as_ref().unwrap().0, 2);
     }
-    let fresh = Arc::new(Mutex::new(Sessions {
-        credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-        slots: Default::default(),
-    }));
+    let fresh = Arc::new(Mutex::new(Sessions::new(from_tokens([
+        &"1".repeat(64),
+        &"2".repeat(64),
+    ]))));
     let recovered = SessionControl::new(Arc::clone(&fresh));
     assert_eq!(recovered.revoke("subject:1"), Ok(()));
     let token = fresh.lock().unwrap().login(&"1".repeat(64), now).unwrap();
@@ -379,10 +370,7 @@ fn credential_revocation_blocks_relogin_preserves_peer_and_requires_explicit_new
     for (index, subject) in ["subject:1", "subject:2"].into_iter().enumerate() {
         let peer = 1 - index;
         let credentials = ["1".repeat(64), "2".repeat(64)];
-        let mut sessions = Sessions {
-            credentials: from_tokens(credentials.each_ref().map(String::as_str)),
-            slots: Default::default(),
-        };
+        let mut sessions = Sessions::new(from_tokens(credentials.each_ref().map(String::as_str)));
         let now = Instant::now();
         let tokens = credentials
             .each_ref()
@@ -507,10 +495,9 @@ fn credential_revocation_blocks_relogin_preserves_peer_and_requires_explicit_new
         // A new table models an explicit restart with different operator-supplied
         // material. The old process remains revoked and cannot be reapproved.
         let fresh_credentials = ["3".repeat(64), "4".repeat(64)];
-        let mut fresh = Sessions {
-            credentials: from_tokens(fresh_credentials.each_ref().map(String::as_str)),
-            slots: Default::default(),
-        };
+        let mut fresh = Sessions::new(from_tokens(
+            fresh_credentials.each_ref().map(String::as_str),
+        ));
         for old in &credentials {
             assert_eq!(fresh.login(old, now), Err("unauthorized"));
         }
@@ -542,10 +529,7 @@ fn explicit_identity_survives_reordered_bootstrap_and_only_new_material_restores
         let target = credentials.index_for_id("subject:operator").unwrap();
         let peer = credentials.index_for_id("subject:peer").unwrap();
         assert_ne!(target, peer);
-        let mut sessions = Sessions {
-            credentials,
-            slots: Default::default(),
-        };
+        let mut sessions = Sessions::new(credentials);
         let target_token = sessions.login(&first_secret, now).unwrap();
         let peer_token = sessions.login(&peer_secret, now).unwrap();
         assert_eq!(sessions.subject_index(&target_token, now), Some(target));
@@ -602,13 +586,10 @@ fn explicit_identity_survives_reordered_bootstrap_and_only_new_material_restores
 
         // A new owner explicitly loads the same identities in another order
         // with a new target verifier. Neither credentials nor sessions migrate.
-        let mut fresh = Sessions {
-            credentials: from_subject_tokens([
-                ("subject:peer", peer_secret.as_str()),
-                ("subject:operator", replacement_secret.as_str()),
-            ]),
-            slots: Default::default(),
-        };
+        let mut fresh = Sessions::new(from_subject_tokens([
+            ("subject:peer", peer_secret.as_str()),
+            ("subject:operator", replacement_secret.as_str()),
+        ]));
         assert_eq!(fresh.login(&first_secret, now), Err("unauthorized"));
         assert_eq!(fresh.subject_index(&target_token, now), None);
         assert_eq!(fresh.subject_index(&peer_token, now), None);
@@ -630,10 +611,7 @@ fn trusted_session_revocation_during_evaluation_rejects_commit_and_fresh_login_r
     use crate::test_support::package;
     use serde_json::json;
 
-    let mut sessions = Sessions {
-        credentials: from_tokens([&"1".repeat(64), &"2".repeat(64)]),
-        slots: Default::default(),
-    };
+    let mut sessions = Sessions::new(from_tokens([&"1".repeat(64), &"2".repeat(64)]));
     let subject_ids = sessions.credentials.subject_ids();
     let now = Instant::now();
     let tokens = [

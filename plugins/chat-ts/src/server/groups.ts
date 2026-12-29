@@ -1,7 +1,7 @@
 import { MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES, GROUP_PENDING_PAGE_SIZE } from "../shared/limits.js";
 import { attachmentCommand, commitAttachments, attachmentTransfer, selectAttachment, selectAttachmentPart } from "./attachments.js";
 import { batchCommand, commitBatch, selectBatch, stageBatch } from "./attachment_batches.js";
-import { displayTitle, parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
+import { isDisplayTitle, parseJsonValue, type DataInput } from "@ekdys/plugin-sdk";
 import { applyMessage, conversationWindow, directorySummary, eraseMessages, markRead, messageCommand, parseMessages, preview, unread, type Message } from "./message.js";
 import { mentionedAccounts } from "../shared/mentions.js";
 import { canManageMember, isAssignableGroupRole, type AssignableGroupRole, type GroupRole } from "../shared/group-roles.js";
@@ -104,7 +104,7 @@ function command(fields: Fields): GroupCommand | ReturnType<typeof messageComman
     case "group_create": {
       const hasInvitees = Object.hasOwn(fields, "invitees");
       if (!exact(fields, "operation", "group", "name", ...(hasInvitees ? ["invitees"] : [])) ||
-          !name(fields.name) || !displayTitle(fields.name, MAX_GROUP_NAME_BYTES)) invalid();
+          !name(fields.name) || !isDisplayTitle(fields.name, MAX_GROUP_NAME_BYTES)) invalid();
       if (!hasInvitees) return { operation, name: fields.name, invitees: [] };
       const { invitees } = fields;
       if (!Array.isArray(invitees) || invitees.length === 0 || invitees.length >= MAX_GROUP_MEMBERS) invalid();
@@ -114,7 +114,7 @@ function command(fields: Fields): GroupCommand | ReturnType<typeof messageComman
     }
     case "group_rename":
       if (exact(fields, "operation", "group", "name") && name(fields.name) &&
-          displayTitle(fields.name, MAX_GROUP_NAME_BYTES)) return { operation, name: fields.name };
+          isDisplayTitle(fields.name, MAX_GROUP_NAME_BYTES)) return { operation, name: fields.name };
       break;
     case "group_lookup":
     case "group_status":

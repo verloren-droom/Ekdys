@@ -63,7 +63,7 @@ class ClientPreviewTests(unittest.TestCase):
             check_host_assets([f'{prefix}/flutter_assets/assets/brand/logo.png'])
             with self.assertRaises(RuntimeError):
                 check_host_assets([f'{prefix}/flutter_assets/assets/plugins/dev.example/logo.png'])
-        for name in ('plugin.js', 'plugin.lua', 'plugin.json', 'resources.bin', 'ekdys-plugin.tar.gz'):
+        for name in ('plugin.js', 'plugin.lua', 'plugin.json', 'resources-0.bin', 'resources-108.bin', 'resources.idx', 'ekdys-plugin.tar.gz'):
             with self.assertRaises(RuntimeError):
                 check_host_assets([f'Resources/example/{name}'])
 

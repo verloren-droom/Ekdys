@@ -13,6 +13,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		D96A00010000000000000003 /* AttachmentPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000003 /* AttachmentPayload.swift */; };
 		BB7F00010000000000000003 /* AttachmentSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7F00020000000000000003 /* AttachmentSources.swift */; };
+		BB7F000100000000000000A3 /* ScopedInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7F000200000000000000A3 /* ScopedInput.swift */; };
 		D96A00010000000000000002 /* LocalMediaPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000002 /* LocalMediaPlayback.swift */; };
 		D96A00010000000000000004 /* DocumentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000004 /* DocumentPicker.swift */; };
 		D96A00010000000000000005 /* ReviewedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96A00020000000000000005 /* ReviewedDocument.swift */; };
@@ -75,6 +76,7 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		D96A00020000000000000003 /* AttachmentPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/AttachmentPayload.swift"; sourceTree = "<group>"; };
 		BB7F00020000000000000003 /* AttachmentSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/AttachmentSources.swift"; sourceTree = "<group>"; };
+		BB7F000200000000000000A3 /* ScopedInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/ScopedInput.swift"; sourceTree = "<group>"; };
 		D96A00020000000000000002 /* LocalMediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../apple/LocalMediaPlayback.swift"; sourceTree = "<group>"; };
 		D96A00020000000000000004 /* DocumentPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPicker.swift; sourceTree = "<group>"; };
 		D96A00020000000000000005 /* ReviewedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/ReviewedDocument.swift; sourceTree = "<group>"; };
@@ -172,6 +174,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				D96A00020000000000000003 /* AttachmentPayload.swift */,
 				BB7F00020000000000000003 /* AttachmentSources.swift */,
+				BB7F000200000000000000A3 /* ScopedInput.swift */,
 				D96A00020000000000000002 /* LocalMediaPlayback.swift */,
 				D96A00020000000000000004 /* DocumentPicker.swift */,
 				D96A00020000000000000005 /* ReviewedDocument.swift */,
@@ -368,6 +371,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				D96A00010000000000000003 /* AttachmentPayload.swift in Sources */,
 				BB7F00010000000000000003 /* AttachmentSources.swift in Sources */,
+				BB7F000100000000000000A3 /* ScopedInput.swift in Sources */,
 				D96A00010000000000000002 /* LocalMediaPlayback.swift in Sources */,
 				D96A00010000000000000004 /* DocumentPicker.swift in Sources */,
 				D96A00010000000000000005 /* ReviewedDocument.swift in Sources */,

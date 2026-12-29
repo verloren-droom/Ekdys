@@ -87,9 +87,6 @@ fn resolve(bytes: &[u8], directory: &Path) -> Result<Selection, &'static str> {
         || value
             .get("bindAddress")
             .is_some_and(|address| !address.is_string())
-        || value.get("runtimeLimits").is_some_and(|limits| {
-            !limits.is_object() || limits.get("connections").is_some_and(|v| !v.is_object())
-        })
         || value
             .get("networkPolicy")
             .is_some_and(|policy| !policy.is_object())
@@ -228,25 +225,30 @@ mod tests {
         };
         let defaults = resolve(CONFIG.as_bytes(), &dir).unwrap().runtime_limits;
         assert_eq!(parse("{}").unwrap(), defaults);
-        let limits = parse(r#"{"connections":{"workers":400,"acceptsPerSecond":120},"actorQueue":4294967295,"outboundQueue":2,"messagesPerSecond":128,"inboundBytesPerSecond":524288,"loginsPerSecond":24}"#).unwrap();
+        let limits = parse(r#"{"workers":400,"acceptsPerSecond":120,"actorQueue":4294967295,"selectionWorkers":3,"outboundQueue":2,"messagesPerSecond":128,"inboundBytesPerSecond":524288,"loginsPerSecond":24}"#).unwrap();
+        assert_eq!(limits.connections.workers.get(), 400);
+        assert_eq!(limits.connections.accepts_per_second.get(), 120);
         assert_eq!(limits.actor_queue.get(), u32::MAX);
+        assert_eq!(limits.selection_workers.get(), 3);
         assert_ne!(limits, defaults);
         for invalid in [
             "null",
             "[]",
             r#"{"connections":[]}"#,
-            r#"{"connections":{"workers":0}}"#,
-            r#"{"connections":{"workers":null}}"#,
-            r#"{"connections":{"acceptsPerSecond":-1}}"#,
-            r#"{"connections":{"workers":1.5}}"#,
+            r#"{"workers":0}"#,
+            r#"{"workers":null}"#,
+            r#"{"acceptsPerSecond":-1}"#,
+            r#"{"workers":1.5}"#,
             r#"{"actorQueue":4294967296}"#,
             r#"{"outboundQueue":1}"#,
             r#"{"actorQueue":0}"#,
+            r#"{"selectionWorkers":0}"#,
+            r#"{"selectionWorkers":null}"#,
             r#"{"messagesPerSecond":0}"#,
             r#"{"inboundBytesPerSecond":"1"}"#,
             r#"{"loginsPerSecond":null}"#,
             r#"{"messagesPerSecond":1,"messagesPerSecond":3}"#,
-            r#"{"connections":{"unknown":1}}"#,
+            r#"{"unknown":1}"#,
             r#"{"authentication":false}"#,
         ] {
             assert_eq!(parse(invalid), Err(INVALID), "{invalid}");

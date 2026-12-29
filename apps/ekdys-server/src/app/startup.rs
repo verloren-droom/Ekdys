@@ -53,8 +53,8 @@ enum StorageInput<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct PackagePaths<'a> {
-    application: &'a Path,
-    extension: Option<&'a Path>,
+    pub(super) application: &'a Path,
+    pub(super) extension: Option<&'a Path>,
 }
 
 impl<'a> PackagePaths<'a> {

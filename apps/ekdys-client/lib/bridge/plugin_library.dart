@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../bounded_json.dart';
+import '../diagnostics.dart';
 import '../display_text.dart';
 import '../l10n/locale.dart';
 import '../navigation/navigation_badge.dart';
@@ -94,6 +97,69 @@ class InstalledPlugin {
   final List<NavigationBadgeType> badgeOrder;
 }
 
+/// The CLI owns a single sequential scan. Keep incomplete pages private.
+final class _CatalogRead {
+  final items = <InstalledPlugin>[];
+  final digests = <String>{};
+  final _names = <String>{};
+  final _hash = Sha256Accumulator();
+  ({String snapshot, int total, bool pending})? _header;
+
+  Map<String, dynamic> get request => {
+    if (_header case final header?)
+      'cursor': {'snapshot': header.snapshot, 'offset': items.length},
+  };
+
+  bool get cleanupPending => _header!.pending;
+
+  bool accept(Map<String, dynamic> response) {
+    const invalid = FormatException('plugin_library_response_invalid');
+    final pending = response['cleanupPending'] == true;
+    final snapshot = response['snapshot'];
+    final total = response['total'];
+    final sequence = response['sequence'];
+    final rows = response['plugins'];
+    if (!exactFields(response, {
+          'sequence',
+          'status',
+          'snapshot',
+          'offset',
+          'total',
+          'plugins',
+          if (pending) 'cleanupPending',
+        }) ||
+        response['status'] != 'plugin_list' ||
+        sequence is! int ||
+        sequence <= 0 ||
+        snapshot is! String ||
+        !isSha256Hex(snapshot) ||
+        response['offset'] is! int ||
+        response['offset'] != items.length ||
+        total is! int ||
+        total < 0 ||
+        total > maxPluginStorageBytes ~/ snapshot.length ||
+        rows is! List ||
+        rows.length > total - items.length ||
+        (rows.isEmpty && total != 0)) {
+      throw invalid;
+    }
+    final header = (snapshot: snapshot, total: total, pending: pending);
+    _header ??= header;
+    if (_header != header) throw invalid;
+    for (final row in rows) {
+      final plugin = InstalledPlugin.parse(row);
+      if (!_names.add(plugin.name) || !digests.add(plugin.sha256)) {
+        throw invalid;
+      }
+      _hash.add(plugin.sha256.codeUnits);
+      items.add(plugin);
+    }
+    if (items.length < total) return false;
+    if (_hash.finish() != snapshot) throw invalid;
+    return true;
+  }
+}
+
 typedef PluginSelection = ({
   int sequence,
   int generation,
@@ -103,15 +169,27 @@ typedef PluginSelection = ({
 
 /// Presents the installed packages managed by the private CLI connection.
 class PluginLibrary extends ChangeNotifier {
-  PluginLibrary(this.runtime) {
+  PluginLibrary(this.runtime) : _generation = runtime.generation {
     runtime.addListener(_runtimeChanged);
   }
 
   void _runtimeChanged() {
-    if (runtime.status != RuntimeStatus.ready) _logos.clear();
+    if (_generation == runtime.generation) {
+      if (runtime.status != RuntimeStatus.ready) _logos.clear();
+      return;
+    }
+    _generation = runtime.generation;
+    _refresh = null;
+    busy = false;
+    error = runtime.error;
+    _clearCatalog(failed: runtime.status == RuntimeStatus.failed);
+    _progress.value = null;
+    notifyListeners();
   }
 
   final CliConnection runtime;
+  int _generation;
+  Completer<void>? _refresh;
   final _progress = ValueNotifier<PluginProgress?>(null);
   ValueListenable<PluginProgress?> get progress => _progress;
 
@@ -150,18 +228,50 @@ class PluginLibrary extends ChangeNotifier {
   String? error;
   bool busy = false;
   bool _catalogReadFailed = false;
+  bool _cleanupPending = false;
+  bool get cleanupPending => _cleanupPending;
   bool get catalogReadFailed => _catalogReadFailed;
   bool _disposed = false;
 
   Future<void> refresh() async {
-    if (available) await _run(_read);
+    if (!available || _disposed) return;
+    if (_refresh case final current?) return current.future;
+    final refresh = _refresh = Completer<void>();
+    try {
+      await _run(_read, waitForRuntime: true);
+    } finally {
+      if (identical(_refresh, refresh)) _refresh = null;
+      refresh.complete();
+    }
+  }
+
+  void _clearCatalog({required bool failed}) {
+    items = const [];
+    _logos.clear();
+    _availableUpdates.clear();
+    _cleanupPending = false;
+    _catalogReadFailed = failed;
   }
 
   Future<void> _read() async {
+    final generation = runtime.generation;
+    final scan = _CatalogRead();
+    void check() => _requireOwner(generation, null);
     try {
-      final response = await runtime.request('plugin_list', const {});
-      if (_disposed) return;
-      _applyList(response);
+      while (true) {
+        if (runtime.busy) await runtime.waitForIdle();
+        check();
+        final response = await runtime.request(
+          'plugin_list',
+          scan.request,
+          beforeSend: check,
+        );
+        if (!_owns(generation)) return;
+        if (scan.accept(response)) break;
+      }
+      items = List.unmodifiable(scan.items);
+      _cleanupPending = scan.cleanupPending;
+      _availableUpdates.retainWhere(scan.digests.contains);
       final withLogo = {
         for (final item in items)
           if (item.hasLogo) item.sha256,
@@ -169,28 +279,10 @@ class PluginLibrary extends ChangeNotifier {
       _logos.retainWhere(withLogo.contains);
       _catalogReadFailed = false;
     } catch (_) {
-      items = const [];
-      _logos.clear();
-      _availableUpdates.clear();
-      _catalogReadFailed = true;
+      if (!_owns(generation)) return;
+      _clearCatalog(failed: true);
       rethrow;
     }
-  }
-
-  void _applyList(Map<String, dynamic> response) {
-    if (!exactFields(response, {'sequence', 'status', 'plugins'}) ||
-        response['status'] != 'plugin_list' ||
-        response['plugins'] is! List) {
-      throw const FormatException('plugin_library_response_invalid');
-    }
-    final raw = response['plugins'] as List;
-    if (raw.length > 64) {
-      throw const FormatException('plugin_library_response_invalid');
-    }
-    items = List.unmodifiable(raw.map(InstalledPlugin.parse));
-    _availableUpdates.removeWhere(
-      (digest) => !items.any((plugin) => plugin.sha256 == digest),
-    );
   }
 
   bool _owns(int generation) =>
@@ -206,26 +298,28 @@ class PluginLibrary extends ChangeNotifier {
     PluginInput input, {
     String? sha256,
     bool Function()? current,
+    void Function(PluginProgress)? onProgress,
   }) async {
     final generation = runtime.generation;
     void check() => _requireOwner(generation, current);
     if (runtime.busy) await runtime.waitForIdle();
     check();
     final (operation, fields) = switch (input) {
-      PluginDirectory(:final path) => (
+      PluginPath(:final path, :final archive) => (
         'plugin_select_local',
-        {'directory': path},
+        {'path': path, 'archive': archive, 'sha256': ?sha256},
       ),
-      PluginArchive(:final bytes) => (
+      PluginArchive(:final payload) => (
         'plugin_select_archive',
-        {'archiveBytes': bytes.length, 'sha256': ?sha256},
+        {'archiveBytes': payload.length, 'sha256': ?sha256},
       ),
-      PluginFiles(:final manifest, :final source, :final resources) => (
+      PluginFiles(:final manifest, :final source, :final payload) => (
         'plugin_select_files',
         {
           'manifestBytes': manifest.length,
           'sourceBytes': source.length,
-          if (resources != null) 'resourceBytes': resources.length,
+          if (payload != null) 'resourceBytes': payload.length,
+          'sha256': ?sha256,
         },
       ),
     };
@@ -233,7 +327,9 @@ class PluginLibrary extends ChangeNotifier {
       operation,
       fields,
       body: input.buffers,
+      input: input.payload,
       beforeSend: check,
+      onProgress: onProgress,
     );
     final sequence = reply['sequence'];
     if (reply['status'] != 'plugin_selection' ||
@@ -249,10 +345,10 @@ class PluginLibrary extends ChangeNotifier {
       return (
         sequence: sequence,
         generation: generation,
-        archiveBytes: input is PluginArchive ? input.bytes.length : null,
+        archiveBytes: input.archive ? input.payload?.length : null,
         package: parsePluginInspection(
           reply['package'],
-          archive: input is PluginArchive,
+          archive: input.archive,
         ),
       );
     } catch (_) {
@@ -266,14 +362,22 @@ class PluginLibrary extends ChangeNotifier {
       _discard(selection.sequence, selection.generation);
 
   Future<void> _discard(int sequence, int generation) async {
-    if (runtime.busy) await runtime.waitForIdle();
     if (!_owns(generation)) return;
-    final reply = await runtime.request('plugin_discard_selection', {
-      'selection': sequence,
-    });
-    if (!exactFields(reply, {'sequence', 'status'}) ||
-        reply['status'] != 'plugin_discarded') {
-      throw const FormatException('plugin_library_response_invalid');
+    try {
+      if (runtime.busy) await runtime.waitForIdle();
+      if (!_owns(generation)) return;
+      final reply = await runtime.request('plugin_discard_selection', {
+        'selection': sequence,
+      });
+      if (!exactFields(reply, {'sequence', 'status'}) ||
+          reply['status'] != 'plugin_discarded') {
+        throw const FormatException('plugin_library_response_invalid');
+      }
+    } catch (_, stack) {
+      // A retired session has already released its selections. Never replace
+      // the original inspection failure with an error from its cleanup.
+      if (!_owns(generation)) return;
+      reportFailure('plugin_selection_discard_failed', stack);
     }
   }
 
@@ -304,11 +408,13 @@ class PluginLibrary extends ChangeNotifier {
       _change('plugin_revoke', {'sha256': plugin.sha256});
 
   Future<PluginUpdateCheck?> checkUpdate(InstalledPlugin plugin) async {
+    final owner = runtime.generation;
     PluginUpdateCheck? result;
     await _run(() async {
       final values = await runtime.request('plugin_check_update', {
         'sha256': plugin.sha256,
       }, onProgress: _reportProgress);
+      if (!_owns(owner)) return;
       final checked = parseUpdateCheck(values, plugin.sha256);
       if (checked == null) {
         throw const FormatException('plugin_update_response_invalid');
@@ -465,20 +571,21 @@ class PluginLibrary extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final owner = runtime.generation;
     busy = true;
     error = null;
     notifyListeners();
     try {
-      await action();
+      if (_owns(owner)) await action();
     } on CliOperationError catch (failure) {
-      error = failure.code;
+      if (_owns(owner)) error = failure.code;
     } on FormatException catch (failure) {
-      error = failure.message;
+      if (_owns(owner)) error = failure.message;
     } catch (_) {
-      error = runtime.error ?? 'plugin_library_unavailable';
+      if (_owns(owner)) error = runtime.error ?? 'plugin_library_unavailable';
     } finally {
-      busy = false;
-      if (!_disposed) {
+      if (!_disposed && owner == runtime.generation) {
+        busy = false;
         _progress.value = null;
         notifyListeners();
       }

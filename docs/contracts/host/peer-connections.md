@@ -88,7 +88,7 @@ Unix 上该入口的stdin和stdout各须是经过核验的同UID匿名AF_UNIX流
 
 `apps/ekdys-cli/bindings/peer.mjs`提供可选Node受信装配适配器，返回公开SDK的PeerExchange。宿主须独立提供CLI绝对路径、精确包身份／摘要、固定Selection描述、材料及受信批准回调；只将exchange闭包交给真实插件上下文。适配器不加载插件、不授予Node权限、不选择账号或设备信任；原生安装运行时另验。一个绑定至多派发一次；并发／再次使用拒绝，取消后不重放。批准回调仅取得不可变的实际描述，不取得挑战或密钥；只有明确true且原操作仍有效才回应原挑战。缺少批准者拒绝，批准迟到不能创建网络资源。ready只报告原目标及合法临时监听端口，不授予权限。
 
-公开`createPeerClient`快照最初signal，并以单调时钟保留至多15秒的原总期限；`timeoutMs`只允许1–15000ms收紧。SDK取消／期限也能停止等待不配合的回调，并通知派生AbortSignal；派发前取消／到期分别为cancelled／deadline，派发后缺少完整可信结果均为unknown。迟到结果不交付、不自动重试；响应只接受自有数据字段，不调用结果／错误getter。适配器owner仍须显式close并观察资源终态，SDK停止等待不等于网络或进程已回收。
+公开`peers.bind`快照最初signal，并以单调时钟保留至多15秒的原总期限；`timeoutMs`只允许1–15000ms收紧。SDK取消／期限也能停止等待不配合的回调，并通知派生AbortSignal；派发前取消／到期分别为cancelled／deadline，派发后缺少完整可信结果均为unknown。迟到结果不交付、不自动重试；响应只接受自有数据字段，不调用结果／错误getter。适配器owner仍须显式close并观察资源终态，SDK停止等待不等于网络或进程已回收。
 
 适配器在派发前快照并核对请求的模式／对端／用途，验证批准描述的原包、地址、名称、CRL、正文长度及独立正文摘要；正文与材料始终经匿名通道，不进入argv／环境／日志。请求和输出有界，拒绝尾随字节／不完整帧。仅在完整结果、输出EOF和成功进程终态全部成立后返回；本地异常、取消、断线或非零退出保守为unknown，不自动重试。原15秒总期限也覆盖装配、批准回调和等待进程；超时停止通道并回收直接CLI进程，清理失败单独拒绝。持有的秘密Buffer在结束时清零，JS字符串及成熟库内部副本不保证擦除。该参考适配不是正式GUI／设备目录或跨设备网络资格。
 
@@ -108,9 +108,9 @@ worker只返回现有严格PeerRequest；输出的mode必须等于原受信入�
 
 主要公开消费者是客户端插件；`client.peer.connect`与`client.peer.listen`分权，只允许client目标、self范围、可选声明。声明不包含个人设备或地址，不等于允许任意对端。每次操作都由同一Host的request_once／inspect_consent／resolve_once产生当前插件专属票据，即使已有普通grant也不跳过本次对端／数据释放批准；拒绝保持原Host粘性拒绝，可信用户主动reset才可再申请。没有第二份权限表、可序列化批准令牌或跨插件连接句柄。
 
-SDK对象入口`validatePeerRequest`只读取五个自有、可枚举的数据字段并创建快照；accessor拒绝而不调用getter，不将同一已解码对象再次stringify／parse。原始文本入口`parsePeerRequest`继续执行有界Unicode／重复字段检查，二者共享相同字段／版本／模式／摘要／用途／正文校验。对象helper不取得信任、权限或来源身份；同步worker原100ms VM及Rust严格请求解析／选择匹配独立保持。
+SDK对象入口`peers.validateRequest`只读取五个自有、可枚举的数据字段并创建快照；accessor拒绝而不调用getter，不将同一已解码对象再次stringify／parse。原始文本入口`peers.parseRequest`继续执行有界Unicode／重复字段检查，二者共享相同字段／版本／模式／摘要／用途／正文校验。对象helper不取得信任、权限或来源身份；同步worker原100ms VM及Rust严格请求解析／选择匹配独立保持。
 
-SDK的`createPeerClient(trustedExchange).exchange({mode, peerSha256, scope, data, signal?})`提交一次请求，原操作内由CLI完成按需申请与执行，无额外申请步骤和自动重试。消息为严格对象`{peerVersion:1,mode:"connect"|"listen",peerSha256,scope,payloadHex}`；payload为至多16384B二进制的小写hex，兼容原JSON预算，不是压缩。版本、重复／未知字段、规范摘要／标签及长度独立检查。请求不能选择当前插件、地址、信任根、证书、私钥、grant或原始socket；地址和配对材料由受信CLI装配选择，必须精确匹配请求中的独立对端选择与标签。数据来自当前调用，不能以其标签冒充另一个插件。
+SDK的`peers.bind(trustedExchange).exchange({mode, peerSha256, scope, data, signal?})`提交一次请求，原操作内由CLI完成按需申请与执行，无额外申请步骤和自动重试。消息为严格对象`{peerVersion:1,mode:"connect"|"listen",peerSha256,scope,payloadHex}`；payload为至多16384B二进制的小写hex，兼容原JSON预算，不是压缩。版本、重复／未知字段、规范摘要／标签及长度独立检查。请求不能选择当前插件、地址、信任根、证书、私钥、grant或原始socket；地址和配对材料由受信CLI装配选择，必须精确匹配请求中的独立对端选择与标签。数据来自当前调用，不能以其标签冒充另一个插件。
 
 Rust的Pending持原请求、原Selection、原15秒总期限及Host不透明申请；details展示当前manifest身份／用途、连接或监听、所选端点／验证名称、独立对端及CRL摘要、标签、字节数及实际正文SHA-256，不展示正文；消费批准不重复计算描述哈希。decide消费本次申请，Prepared绑定原Host／插件／代次／能力；实际建连接／监听前及每次网络继续、最终交付前复核，源失效停止后续释放。当前同步执行借用同一Host，Host状态变更在其owner恢复调度后生效；并发停止由原取消观察器传入，不声称持有不可变借用时可并发修改Host。跨Host、停用／代次变化、拒绝、超时或取消不能执行；已发送后的失败保持unknown。网络结果绑定原插件及原请求，经原私密控制器返回；同步worker在网络开始前已退出，不向原VM注入结果；参考异步SDK经上节独立受信装配接收结果。两端批准分别有效，不继承对端批准或管理员权限。
 

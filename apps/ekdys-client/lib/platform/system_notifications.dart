@@ -18,9 +18,8 @@ final class SystemNotifications {
 
   Future<bool> requestPermission() async {
     if (_permissionRequest case final pending?) return pending;
-    if (_requested) return _permission(false);
+    final pending = _permission(!_requested);
     _requested = true;
-    final pending = _permission(true);
     _permissionRequest = pending;
     try {
       return await pending;

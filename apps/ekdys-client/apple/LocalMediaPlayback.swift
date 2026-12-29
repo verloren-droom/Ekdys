@@ -9,6 +9,13 @@ import Flutter
 import UIKit
 #endif
 
+// NSNumber also bridges booleans and whole-valued doubles to Swift integers.
+private func mediaInteger(_ value: Any?) -> Int64? {
+  guard let number = value as? NSNumber, CFGetTypeID(number) == CFNumberGetTypeID(),
+        !CFNumberIsFloatType(number) else { return nil }
+  return Int64(exactly: number)
+}
+
 final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
   private let messenger: FlutterBinaryMessenger
 
@@ -38,16 +45,16 @@ final class LocalMediaPlayback: NSObject, FlutterPlatformViewFactory {
   #endif
 
   private func makeView(_ viewId: Int64, args: Any?) -> LocalMediaView {
+    let view = LocalMediaView(frame: .zero)
+    view.connect(FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger))
     guard let arguments = args as? [String: Any],
           let format = arguments["format"] as? String,
           format == "video" || format == "audio",
-          let id = arguments["id"] as? Int64, id > 0,
-          let size = arguments["size"] as? Int64, size > 0 else { return LocalMediaView(frame: .zero) }
-    let view = LocalMediaView(frame: .zero)
-    let channel = FlutterMethodChannel(name: "app.ekdys/media/\(viewId)", binaryMessenger: messenger)
+          let id = mediaInteger(arguments["id"]), id > 0,
+          let size = mediaInteger(arguments["size"]), size > 0 else { return view }
     let source = FlutterMethodChannel(name: "app.ekdys/media/source", binaryMessenger: messenger)
     let bytes = MediaBytes(source, id: id, size: size, video: format == "video")
-    view.playback = MediaPlayback(bytes: bytes, channel: channel)
+    view.playback = MediaPlayback(bytes: bytes)
     return view
   }
 }
@@ -59,6 +66,7 @@ private final class MediaBytes: NSObject, AVAssetResourceLoaderDelegate {
   private let size: Int64
   let url: URL
   private let type: UTType
+  var isVideo: Bool { type == .mpeg4Movie }
 
   init(_ source: FlutterMethodChannel, id: Int64, size: Int64, video: Bool) {
     self.source = source
@@ -125,32 +133,61 @@ private final class MediaBytes: NSObject, AVAssetResourceLoaderDelegate {
 }
 
 #if os(macOS)
-private final class LocalMediaView: AVPlayerView {
+private typealias MediaViewBase = AVPlayerView
+#else
+private typealias MediaViewBase = UIView
+#endif
+
+private final class LocalMediaView: MediaViewBase {
+  private var channel: FlutterMethodChannel?
   var playback: MediaPlayback? {
     didSet {
+      #if os(macOS)
       controlsStyle = .none
       player = playback?.player
+      #else
+      (layer as? AVPlayerLayer)?.player = playback?.player
+      #endif
     }
   }
 
+  // The view can receive commands before playback is ready or after it has failed.
+  func connect(_ channel: FlutterMethodChannel) {
+    self.channel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "dispose" {
+        self?.playback = nil
+        result(nil)
+      } else if let playback = self?.playback {
+        playback.command(call, result)
+      } else {
+        result(["status": "failed"])
+      }
+    }
+  }
+
+  deinit {
+    channel?.setMethodCallHandler(nil)
+  }
+
+  #if os(macOS)
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil { playback = nil }
   }
-}
-#else
-private final class LocalMediaView: UIView, FlutterPlatformView {
+  #else
   override class var layerClass: AnyClass { AVPlayerLayer.self }
-  var playback: MediaPlayback? {
-    didSet { (layer as? AVPlayerLayer)?.player = playback?.player }
-  }
-
-  func view() -> UIView { self }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window == nil { playback = nil }
   }
+  #endif
+}
+
+#if !os(macOS)
+extension LocalMediaView: FlutterPlatformView {
+  func view() -> UIView { self }
 }
 #endif
 
@@ -158,72 +195,74 @@ private final class MediaPlayback {
   private let bytes: MediaBytes
   private let asset: AVURLAsset
   let player: AVPlayer
-  private let channel: FlutterMethodChannel
+  private var needsFirstFrame: Bool
   private var observation: NSKeyValueObservation?
 
-  init(bytes: MediaBytes, channel: FlutterMethodChannel) {
+  init(bytes: MediaBytes) {
     self.bytes = bytes
     self.asset = AVURLAsset(url: bytes.url)
-    self.channel = channel
+    needsFirstFrame = bytes.isVideo
     asset.resourceLoader.setDelegate(bytes, queue: .main)
     let item = AVPlayerItem(asset: asset)
     player = AVPlayer(playerItem: item)
     player.allowsExternalPlayback = false
-    observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-      DispatchQueue.main.async {
-        guard let self, self.player.currentItem === item else { return }
-        if item.status == .failed {
+    observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, change in
+      guard let status = change.newValue, status != .unknown else { return }
+      DispatchQueue.main.async { [weak self, weak item] in
+        guard let self, let item, self.player.currentItem === item, item.status == status else { return }
+        if status == .failed {
           self.releasePlayer()
-        } else if item.status == .readyToPlay {
+        } else if status == .readyToPlay && self.needsFirstFrame {
+          self.needsFirstFrame = false
           self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
       }
     }
-    channel.setMethodCallHandler { [weak self] call, result in
-      if call.method == "dispose" {
-        self?.releasePlayer()
-        result(nil)
-        return
-      }
-      guard let self, let item = self.player.currentItem else {
-        result(["status": "failed"])
-        return
-      }
-      let player = self.player
-      let seconds = item.duration.seconds
-      guard item.status == .readyToPlay, seconds.isFinite, seconds > 0 else {
-        result(["status": "loading"])
-        return
-      }
-      guard let duration = Int(exactly: (seconds * 1000).rounded()), duration > 0 else {
-        self.releasePlayer()
-        result(["status": "failed"])
-        return
-      }
-      let time = player.currentTime().seconds
-      var position = time.isFinite ? Int((max(0, min(time, seconds)) * 1000).rounded()) : 0
-      switch call.method {
-      case "state": break
-      case "play":
-        if position == duration {
-          player.seek(to: .zero)
-          position = 0
-        }
-        player.play()
-      case "pause":
-        player.pause()
-      case "seek":
-        if let target = call.arguments as? Int, (0...duration).contains(target) {
-          player.seek(to: CMTime(value: Int64(target), timescale: 1000))
-          position = target
-        }
-      default:
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      result(["status": "ready", "duration": duration, "position": position,
-              "playing": player.timeControlStatus != .paused])
+  }
+
+  func command(_ call: FlutterMethodCall, _ result: FlutterResult) {
+    guard let item = player.currentItem else {
+      result(["status": "failed"])
+      return
     }
+    if item.status == .unknown && player.status != .failed {
+      result(["status": "loading"])
+      return
+    }
+    let seconds = item.duration.seconds
+    guard player.status != .failed, item.status == .readyToPlay, seconds.isFinite,
+          let duration = Int(exactly: (seconds * 1000).rounded()), duration > 0 else {
+      self.releasePlayer()
+      result(["status": "failed"])
+      return
+    }
+    let time = player.currentTime().seconds
+    var position = time.isFinite ? Int((max(0, min(time, seconds)) * 1000).rounded()) : 0
+    switch call.method {
+    case "state": break
+    case "play":
+      needsFirstFrame = false
+      if position == duration {
+        player.seek(to: .zero)
+        position = 0
+      }
+      player.play()
+    case "pause":
+      player.pause()
+    case "seek":
+      guard let target = mediaInteger(call.arguments), target >= 0, target <= duration else {
+        result(["status": "failed"])
+        return
+      }
+      needsFirstFrame = false
+      player.seek(to: CMTime(value: target, timescale: 1000))
+      position = Int(target)
+    default:
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    result(["status": "ready", "duration": duration, "position": position,
+            "playing": player.timeControlStatus != .paused])
   }
 
   private func releasePlayer() {
@@ -238,7 +277,6 @@ private final class MediaPlayback {
   }
 
   deinit {
-    channel.setMethodCallHandler(nil)
     releasePlayer()
   }
 }

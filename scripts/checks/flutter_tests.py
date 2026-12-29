@@ -27,7 +27,8 @@ def verify_completion(report):
 
 
 def flutter_test_command(flutter, *arguments, report):
-    return [flutter, "--suppress-analytics", "test", "--no-pub", "--concurrency=1",
+    # Let the runner size the test pool for the host. Device tests select their own concurrency.
+    return [flutter, "--suppress-analytics", "test", "--no-pub",
             f"--file-reporter=json:{report}", *arguments]
 
 

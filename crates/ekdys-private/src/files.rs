@@ -33,9 +33,9 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    PrivateSecurity, delete_owned, file_identity, has_private_access, has_single_link,
-    local_ntfs_path, open_directory, open_directory_lease, open_local_file, open_private_file,
-    remove_private_file, rename_owned,
+    PrivateSecurity, available_bytes, delete_owned, file_identity, has_private_access,
+    has_single_link, local_ntfs_path, open_directory, open_directory_lease, open_local_file,
+    open_private_file, remove_private_file, remove_selected_file, rename_owned,
 };
 
 #[cfg(windows)]
@@ -210,6 +210,15 @@ fn read_private(
             bytes = grown;
         }
     }
+}
+
+/// Remaining space available to this user on the volume of the held object.
+/// This is a preflight reading. Writers still handle a full volume or quota.
+#[cfg(unix)]
+pub fn available_bytes(file: &File) -> std::io::Result<u64> {
+    let volume = nix::sys::statvfs::fstatvfs(file)?;
+    let available = u128::from(volume.blocks_available()) * u128::from(volume.fragment_size());
+    Ok(u64::try_from(available).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

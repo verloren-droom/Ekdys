@@ -16,6 +16,9 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+mod runtime;
+pub use runtime::{RuntimePolicy, RuntimePolicyAction};
+
 pub const SCOPE: &str = "dev.ekdys.account-management";
 pub const PASSWORD_SCOPE: &str = "dev.ekdys.account-management-password";
 pub const MAX_BYTES: usize = 4096;
@@ -67,6 +70,7 @@ pub enum Action {
     Users(UserPage),
     UserDetails { user: String },
     FileTransferPolicy(FileTransferPolicy),
+    RuntimePolicy(RuntimePolicyAction),
     NetworkPolicy(crate::admission::Change),
     ProfileModeration(ProfileModeration),
     Plugin(PluginCommand),
@@ -145,6 +149,7 @@ pub enum Participant {
     },
     Open {
         package: String,
+        background: bool,
     },
     Call {
         package: String,
@@ -395,6 +400,7 @@ impl Action {
                 | Self::UserDetails { .. }
                 | Self::NetworkPolicy(crate::admission::Change::Read)
                 | Self::FileTransferPolicy(FileTransferPolicy::Read)
+                | Self::RuntimePolicy(RuntimePolicyAction::Read {})
                 | Self::ProfileModeration(
                     ProfileModeration::Policy
                         | ProfileModeration::Pending
@@ -423,6 +429,7 @@ impl Action {
             Self::UserDetails { .. } => "user-details",
             Self::NetworkPolicy(_) => "network-policy",
             Self::FileTransferPolicy(_) => "file-transfer-policy",
+            Self::RuntimePolicy(_) => "runtime-policy",
             Self::Plugin(_) => "plugin",
             Self::PluginLogo(_) => "plugin-logo",
             Self::ReviewPlugin(_) => "review-plugin",
@@ -484,6 +491,7 @@ impl Action {
             | Self::UserDetails { .. }
             | Self::NetworkPolicy(_)
             | Self::FileTransferPolicy(_)
+            | Self::RuntimePolicy(_)
             | Self::ProfileModeration(_)
             | Self::PluginLogo(_)
             | Self::ReviewPlugin(_)
@@ -561,7 +569,7 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
             let package = match request {
                 Participant::Check | Participant::Presence { .. } => return Ok(()),
                 Participant::Connection { request } => return request.validate(),
-                Participant::Open { package } => package,
+                Participant::Open { package, .. } => package,
                 Participant::Call {
                     package,
                     generation,
@@ -605,6 +613,7 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
                 .map(|_| ())
                 .ok_or("file_transfer_limit_invalid")
         }
+        Action::RuntimePolicy(RuntimePolicyAction::Set { limits, .. }) => limits.validate(),
         Action::UserDetails { user } if parse_user_id(user).is_none() => {
             Err("account_management_user_invalid")
         }

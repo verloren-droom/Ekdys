@@ -3,6 +3,7 @@ import '../display_text.dart';
 import '../l10n/locale.dart';
 import '../sha256.dart';
 
+const backgroundRunPermission = 'client.background.run';
 const maxPluginStorageBytes = 9007199254740991;
 
 final _pluginName = RegExp(r'^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$');

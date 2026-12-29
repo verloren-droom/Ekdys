@@ -191,7 +191,7 @@ jobs:
             printf '%s Installing Linux client build dependencies\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             sudo timeout --verbose --signal=TERM --kill-after=30s 8m \
               apt-get "${apt_options[@]}" install -y --no-install-recommends clang cmake dbus-daemon gnome-keyring libclang-dev libgtk-3-dev libsecret-1-dev libstdc++-12-dev ninja-build pkg-config xauth xvfb \
-                libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+                at-spi2-core libayatana-appindicator3-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
           ) 2>&1 | tee client-build.log
       - name: Prepare the Windows installer compiler
         if: matrix.platform == 'windows'
@@ -231,7 +231,7 @@ jobs:
           PY
       - name: Check packaged Linux plugin preview
         if: matrix.platform == 'linux'
-        run: xvfb-run -a python3 -m scripts.checks.plugin_preview apps/ekdys-client/build/linux/x64/release/bundle/Ekdys
+        run: dbus-run-session -- xvfb-run -a python3 -m scripts.checks.plugin_preview apps/ekdys-client/build/linux/x64/release/bundle/Ekdys
       - name: Verify the native Linux account transport and credential storage
         if: matrix.platform == 'linux'
         shell: bash
@@ -269,21 +269,33 @@ jobs:
             --plain-name 'public CLI' test/runtime_panel_test.dart
           python3 "$GITHUB_WORKSPACE/scripts/checks/flutter_tests.py" "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" \
             "--dart-define=EKDYS_TEST_PACKAGE=$GITHUB_WORKSPACE/tests/fixtures/plugins/widget-js" \
-            test/bridge_process_test.dart
-      - name: Exercise independent Linux workspaces on the same engine
+            test/bridge_process_test.dart test/local_media_test.dart
+      - name: Exercise Linux workspaces, tray and notifications
         if: matrix.platform == 'linux'
         working-directory: apps/ekdys-client
         run: |
           "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics build linux \
             --release --no-pub --target test/journeys/workspace_windows.dart
-          xvfb-run -a timeout 30s build/linux/x64/release/bundle/Ekdys
+          readelf -d build/linux/x64/release/bundle/Ekdys > "$RUNNER_TEMP/client-dynamic.txt"
+          if grep -Ei 'NEEDED.*appindicator' "$RUNNER_TEMP/client-dynamic.txt"; then
+            echo 'AppIndicator must remain an optional runtime dependency.'
+            exit 1
+          fi
+          clang++ -std=c++17 -Wall -Werror "$GITHUB_WORKSPACE/tests/platform/linux/tray.cc" \
+            -o "$RUNNER_TEMP/tray-test" $(pkg-config --cflags --libs gio-2.0 x11)
+          dbus-run-session -- xvfb-run -a timeout 30s "$RUNNER_TEMP/tray-test" build/linux/x64/release/bundle/Ekdys
       - name: Exercise local audio and video playback in GTK
         if: matrix.platform == 'linux'
         working-directory: apps/ekdys-client
         run: |
           "$GITHUB_WORKSPACE/.cache/client-ci/flutter/bin/flutter" --suppress-analytics build linux \
             --release --no-pub --target test/journeys/local_media.dart
-          xvfb-run -a timeout 30s build/linux/x64/release/bundle/Ekdys
+          set -o pipefail
+          dbus-run-session -- xvfb-run -a timeout 30s build/linux/x64/release/bundle/Ekdys \
+            | tee "$RUNNER_TEMP/media.log"
+          for format in m4a mp4; do
+            grep -F "Verified $format playback and disposal" "$RUNNER_TEMP/media.log"
+          done
       - name: Verify Windows install, launch, and uninstall
         # Allow the always() step to retain installer logs if a child stalls.
         timeout-minutes: 25

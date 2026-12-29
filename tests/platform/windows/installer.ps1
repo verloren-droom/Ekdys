@@ -108,8 +108,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Windows document copy and conflict handling failed.' }
   rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --test server_profile --test package_release --test package_updates --test peer_record
   if ($LASTEXITCODE -ne 0) { throw 'Installed Windows CLI server or plugin checks failed.' }
-  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib -- plugin_library::tests:: plugin_library::storage::tests:: gui_frames::tests::
-  if ($LASTEXITCODE -ne 0) { throw 'Windows CLI plugin storage, catalog, workspace lease or GUI frame tests failed.' }
+  rustup run $channel cargo test --release --locked --target $info.target -p ekdys-cli --lib -- plugin_library::tests:: plugin_library::storage::tests:: gui_frames::tests:: host::media::tests:: gui::account::maintenance_tests::media::
+  if ($LASTEXITCODE -ne 0) { throw 'Windows CLI plugin storage, catalog, workspace lease, media or GUI frame tests failed.' }
 } finally {
   Remove-Item Env:EKDYS_TEST_INSTALLED_CLI, Env:EKDYS_TEST_ACCOUNT_WORKER
 }
@@ -123,9 +123,9 @@ try {
   # Flutter tests load assets from the source tree. Use the exact
   # installed receipt so the bridge can verify the installed CLI.
   Copy-Item -LiteralPath $installedReceipt -Destination $testReceipt -Force
-  & $flutter --suppress-analytics test --no-pub --plain-name 'public CLI' test/runtime_panel_test.dart
+  python "$env:GITHUB_WORKSPACE/scripts/checks/flutter_tests.py" $flutter --plain-name 'public CLI' test/runtime_panel_test.dart
   if ($LASTEXITCODE -ne 0) { throw 'Windows public CLI bridge tests failed.' }
-  & $flutter --suppress-analytics test --no-pub --plain-name 'a checked plugin folder can query updates and cancel' test/client_test.dart
+  python "$env:GITHUB_WORKSPACE/scripts/checks/flutter_tests.py" $flutter --plain-name 'a checked plugin folder can query updates and cancel' test/client_test.dart
   if ($LASTEXITCODE -ne 0) { throw 'Windows plugin update dialog test failed.' }
 } finally {
   [IO.File]::WriteAllBytes($testReceipt, $originalReceipt)
@@ -389,10 +389,24 @@ try {
   Test-EkdysTitleBar $window 'restored'
   python -m scripts.checks.plugin_preview $executable
   if ($LASTEXITCODE -ne 0) { throw 'The independent preview failed while the main window was open.' }
-  # Exercise the native minimized state and the hidden state used by the tray.
+  # Hosted sessions without Explorer can still exercise window reuse.
   foreach ($command in 6, 0) {
-    if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
-      throw 'Could not change the Ekdys main window state.'
+    if ($command -eq 0 -and [EkdysWindow]::HasTrayIcon($window)) {
+      [EkdysWindow]::CloseToTray($window)
+      if ($app.HasExited -or [EkdysWindow]::IsWindowVisible($window)) {
+        throw 'Closing the installed client did not hide it in the tray.'
+      }
+      [EkdysWindow]::SelectTrayIcon($window)
+      Wait-EkdysCondition {
+        [EkdysWindow]::IsWindowVisible($window) -and ![EkdysWindow]::IsIconic($window)
+      } 'Keyboard activation of the registered tray icon did not restore Ekdys.'
+      [EkdysWindow]::CloseToTray($window)
+      Write-Host 'Verified tray activation and closed to the registered Windows tray icon.'
+    } else {
+      if ($command -eq 0) { Write-Host 'No tray icon reported by the shell. Testing hidden-window reuse.' }
+      if (![EkdysWindow]::ShowWindowAsync($window, $command)) {
+        throw 'Could not change the Ekdys main window state.'
+      }
     }
     Wait-EkdysCondition {
       if ($command -eq 6) { [EkdysWindow]::IsIconic($window) }

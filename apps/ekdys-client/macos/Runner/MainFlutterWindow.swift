@@ -48,6 +48,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
 
   private var dropChannel: FlutterMethodChannel?
   private let attachmentSources = AttachmentSources()
+  private var pluginInputs = PluginInputs()
+  private final class PluginPicker {
+    let id: Int64
+    weak var panel: NSOpenPanel?
+
+    init(id: Int64) { self.id = id }
+  }
+  private var pluginPicker: PluginPicker?
   private var dropRegions: [Int: DropRegion] = [:]
   private var highlightedDrops: Set<Int> = []
   private var readingDrop = false
@@ -56,27 +64,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private var workspaceWindows: [Int: NSWindow] = [:]
   private var supportsWorkspaceWindow = false
   var canRestoreFromTray: Bool { tray?.isAvailable == true }
+  private var canHideInTray: Bool {
+    canRestoreFromTray && attachedSheet == nil && account.canDetach && !readingDrop
+  }
+  private var canPresentWorkspace: Bool { isVisible && !detaching && attachedSheet == nil }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if EkdysMain.pluginPreview { return true }
     if workspaceWindows.values.contains(where: { $0 === sender }) { return true }
-    devices?.cancel()
     guard canRestoreFromTray else {
+      devices?.cancel()
       Array(workspaceWindows.values).forEach { $0.close() }
       account.closeWindow()
       return true
     }
-    if !detaching && attachedSheet == nil && account.canDetach && !readingDrop {
-      detachToTray()
-    }
+    devices?.cancelForeground()
+    detachToTray()
     return false
   }
 
   func suspendHidden() {
-    if !isVisible && canRestoreFromTray && !detaching && attachedSheet == nil
-        && account.canDetach && !readingDrop {
-      detachToTray()
-    }
+    if !isVisible { detachToTray() }
   }
 
   override func awakeFromNib() {
@@ -138,23 +146,34 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     lifecycle.handleWillBecomeActive?(Notification(name: NSApplication.willBecomeActiveNotification, object: NSApp))
   }
 
+  private func keepInterface(hide: Bool = false) {
+    detaching = false
+    let reopen = reopenRequested
+    reopenRequested = false
+    if hide {
+      workspaceWindows.values.forEach { $0.orderOut(nil) }
+      orderOut(nil)
+    }
+    tray?.resumeInterface(cancelled: !hide)
+    if reopen { showFromTray() }
+  }
+
   private func detachToTray() {
-    guard let controller = contentViewController as? FlutterViewController else { return }
+    guard !detaching, canHideInTray,
+          let controller = contentViewController as? FlutterViewController else { return }
     detaching = true
     tray?.prepareToSuspend { [weak self, weak controller] response in
       guard let self else { return }
+      // A tray click can arrive while Flutter parks the CLI or the account drains.
+      // Let the live engine reclaim the pipe instead of recreating the interface.
+      guard !self.reopenRequested, self.canHideInTray else {
+        self.keepInterface()
+        return
+      }
       guard let values = response as? [String: Any],
             let labels = values["announcement"] as? [String], labels.count == 2,
             labels.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else {
-        self.detaching = false
-        let reopen = self.reopenRequested
-        self.reopenRequested = false
-        let hide = response as? String == "hide" && !reopen && self.attachedSheet == nil
-        if hide {
-          self.workspaceWindows.values.forEach { $0.orderOut(nil) }
-          self.orderOut(nil)
-        }
-        self.tray?.resumeInterface(cancelled: !hide)
+        self.keepInterface(hide: response as? String == "hide")
         return
       }
       let owner = (values["account"] as? [String]).flatMap { owner in
@@ -162,15 +181,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       }
       self.account.prepareToDetach { [weak self, weak controller] in
         guard let self, let controller else { return }
-        self.detaching = false
-        let reopen = self.reopenRequested
-        self.reopenRequested = false
-        guard self.pluginRuntime.canDetach,
-              self.account.canDetach, self.attachedSheet == nil,
-              !self.readingDrop else {
-          self.tray?.resumeInterface(cancelled: true)
+        guard !self.reopenRequested, self.canHideInTray, self.pluginRuntime.canDetach else {
+          self.keepInterface()
           return
         }
+        self.detaching = false
         let app = NSApp.delegate as? AppDelegate
         app?.clientNotifications.detach()
         self.orderOut(nil)
@@ -186,6 +201,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         self.keyboard = nil
         self.reviewedDocuments.close()
         self.attachmentSources.close()
+        self.cancelPluginPicker()
+        self.pluginInputs.close()
+        self.pluginInputs = PluginInputs()
         self.pluginRuntime.detach()
         self.workspaceChannel?.setMethodCallHandler(nil)
         self.workspaceChannel = nil
@@ -204,10 +222,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         engine.viewController = nil
         app?.removeApplicationLifecycleDelegate(engine)
         engine.shutDownEngine()
-        if reopen { self.showFromTray() }
-        else {
-          app?.startTrayAnnouncements(self.account, labels: labels)
-        }
+        app?.startTrayAnnouncements(self.account, labels: labels)
       }
     }
   }
@@ -294,6 +309,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     let channel = FlutterMethodChannel(name: "app.ekdys/client", binaryMessenger: messenger)
     clientChannel = channel
     channel.setMethodCallHandler { [weak self, weak channel] call, reply in
+      guard let channel, self?.clientChannel === channel else { return }
       let result: FlutterResult = { [weak self, weak channel] response in
         guard let self, let channel, self.clientChannel === channel else { return }
         reply(response)
@@ -348,6 +364,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         return
       }
       if self?.attachmentSources.handle(call, result: result) == true { return }
+      if self?.pluginInputs.handle(call, result: result) == true { return }
       if call.method == "attachmentClipboardLimit" {
         result(self == nil ? nil : AttachmentPayload.maximumBytes)
         return
@@ -365,23 +382,49 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
         result("scoped")
         return
       }
-      guard call.method == "selectLocalPlugin", call.arguments == nil else {
+      if call.method == "cancelLocalPluginSelection" {
+        if let id = call.arguments as? Int64, self?.pluginPicker?.id == id {
+          self?.cancelPluginPicker()
+        }
+        result(nil)
+        return
+      }
+      guard call.method == "selectLocalPlugin" else {
         result(FlutterMethodNotImplemented)
         return
       }
       guard let window = self else { result(nil); return }
+      guard let fields = call.arguments as? [String: Int64], fields.count == 2,
+            let id = fields["selection"], id > 0, let timeout = fields["timeoutMs"], timeout > 0 else {
+        result(FlutterError(code: "document_picker_invalid", message: nil, details: nil))
+        return
+      }
+      guard window.pluginPicker == nil, window.attachedSheet == nil else {
+        result(FlutterError(code: "document_picker_busy", message: nil, details: nil))
+        return
+      }
+      let request = PluginPicker(id: id)
+      window.pluginPicker = request
       let panel = NSOpenPanel()
+      request.panel = panel
       if window.screenPrivacyEnabled { panel.sharingType = .none }
       panel.canChooseFiles = true
       panel.canChooseDirectories = true
       panel.allowsMultipleSelection = false
       panel.allowedContentTypes = ["gz", "tgz", "json"].compactMap { UTType(filenameExtension: $0) }
-      panel.beginSheetModal(for: window) { response in
-        guard response == .OK, let url = panel.url else { result(nil); return }
-        window.readPluginSelection(url) { files, cancelled in
+      panel.beginSheetModal(for: window) { [weak window] response in
+        guard let window, window.pluginPicker === request else { result(nil); return }
+        request.panel = nil
+        guard response == .OK, let url = panel.url else {
+          window.pluginPicker = nil
+          result(nil)
+          return
+        }
+        window.readPluginSelection(url, picker: request) { [weak window] files, cancelled in
+          if window?.pluginPicker === request { window?.pluginPicker = nil }
           if let files {
             result(["name": url.lastPathComponent,
-                    "files": files.mapValues { FlutterStandardTypedData(bytes: $0) }])
+                    "files": files])
           } else if cancelled {
             result(nil)
           } else {
@@ -419,7 +462,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       showFromTray()
       result(nil)
     case "open":
-      guard supportsWorkspaceWindow, isVisible, attachedSheet == nil,
+      guard supportsWorkspaceWindow, canPresentWorkspace,
             let title = call.arguments as? String, !title.isEmpty, title.utf8.count <= 512,
             let main = contentViewController as? FlutterViewController else {
         result(nil)
@@ -450,8 +493,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       result(id)
     case "focus", "close":
       if let id = call.arguments as? Int, let window = workspaceWindows[id] {
-        if call.method == "focus" { window.makeKeyAndOrderFront(nil) }
-        else { window.close() }
+        if call.method == "close" { window.close() }
+        else if canPresentWorkspace { window.makeKeyAndOrderFront(nil) }
       }
       result(nil)
     default:
@@ -543,16 +586,23 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       return true
     }
     if region.kind == .plugin {
+      let inputs = pluginInputs
       readPluginSelection(url) { [weak self] files, cancelled in
-        guard let self else { return }
-        self.readingDrop = false
-        guard !cancelled, self.dropRegions[id] == region, self.isVisible else { return }
+        self?.readingDrop = false
+        let token = files?["pluginInput"] as? Int64
+        guard let self, !cancelled, self.dropRegions[id] == region, self.isVisible,
+              let channel = self.dropChannel else {
+          if let token { inputs.release(token) }
+          return
+        }
         var response: [String: Any] = ["id": id]
         if let files {
-          response["files"] = files.mapValues { FlutterStandardTypedData(bytes: $0) }
+          response["files"] = files
           response["name"] = url.lastPathComponent
         }
-        self.dropChannel?.invokeMethod("drop", arguments: response)
+        channel.invokeMethod("drop", arguments: response) { _ in
+          if let token { inputs.release(token) }
+        }
       }
       return true
     }
@@ -670,113 +720,49 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       return nil
     case .theme:
       if url.pathExtension.lowercased() == "json" {
-        return readFile(url, limit: 16 * 1024).map { ["file": $0] }
+        return ScopedInput(url)?.contents(limit: 16 * 1024).map { ["file": $0] }
       }
-      return readFile(url, limit: 4 * 1024 * 1024).map { ["file": $0] }
+      return ScopedInput(url)?.contents(limit: 4 * 1024 * 1024).map { ["file": $0] }
     case .serverProfile:
-      return readFile(url, limit: 128 * 1024).map { ["file": $0] }
+      return ScopedInput(url)?.contents(limit: 128 * 1024).map { ["file": $0] }
     }
   }
 
-  private func readPluginSelection(_ url: URL, _ complete: @escaping ([String: Data]?, Bool) -> Void) {
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let isManifest = !url.hasDirectoryPath && url.lastPathComponent == "plugin.json"
-      let directory = isManifest ? url.deletingLastPathComponent() : url
-      var permissionDenied = false
-      let files: [String: Data]?
-      if isManifest || url.hasDirectoryPath {
-        files = Self.readSelectedPackage(directory, permissionDenied: &permissionDenied)
-      } else if DropKind.plugin.accepts(url) {
-        files = Self.readFile(url, limit: 10 * 1024 * 1024).map { ["archive": $0] }
-      } else {
-        files = nil
+  private func cancelPluginPicker() {
+    let panel = pluginPicker?.panel
+    pluginPicker = nil
+    panel?.cancel(nil)
+  }
+
+  private func readPluginSelection(
+    _ url: URL, picker: PluginPicker? = nil, _ complete: @escaping ([String: Any]?, Bool) -> Void
+  ) {
+    guard DropKind.plugin.accepts(url) else { complete(nil, false); return }
+    let isManifest = !url.hasDirectoryPath && url.lastPathComponent == "plugin.json"
+    let directory = isManifest ? url.deletingLastPathComponent() : url
+    let inputs = pluginInputs
+    inputs.select(directory, directory: isManifest || url.hasDirectoryPath) { [weak self] files, denied in
+      guard let self, self.pluginInputs === inputs, picker == nil || self.pluginPicker === picker else {
+        if let id = files?["pluginInput"] as? Int64 { inputs.release(id) }
+        complete(nil, true)
+        return
       }
-      let needsDirectory = isManifest && permissionDenied
-      DispatchQueue.main.async {
-        guard let self else { complete(nil, true); return }
-        guard needsDirectory,
-              self.attachedSheet == nil else { complete(files, false); return }
-        // Selecting a single file may grant only that file under App Sandbox.
-        let panel = NSOpenPanel()
-        panel.directoryURL = directory
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        if self.screenPrivacyEnabled { panel.sharingType = .none }
-        panel.beginSheetModal(for: self) { response in
-          guard response == .OK, let chosen = panel.url else { complete(nil, true); return }
-          guard chosen.standardizedFileURL.path == directory.standardizedFileURL.path
-          else { complete(nil, false); return }
-          self.readPluginSelection(chosen, complete)
-        }
+      guard isManifest, denied, self.attachedSheet == nil else { complete(files, false); return }
+      // A single file grant may not cover its sibling script and packs.
+      let panel = NSOpenPanel()
+      panel.directoryURL = directory
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      if self.screenPrivacyEnabled { panel.sharingType = .none }
+      picker?.panel = panel
+      panel.beginSheetModal(for: self) { [weak self] response in
+        picker?.panel = nil
+        guard let self, self.pluginInputs === inputs, picker == nil || self.pluginPicker === picker,
+              response == .OK, let chosen = panel.url else { complete(nil, true); return }
+        guard chosen.standardizedFileURL.path == directory.standardizedFileURL.path
+        else { complete(nil, false); return }
+        self.readPluginSelection(chosen, picker: picker, complete)
       }
     }
-  }
-
-  // Only bridge the OS-granted read. The CLI parses and admits both byte strings.
-  private static func readSelectedPackage(_ url: URL, permissionDenied: inout Bool) -> [String: Data]? {
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let directory = url.withUnsafeFileSystemRepresentation { path in
-      path.map { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) } ?? -1
-    }
-    guard directory >= 0 else {
-      permissionDenied = errno == EACCES || errno == EPERM
-      return nil
-    }
-    defer { Darwin.close(directory) }
-    guard let manifest = readRegular(directory, "plugin.json", limit: 16_384, permissionDenied: &permissionDenied),
-          let fields = (try? JSONSerialization.jsonObject(with: manifest)) as? [String: Any],
-          let main = fields["main"] as? String, main == "plugin.js" || main == "plugin.lua",
-          let source = readRegular(directory, main, limit: 1024 * 1024, permissionDenied: &permissionDenied)
-    else { return nil }
-    var package = ["manifest": manifest, "source": source]
-    var info = stat()
-    if fstatat(directory, "resources.bin", &info, AT_SYMLINK_NOFOLLOW) == 0 {
-      guard let resources = readRegular(directory, "resources.bin", limit: 8 * 1024 * 1024,
-                                        permissionDenied: &permissionDenied)
-      else { return nil }
-      package["resources"] = resources
-    } else if errno != ENOENT {
-      permissionDenied = errno == EACCES || errno == EPERM
-      return nil
-    }
-    return package
-  }
-
-  private static func readRegular(
-    _ directory: Int32, _ name: String, limit: Int, permissionDenied: inout Bool
-  ) -> Data? {
-    var info = stat()
-    guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
-      permissionDenied = errno == EACCES || errno == EPERM
-      return nil
-    }
-    guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit else { return nil }
-    let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-    guard fd >= 0 else {
-      permissionDenied = errno == EACCES || errno == EPERM
-      return nil
-    }
-    return readRegular(fd, limit: limit)
-  }
-
-  private static func readFile(_ url: URL, limit: Int) -> Data? {
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let fd = url.withUnsafeFileSystemRepresentation { path in
-      path.map { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) } ?? -1
-    }
-    return readRegular(fd, limit: limit)
-  }
-
-  private static func readRegular(_ fd: Int32, limit: Int) -> Data? {
-    guard fd >= 0 else { return nil }
-    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    var info = stat()
-    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-          info.st_size > 0, info.st_size <= limit else { return nil }
-    guard let data = try? file.read(upToCount: Int(info.st_size) + 1),
-          data.count == info.st_size else { return nil }
-    return data
   }
 }

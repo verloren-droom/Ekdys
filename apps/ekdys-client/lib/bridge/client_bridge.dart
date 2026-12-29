@@ -8,6 +8,10 @@ import 'package:flutter/painting.dart';
 import '../account/account_capability.dart';
 import '../attachment_metadata.dart';
 import '../bounded_json.dart';
+import '../local_media.dart';
+import '../media_source.dart';
+import '../plugin_package.dart';
+import '../transfer_page.dart';
 import 'account_connection.dart';
 import 'cli_connection.dart';
 import 'device_access.dart';
@@ -19,15 +23,13 @@ import 'plugin_metadata.dart';
 import 'plugin_progress.dart';
 import 'plugin_view.dart';
 
+part 'plugin_media.dart';
+
 enum BridgeStatus { disconnected, connecting, consent, active, revoked, failed }
 
-enum PluginConnectionIssue { denied, packageNotSelected, serviceUnavailable }
+enum PluginConnectionMode { foreground, background }
 
-typedef PreviewPackage = ({
-  Uint8List manifest,
-  Uint8List source,
-  Uint8List resources,
-});
+enum PluginConnectionIssue { denied, packageNotSelected, serviceUnavailable }
 
 typedef PreviewAdministration = ({
   int id,
@@ -71,7 +73,20 @@ class ClientBridge extends ChangeNotifier {
   )?
   confirmDevice;
   List<String> Function()? notificationLabels;
+  bool _hidden = false;
+  int _foregroundGeneration = 0;
+  set hidden(bool value) {
+    if (_hidden == value) return;
+    _hidden = value;
+    if (_hidden) {
+      ++_foregroundGeneration;
+      _mediaSource?.discard();
+      _transferControl?.cancel();
+    }
+  }
+
   int _deviceGeneration = 0;
+  int _notificationGeneration = 0;
 
   int _httpsGeneration = 0;
   void cancelHttpsRequest() {
@@ -79,10 +94,11 @@ class ClientBridge extends ChangeNotifier {
     _httpsSession.cancel();
   }
 
-  void cancelDevice() {
+  void cancelDevice({bool foregroundOnly = false}) {
     ++_deviceGeneration;
+    if (!foregroundOnly) ++_notificationGeneration;
     cancelHttpsRequest();
-    if (_devices.cancel() case final cleanup?) {
+    if (_devices.cancel(foregroundOnly: foregroundOnly) case final cleanup?) {
       final generation = _generation;
       unawaited(
         cleanup.then((finished) {
@@ -114,6 +130,7 @@ class ClientBridge extends ChangeNotifier {
   AttachmentTransferControl? _transferControl;
   final _attachmentCache = PluginAttachmentCache();
   bool _starting = false;
+  bool _changingInstallation = false;
   bool _disposed = false;
   AccountConnection? account;
   _AccountWorkspace? _workspace;
@@ -121,21 +138,63 @@ class ClientBridge extends ChangeNotifier {
   bool _workspaceActionPending = false;
   bool get attachmentInProgress => _attachmentBusy;
   bool get busy => _attachmentBlocksCommands || _commandBusy;
+  bool get canReuse =>
+      !_disposed &&
+      !_changingInstallation &&
+      !_starting &&
+      !_busy &&
+      plugin.isEmpty &&
+      _widgetId == null &&
+      _workspaceRequest == null &&
+      _devices.draining == null &&
+      !_attachmentBusy &&
+      view == null;
   bool get _attachmentBlocksCommands =>
       _attachmentBusy && !_attachmentReadPaused;
   bool get _commandBusy =>
       _starting || _busy || runtime.busy || _workspace?.account.busy == true;
   BridgeStatus status = BridgeStatus.disconnected;
-  PluginView? view;
+  BlockMediaSource? _mediaSource;
+  PluginView? _view;
+  PluginView? get view => _view;
+  set view(PluginView? value) {
+    if (identical(value, _view)) return;
+    unawaited(_mediaSource?.close());
+    _mediaSource = null;
+    _view = value;
+  }
+
   PreviewAdministration? administration;
-  bool pluginConnected = false;
+  PluginConnectionMode? pluginConnection;
+  bool get pluginConnected => pluginConnection != null;
+  int? get foregroundSession =>
+      pluginConnection == PluginConnectionMode.foreground
+      ? _workspace?.session
+      : null;
+
+  void foregroundReleased(int session) {
+    if (foregroundSession != session) return;
+    pluginConnection = null;
+    pluginTraffic = null;
+    _changed();
+  }
+
   PluginConnectionIssue? pluginConnectionIssue;
   PluginTraffic? pluginTraffic;
   bool get usesAccount => _workspace != null;
+  bool get canSync {
+    final workspace = _workspace;
+    return status == BridgeStatus.active &&
+        view?.syncAction != null &&
+        workspace != null &&
+        workspace.account.session == workspace.session;
+  }
+
   bool get canSyncInTray =>
-      _workspace?.account.capabilities.contains(AccountCapability.traySync) ==
-          true &&
-      _accountGrants.contains(notificationOperation);
+      canSync &&
+      pluginConnection == PluginConnectionMode.background &&
+      _accountGrants.contains(backgroundRunPermission) &&
+      _workspace!.account.capabilities.contains(AccountCapability.traySync);
   static final _avatarId = RegExp(r'^user:(?!0{32}$)[a-f0-9]{32}$');
   final _accountAvatars = <String, ({String encoded, MemoryImage image})>{};
   MemoryImage? accountAvatar(String? id) => _accountAvatars[id]?.image;
@@ -172,7 +231,7 @@ class ClientBridge extends ChangeNotifier {
       unawaited(avatar.image.evict());
     }
     _accountAvatars.clear();
-    pluginConnected = false;
+    pluginConnection = null;
     pluginConnectionIssue = null;
     pluginTraffic = null;
     _accountGrants = const {};
@@ -200,7 +259,9 @@ class ClientBridge extends ChangeNotifier {
           ? BridgeStatus.failed
           : BridgeStatus.disconnected;
       error = runtime.error;
-      if (workspace != null) unawaited(workspace.account.close());
+      if (workspace != null) {
+        unawaited(workspace.account.closeSession(workspace.session));
+      }
     }
     _changed();
   }
@@ -217,8 +278,15 @@ class ClientBridge extends ChangeNotifier {
     }
   }
 
-  bool canManage(InstalledPlugin plugin) =>
-      !busy && !library.busy && library.items.contains(plugin);
+  // Unassigned entries use the foreground bridge for presentation. Once its
+  // widget is separated only the shared channels can block another plugin.
+  bool busyFor(InstalledPlugin target) =>
+      library.busy ||
+      (_separated && plugin != target.name ? runtime.busy : busy) ||
+      (account?.busy == true && _workspaceFor(target) != null);
+
+  bool canManage(InstalledPlugin target) =>
+      !_disposed && !busyFor(target) && library.items.contains(target);
 
   _AccountWorkspace? _workspaceFor(InstalledPlugin plugin) {
     final owner = account;
@@ -255,14 +323,16 @@ class ClientBridge extends ChangeNotifier {
     }, workspace: workspace);
   }
 
+  bool get needsSeparation => status == BridgeStatus.active && !_separated;
+
   Future<bool> separate() async {
     final widgetId = _widgetId;
-    if (busy ||
-        widgetId == null ||
+    if (widgetId == null ||
         (status != BridgeStatus.active && pendingConsent == null)) {
       return false;
     }
     if (_separated) return true;
+    if (busy) return false;
     final generation = _generation;
     final response = await _request('separate', {'widgetId': widgetId});
     if (generation != _generation) return false;
@@ -279,31 +349,83 @@ class ClientBridge extends ChangeNotifier {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function(PluginProgress)? onProgress,
+    bool automatic = false,
+    bool Function()? currentAction,
   }) async {
     final workspace = _workspace;
-    final request = workspace == null
-        ? runtime.request(operation, fields, body: body, onProgress: onProgress)
-        : workspace.account.workspace(workspace.session, {
-            'operation': operation,
-            ...fields,
-          });
-    _workspaceRequest = request;
-    try {
-      final response = await request;
-      if (response['status'] == 'rejected' &&
-          exactFields(response, {'sequence', 'status', 'code'})) {
-        throw CliOperationError(cliErrorCode(response['code']));
+    final generation = _generation;
+    void beforeAction() {
+      if (generation != _generation || currentAction?.call() == false) {
+        throw const CliOperationError('gui_request_cancelled');
       }
-      return response;
-    } finally {
-      if (identical(_workspaceRequest, request)) _workspaceRequest = null;
+      _workspaceActionPending = true;
     }
+
+    // Dispatch can synchronously notify listeners that stop the workspace.
+    // They must drain this reply before choosing which widget to close.
+    final pending = Completer<Map<String, dynamic>>();
+    _workspaceRequest = pending.future;
+    try {
+      pending.complete(
+        Future.sync(
+          () => workspace == null
+              ? runtime.request(
+                  operation,
+                  fields,
+                  body: body,
+                  input: input,
+                  onProgress: onProgress,
+                )
+              : workspace.account.workspace(
+                  workspace.session,
+                  {'operation': operation, ...fields},
+                  automatic: automatic,
+                  beforeSend: operation == 'action' ? beforeAction : null,
+                ),
+        ),
+      );
+      return _accepted(await pending.future);
+    } finally {
+      if (identical(_workspaceRequest, pending.future)) {
+        _workspaceRequest = null;
+      }
+    }
+  }
+
+  static Map<String, dynamic> _accepted(Map<String, dynamic> response) {
+    if (response['status'] == 'rejected' &&
+        exactFields(response, {'sequence', 'status', 'code'})) {
+      throw CliOperationError(cliErrorCode(response['code']));
+    }
+    return response;
+  }
+
+  Future<LocalMedia> inspectAttachment(
+    MediaSource source,
+    LocalMediaFormat format, {
+    required bool upload,
+    required bool Function() current,
+  }) {
+    final foreground = _foregroundGeneration;
+    final generation = _generation;
+    return runtime.inspectMedia(
+      source,
+      format,
+      upload: upload,
+      current: () =>
+          !_disposed &&
+          !_hidden &&
+          foreground == _foregroundGeneration &&
+          generation == _generation &&
+          current(),
+    );
   }
 
   void _fail(String code) {
     view = null;
-    pluginConnected = false;
+    pluginConnection = null;
     pluginTraffic = null;
     status = BridgeStatus.failed;
     error = code;
@@ -342,11 +464,19 @@ class ClientBridge extends ChangeNotifier {
     return decodePluginCommand(response, readOnly: readOnly);
   }
 
-  Future<void> preview(
-    PreviewPackage package, {
-    required bool reset,
-    required String locale,
-  }) async {
+  Future<void> preview(PluginFiles package, {required String locale}) =>
+      _presentPreview(package, null, locale);
+
+  Future<void> resetPreview({required String locale}) async {
+    final id = _widgetId;
+    if (id != null) await _presentPreview(null, id, locale);
+  }
+
+  Future<void> _presentPreview(
+    PluginFiles? package,
+    int? reset,
+    String locale,
+  ) async {
     if (!runtime.preview) return;
     while (busy && !_disposed && runtime.status == RuntimeStatus.ready) {
       await (_previewIdle ??= Completer<void>()).future;
@@ -355,16 +485,20 @@ class ClientBridge extends ChangeNotifier {
     final generation = _generation;
     _busy = true;
     try {
+      if (reset != null && reset != _widgetId) return;
       final response = await _request(
-        'preview',
+        package == null ? 'preview_reset' : 'preview',
         {
-          'manifestBytes': package.manifest.length,
-          'sourceBytes': package.source.length,
-          'resourceBytes': package.resources.length,
-          'reset': reset,
+          if (package != null) ...{
+            'manifestBytes': package.manifest.length,
+            'sourceBytes': package.source.length,
+            'resourceBytes': package.payload?.length ?? 0,
+          } else
+            'widgetId': reset,
           'locale': locale,
         },
-        body: [package.manifest, package.source, package.resources],
+        body: package?.buffers ?? const [],
+        input: package?.payload,
       );
       if (_disposed || generation != _generation) return;
       final server = response['status'] == 'administration';
@@ -384,7 +518,7 @@ class ClientBridge extends ChangeNotifier {
           response['widgetId'] != response['sequence'] ||
           !isPluginName(response['plugin']) ||
           resumed is! bool ||
-          (resumed && (reset || plugin != response['plugin'])) ||
+          (resumed && (reset != null || plugin != response['plugin'])) ||
           lifetime is! int ||
           lifetime < 3 ||
           lifetime > 1800) {
@@ -443,15 +577,18 @@ class ClientBridge extends ChangeNotifier {
       return;
     }
     final previous = _workspace;
-    final reviewingAccount =
-        fields['review'] == true &&
-        previous != null &&
-        previous == workspace &&
-        _installedDigest == fields['sha256'];
-    final separated = _separated && !reviewingAccount;
+    final review = fields['review'] == true;
     final previousWidgetId = _widgetId;
+    final replaceInPlace =
+        previous == workspace &&
+        (workspace == null
+            ? !_separated && (!_windowMode || review)
+            : review && _installedDigest == fields['sha256']);
     _clear();
     _workspace = workspace;
+    // A same-package account review needs the live session grants. Until the
+    // host accepts a replacement, a failed load can leave the old widget live.
+    if (replaceInPlace) _widgetId = previousWidgetId;
     _installedDigest = fields['sha256'] as String?;
     final generation = _generation;
     _busy = true;
@@ -464,14 +601,19 @@ class ClientBridge extends ChangeNotifier {
     error = null;
     _changed();
     try {
-      if (previousWidgetId != null &&
-          (separated ||
-              (_windowMode && fields['review'] != true) ||
-              previous != workspace ||
-              (workspace != null && fields['review'] != true))) {
-        await _releaseWorkspace(previous, previousWidgetId);
-        if (generation != _generation) return;
+      if (previousWidgetId != null && !replaceInPlace) {
+        try {
+          await _releaseWorkspace(previous, previousWidgetId);
+        } catch (_) {
+          // A failed close belongs to the previous widget, even if the next
+          // workspace uses a different account or a local CLI.
+          if (previous != null) {
+            await previous.account.closeSession(previous.session);
+          }
+          throw const CliOperationError('gui_widget_close_failed');
+        }
       }
+      if (generation != _generation) return;
       final response = await _request(
         operation,
         fields,
@@ -492,7 +634,6 @@ class ClientBridge extends ChangeNotifier {
       final lifetime = response['lifetimeSeconds'];
       final remembered = response['remembered'];
       final canRemember = response['canRemember'];
-      final review = fields['review'] == true;
       final protected = runtime.capabilities.contains('plugin.approvals');
       final installed = operation == 'plugin_enable' || workspace != null;
       if (workspace != null && response['status'] == 'view') {
@@ -596,10 +737,17 @@ class ClientBridge extends ChangeNotifier {
       status = BridgeStatus.consent;
       _watchExpiry(confirmation);
     } on CliOperationError catch (error) {
-      if (generation == _generation) {
-        if (workspace != null) _clear();
-        _fail(error.code);
+      if (generation != _generation) return;
+      if (_widgetId != null) {
+        await stop();
+        if (_generation != generation + 1 ||
+            status != BridgeStatus.disconnected) {
+          return;
+        }
+      } else if (workspace != null) {
+        _clear();
       }
+      _fail(error.code);
     } catch (_) {
       if (generation == _generation) {
         await _invalidResponse(workspace, 'gui_response_invalid');
@@ -623,7 +771,10 @@ class ClientBridge extends ChangeNotifier {
         (!canRememberConsent || selected == null || selected.isEmpty)) {
       return false;
     }
-    if (selected != null && !remember) {
+    final selection = selected == null
+        ? null
+        : List<String>.unmodifiable(selected);
+    if (selection != null && !remember) {
       _watchExpiry(permissionLifetime);
     } else {
       _expiry?.cancel();
@@ -634,7 +785,7 @@ class ClientBridge extends ChangeNotifier {
     }
     try {
       await _perform('consent', {
-        'selected': selected,
+        'selected': selection,
         if (remember) 'remember': true,
       });
     } finally {
@@ -643,9 +794,13 @@ class ClientBridge extends ChangeNotifier {
         _changed();
       }
     }
-    final accepted = _widgetId == widgetId && status == BridgeStatus.active;
+    final accepted =
+        generation == _generation &&
+        selection != null &&
+        _widgetId == widgetId &&
+        status == BridgeStatus.active;
     if (accepted && _workspace != null) {
-      _accountGrants = Set.unmodifiable(selected!);
+      _accountGrants = Set.unmodifiable(selection);
       _changed();
     }
     return accepted;
@@ -655,59 +810,71 @@ class ClientBridge extends ChangeNotifier {
     InstalledPlugin installed,
     PluginUpdate candidate,
   ) async {
-    if (!canManage(installed)) return false;
-    final active = isActive(installed);
-    final session = account?.session;
-    final wasCurrent = plugin == installed.name;
-    final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
-    if (wasCurrent) await stop();
-    if (_disposed ||
-        _generation != expectedGeneration ||
-        !canManage(installed)) {
-      return false;
+    if (_changingInstallation || !canManage(installed)) return false;
+    _changingInstallation = true;
+    try {
+      final active = isActive(installed);
+      final session = account?.session;
+      final wasCurrent = plugin == installed.name;
+      final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
+      if (wasCurrent) await stop();
+      if (_disposed ||
+          _generation != expectedGeneration ||
+          !canManage(installed)) {
+        return false;
+      }
+      await library.update(installed, candidate);
+      if (_disposed || library.error != null) return false;
+      final replacement = library.items
+          .where(
+            (item) =>
+                item.name == installed.name && item.sha256 == candidate.sha256,
+          )
+          .singleOrNull;
+      if (replacement == null) return false;
+      if (active &&
+          _generation == expectedGeneration &&
+          account?.session == session &&
+          canManage(replacement)) {
+        await enable(replacement, review: true);
+      }
+      return true;
+    } finally {
+      _changingInstallation = false;
     }
-    await library.update(installed, candidate);
-    if (_disposed || library.error != null) return false;
-    final replacement = library.items
-        .where(
-          (item) =>
-              item.name == installed.name && item.sha256 == candidate.sha256,
-        )
-        .singleOrNull;
-    if (replacement == null) return false;
-    if (active &&
-        _generation == expectedGeneration &&
-        account?.session == session &&
-        canManage(replacement)) {
-      await enable(replacement, review: true);
-    }
-    return true;
   }
 
   Future<String?> revokeInstalled(InstalledPlugin target) async {
-    if (!canManage(target)) return 'plugin_library_busy';
-    final workspace = _workspaceFor(target);
-    final wasCurrent = plugin == target.name;
-    final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
-    if (wasCurrent) {
-      if (_workspace != workspace) return 'gui_widget_stale';
-      await stop();
-      if (runtime.status == RuntimeStatus.failed) return runtime.error;
-    }
-    if (_disposed) return null;
-    if (_workspaceFor(target) != workspace) return 'gui_widget_stale';
-    if (_generation != expectedGeneration || !canManage(target)) {
+    if (_changingInstallation || !canManage(target)) {
       return 'plugin_library_busy';
     }
-    final failure = await _revokeDecision(target, workspace);
-    if (failure == null &&
-        wasCurrent &&
-        !_disposed &&
-        _generation == expectedGeneration) {
-      status = BridgeStatus.revoked;
-      _changed();
+    _changingInstallation = true;
+    try {
+      final workspace = _workspaceFor(target);
+      final wasCurrent = plugin == target.name;
+      final expectedGeneration = _generation + (wasCurrent ? 1 : 0);
+      if (wasCurrent) {
+        if (_workspace != workspace) return 'gui_widget_stale';
+        await stop();
+        if (runtime.status == RuntimeStatus.failed) return runtime.error;
+      }
+      if (_disposed) return null;
+      if (_workspaceFor(target) != workspace) return 'gui_widget_stale';
+      if (_generation != expectedGeneration || !canManage(target)) {
+        return 'plugin_library_busy';
+      }
+      final failure = await _revokeDecision(target, workspace);
+      if (failure == null &&
+          wasCurrent &&
+          !_disposed &&
+          _generation == expectedGeneration) {
+        status = BridgeStatus.revoked;
+        _changed();
+      }
+      return failure;
+    } finally {
+      _changingInstallation = false;
     }
-    return failure;
   }
 
   Future<String?> _revokeDecision(
@@ -738,35 +905,39 @@ class ClientBridge extends ChangeNotifier {
     }
   }
 
-  Future<void> syncWorkspace(PluginView observed) async {
-    final action = observed.syncAction;
-    final workspace = _workspace;
-    if (action == null ||
-        workspace == null ||
-        workspace.account.busy ||
-        busy ||
-        status != BridgeStatus.active ||
-        !identical(view, observed)) {
-      return;
-    }
+  Future<void> syncWorkspace({
+    required bool background,
+    required bool Function() currentRound,
+  }) async {
     final generation = _generation;
+    bool current() =>
+        generation == _generation &&
+        currentRound() &&
+        (background ? canSyncInTray : !_hidden && canSync);
+    if (!current() || busy) return;
+    final observed = view!;
     final accepted = await _perform('action', {
       'revision': observed.revision,
-      'action': action,
-    });
-    final current = view;
-    if (accepted &&
-        generation == _generation &&
-        _workspace == workspace &&
-        current?.notificationAction != null &&
-        _accountGrants.contains(notificationOperation)) {
-      await _perform(
-        'action',
-        {'revision': current!.revision, 'action': current.notificationAction!},
-        device: notificationOperation,
-        passive: true,
-      );
+      'action': observed.syncAction!,
+      if (background) 'background': true,
+    }, syncRound: current);
+    if (!accepted ||
+        !current() ||
+        !_accountGrants.contains(notificationOperation)) {
+      return;
     }
+    final next = view!;
+    if (next.notificationAction == null) return;
+    await _perform(
+      'action',
+      {
+        'revision': next.revision,
+        'action': next.notificationAction!,
+        if (background) 'background': true,
+      },
+      device: notificationOperation,
+      syncRound: current,
+    );
   }
 
   Future<void> dispatch(PluginAction action, {PluginView? observedView}) async {
@@ -941,6 +1112,7 @@ class ClientBridge extends ChangeNotifier {
     ).join();
     return await _withAttachmentTransfer(observed, control, () async {
           final owner = widgetGeneration;
+          final foreground = _foregroundGeneration;
           final elapsed = Stopwatch()..start();
           final total = files.fold<int>(
             0,
@@ -964,16 +1136,25 @@ class ClientBridge extends ChangeNotifier {
           bool canContinue() =>
               current() &&
               widgetGeneration == owner &&
+              foreground == _foregroundGeneration &&
               control?.cancelled != true;
           Future<bool> ready() async =>
               canContinue() &&
               (control == null || await control.ready(canContinue));
-          Future<bool> send(List<Object> command, {bool staging = false}) =>
-              _attachmentAction(
-                attachments.send,
-                jsonEncode(command),
-                staging: staging,
-              );
+          Future<bool> send(
+            List<Object> command, {
+            bool staging = false,
+          }) async {
+            final cleanup = command.first == 'cancel';
+            if (!cleanup && !canContinue()) return false;
+            return _attachmentAction(
+              attachments.send,
+              jsonEncode(command),
+              staging: staging,
+              cleanup: cleanup,
+            );
+          }
+
           if (!await ready() || !await send(['start', token, files.length])) {
             return false;
           }
@@ -1069,7 +1250,7 @@ class ClientBridge extends ChangeNotifier {
             report(files.length - 1, publishing: true);
             sent = await send(['send', token]);
             final navigation = view?.navigation;
-            if (sent && current() && navigation?.selected != null) {
+            if (sent && canContinue() && navigation?.selected != null) {
               final oldIds = observed.items.map((item) => item.id).toSet();
               final fresh = view!.items
                   .where(
@@ -1164,10 +1345,14 @@ class ClientBridge extends ChangeNotifier {
     final chunkBytes = attachmentPartBytes * (page ? attachmentPageParts : 1);
     return await _withAttachmentTransfer(observed, control, () async {
       final owner = widgetGeneration;
+      final foreground = _foregroundGeneration;
       final elapsed = Stopwatch()..start();
       var lastUpdate = Duration.zero;
       bool canContinue() =>
-          current() && widgetGeneration == owner && control?.cancelled != true;
+          current() &&
+          widgetGeneration == owner &&
+          foreground == _foregroundGeneration &&
+          control?.cancelled != true;
       Future<Uint8List?> receive(int offset) async {
         if (control != null && control.progress.paused) {
           await _waitForAttachmentRead(control, canContinue);
@@ -1302,7 +1487,8 @@ class ClientBridge extends ChangeNotifier {
     AttachmentTransferControl? control,
     Future<T?> Function() transfer,
   ) async {
-    if (_attachmentBusy ||
+    if (_hidden ||
+        _attachmentBusy ||
         _commandBusy ||
         status != BridgeStatus.active ||
         !identical(view, observed)) {
@@ -1327,6 +1513,7 @@ class ClientBridge extends ChangeNotifier {
     String action,
     String value, {
     bool staging = false,
+    bool cleanup = false,
     void Function(Uint8List)? onAttachmentPart,
   }) {
     final observed = view;
@@ -1335,6 +1522,7 @@ class ClientBridge extends ChangeNotifier {
       'action',
       {'revision': observed.revision, 'action': action, 'value': value},
       attachmentTransfer: true,
+      cleanup: cleanup,
       staging: staging,
       onAttachmentPart: onAttachmentPart,
     );
@@ -1345,31 +1533,50 @@ class ClientBridge extends ChangeNotifier {
     Map<String, dynamic> fields, {
     String? device,
     LocalExcerpt? excerpt,
-    bool passive = false,
+    bool Function()? syncRound,
     bool attachmentTransfer = false,
+    bool cleanup = false,
     bool staging = false,
     void Function(Uint8List)? onAttachmentPart,
   }) async {
     final widgetId = _widgetId;
-    if (_commandBusy ||
+    if ((_hidden && operation == 'action' && syncRound == null && !cleanup) ||
+        _commandBusy ||
         (_attachmentBlocksCommands && !attachmentTransfer) ||
         widgetId == null ||
         _disposed) {
       return false;
     }
+    // Only the head of the workspace round waits for other account reads.
+    // Do not hold the bridge busy while a user action can still take priority.
+    while (syncRound != null) {
+      final pending = _workspace?.account.pendingAutomation;
+      if (pending == null) break;
+      await pending;
+      if (!syncRound() || busy || view?.revision != fields['revision']) {
+        return false;
+      }
+    }
     _busy = true;
     error = null;
     final generation = _generation;
     final workspace = _workspace;
-    _workspaceActionPending = workspace != null && operation == 'action';
-    if (!attachmentTransfer) _changed();
+    final foreground = _foregroundGeneration;
+    if (!attachmentTransfer && syncRound == null) _changed();
     try {
+      if (generation != _generation) return false;
       final arguments = {'widgetId': widgetId, ...fields};
-      final observedDevice = device == httpsRequestOperation
-          ? _httpsGeneration
-          : _deviceGeneration;
+      final observedDevice = _deviceEpoch(device, syncRound != null);
       final elapsed = device == null ? null : (Stopwatch()..start());
-      var response = await _request(operation, arguments);
+      var response = await _request(
+        operation,
+        arguments,
+        automatic: syncRound != null,
+        currentAction: cleanup
+            ? null
+            : syncRound ??
+                  () => !_hidden && foreground == _foregroundGeneration,
+      );
       if (generation != _generation) return false;
       var inputAccepted = true;
       if (response['status'] == 'device_request') {
@@ -1383,7 +1590,7 @@ class ClientBridge extends ChangeNotifier {
           elapsed!,
           generation,
           observedDevice,
-          passive: passive,
+          syncRound: syncRound,
           excerpt: excerpt,
           onInputResult: (accepted) => inputAccepted = accepted,
         );
@@ -1434,7 +1641,7 @@ class ClientBridge extends ChangeNotifier {
               response['revision'] != view?.revision) {
             throw const FormatException('gui_response_stale');
           }
-          onAttachmentPart(decodePluginAttachmentPart(response['value']));
+          onAttachmentPart(decodeTransferPage(response['value']));
           return true;
         case 'action_rejected' when operation == 'action':
           if (!exactFields(response, {
@@ -1451,7 +1658,9 @@ class ClientBridge extends ChangeNotifier {
             throw const FormatException('gui_response_stale');
           }
           final code = cliErrorCode(response['code']);
-          if (!passive || code != 'device_permission_denied') error = code;
+          if (syncRound == null || code != 'device_permission_denied') {
+            error = code;
+          }
           return false;
         case 'declined' when operation == 'consent':
         case 'revoked' when operation == 'revoke':
@@ -1467,8 +1676,12 @@ class ClientBridge extends ChangeNotifier {
       }
     } on CliOperationError catch (error) {
       if (generation == _generation) {
+        if (error.code == 'gui_request_cancelled' && !_workspaceActionPending) {
+          return false;
+        }
         if (operation == 'consent' &&
             (error.code == 'gui_required_permission_missing' ||
+                error.code == 'package_resource_mismatch' ||
                 error.code.startsWith('gui_permission_state_'))) {
           // The CLI discarded the candidate before mounting it. Keep the
           // account and library available for another explicit attempt.
@@ -1476,7 +1689,8 @@ class ClientBridge extends ChangeNotifier {
           _fail(error.code);
         } else if (runtime.preview && operation == 'action') {
           this.error = error.code;
-        } else if (workspace != null) {
+        } else if (workspace != null ||
+            error.code == 'package_resource_mismatch') {
           await stop();
           if (_generation == generation + 1) _fail(error.code);
         } else {
@@ -1502,6 +1716,12 @@ class ClientBridge extends ChangeNotifier {
     return false;
   }
 
+  int _deviceEpoch(String? capability, bool passive) => passive
+      ? _notificationGeneration
+      : capability == httpsRequestOperation
+      ? _httpsGeneration
+      : _deviceGeneration;
+
   Future<Map<String, dynamic>?> _deviceAction(
     Map<String, dynamic> arguments,
     Map<String, dynamic> response,
@@ -1509,10 +1729,11 @@ class ClientBridge extends ChangeNotifier {
     Stopwatch elapsed,
     int generation,
     int foreground, {
-    required bool passive,
+    required bool Function()? syncRound,
     LocalExcerpt? excerpt,
     required void Function(bool) onInputResult,
   }) async {
+    final passive = syncRound != null;
     final https = capability == httpsRequestOperation;
     final control = arguments['action'];
     final argument = view?.input?.id == control
@@ -1533,9 +1754,14 @@ class ClientBridge extends ChangeNotifier {
     final confirm = confirmDevice;
     bool current() =>
         generation == _generation &&
-        foreground == (https ? _httpsGeneration : _deviceGeneration);
+        (syncRound == null || syncRound()) &&
+        foreground == _deviceEpoch(capability, passive);
     Future<Map<String, dynamic>> send(Map<String, dynamic> result) async {
-      final reply = await _request('action', request.reply(result));
+      final reply = await _request(
+        'action',
+        request.reply(result),
+        automatic: passive,
+      );
       if (https &&
           arguments.containsKey('value') &&
           reply['status'] == 'view') {
@@ -1693,14 +1919,13 @@ class ClientBridge extends ChangeNotifier {
     }
     final reported = response.containsKey('pluginConnection');
     final connection = response.remove('pluginConnection');
-    pluginConnected = false;
+    pluginConnection = null;
     pluginConnectionIssue = null;
     if (!reported) {
       pluginTraffic = null;
       return;
     }
     if (connection is! Map ||
-        connection.length != 1 ||
         !const {
           'view',
           'action_rejected',
@@ -1709,7 +1934,7 @@ class ClientBridge extends ChangeNotifier {
         }.contains(response['status'])) {
       throw const FormatException('gui_plugin_connection_invalid');
     }
-    if (connection.containsKey('reason')) {
+    if (connection.length == 1 && connection.containsKey('reason')) {
       pluginConnectionIssue = switch (connection['reason']) {
         'denied' => PluginConnectionIssue.denied,
         'package_not_selected' => PluginConnectionIssue.packageNotSelected,
@@ -1719,7 +1944,10 @@ class ClientBridge extends ChangeNotifier {
       pluginTraffic = null;
       return;
     }
-    if (!connection.containsKey('traffic')) {
+    final background = connection['background'];
+    if (connection.length != 2 ||
+        background is! bool ||
+        !connection.containsKey('traffic')) {
       throw const FormatException('gui_plugin_connection_invalid');
     }
     final traffic = connection['traffic'];
@@ -1746,7 +1974,9 @@ class ClientBridge extends ChangeNotifier {
         throw const FormatException('gui_plugin_connection_invalid');
       }
     }
-    pluginConnected = true;
+    pluginConnection = background
+        ? PluginConnectionMode.background
+        : PluginConnectionMode.foreground;
   }
 
   static Uint8List _avatarBitmap(Uint8List pixels) {
@@ -1784,59 +2014,63 @@ class ClientBridge extends ChangeNotifier {
   }
 
   Future<void> _stopWorkspace() async {
-    if (_widgetId == null &&
-        status != BridgeStatus.connecting &&
-        view == null) {
-      return;
-    }
-    final widgetId = _widgetId;
-    final pending = busy;
+    final opening = status == BridgeStatus.connecting;
+    var widgetId = _widgetId;
+    if (widgetId == null && !opening && view == null) return;
     final workspace = _workspace;
     final workspaceRequest = _workspaceRequest;
+    final targeted =
+        workspace != null || _windowMode || (opening && widgetId != null);
+    final interrupt = !targeted && busy;
     _clear();
     final generation = _generation;
     status = BridgeStatus.disconnected;
     error = null;
+    _busy = true;
     _changed();
-    if (workspace != null || _windowMode) {
-      _busy = true;
-      try {
-        final reply = await workspaceRequest;
-        final released =
-            widgetId ??
-            switch (reply) {
-              {'status': 'consent' || 'view', 'widgetId': final int value} =>
-                value,
-              _ => null,
-            };
-        if (released != null) await _releaseWorkspace(workspace, released);
-      } catch (_) {
-        if (workspace != null &&
-            workspace.account.session == workspace.session) {
-          await workspace.account.close();
-        } else if (workspace == null &&
-            generation == _generation &&
-            runtime.status == RuntimeStatus.ready) {
-          _fail('gui_widget_close_failed');
-        }
-      } finally {
-        if (generation == _generation) _busy = false;
-        _changed();
+    try {
+      if (interrupt) {
+        await runtime.close();
+        return;
       }
-    } else if (pending) {
-      await runtime.close();
-    } else if (widgetId != null && runtime.status == RuntimeStatus.ready) {
-      _busy = true;
-      try {
-        await _releaseWorkspace(null, widgetId);
-      } catch (_) {
-        if (generation == _generation) {
+      if (workspaceRequest != null) {
+        try {
+          final reply = await workspaceRequest;
+          if (reply
+              case {
+                'status': 'consent' || 'view',
+                'widgetId': final int accepted,
+              }
+              when opening) {
+            widgetId = accepted;
+          }
+        } on CliOperationError catch (error) {
+          // A queued action cancelled before dispatch leaves the original
+          // widget to close. The local CLI can also reject a replacement.
+          if (error.code != 'gui_request_cancelled' &&
+              (!opening || workspace != null)) {
+            rethrow;
+          }
+        }
+      }
+      if (widgetId != null &&
+          (workspace != null || runtime.status == RuntimeStatus.ready)) {
+        await _releaseWorkspace(workspace, widgetId);
+      }
+    } catch (_) {
+      if (workspace != null) {
+        await workspace.account.closeSession(workspace.session);
+      } else if (generation == _generation &&
+          runtime.status == RuntimeStatus.ready) {
+        if (targeted) {
+          _fail('gui_widget_close_failed');
+        } else {
           await runtime.abort('gui_widget_close_failed');
         }
-      } finally {
-        if (generation == _generation) _busy = false;
-        _changed();
       }
+    } finally {
+      if (generation == _generation) _busy = false;
+      _changed();
     }
   }
 
@@ -1884,9 +2118,7 @@ class ClientBridge extends ChangeNotifier {
     } else {
       _clear();
       _fail(code);
-      if (workspace.account.session == workspace.session) {
-        await workspace.account.close();
-      }
+      await workspace.account.closeSession(workspace.session);
     }
   }
 

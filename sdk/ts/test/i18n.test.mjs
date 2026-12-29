@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { isLocaleTag, localizeWidget, matchLocale } from "../dist/ekdys-sdk.js";
+import { locales, widgets } from "../dist/ekdys-sdk.js";
 import { bundleScript } from "../tools/bundle.mjs";
 import { readCatalog } from "../tools/catalog.mjs";
 import { writeGenerated } from "../tools/generated.mjs";
@@ -12,13 +12,13 @@ import { localizeNavigation, messageModule, writeDeclarations } from "../tools/m
 
 const fixtures = JSON.parse(await readFile(new URL("../../../tests/fixtures/locales.json", import.meta.url)));
 test("locale spelling and selection match the host fixtures", () => {
-  for (const tag of fixtures.valid) assert.ok(isLocaleTag(tag), tag);
-  for (const tag of [...fixtures.invalid, 1, null, undefined, {}]) assert.equal(isLocaleTag(tag), false);
+  for (const tag of fixtures.valid) assert.ok(locales.isTag(tag), tag);
+  for (const tag of [...fixtures.invalid, 1, null, undefined, {}]) assert.equal(locales.isTag(tag), false);
   for (const [tag, available, expected] of fixtures.matches) {
     const table = Object.fromEntries(available.map(key => [key, key]));
-    assert.equal(matchLocale(tag, table) ?? null, expected, tag);
+    assert.equal(locales.match(tag, table) ?? null, expected, tag);
   }
-  assert.equal(matchLocale("zh", Object.create({zh: "inherited"})), undefined);
+  assert.equal(locales.match("zh", Object.create({zh: "inherited"})), undefined);
 });
 
 async function setup(t) {
@@ -73,7 +73,7 @@ test("widget structure and user data are prepared once and only displayed fields
   await write("zh/account.json", { user: "User" });
   const i18n = await bundle(project, await readCatalog(directory));
   let renders = 0;
-  const view = localizeWidget(i18n, text => {
+  const view = widgets.localize(i18n, text => {
     renders++;
     return {
       text: "Private question",
@@ -84,12 +84,12 @@ test("widget structure and user data are prepared once and only displayed fields
   });
   assert.equal(renders, 1);
   for (const field of ["__proto__", "page.tilte", "item.id.user", "entry..detail", "action.a.b"]) {
-    assert.throws(() => localizeWidget(i18n, text => ({ text: text(field, "title"), actions: [] })),
+    assert.throws(() => widgets.localize(i18n, text => ({ text: text(field, "title"), actions: [] })),
       /invalid_widget_label/);
   }
-  assert.throws(() => localizeWidget(i18n, text => ({ text: text("text", "absent"), actions: [] })),
+  assert.throws(() => widgets.localize(i18n, text => ({ text: text("text", "absent"), actions: [] })),
     /invalid_widget_message/);
-  const withdrawn = localizeWidget(i18n, text => ({
+  const withdrawn = widgets.localize(i18n, text => ({
     text: "", actions: [],
     items: [{id: "old", text: null, side: "incoming", sender: text("item.old.sender", "user")}],
   }));
@@ -97,7 +97,7 @@ test("widget structure and user data are prepared once and only displayed fields
     assert.equal(withdrawn.localizations[tag].labels["item.old.sender"], "User");
   }
   assert.deepEqual(view.actions[0], { id: "open", label: "Mail", icon: "inbox" });
-  const rows = localizeWidget(i18n, text => ({
+  const rows = widgets.localize(i18n, text => ({
     text: "", actions: [], items: [text.item("mail", "title")],
     navigation: { id: "categories", label: "A", emptyText: "B", selected: null,
       items: [text.entry("inbox", "title")] },
@@ -105,14 +105,14 @@ test("widget structure and user data are prepared once and only displayed fields
   assert.deepEqual(rows.items[0], { id: "mail", text: "Mail" });
   assert.deepEqual(rows.navigation.items[0], { id: "inbox", label: "Mail" });
   assert.deepEqual(rows.localizations.zh.labels, { "item.mail": chinese.title, "entry.inbox": chinese.title });
-  assert.throws(() => localizeWidget(i18n, text => ({
+  assert.throws(() => widgets.localize(i18n, text => ({
     text: "", actions: [text.action("open", "title"), text.action("open", "user")],
   })), /conflicting_widget_label/);
   assert.equal(view.page.detail, "3: A · A · {{code}}");
   assert.deepEqual(view.localizations.zh, {
     labels: { "action.open": chinese.title, "page.detail": "{{code}} · A · 3" },
   });
-  const plain = localizeWidget({
+  const plain = widgets.localize({
     get base() { assert.fail("no label read"); },
     overrides() { assert.fail("no translation loaded"); },
   }, () => ({ text: "Only data", actions: [] }));
@@ -127,12 +127,12 @@ test("an exact regional default wins over a broader alternative", async t => {
   await write("en-GB/account.json", { user: "User" });
   const i18n = await bundle(project, await readCatalog(directory));
   const labels = i18n.overrides(m => m.title);
-  assert.equal(matchLocale("en-GB", labels), "Post");
-  assert.equal(matchLocale("en-US", labels), "Mail");
-  const view = localizeWidget(i18n, text => ({ text: text("text", "title"), actions: [] }));
+  assert.equal(locales.match("en-GB", labels), "Post");
+  assert.equal(locales.match("en-US", labels), "Mail");
+  const view = widgets.localize(i18n, text => ({ text: text("text", "title"), actions: [] }));
   assert.equal(view.text, "Post");
-  assert.deepEqual(matchLocale("en-GB", view.localizations), {});
-  assert.equal(matchLocale("en-US", view.localizations).text, "Mail");
+  assert.deepEqual(locales.match("en-GB", view.localizations), {});
+  assert.equal(locales.match("en-US", view.localizations).text, "Mail");
 });
 
 test("language directories determine the default and group membership", async t => {

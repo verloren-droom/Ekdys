@@ -33,8 +33,8 @@ pub fn install_local(
     control: &Control<'_>,
 ) -> Result<(), &'static str> {
     control.check()?;
-    let package = Package::read(source)?;
-    package.publish_new(destination, &Origin::Local, expected, &|| control.check())
+    let package = Package::read_checked(source, &|| control.advance())?;
+    package.publish_new(destination, &Origin::Local, expected, &|| control.advance())
 }
 
 /// Authenticate and decode one bounded public tar.gz, then reuse exact package
@@ -51,14 +51,14 @@ pub fn install_archive(
         package: package_sha256,
     }
     .validate()?;
-    let package = Package::load_archive(source, archive_sha256, &|| control.check())?;
+    let package = Package::load_archive(source, archive_sha256, &|| control.advance())?;
     package.publish_new(
         destination,
         &Origin::Archive {
             sha256: archive_sha256.into(),
         },
         package_sha256,
-        &|| control.check(),
+        &|| control.advance(),
     )
 }
 
@@ -73,9 +73,9 @@ pub fn install_signed_archive(
     control: &Control<'_>,
 ) -> Result<(), &'static str> {
     let release =
-        crate::package_release::read_release(metadata, signature, selected, &|| control.check())?;
+        crate::package_release::read_release(metadata, signature, selected, &|| control.advance())?;
     let current = || {
-        control.check()?;
+        control.advance()?;
         release.require_current()
     };
     let package = release.load_archive(source, &current)?;

@@ -14,7 +14,8 @@ OUTPUT = APP / "lib/l10n/messages.g.dart"
 SDK = ROOT / "sdk/ts"
 COMPILER = (
     GENERATOR,
-    SDK / "tools/catalog.mjs", SDK / "tools/files.mjs", SDK / "tools/generated.mjs",
+    SDK / "tools/catalog.mjs", SDK / "tools/errors.mjs",
+    SDK / "tools/files.mjs", SDK / "tools/generated.mjs",
     SDK / "src/json.ts", SDK / "src/locale.ts", SDK / "src/validation.ts",
 )
 

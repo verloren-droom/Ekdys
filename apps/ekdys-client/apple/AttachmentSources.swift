@@ -8,44 +8,15 @@ import Flutter
 /// A selection retains the security scope and the original file descriptor
 /// until Flutter has captured the stream or abandoned the selection.
 final class AttachmentSources {
-  private final class Source {
-    let url: URL
-    let scoped: Bool
-    let file: FileHandle
-    let size: Int64
-
-    init?(_ url: URL) {
-      let scoped = url.startAccessingSecurityScopedResource()
-      let fd = url.withUnsafeFileSystemRepresentation { path in
-        path.map { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) } ?? -1
-      }
-      var info = stat()
-      guard fd >= 0, fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-        if fd >= 0 { Darwin.close(fd) }
-        if scoped { url.stopAccessingSecurityScopedResource() }
-        return nil
-      }
-      self.url = url
-      self.scoped = scoped
-      file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-      size = info.st_size
-    }
-
-    deinit {
-      try? file.close()
-      if scoped { url.stopAccessingSecurityScopedResource() }
-    }
-  }
-
   private let io = DispatchQueue(label: "app.ekdys.attachment.input", qos: .userInitiated)
-  private var sources: [Int64: Source] = [:]
+  private var sources: [Int64: ScopedInput] = [:]
   private var sequence: Int64 = 0
 
   func select(_ urls: [URL], completion: @escaping ([[String: Any]]) -> Void) {
     io.async {
       let files = urls.map { url -> [String: Any] in
         self.sequence += 1
-        self.sources[self.sequence] = Source(url)
+        self.sources[self.sequence] = ScopedInput(url)
         var fields: [String: Any] = ["source": self.sequence, "name": url.lastPathComponent]
         fields["size"] = self.sources[self.sequence]?.size
         return fields

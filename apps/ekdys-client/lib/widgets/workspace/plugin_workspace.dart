@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../attachment_metadata.dart';
+import '../../cli_error.dart';
+import '../../diagnostics.dart';
 import '../../bridge/client_bridge.dart';
 import '../../bridge/https_request.dart';
 import '../../bridge/plugin_attachments.dart';
@@ -39,6 +41,7 @@ import 'plugin_image_viewer.dart';
 import 'plugin_page_menu.dart';
 import 'plugin_pages.dart';
 import 'plugin_page_panel.dart';
+import 'plugin_resource_player.dart';
 
 typedef _Conversation = ({
   ClientBridge bridge,
@@ -251,7 +254,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       for (final source in sources) {
         if (!current()) return true;
         try {
-          candidates.add(await _prepareAttachment(source, attachments));
+          candidates.add(
+            await _prepareAttachment(source, attachments, current),
+          );
         } finally {
           await source.clear();
         }
@@ -337,6 +342,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   Future<AttachmentCandidate> _prepareAttachment(
     LocalAttachment source,
     PluginAttachments policy,
+    bool Function() current,
   ) async {
     final name = source.name;
     final strings = widget.strings;
@@ -355,9 +361,19 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       } else if (validAttachmentLength(source.size)) {
         if (name != null) checkedAttachmentName(name);
         ui.Image? thumbnail;
+        LocalMedia? media;
         if (source.content case final selected?) {
           if (imageFormat == null) {
-            await validateAttachmentFile(name!, selected);
+            if (localMediaFormat(name!) case final format?) {
+              media = await bridge.inspectAttachment(
+                selected,
+                format,
+                upload: true,
+                current: current,
+              );
+            } else {
+              await validateAttachmentFile(name, selected);
+            }
           } else if (source.size <= maxLocalImageBytes) {
             thumbnail = await selected.withBytes(
               (bytes) =>
@@ -385,12 +401,21 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
             size: source.size,
             content: content,
             thumbnail: thumbnail,
+            media: media,
             error: null,
           );
         }
       }
-    } on Exception {
-      // An invalid image or unsupported file remains visible in the batch.
+    } on CliOperationError catch (failure, stack) {
+      if (failure.code == 'media_unsupported') {
+        error = strings.attachmentPreviewUnsupported;
+      } else if (current() && failure.code != 'gui_request_cancelled') {
+        reportFailure(failure.code, stack);
+      }
+    } on FormatException {
+      // Invalid files remain visible in the batch.
+    } on Exception catch (_, stack) {
+      if (current()) reportFailure('attachment_read_failed', stack);
     }
     return (
       label: label,
@@ -398,6 +423,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       size: source.size,
       content: null,
       thumbnail: null,
+      media: null,
       error: error ?? strings.attachmentUnavailable,
     );
   }
@@ -486,7 +512,12 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
         if (!cacheOnly) _attachmentError();
         return false;
       }
-      final content = await _attachmentPreview(item, source, prepareViewer);
+      final content = await _attachmentPreview(
+        item,
+        source,
+        prepareViewer,
+        current,
+      );
       if (!current()) {
         content.image?.dispose();
         return false;
@@ -509,6 +540,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     PluginListItem item,
     AttachmentContent source,
     Future<void> Function(Uint8List bytes)? prepareViewer,
+    bool Function() current,
   ) async {
     final name = item.attachmentName;
     const unavailable = (image: null, text: null, media: null);
@@ -529,13 +561,25 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
       return unavailable;
     }
     try {
-      if (attachmentMediaFormat(name) case final format?) {
-        final media = await openLocalMedia(source, format);
+      if (localMediaFormat(name) case final format?) {
+        final media = await bridge.inspectAttachment(
+          source,
+          format,
+          upload: false,
+          current: current,
+        );
         return (image: null, text: null, media: media);
       }
       final text = await attachmentTextPreview(source);
       return (image: null, text: text, media: null);
-    } on Exception {
+    } on CliOperationError catch (failure, stack) {
+      if (current() &&
+          failure.code != 'media_unsupported' &&
+          failure.code != 'gui_request_cancelled') {
+        reportFailure(failure.code, stack);
+      }
+      return unavailable;
+    } on FormatException {
       return unavailable;
     }
   }
@@ -600,7 +644,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
   bool _canRestorePreview(String? name) =>
       attachmentImageFormat(name) != null ||
       (name != null &&
-          attachmentMediaFormat(name) == null &&
+          localMediaFormat(name) == null &&
           supportsFileAttachmentPreview(name));
 
   void _refreshPreviews(PluginView view) {
@@ -1379,6 +1423,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
     }
 
     final listOnly =
+        view.media == null &&
         !view.conversation &&
         selected == null &&
         view.input == null &&
@@ -1390,6 +1435,7 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
         final split = bounds.maxWidth >= splitWidth;
         final detail = !split && _opened == owner && selected != null;
         final guidedEmpty =
+            view.media == null &&
             widget.serverWorkspace &&
             navigation.items.isEmpty &&
             navigation.toolbarActions.length == view.actions.length &&
@@ -1422,7 +1468,9 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           onEntryAction: (action, id) =>
               bridge.actOnNavigationEntry(view, action, id),
           accountAvatar: bridge.accountAvatar,
-          listActions: listOnly
+          listActions: !split && !detail && view.media != null
+              ? _resourcePlayer(view)
+              : listOnly
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 8,
@@ -1661,6 +1709,13 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
           label: OverflowLabel(labels?['action.${action.id}'] ?? action.label),
         ),
     ],
+  );
+
+  Widget _resourcePlayer(PluginView view) => PluginResourcePlayer(
+    key: ValueKey((bridge, bridge.widgetGeneration, view)),
+    media: view.media!,
+    open: () => bridge.openMedia(view),
+    strings: widget.strings,
   );
 
   Widget _content(
@@ -2011,6 +2066,8 @@ class _PluginWorkspaceState extends State<PluginWorkspace>
                   style: theme.textTheme.bodyLarge,
                 ),
               ),
+            if (view.media != null)
+              SliverToBoxAdapter(child: _resourcePlayer(view)),
             if (showEntries && view.items.isNotEmpty)
               SliverList.builder(
                 key: conversation ? _viewport.key : null,

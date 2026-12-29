@@ -60,7 +60,10 @@ impl StorageActor {
         let input_metrics = actor_metrics.clone();
         let owner = thread::spawn(move || {
             crate::actor::run(
-                engine.into(),
+                crate::actor::Application {
+                    selection_workers: std::num::NonZeroU32::new(2).unwrap(),
+                    ..engine.into()
+                },
                 input,
                 commands,
                 stop,
@@ -775,7 +778,7 @@ fn storage_decisions_and_policy_restriction_preserve_current_event_business() {
             engine.view.clone(),
             engine.revision(),
             engine.input_revision(),
-            engine.highest_request,
+            engine.highest_request.clone(),
             serde_json::to_value(engine.metrics()).unwrap(),
         )
     };

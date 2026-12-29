@@ -1,23 +1,6 @@
 //! Server-authenticated TLS for explicitly selected password endpoints.
 use super::*;
 
-// Negotiate the optional live device directory in the authenticated TLS handshake.
-// Earlier endpoints select the original ALPN and continue the same login normally.
-pub(super) const LIVE_DIRECTORY_ALPN: &[u8] = b"ekdys-account-devices/1";
-pub(super) const LIVE_ATTACHMENTS_ALPN: &[u8] = b"ekdys-account-attachments/2";
-pub(super) const LIVE_CONNECTIONS_ALPN: &[u8] = b"ekdys-account-devices/2";
-
-fn live_protocols() -> Vec<Vec<u8>> {
-    [
-        LIVE_ATTACHMENTS_ALPN,
-        LIVE_CONNECTIONS_ALPN,
-        LIVE_DIRECTORY_ALPN,
-        ALPN,
-    ]
-    .map(<[u8]>::to_vec)
-    .into()
-}
-
 pub struct PasswordClient {
     reference: Reference,
     config: Arc<ClientConfig>,
@@ -83,11 +66,7 @@ impl PasswordClient {
             .map_err(|_| "peer_tls_unavailable")?
             .with_webpki_verifier(verifier)
             .with_no_client_auth();
-        config.alpn_protocols = if live {
-            live_protocols()
-        } else {
-            vec![ALPN.to_vec()]
-        };
+        config.alpn_protocols = vec![transport_protocol(live).to_vec()];
         config.resumption = Resumption::disabled();
         config.enable_early_data = false;
         Ok(Self {
@@ -172,7 +151,7 @@ impl PasswordServer {
             .map_err(|_| "peer_tls_unavailable")?
             .with_no_client_auth()
             .with_cert_resolver(signer);
-        config.alpn_protocols = live_protocols();
+        config.alpn_protocols = vec![account::live::ALPN.to_vec(), ALPN.to_vec()];
         config.send_tls13_tickets = 0;
         config.session_storage = Arc::new(NoServerSessionStorage {});
         config.max_early_data_size = 0;

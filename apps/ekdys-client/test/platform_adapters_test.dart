@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
 
+import 'package:ekdys_client/account/account_action.dart';
 import 'package:ekdys_client/bridge/network_policy.dart';
 import 'package:ekdys_client/build_info.dart';
 import 'package:ekdys_client/desktop_tray.dart';
@@ -16,8 +17,10 @@ import 'package:ekdys_client/platform/selected_file.dart';
 import 'package:ekdys_client/platform/server_profile_platform.dart';
 import 'package:ekdys_client/platform/sidebar_titlebar.dart';
 import 'package:ekdys_client/platform/workspace_window.dart';
+import 'package:ekdys_client/plugin_package.dart';
 import 'package:ekdys_client/repository.dart';
 import 'package:ekdys_client/strings.dart';
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,6 +30,14 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const sidebar = MethodChannel('app.ekdys/sidebar');
   const drop = MethodChannel('app.ekdys/file-drop');
+
+  List<FlutterErrorDetails> captureCleanupErrors() {
+    final previous = FlutterError.onError;
+    final errors = <FlutterErrorDetails>[];
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+    return errors;
+  }
 
   test('repository links keep the original HTTPS path and remove release selectors', () {
     const home = 'https://git.example.org/team/Backend_ui-1.2';
@@ -193,17 +204,162 @@ void main() {
     },
   );
 
+  test('the panel connection takes precedence over a late tray menu', () async {
+    const channel = MethodChannel('app.ekdys/desktop');
+    final menu = Completer<bool>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'configure') return menu.future;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final changes = <bool>[];
+    late final DesktopTray tray;
+    tray = DesktopTray(
+      beforeQuit: () async {},
+      onOpen: (_) {},
+      onAvailabilityChanged: () => changes.add(tray.available),
+    );
+    addTearDown(tray.close);
+    tray.update(
+      ClientStrings.resolve(const Locale('en')),
+      keyboardPresent: false,
+    );
+    await Future<void>.delayed(Duration.zero);
+    Future<void> connected(bool value) =>
+        send(channel, 'trayAvailabilityChanged', value);
+    await connected(true);
+    await connected(false);
+    menu.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(tray.available, isFalse);
+    await connected(true);
+    await connected(true);
+    expect(tray.available, isTrue);
+    expect(changes, [true, false, true]);
+  });
+
+  test(
+    'tray account clicks expire before and during window restoration',
+    () async {
+      const channel = MethodChannel('app.ekdys/desktop');
+      final menus = <Map>[];
+      final pages = <String>[];
+      var shows = 0;
+      Completer<void>? delayed;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'configure') {
+          menus.add(call.arguments as Map);
+          return true;
+        }
+        if (call.method == 'show') {
+          shows++;
+          await delayed?.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final tray = DesktopTray(beforeQuit: () async {}, onOpen: pages.add);
+      addTearDown(tray.close);
+      Future<void> publish(int session) async {
+        tray.update(
+          ClientStrings.resolve(const Locale('en')),
+          accountAction: AccountAction.signOut,
+          accountSession: session,
+          keyboardPresent: false,
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await publish(1);
+      final first = menus.single;
+      await publish(2);
+      await send(channel, 'action', first['accountActionId']);
+      expect(
+        shows,
+        0,
+        reason: 'an old account click must not restore the window',
+      );
+      await send(channel, 'action', first['switchAccountId']);
+      expect(shows, 0);
+      expect(pages, isEmpty);
+      await publish(2);
+      expect(menus, hasLength(2));
+
+      delayed = Completer<void>();
+      final pending = send(channel, 'action', menus.last['switchAccountId']);
+      await Future<void>.delayed(Duration.zero);
+      expect(shows, 1);
+      await publish(3);
+      delayed.complete();
+      await pending;
+      expect(pages, isEmpty);
+      await send(channel, 'action', menus.last['switchAccountId']);
+      await send(channel, 'action', menus.last['accountActionId']);
+      expect(pages, ['switchAccount', 'account']);
+    },
+  );
+
+  test(
+    'tray clicks expire on workspace replacement and panel reconnect',
+    () async {
+      const channel = MethodChannel('app.ekdys/desktop');
+      final pages = <String>[];
+      final tokens = <String>[];
+      final showing = Completer<void>();
+      final shown = Completer<void>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'configure') {
+          final entries = (call.arguments as Map)['entries'] as List;
+          tokens.add(entries.single['id'] as String);
+          return true;
+        }
+        if (call.method == 'show' && !showing.isCompleted) {
+          showing.complete();
+          await shown.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final tray = DesktopTray(beforeQuit: () async {}, onOpen: pages.add);
+      addTearDown(tray.close);
+      for (final owner in [Object(), Object()]) {
+        tray.update(
+          ClientStrings.resolve(const Locale('en')),
+          entry: (owner: owner, generation: 1, label: 'Messages'),
+          keyboardPresent: false,
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(tokens, hasLength(2));
+      expect(tokens.last, isNot(tokens.first));
+      await send(channel, 'action', tokens.first);
+      expect(showing.isCompleted, isFalse);
+      final pending = send(channel, 'action', tokens.last);
+      await showing.future;
+      await send(channel, 'trayAvailabilityChanged', false);
+      await send(channel, 'trayAvailabilityChanged', true);
+      shown.complete();
+      await pending;
+      expect(pages, isEmpty);
+      await send(channel, 'action', tokens.last);
+      expect(pages, ['plugin']);
+    },
+  );
+
   test(
     'closing a busy tray cannot remove a new tray or reuse its entry',
     () async {
       const channel = MethodChannel('app.ekdys/desktop');
       final pending = Completer<bool>();
       final tokens = <String>[];
+      final accountTokens = <String>[];
       final actions = <String>[];
       final pages = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'configure') {
-          final entries = (call.arguments as Map)['entries'] as List;
+          final menu = call.arguments as Map;
+          accountTokens.add(menu['accountActionId'] as String);
+          final entries = menu['entries'] as List;
           tokens.add(entries.single['id'] as String);
           return tokens.length == 1 ? pending.future : true;
         }
@@ -213,8 +369,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       void publish(DesktopTray tray, int id) => tray.update(
         ClientStrings.resolve(const Locale('en')),
-        entryLabel: 'Label',
-        entryGeneration: id,
+        entry: (owner: tray, generation: id, label: 'Label'),
         keyboardPresent: false,
       );
       final old = DesktopTray(
@@ -233,6 +388,7 @@ void main() {
       expect(tokens, hasLength(2));
       expect(tokens.first, isNot(tokens.last));
       await send(channel, 'action', tokens.first);
+      await send(channel, 'action', accountTokens.first);
       expect(actions, isEmpty);
       await send(channel, 'action', tokens.last);
       expect(pages, ['plugin']);
@@ -627,7 +783,7 @@ void main() {
       onDropped: (file) async {
         final selected = localPluginDrop(file);
         await selected.withPackage((input) async {
-          deliveries.add(input.buffers.single);
+          deliveries.add(input.buffers.last);
           await pending.future;
         }, current: () => true);
       },
@@ -656,7 +812,8 @@ void main() {
     final accepted = send(drop, 'drop', {
       'id': target,
       'files': {
-        'archive': Uint8List.fromList([1, 2]),
+        'manifest': Uint8List.fromList([9]),
+        'source': Uint8List.fromList([1, 2]),
       },
     });
     await tester.pump();
@@ -727,6 +884,89 @@ void main() {
     },
   );
 
+  test(
+    'a late folder result cannot cancel or claim the next plugin selection',
+    () async {
+      const channel = MethodChannel('app.ekdys/client');
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final requests = <int, Completer<Object?>>{};
+      final cancelled = <int>[];
+      final released = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'cancelLocalPluginSelection') {
+          cancelled.add(call.arguments as int);
+          return null;
+        }
+        if (call.method == 'releasePluginInput') {
+          released.add(call.arguments as int);
+          return null;
+        }
+        expect(call.method, 'selectLocalPluginFolder');
+        final fields = call.arguments as Map;
+        expect(fields['timeoutMs'], selectedFileReadBudget.inMilliseconds);
+        final request = Completer<Object?>();
+        requests[fields['selection'] as int] = request;
+        return request.future;
+      });
+      final picker = PluginFilePicker();
+      final first = picker.pick(current: () => true, folder: true);
+      picker.cancel();
+      picker.cancel();
+      final second = picker.pick(current: () => true, folder: true);
+      expect(requests, hasLength(2));
+      expect(cancelled, [requests.keys.first]);
+      expect(await first.timeout(const Duration(seconds: 1)), isNull);
+      requests.values.first.complete({
+        'name': 'first',
+        'files': {'pluginInput': 42, 'archiveBytes': 1},
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(released, [42]);
+      requests.values.last.complete({
+        'name': 'second',
+        'files': {'manifest': Uint8List(1), 'source': Uint8List(1)},
+      });
+      final result = await second;
+      expect(result?.name, 'second');
+      result?.clear();
+      picker.cancel();
+      expect(cancelled, [requests.keys.first]);
+    },
+  );
+
+  test('a cancelled picker reports only actual cleanup failures', () async {
+    const channel = MethodChannel('app.ekdys/client');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final errors = captureCleanupErrors();
+    for (final error in [
+      MissingPluginException(),
+      PlatformException(code: 'document_picker_cancelled'),
+      PlatformException(code: 'cancel_failed', message: 'private path'),
+    ]) {
+      final request = Completer<Object?>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'selectLocalPlugin') return request.future;
+        expect(call.method, 'cancelLocalPluginSelection');
+        throw error;
+      });
+      final picker = PluginFilePicker();
+      final result = picker.pick(current: () => true);
+      picker.cancel();
+      request.completeError(
+        PlatformException(code: 'document_picker_cancelled'),
+      );
+      expect(await result, isNull);
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(errors, hasLength(1));
+    expect(
+      errors.single.exceptionAsString(),
+      contains('plugin_picker_cancel_failed'),
+    );
+    expect(errors.single.toString(), isNot(contains('private path')));
+    expect(errors.single.stack, isNotNull);
+  });
+
   test('an expired plugin picker never opens a fallback or delivers a late package', () async {
     const channel = MethodChannel('app.ekdys/client');
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -743,13 +983,16 @@ void main() {
       };
     });
     Future<LocalPluginSelection?> pick() =>
-        pickLocalPlugin(current: () => active);
+        PluginFilePicker().pick(current: () => active);
     expect(await pick(), isNull);
     expect(calls, 0);
     active = true;
     expect(await pick(), isNull);
     active = true;
-    expect(await pickLocalPlugin(folder: true, current: () => active), isNull);
+    expect(
+      await PluginFilePicker().pick(folder: true, current: () => active),
+      isNull,
+    );
     expect(calls, 2);
   });
 
@@ -768,7 +1011,7 @@ void main() {
       return next;
     });
     Future<LocalPluginSelection?> pick() =>
-        pickLocalPlugin(current: () => true);
+        PluginFilePicker().pick(current: () => true);
     expect(await pick(), isNull);
     await expectLater(pick(), throwsA(isA<SelectionFailure>()));
     await expectLater(
@@ -824,6 +1067,284 @@ void main() {
       }
     },
   );
+
+  group('plugin input ownership', () {
+    const client = MethodChannel('app.ekdys/client');
+    const block = 64 * 1024;
+    late List<int> releases;
+    late List<List<Object?>> reads;
+    late Future<Uint8List> Function(int count) reply;
+
+    setUp(() {
+      releases = [];
+      reads = [];
+      reply = (count) async =>
+          Uint8List(count)..fillRange(0, count, reads.length);
+      messenger.setMockMethodCallHandler(client, (call) async {
+        if (call.method == 'releasePluginInput') {
+          releases.add(call.arguments as int);
+          return null;
+        }
+        expect(call.method, 'readPluginInput');
+        final fields = call.arguments as List<Object?>;
+        reads.add(fields);
+        return reply(fields.last as int);
+      });
+    });
+    tearDown(() => messenger.setMockMethodCallHandler(client, null));
+
+    testWidgets('a stalled release cannot hold its borrower forever', (
+      tester,
+    ) async {
+      final pending = Completer<void>();
+      messenger.setMockMethodCallHandler(client, (call) async {
+        if (call.method == 'releasePluginInput') {
+          releases.add(call.arguments as int);
+          await pending.future;
+          return null;
+        }
+        throw MissingPluginException();
+      });
+      final selection = localPluginFiles('archive', {
+        'pluginInput': 7,
+        'archiveBytes': 1,
+      });
+      final read = selection.withPackage((_) async {}, current: () => true);
+      Object? failure;
+      final observed = read.onError((Object error, StackTrace _) {
+        failure = error;
+      });
+      await tester.pump();
+      await tester.pump(selectedFileReadBudget);
+      pending.complete();
+      await observed;
+      expect(failure, isA<TimeoutException>());
+      expect(releases, [7]);
+      expect(
+        tester.takeException(),
+        isA<StateError>().having(
+          (error) => error.message,
+          'code',
+          'plugin_input_release_failed',
+        ),
+      );
+    });
+
+    test('a failed input release preserves the original read error', () async {
+      final errors = captureCleanupErrors();
+      messenger.setMockMethodCallHandler(client, (call) async {
+        expect(call.method, 'releasePluginInput');
+        releases.add(call.arguments as int);
+        throw PlatformException(
+          code: 'release_failed',
+          message: 'private path',
+        );
+      });
+      final manifest = utf8.encode(
+        jsonEncode({
+          'resources': [
+            {'bytes': 1},
+          ],
+          'resourcePacks': {'bytes': block},
+        }),
+      );
+      final source = Uint8List.fromList([42]);
+      final selection = localPluginFiles('packs', {
+        'manifest': manifest,
+        'source': source,
+        'pluginInput': 8,
+      });
+      const original = FormatException('package_reference_mismatch');
+      final origin = StackTrace.current;
+      await expectLater(
+        selection
+            .withPackage((_) async {
+              selection.clear();
+              await Future<void>.delayed(Duration.zero);
+              expect(source, [42]);
+              Error.throwWithStackTrace(original, origin);
+            }, current: () => true)
+            .onError((Object error, StackTrace stack) {
+              expect(stack.toString(), origin.toString());
+              Error.throwWithStackTrace(error, stack);
+            }),
+        throwsA(same(original)),
+      );
+      selection.clear();
+      expect(releases, [8]);
+      expect(errors, hasLength(1));
+      expect(
+        errors.single.exceptionAsString(),
+        contains('plugin_input_release_failed'),
+      );
+      expect(errors.single.stack, isNotNull);
+      expect(errors.single.toString(), isNot(contains('private path')));
+      expect(manifest.every((byte) => byte == 0), isTrue);
+      expect(source, [0]);
+    });
+
+    test('unclaimed and unused grants report failures exactly once', () async {
+      final errors = captureCleanupErrors();
+      messenger.setMockMethodCallHandler(client, (call) async {
+        expect(call.method, 'releasePluginInput');
+        releases.add(call.arguments as int);
+        if (releases.length > 2) return null;
+        throw PlatformException(
+          code: 'release_failed',
+          message: 'private path',
+          details: {'pluginInput': call.arguments},
+        );
+      });
+      localPluginFiles('archive', {'pluginInput': 1, 'archiveBytes': 1})
+        ..clear()
+        ..clear();
+      final source = Uint8List.fromList([1, 2]);
+      expect(
+        () =>
+            localPluginFiles('rejected', {'pluginInput': 2, 'source': source}),
+        throwsFormatException,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(releases, [1, 2]);
+      expect(source, [0, 0]);
+      expect(errors, hasLength(2));
+      for (final error in errors) {
+        expect(
+          error.exceptionAsString(),
+          contains('plugin_input_release_failed'),
+        );
+        expect(error.toString(), isNot(contains('private path')));
+      }
+    });
+
+    test('native packs are pulled in order and returned once, including split blocks', () async {
+      final manifest = utf8.encode(
+        jsonEncode({
+          'resources': [
+            {'bytes': 2 * block + 3},
+          ],
+          'resourcePacks': {'bytes': block},
+        }),
+      );
+      final selection = localPluginFiles('packs', {
+        'manifest': manifest,
+        'source': Uint8List.fromList([42]),
+        'pluginInput': 7,
+      });
+      expect(reads, isEmpty);
+      await selection.withPackage((input) async {
+        final payload = input.payload!;
+        expect(await payload.read(2), [1, 1]);
+        final bytes = await payload.read(payload.remaining);
+        expect([bytes.first, bytes[block - 2], bytes.last], [2, 3, 4]);
+        payload.releaseBlock(bytes);
+        expect(bytes.every((byte) => byte == 0), isTrue);
+        expect(payload.remaining, 0);
+      }, current: () => true);
+      selection.clear();
+      expect(reads, [
+        [7, 0, block, 0, 2],
+        [7, 0, block, 2, block - 2],
+        [7, 1, block, 0, block],
+        [7, 2, 3, 0, 3],
+      ]);
+      expect(releases, [7]);
+      expect(manifest.every((byte) => byte == 0), isTrue);
+    });
+
+    test('an unread, malformed or expired grant is released without reading a byte', () async {
+      localPluginFiles('unused', {'pluginInput': 1, 'archiveBytes': 50})
+        ..clear()
+        ..clear();
+      expect(
+        () => localPluginFiles('empty', {'pluginInput': 2, 'archiveBytes': 0}),
+        throwsFormatException,
+      );
+      final expired = localPluginFiles('expired', {
+        'pluginInput': 3,
+        'archiveBytes': 50,
+      });
+      await expectLater(
+        expired.withPackage((_) async => fail('expired'), current: () => false),
+        throwsFormatException,
+      );
+      expect(releases, [1, 2, 3]);
+      expect(reads, isEmpty);
+    });
+
+    test(
+      'a revoked grant cannot deliver late bytes or lend the cursor twice',
+      () async {
+        final pending = Completer<Uint8List>();
+        reply = (_) => pending.future;
+        final selection = localPluginFiles('archive', {
+          'pluginInput': 9,
+          'archiveBytes': 4,
+        });
+        await selection.withPackage((input) async {
+          final payload = input.payload!;
+          final read = payload.read(4);
+          await expectLater(payload.read(4), throwsFormatException);
+          selection.clear();
+          pending.complete(Uint8List(4));
+          await expectLater(read, throwsFormatException);
+          expect(payload.remaining, 4);
+        }, current: () => true);
+        expect(releases, [9]);
+        expect(reads, [
+          [9, -1, 4, 0, 4],
+        ]);
+      },
+    );
+
+    test(
+      'timed out plugin reads only report an unexpected late failure',
+      () async {
+        final errors = captureCleanupErrors();
+        for (final failure in [
+          const FormatException('package_unreadable'),
+          SelectionFailure.cancelled,
+          TimeoutException('package_unreadable'),
+          StateError('private path'),
+        ]) {
+          final pending = Completer<Uint8List>();
+          final payload = PluginPayload(4, (_, _) => pending.future);
+          await expectLater(
+            payload.read(4, timeout: Duration.zero),
+            throwsA(isA<TimeoutException>()),
+          );
+          pending.completeError(failure, StackTrace.current);
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(errors, hasLength(1));
+        expect(
+          errors.single.exceptionAsString(),
+          contains('plugin_input_cleanup_failed'),
+        );
+        expect(errors.single.toString(), isNot(contains('private path')));
+      },
+    );
+
+    test(
+      'timeouts and wrong sizes wipe late buffers and retire the reader',
+      () async {
+        for (final late in [true, false]) {
+          final pending = Completer<Uint8List>();
+          final payload = PluginPayload(4, (_, _) => pending.future);
+          final bytes = Uint8List.fromList([3, 4]);
+          final operation = payload.read(4, timeout: Duration.zero);
+          if (!late) pending.complete(bytes);
+          await expectLater(
+            operation,
+            late ? throwsA(isA<TimeoutException>()) : throwsFormatException,
+          );
+          if (late) pending.complete(bytes);
+          await expectLater(payload.read(4), throwsFormatException);
+          expect(bytes, [0, 0]);
+        }
+      },
+    );
+  });
 
   test('invalid plugin files do not retain the selected buffers', () {
     final source = Uint8List.fromList([9, 8]);

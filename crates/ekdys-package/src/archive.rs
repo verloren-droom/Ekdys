@@ -1,17 +1,20 @@
-//! Decode bounded public archives in memory and check any supplied artifact digest.
+//! Authenticate an owned archive before decoding its fixed entries.
 
-use crate::{MAX_SOURCE_BYTES, PLUGIN_MANIFEST_FILE, Package};
-use ekdys_core::{
-    MAX_MANIFEST_BYTES, MAX_PLUGIN_RESOURCES_BYTES, PLUGIN_RESOURCES_FILE, encoding::parse_hex,
+use crate::{
+    HashedPayload, MAX_SOURCE_BYTES, PLUGIN_MANIFEST_FILE, Package, Payload, payload::CHUNK,
 };
+use ekdys_core::{MAX_MANIFEST_BYTES, encoding::parse_hex};
 use flate2::bufread::GzDecoder;
-use ring::digest::{SHA256, digest};
-use std::{io::Read, path::Path};
+#[cfg(test)]
+use ring::digest::SHA256;
+use std::{
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
 
-pub const MAX_ARCHIVE_BYTES: usize = MAX_PLUGIN_RESOURCES_BYTES + MAX_SOURCE_BYTES + 1024 * 1024;
-const MAX_TAR_BYTES: usize = MAX_PLUGIN_RESOURCES_BYTES + MAX_SOURCE_BYTES + 256 * 1024;
-const CHUNK_BYTES: usize = 4096;
-const MAX_EXPANSION: usize = 128;
+// Tar writers may pad to a record boundary after the two end blocks.
+const MAX_PADDING: u64 = 256 * 1024;
+const MAX_EXPANSION: u64 = 128;
 const INVALID: &str = "package_archive_invalid";
 const TOO_LARGE: &str = "package_archive_too_large";
 
@@ -32,12 +35,21 @@ impl Package {
     ) -> Result<(Self, [u8; 32]), &'static str> {
         let expected = archive_digest(expected)?;
         check()?;
-        let bytes = read_file(path, check)?;
+        let (mut file, metadata) =
+            ekdys_private::files::open_public(path).map_err(|_| "package_archive_rejected")?;
+        let size = usize::try_from(metadata.len()).map_err(|_| INVALID)?;
+        let bytes = HashedPayload::receive(size, |chunk| {
+            check()?;
+            file.read_exact(chunk).map_err(|_| "package_unreadable")
+        })?;
+        if file.read(&mut [0]).map_err(|_| INVALID)? != 0 {
+            return Err(INVALID);
+        }
         Self::decode_archive(bytes, expected, check)
     }
 
-    pub fn load_archive_bytes(
-        bytes: Vec<u8>,
+    pub fn load_archive_payload(
+        bytes: HashedPayload,
         expected: Option<&str>,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(Self, [u8; 32]), &'static str> {
@@ -45,27 +57,19 @@ impl Package {
     }
 
     fn decode_archive(
-        bytes: Vec<u8>,
+        bytes: HashedPayload,
         expected: Option<[u8; 32]>,
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(Self, [u8; 32]), &'static str> {
-        check()?;
-        if bytes.len() > MAX_ARCHIVE_BYTES {
-            return Err(TOO_LARGE);
-        }
-        let actual = digest(&SHA256, &bytes);
-        let actual = actual.as_ref().try_into().expect("SHA-256");
+        let HashedPayload {
+            bytes,
+            sha256: actual,
+        } = bytes;
         if expected.is_some_and(|expected| expected != actual) {
             return Err("package_archive_reference_mismatch");
         }
         check()?;
-        let (manifest, entry, source, resources) = archive_files(&bytes, check)?;
-        drop(bytes);
-        check()?;
-        let package = Self::from_parts_with_resources(manifest, source, resources)?;
-        if package.manifest().main != entry {
-            return Err(INVALID);
-        }
+        let package = archive_files(&bytes, check)?;
         check()?;
         Ok((package, actual))
     }
@@ -77,104 +81,110 @@ fn archive_digest(expected: Option<&str>) -> Result<Option<[u8; 32]>, &'static s
         .transpose()
 }
 
-fn read_file(
-    path: &Path,
-    check: &dyn Fn() -> Result<(), &'static str>,
-) -> Result<Vec<u8>, &'static str> {
-    let (mut file, metadata) =
-        ekdys_private::files::open_public(path).map_err(|_| "package_archive_rejected")?;
-    if metadata.len() > MAX_ARCHIVE_BYTES as u64 {
-        return Err(TOO_LARGE);
+fn file_header(
+    entry: &tar::Entry<'_, impl Read>,
+    end: &mut u64,
+    max: u64,
+) -> Result<(String, usize), &'static str> {
+    if !entry.header().entry_type().is_file() || entry.raw_header_position() != *end {
+        return Err(INVALID);
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    let mut chunk = [0; CHUNK_BYTES];
-    loop {
-        check()?;
-        let limit = chunk.len().min(MAX_ARCHIVE_BYTES + 1 - bytes.len());
-        let count = match file.read(&mut chunk[..limit]) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result.map_err(|_| INVALID)?,
-        };
-        if count == 0 {
-            return Ok(bytes);
-        }
-        if count > MAX_ARCHIVE_BYTES - bytes.len() {
-            return Err(TOO_LARGE);
-        }
-        bytes.extend_from_slice(&chunk[..count]);
+    let name = entry.header().path_bytes();
+    let header = entry.header().as_bytes();
+    let size = entry.size();
+    if size == 0
+        || name.len() > 100
+        || header[name.len()..100].iter().any(|b| *b != 0)
+        || header[157..257].iter().any(|b| *b != 0)
+    {
+        return Err(INVALID);
     }
+    *end = size
+        .div_ceil(512)
+        .checked_mul(512)
+        .and_then(|size| entry.raw_file_position().checked_add(size))
+        .filter(|end| *end <= max.saturating_sub(1024))
+        .ok_or(TOO_LARGE)?;
+    let name = std::str::from_utf8(&name).map_err(|_| INVALID)?.to_owned();
+    Ok((name, usize::try_from(size).map_err(|_| INVALID)?))
 }
 
-type ArchiveFiles = (String, ekdys_core::PluginEntry, String, Vec<u8>);
-
 fn archive_files(
-    bytes: &[u8],
+    bytes: &Payload,
     check: &dyn Fn() -> Result<(), &'static str>,
-) -> Result<ArchiveFiles, &'static str> {
-    let max = MAX_TAR_BYTES.min(bytes.len() * MAX_EXPANSION) as u64;
-    // One extra byte distinguishes exact-budget EOF from excess output.
-    let mut archive = tar::Archive::new(GzDecoder::new(bytes).take(max + 1));
+) -> Result<Package, &'static str> {
+    let max = (bytes.len() as u64)
+        .saturating_mul(MAX_EXPANSION)
+        .min(u64::MAX - 1);
+    let input = BufReader::with_capacity(CHUNK, bytes.reader());
+    let mut archive = tar::Archive::new(GzDecoder::new(input).take(max + 1));
+    let mut end = 0;
+    // Read raw headers so PAX overrides, links, long names and sparse metadata
+    // never affect the parser. The manifest determines all subsequent names.
+    let mut entries = archive.entries().map_err(|_| INVALID)?.raw(true);
+    let mut next = || {
+        check()?;
+        let entry = entries.next().ok_or(INVALID)?.map_err(|_| INVALID)?;
+        let (name, size) = file_header(&entry, &mut end, max)?;
+        Ok::<_, &'static str>((entry, name, size))
+    };
     let mut manifest = None;
     let mut source = None;
     let mut script_entry = None;
-    let mut resources = None;
-    let mut end = 0;
-    // Raw entries expose extension headers for rejection before the library
-    // could interpret long names, PAX overrides or GNU sparse metadata.
-    for entry in archive.entries().map_err(|_| INVALID)?.raw(true) {
-        check()?;
-        let mut entry = entry.map_err(|_| INVALID)?;
-        if !entry.header().entry_type().is_file() || entry.raw_header_position() != end {
-            return Err(INVALID);
-        }
-        let name = entry.header().path_bytes();
-        let (slot, entry_limit) = match name.as_ref() {
-            name if name == PLUGIN_MANIFEST_FILE.as_bytes() => (&mut manifest, MAX_MANIFEST_BYTES),
-            name if name == PLUGIN_RESOURCES_FILE.as_bytes() => {
-                (&mut resources, MAX_PLUGIN_RESOURCES_BYTES)
-            }
-            name => {
-                let entry = std::str::from_utf8(name)
-                    .ok()
-                    .and_then(ekdys_core::PluginEntry::from_filename)
-                    .ok_or(INVALID)?;
-                script_entry = Some(entry);
-                (&mut source, MAX_SOURCE_BYTES)
-            }
+    for _ in 0..2 {
+        let (mut entry, name, size) = next()?;
+        let (slot, limit) = if name == PLUGIN_MANIFEST_FILE {
+            (&mut manifest, MAX_MANIFEST_BYTES)
+        } else {
+            script_entry = Some(ekdys_core::PluginEntry::from_filename(&name).ok_or(INVALID)?);
+            (&mut source, MAX_SOURCE_BYTES)
         };
-        let header = entry.header().as_bytes();
-        if slot.is_some()
-            || header[name.len()..100].iter().any(|b| *b != 0)
-            || header[157..257].iter().any(|b| *b != 0)
-        {
+        if slot.is_some() {
             return Err(INVALID);
         }
-        let size = entry.size();
-        if size == 0 {
-            return Err(INVALID);
-        }
-        if size > entry_limit as u64 {
+        if size > limit {
             return Err(TOO_LARGE);
         }
-        end = entry.raw_file_position() + size.div_ceil(512) * 512;
-        if end + 1024 > max {
-            return Err(TOO_LARGE);
-        }
-        let mut data = vec![0; size as usize];
-        for chunk in data.chunks_mut(CHUNK_BYTES) {
+        let mut data = vec![0; size];
+        for chunk in data.chunks_mut(CHUNK) {
             check()?;
             entry.read_exact(chunk).map_err(|_| INVALID)?;
         }
-        *slot = Some(data);
+        *slot = Some(String::from_utf8(data).map_err(|_| "package_encoding")?);
+    }
+    let package = Package::read_with_resources(
+        manifest.ok_or(INVALID)?,
+        |manifest| {
+            if Some(manifest.main) != script_entry {
+                return Err(INVALID);
+            }
+            source.ok_or(INVALID)
+        },
+        |resources| {
+            for part in resources.layout().packs() {
+                let (mut entry, name, size) = next()?;
+                if name != part.name || size != part.bytes {
+                    return Err(INVALID);
+                }
+                resources.receive(&name, size, |chunk| {
+                    entry.read_exact(chunk).map_err(|_| INVALID)
+                })?;
+            }
+            Ok(())
+        },
+        check,
+    )?;
+    if entries.next().is_some() {
+        return Err(INVALID);
     }
     // tar stops at its first zero block (or EOF). Count that block and check
     // the rest of the padding while driving gzip through its CRC and trailer.
     let mut reader = archive.into_inner();
-    let mut chunk = [0; CHUNK_BYTES];
+    let mut chunk = [0; 4096];
     loop {
         check()?;
         let count = reader.read(&mut chunk).map_err(|_| INVALID)?;
-        if reader.limit() == 0 {
+        if reader.limit() == 0 || (max + 1 - reader.limit()).saturating_sub(end) > MAX_PADDING {
             return Err(TOO_LARGE);
         }
         if chunk[..count].iter().any(|byte| *byte != 0) {
@@ -187,19 +197,16 @@ fn archive_files(
     let expanded = max + 1 - reader.limit();
     if !expanded.is_multiple_of(512)
         || expanded < end + 1024
-        || !reader.into_inner().into_inner().is_empty()
+        || !reader
+            .into_inner()
+            .into_inner()
+            .fill_buf()
+            .map_err(|_| INVALID)?
+            .is_empty()
     {
         return Err(INVALID);
     }
-    let text = |bytes: Option<Vec<u8>>| {
-        String::from_utf8(bytes.ok_or(INVALID)?).map_err(|_| "package_encoding")
-    };
-    Ok((
-        text(manifest)?,
-        script_entry.ok_or(INVALID)?,
-        text(source)?,
-        resources.unwrap_or_default(),
-    ))
+    Ok(package)
 }
 
 #[cfg(test)]

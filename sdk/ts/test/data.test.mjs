@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { DataValidationError, createDataRequest, parseDataResult, parseStorageAction } from "../dist/ekdys-sdk.js";
+import { DataValidationError, storage } from "../dist/ekdys-sdk.js";
 
-const action = (value) => parseStorageAction(JSON.stringify(value));
-const result = (value) => parseDataResult(JSON.stringify(value));
+const action = (value) => storage.parseAction(JSON.stringify(value));
+const result = (value) => storage.parseResult(JSON.stringify(value));
 const read = (id, revision = null, value = null) => ({
   version: 1, kind: "data_result", id, status: "read", operation: "read", revision, value,
 });
@@ -16,11 +16,22 @@ const failure = (id, status, code) => ({ version: 1, kind: "data_result", id, st
 
 test("data requests snapshot the named selection without invoking accessors", () => {
   const selection = { id: 1, revision: 7, inputRevision: 3, action: "record", value: "one" };
-  const wire = createDataRequest(selection);
+  const wire = storage.request(selection);
   selection.value = "two";
   assert.equal(JSON.parse(wire).value, "one");
-  assert.throws(() => createDataRequest({ ...selection, source: "subject:other" }), DataValidationError);
-  assert.throws(() => createDataRequest({ ...selection, get value() { assert.fail("getter ran"); } }), DataValidationError);
+  assert.throws(() => storage.request({ ...selection, source: "subject:other" }), DataValidationError);
+  assert.throws(() => storage.request({ ...selection, get value() { assert.fail("getter ran"); } }), DataValidationError);
+});
+
+test("transfers reject changing receipt fields before delivery", async () => {
+  let reads = 0;
+  const exchange = async () => ({
+    id: 1,
+    get receipt() { reads++; return "private data"; },
+  });
+  await assert.rejects(storage.download(exchange), { code: "invalid_data_result" });
+  await assert.rejects(storage.upload(exchange, new Uint8Array(1)), { code: "invalid_upload_result" });
+  assert.equal(reads, 0);
 });
 
 test("transform selects one record and bounds its private projection", () => {
@@ -65,7 +76,7 @@ test("temporary actions and receipts keep the authenticated subject outside plug
 });
 
 test("SDK preserves exact CAS revisions through missing, create, update and conflict receipts", () => {
-  const firstRead = JSON.parse(createDataRequest({ id: 1, revision: 7, inputRevision: 3, action: "record", value: '{"operation":"read"}' }));
+  const firstRead = JSON.parse(storage.request({ id: 1, revision: 7, inputRevision: 3, action: "record", value: '{"operation":"read"}' }));
   assert.deepEqual(firstRead, {
     version: 1, kind: "data", id: 1, revision: 7, inputRevision: 3,
     action: "record", value: '{"operation":"read"}',
@@ -108,34 +119,34 @@ test("unknown writes remain distinct from rejection and cannot masquerade as a c
   assert.throws(() => result(failure(0, "unknown", "permission_denied")), DataValidationError);
   assert.throws(() => result({ version: 1, kind: "result", id: 2, status: "accepted", code: "memory_accepted", revision: 7 }),
     DataValidationError);
-  assert.throws(() => parseDataResult(""), DataValidationError);
-  assert.throws(() => parseDataResult(JSON.stringify(committed(2, "1")).slice(0, -1)), DataValidationError);
+  assert.throws(() => storage.parseResult(""), DataValidationError);
+  assert.throws(() => storage.parseResult(JSON.stringify(committed(2, "1")).slice(0, -1)), DataValidationError);
   assert.deepEqual(result(read(3, "1", "explicit reconciliation")), read(3, "1", "explicit reconciliation"));
 });
 
 test("requests retain snapshot tokens, bounded Unicode and unused positive IDs without granting authority", () => {
   const exact = "🙂".repeat(128);
-  const request = JSON.parse(createDataRequest({ id: Number.MAX_SAFE_INTEGER, revision: Number.MAX_SAFE_INTEGER, inputRevision: 1, action: "a".repeat(32), value: exact }));
+  const request = JSON.parse(storage.request({ id: Number.MAX_SAFE_INTEGER, revision: Number.MAX_SAFE_INTEGER, inputRevision: 1, action: "a".repeat(32), value: exact }));
   assert.equal(Buffer.byteLength(request.value), 512);
   assert.equal(request.id, Number.MAX_SAFE_INTEGER);
   assert.equal(request.inputRevision, 1);
-  assert.deepEqual(JSON.parse(createDataRequest({ id: 2, revision: 4, inputRevision: 3, action: "record", value: "" })), {
+  assert.deepEqual(JSON.parse(storage.request({ id: 2, revision: 4, inputRevision: 3, action: "record", value: "" })), {
     version: 1, kind: "data", id: 2, revision: 4, inputRevision: 3, action: "record", value: "",
   });
   for (const id of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "1", null]) {
-    assert.throws(() => createDataRequest({ id, revision: 4, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
-    assert.throws(() => createDataRequest({ id: 1, revision: id, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
-    assert.throws(() => createDataRequest({ id: 1, revision: 4, inputRevision: id, action: "record", value: "read" }), DataValidationError);
+    assert.throws(() => storage.request({ id, revision: 4, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
+    assert.throws(() => storage.request({ id: 1, revision: id, inputRevision: 3, action: "record", value: "read" }), DataValidationError);
+    assert.throws(() => storage.request({ id: 1, revision: 4, inputRevision: id, action: "record", value: "read" }), DataValidationError);
   }
   for (const value of [exact + "x", "\ud800", "\udc00", "secret\ntext", "x\u0085y", 1]) {
-    assert.throws(() => createDataRequest({ id: 3, revision: 4, inputRevision: 3, action: "record", value }), DataValidationError);
+    assert.throws(() => storage.request({ id: 3, revision: 4, inputRevision: 3, action: "record", value }), DataValidationError);
   }
   for (const name of ["", "Record", "with.dot", "a".repeat(33)]) {
-    assert.throws(() => createDataRequest({ id: 3, revision: 4, inputRevision: 3, action: name, value: "read" }), DataValidationError);
+    assert.throws(() => storage.request({ id: 3, revision: 4, inputRevision: 3, action: name, value: "read" }), DataValidationError);
   }
   // Builders keep no request counter or replay queue. A new connection must
   // obtain its own host snapshot/floor rather than infer approval from this call.
-  assert.equal(JSON.parse(createDataRequest({ id: 4, revision: 4, inputRevision: 3, action: "record", value: "fresh operation" })).id, 4);
+  assert.equal(JSON.parse(storage.request({ id: 4, revision: 4, inputRevision: 3, action: "record", value: "fresh operation" })).id, 4);
 });
 
 test("record and body limits preserve exact empty, Unicode and escaped contents after boundary rejection", () => {
@@ -173,14 +184,14 @@ test("strict storage and data envelopes reject extra, missing, duplicate and mis
     { ...failure(1, "rejected", "permission_denied"), record: "subject:alice" },
     failure(1, "rejected", "private diagnostic text"),
   ]) assert.throws(() => result(candidate), DataValidationError);
-  for (const parser of [parseStorageAction, parseDataResult]) {
+  for (const parser of [storage.parseAction, storage.parseResult]) {
     assert.throws(() => parser("null"), DataValidationError);
     assert.throws(() => parser("[]"), DataValidationError);
     assert.throws(() => parser(" ".repeat(24_577)), DataValidationError);
   }
-  assert.throws(() => parseStorageAction(JSON.stringify(readAction).replace('"dataVersion":1',
+  assert.throws(() => storage.parseAction(JSON.stringify(readAction).replace('"dataVersion":1',
     '"dataVersion":1,"dataVersion":1')), DataValidationError);
-  assert.throws(() => parseDataResult(JSON.stringify(read(1)).replace('"id":1', '"id":1,"id":1')),
+  assert.throws(() => storage.parseResult(JSON.stringify(read(1)).replace('"id":1', '"id":1,"id":1')),
     DataValidationError);
   assert.deepEqual(action(readAction), readAction);
 });

@@ -13,6 +13,7 @@ final class DesktopPlatform {
     this.suspensionCancelled,
     this.onRestoreAction,
     this.onHidden,
+    this.onAvailabilityChanged,
   });
 
   static const _channel = MethodChannel('app.ekdys/desktop');
@@ -22,8 +23,10 @@ final class DesktopPlatform {
   final VoidCallback? suspensionCancelled;
   final Future<void> Function(String, (String, String)?)? onRestoreAction;
   final VoidCallback? onHidden;
+  final VoidCallback? onAvailabilityChanged;
   bool _bound = false;
   bool _available = false;
+  int _connectionRevision = 0;
   Future<void>? _configuration;
   Map<String, Object?>? _pendingMenu;
   Future<void>? _closing;
@@ -31,6 +34,12 @@ final class DesktopPlatform {
   TargetPlatform get platform => defaultTargetPlatform;
   bool get current => _closing == null && _callbacks.owns(this);
   bool get available => current && _available;
+
+  void _setAvailable(bool next) {
+    if (!current || next == _available) return;
+    _available = next;
+    onAvailabilityChanged?.call();
+  }
 
   void configure(Map<String, Object?> menu) {
     if (_closing != null) return;
@@ -48,14 +57,10 @@ final class DesktopPlatform {
       while (current && _pendingMenu != null) {
         final menu = _pendingMenu;
         _pendingMenu = null;
-        try {
-          _available =
-              await _channel.invokeMethod<Object>('configure', menu) == true;
-        } on MissingPluginException {
-          _available = false;
-        } on PlatformException {
-          _available = false;
-        }
+        final revision = _connectionRevision;
+        final result = await _channel.probe<bool>('configure', menu);
+        // A panel can disconnect while the last menu reply is in flight.
+        if (revision == _connectionRevision) _setAvailable(result == true);
       }
     } finally {
       _configuration = null;
@@ -65,6 +70,13 @@ final class DesktopPlatform {
   Future<Object?> _handle(MethodCall call) async {
     if (!current) return null;
     switch (call) {
+      case MethodCall(
+        method: 'trayAvailabilityChanged',
+        arguments: final bool connected,
+      ):
+        ++_connectionRevision;
+        _setAvailable(connected);
+        return null;
       case MethodCall(method: 'action', arguments: final String action):
         await onAction(action);
         return null;
@@ -99,7 +111,12 @@ final class DesktopPlatform {
     throw MissingPluginException();
   }
 
-  Future<void> show() => _channel.invokeMethod<void>('show');
+  Future<bool> show() async {
+    final revision = _connectionRevision;
+    await _channel.invokeMethod<void>('show');
+    return available && revision == _connectionRevision;
+  }
+
   Future<void> quit() => _channel.invokeMethod<void>('quit');
 
   Future<void> close() => _closing ??= _close();

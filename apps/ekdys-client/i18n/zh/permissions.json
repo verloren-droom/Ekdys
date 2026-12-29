@@ -27,6 +27,8 @@
   "permission": "插件权限",
   "permissionClientAccountInvoke": "使用已登录的账号",
   "permissionClientAccountInvokeDescription": "以你登录的账号向所选服务器发送插件请求，并将服务器的回复交给插件。",
+  "permissionClientBackgroundRun": "允许后台运行",
+  "permissionClientBackgroundRunDescription": "在服务器允许时，插件可在应用收起到托盘后继续同步。显示系统通知需另行授权。",
   "permissionClientBluetoothScan": "检测附近蓝牙广播",
   "permissionClientBluetoothScanDescription": "仅检查本次扫描能否发现低功耗蓝牙广播。插件只会收到“有”或“无”。",
   "permissionClientCameraCapture": "拍一张照片",

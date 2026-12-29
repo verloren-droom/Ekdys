@@ -41,8 +41,9 @@ pub struct ExecutionReport {
     pub spawn_started_us: Option<u64>,
     /// The spawn call returned, including when it failed; not worker readiness.
     pub spawn_finished_us: Option<u64>,
-    /// The complete request was written and write-half shutdown succeeded.
+    /// Initial request written. Resource or interaction replies can still follow.
     pub request_finished_us: Option<u64>,
+    /// Initial bytes of intermediate requests are discarded with those frames.
     pub response_first_byte_us: Option<u64>,
     /// The declared frame length was first received exactly, before validation.
     pub response_complete_us: Option<u64>,

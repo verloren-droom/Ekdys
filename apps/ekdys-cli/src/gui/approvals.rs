@@ -1,16 +1,17 @@
 //! Local decisions, with an independently held key and current ciphertext hash.
 use ekdys_core::{
-    Capability, JsonObject,
+    Capability, JsonObject, MAX_JSON_BYTES,
     encoding::{decode_hex, encode_hex, parse_hex},
 };
 use ekdys_executor::local_channel::LocalChannel;
 use ekdys_private::{
-    envelope::ConfidentialKey,
+    envelope::{ConfidentialKey, OVERHEAD_BYTES, SALT_BYTES},
     publication::{Policy, ReadFailure, Target},
 };
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     io::{Read, Write},
     os::fd::BorrowedFd,
     path::{Path, PathBuf},
@@ -19,14 +20,25 @@ use std::{
 use zeroize::Zeroizing;
 
 const DOMAIN: &[u8] = b"Ekdys CLI plugin approval decisions\0\x01";
-const PLAIN_BYTES: usize = 16384;
-const RECORD_BYTES: usize = (PLAIN_BYTES + 48) * 2;
-const MAX_DECISIONS: usize = 64;
+// The file length reveals only the page count. The host's JSON budget
+// includes the length prefix and bounds reads before authentication.
+const PAGE_BYTES: usize = 16 * 1024;
+const LENGTH_BYTES: usize = size_of::<u32>();
+const MAX_PLAIN_BYTES: usize = MAX_JSON_BYTES / PAGE_BYTES * PAGE_BYTES;
+const MAX_RECORD_CHARS: usize = (MAX_PLAIN_BYTES + OVERHEAD_BYTES) * 2;
+const LIMIT: &str = "gui_permission_state_limit";
 const ERROR: &str = "gui_permission_state_unavailable";
 const INVALID: &str = "gui_permission_state_invalid";
 
 #[derive(Clone, Copy)]
 struct PrivateRecord;
+
+fn valid_record_size(chars: usize) -> bool {
+    let overhead = OVERHEAD_BYTES * 2;
+    (overhead + 2 * PAGE_BYTES..=MAX_RECORD_CHARS).contains(&chars)
+        && (chars - overhead).is_multiple_of(2 * PAGE_BYTES)
+}
+
 impl Policy for PrivateRecord {
     fn invalid_target(self) -> &'static str {
         INVALID
@@ -54,10 +66,10 @@ impl Policy for PrivateRecord {
         }
     }
     fn max_bytes(self) -> usize {
-        RECORD_BYTES
+        MAX_RECORD_CHARS
     }
     fn validate_write(self, bytes: &[u8]) -> Result<(), &'static str> {
-        if bytes.len() != RECORD_BYTES {
+        if !valid_record_size(bytes.len()) {
             return Err(INVALID);
         }
         Ok(())
@@ -73,12 +85,61 @@ struct Decision {
     capabilities: Vec<Capability>,
 }
 
+fn valid_selection(account: Option<&str>, capabilities: &[Capability]) -> bool {
+    account.is_none_or(|value| parse_hex::<32>(value).is_some())
+        && !capabilities.is_empty()
+        && capabilities
+            .iter()
+            .enumerate()
+            .all(|(i, capability)| !capabilities[..i].contains(capability))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     version: u8,
     #[serde(deserialize_with = "ekdys_core::deserialize_objects")]
     decisions: Vec<Decision>,
+}
+
+impl Record {
+    fn decode(body: &[u8]) -> Result<Self, &'static str> {
+        let (length, payload) = body.split_first_chunk::<LENGTH_BYTES>().ok_or(INVALID)?;
+        let length = u32::from_be_bytes(*length) as usize;
+        let (json, padding) = payload.split_at_checked(length).ok_or(INVALID)?;
+        if padding.len() >= PAGE_BYTES || padding.iter().any(|byte| *byte != 0) {
+            return Err(INVALID);
+        }
+        let JsonObject(record) =
+            serde_json::from_slice::<JsonObject<Self>>(json).map_err(|_| INVALID)?;
+        let mut seen = HashSet::with_capacity(record.decisions.len());
+        if record.version != 1
+            || record.decisions.iter().any(|decision| {
+                parse_hex::<32>(&decision.package).is_none()
+                    || !valid_selection(decision.account.as_deref(), &decision.capabilities)
+                    || !seen.insert((&decision.package, &decision.account))
+            })
+        {
+            return Err(INVALID);
+        }
+        Ok(record)
+    }
+
+    fn seal(&self, key: &ConfidentialKey, profile: &[u8; 32]) -> Result<String, &'static str> {
+        // A fixed scratch allocation avoids reallocating and abandoning plaintext.
+        // Commit only the pages occupied by this revision, even after revocation.
+        let mut envelope = Zeroizing::new(vec![0; MAX_PLAIN_BYTES + OVERHEAD_BYTES]);
+        let plain = &mut envelope[SALT_BYTES..SALT_BYTES + MAX_PLAIN_BYTES];
+        let mut output = &mut plain[LENGTH_BYTES..];
+        serde_json::to_writer(&mut output, self)
+            .map_err(|error| if error.is_io() { LIMIT } else { INVALID })?;
+        let used = MAX_PLAIN_BYTES - output.len();
+        plain[..LENGTH_BYTES].copy_from_slice(&((used - LENGTH_BYTES) as u32).to_be_bytes());
+        let record = &mut envelope[..used.next_multiple_of(PAGE_BYTES) + OVERHEAD_BYTES];
+        key.seal_record(DOMAIN, profile, record)
+            .map_err(|_| INVALID)?;
+        Ok(encode_hex(record))
+    }
 }
 
 pub(super) struct Store<'a> {
@@ -120,51 +181,14 @@ impl<'a> Store<'a> {
             decisions: Vec::new(),
         };
         if let Some(source) = store.current()? {
-            let mut ciphertext = vec![0; source.len() / 2];
-            decode_hex(&source, &mut ciphertext).ok_or(INVALID)?;
-            let mut scratch = Zeroizing::new(vec![0; PLAIN_BYTES + 16]);
+            let mut envelope = Zeroizing::new(vec![0; source.len() / 2]);
+            decode_hex(&source, &mut envelope).ok_or(INVALID)?;
+            drop(source);
             let body = store
                 .key
-                .open_payload(DOMAIN, &profile, &ciphertext, &mut scratch)
+                .open_record(DOMAIN, &profile, &mut envelope)
                 .map_err(|_| INVALID)?;
-            let (length, payload) = body.split_first_chunk::<4>().ok_or(INVALID)?;
-            let length = u32::from_be_bytes(*length) as usize;
-            let (json, padding) = payload.split_at_checked(length).ok_or(INVALID)?;
-            if padding.iter().any(|byte| *byte != 0) {
-                return Err(INVALID);
-            }
-            let JsonObject(record) =
-                serde_json::from_slice::<JsonObject<Record>>(json).map_err(|_| INVALID)?;
-            if record.version != 1
-                || record.decisions.len() > MAX_DECISIONS
-                || record
-                    .decisions
-                    .iter()
-                    .enumerate()
-                    .any(|(index, decision)| {
-                        parse_hex::<32>(&decision.package).is_none()
-                            || decision
-                                .account
-                                .as_deref()
-                                .is_some_and(|value| parse_hex::<32>(value).is_none())
-                            || decision.capabilities.is_empty()
-                            || decision.capabilities.len() > 64
-                            || decision
-                                .capabilities
-                                .iter()
-                                .enumerate()
-                                .any(|(i, capability)| {
-                                    decision.capabilities[..i].contains(capability)
-                                })
-                            || record.decisions[..index].iter().any(|other| {
-                                other.package == decision.package
-                                    && other.account == decision.account
-                            })
-                    })
-            {
-                return Err(INVALID);
-            }
-            store.decisions = record.decisions;
+            store.decisions = Record::decode(body)?.decisions;
         }
         Ok(store)
     }
@@ -177,7 +201,7 @@ impl<'a> Store<'a> {
             return Ok(None);
         }
         let (_, bytes) = self.target.read()?;
-        if bytes.len() != RECORD_BYTES || sha256(bytes.as_bytes()) != self.expected {
+        if !valid_record_size(bytes.len()) || sha256(bytes.as_bytes()) != self.expected {
             return Err("gui_permission_state_changed");
         }
         Ok(Some(bytes))
@@ -205,8 +229,8 @@ impl<'a> Store<'a> {
             return Ok(());
         }
         if !capabilities.is_empty() {
-            if decisions.len() == MAX_DECISIONS {
-                return Err("gui_permission_state_limit");
+            if !valid_selection(account, capabilities) {
+                return Err(INVALID);
             }
             decisions.push(Decision {
                 package,
@@ -219,7 +243,7 @@ impl<'a> Store<'a> {
 
     fn revoke_packages(&mut self, packages: &[[u8; 32]]) -> Result<(), &'static str> {
         let existing = self.current()?.is_some();
-        let hashes: Vec<_> = packages.iter().map(|package| encode_hex(package)).collect();
+        let hashes: HashSet<_> = packages.iter().map(|package| encode_hex(package)).collect();
         let mut remaining = self.decisions.clone();
         remaining.retain(|entry| !hashes.contains(&entry.package));
         if remaining.len() == self.decisions.len() {
@@ -233,18 +257,7 @@ impl<'a> Store<'a> {
             version: 1,
             decisions,
         };
-        let body = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| INVALID)?);
-        if body.len() > PLAIN_BYTES - 4 {
-            return Err("gui_permission_state_limit");
-        }
-        let mut plain = Zeroizing::new(vec![0; PLAIN_BYTES]);
-        plain[..4].copy_from_slice(&(body.len() as u32).to_be_bytes());
-        plain[4..4 + body.len()].copy_from_slice(&body);
-        let mut sealed = vec![0; PLAIN_BYTES + 48];
-        self.key
-            .seal_payload(DOMAIN, &self.profile, &mut plain, &mut sealed)
-            .map_err(|_| INVALID)?;
-        let sealed = encode_hex(&sealed);
+        let sealed = record.seal(&self.key, &self.profile)?;
         let candidate = sha256(sealed.as_bytes());
         self.keeper.deadline = Instant::now() + Duration::from_secs(2);
         self.keeper
@@ -294,6 +307,22 @@ pub struct SharedDecisions<'a> {
 }
 
 impl super::account::Decisions for SharedDecisions<'_> {
+    fn for_account(&self, scope: &str) -> Result<super::account::Selections, &'static str> {
+        self.with(|store| {
+            store
+                .decisions
+                .drain(..)
+                .filter(|decision| decision.account.as_deref() == Some(scope))
+                .map(|decision| {
+                    Ok((
+                        parse_hex(&decision.package).ok_or(INVALID)?,
+                        decision.capabilities,
+                    ))
+                })
+                .collect()
+        })
+    }
+
     fn get(
         &self,
         package: &[u8; 32],
@@ -375,98 +404,4 @@ impl<'a> SharedDecisions<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ring::rand::{SecureRandom, SystemRandom};
-    use std::{
-        fs,
-        os::{fd::AsFd, unix::net::UnixStream},
-        sync::Mutex,
-    };
-
-    // Two independent CLI channels share the platform's current selection.
-    // Capture it while the writer still holds the record lock.
-    fn supervise(mut peer: UnixStream, current: &Mutex<[u8; 32]>) {
-        let mut command = [0];
-        while peer.read_exact(&mut command).is_ok() {
-            match command[0] {
-                0 => {
-                    peer.write_all(&[9; 32]).unwrap();
-                    peer.write_all(&[7; 32]).unwrap();
-                    peer.write_all(&*current.lock().unwrap()).unwrap();
-                }
-                1 => {
-                    let mut digest = [0; 32];
-                    peer.read_exact(&mut digest).unwrap();
-                    *current.lock().unwrap() = digest;
-                    peer.write_all(&digest).unwrap();
-                }
-                2 => {
-                    let mut receipt = [0; 32];
-                    peer.read_exact(&mut receipt).unwrap();
-                }
-                other => panic!("unexpected custody command {other}"),
-            }
-        }
-    }
-
-    #[test]
-    fn local_and_signed_in_workspaces_share_storage_but_not_decisions() {
-        let mut nonce = [0; 16];
-        SystemRandom::new().fill(&mut nonce).unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("ekdys-approval-test-{}", encode_hex(&nonce)));
-        let digest = [1; 32];
-        let a = encode_hex(&[2; 32]);
-        let b = encode_hex(&[3; 32]);
-        let current = Mutex::new([0; 32]);
-        std::thread::scope(|threads| {
-            let (first, peer) = UnixStream::pair().unwrap();
-            threads.spawn(|| supervise(peer, &current));
-            let (second, peer) = UnixStream::pair().unwrap();
-            threads.spawn(|| supervise(peer, &current));
-            let local = SharedDecisions::new(&directory, first.as_fd()).unwrap();
-            let signed_in = SharedDecisions::new(&directory, second.as_fd()).unwrap();
-
-            local.update(&digest, &[Capability::Echo]).unwrap();
-            signed_in
-                .update_scoped(&digest, &[Capability::Status], Some(&a))
-                .unwrap();
-            assert_eq!(signed_in.get_scoped(&digest, Some(&b)).unwrap(), None);
-            signed_in
-                .update_scoped(&digest, &[Capability::AccountInvoke], Some(&b))
-                .unwrap();
-            local.update(&digest, &[]).unwrap();
-            assert_eq!(local.get(&digest).unwrap(), None);
-            assert_eq!(
-                local.get_scoped(&digest, Some(&a)).unwrap(),
-                Some(vec![Capability::Status])
-            );
-            signed_in.update_scoped(&digest, &[], Some(&a)).unwrap();
-            assert_eq!(local.get_scoped(&digest, Some(&a)).unwrap(), None);
-            assert_eq!(
-                local.get_scoped(&digest, Some(&b)).unwrap(),
-                Some(vec![Capability::AccountInvoke])
-            );
-            let replacement = [4; 32];
-            let unrelated = [5; 32];
-            for package in [digest, replacement, unrelated] {
-                local.update(&package, &[Capability::Echo]).unwrap();
-                for account in [&a, &b] {
-                    signed_in
-                        .update_scoped(&package, &[Capability::Status], Some(account))
-                        .unwrap();
-                }
-            }
-            local.revoke_packages(&[digest, replacement]).unwrap();
-            let reopened = SharedDecisions::new(&directory, second.as_fd()).unwrap();
-            for account in [None, Some(a.as_str()), Some(b.as_str())] {
-                for package in [digest, replacement] {
-                    assert_eq!(reopened.get_scoped(&package, account).unwrap(), None);
-                }
-                assert!(reopened.get_scoped(&unrelated, account).unwrap().is_some());
-            }
-        });
-        fs::remove_dir_all(directory).unwrap();
-    }
-}
+mod tests;

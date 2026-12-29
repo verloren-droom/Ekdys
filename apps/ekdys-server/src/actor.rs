@@ -167,7 +167,8 @@ fn reply_backpressured(client: Option<&Client>, connection: u64, deadline: Insta
     };
     // One response plus a possible snapshot is the maximum targeted output.
     // Only this actor produces these frames; a consumer can only free slots.
-    match client.outbound.wait_for_capacity(2, Duration::ZERO) {
+    let required = ekdys_peer::account::management::RuntimePolicy::MIN_OUTBOUND_QUEUE as usize;
+    match client.outbound.wait_for_capacity(required, Duration::ZERO) {
         Ok(()) => false,
         Err(mpsc::TrySendError::Disconnected(())) => {
             client.close.store(true, Ordering::Release);
@@ -183,7 +184,7 @@ fn reply_backpressured(client: Option<&Client>, connection: u64, deadline: Insta
             }
             let _ = client
                 .outbound
-                .wait_for_capacity(2, remaining.min(Duration::from_millis(5)));
+                .wait_for_capacity(required, remaining.min(ACTIVE_CHECK));
             // Always return to the actor's management and cancellation checks
             // after a wait. Neither its one blocked command nor its deadline changes.
             true
@@ -392,6 +393,8 @@ fn finish_selection_flight(
 pub struct Application {
     pub engine: Engine,
     #[cfg(all(feature = "sqlcipher", unix))]
+    pub selection_workers: std::num::NonZeroU32,
+    #[cfg(all(feature = "sqlcipher", unix))]
     pub accounts: Option<crate::accounts::users::ApplicationAccounts>,
     #[cfg(feature = "media")]
     pub media: Option<crate::accounts::users::PluginMediaEndpoint>,
@@ -400,6 +403,8 @@ impl From<Engine> for Application {
     fn from(engine: Engine) -> Self {
         Self {
             engine,
+            #[cfg(all(feature = "sqlcipher", unix))]
+            selection_workers: crate::net::RuntimeLimits::default().selection_workers,
             #[cfg(all(feature = "sqlcipher", unix))]
             accounts: None,
             #[cfg(feature = "media")]
@@ -413,6 +418,8 @@ pub fn run(
     // queue parameters must close before Engine waits for extension cleanup.
     Application {
         mut engine,
+        #[cfg(all(feature = "sqlcipher", unix))]
+        selection_workers,
         #[cfg(all(feature = "sqlcipher", unix))]
         accounts,
         #[cfg(feature = "media")]
@@ -434,9 +441,10 @@ pub fn run(
     let mut pipeline = Pipeline::default();
     let mut expiry_check = Instant::now();
     #[cfg(all(feature = "sqlcipher", unix))]
-    let mut calculations = selection_evaluation::Calculations::default();
+    let mut calculations =
+        selection_evaluation::Calculations::new(selection_workers, engine.subject_count());
     #[cfg(all(feature = "sqlcipher", unix))]
-    let mut selection_flights: VecDeque<selection_evaluation::Flight> = VecDeque::with_capacity(2);
+    let mut selection_flights: VecDeque<selection_evaluation::Flight> = VecDeque::new();
     #[cfg(all(feature = "sqlcipher", unix))]
     // At most one bounded parsed input accompanies the existing blocked owner.
     let mut blocked: Option<QueuedCommand> = None;
@@ -856,7 +864,7 @@ pub fn run(
                         connection,
                         ..
                     } if !selection_flights.is_empty() => {
-                        selection_flights.len() == 2
+                        selection_flights.len() >= calculations.limit()
                             || selection_flights
                                 .iter()
                                 .any(|flight| flight.subject == *subject)

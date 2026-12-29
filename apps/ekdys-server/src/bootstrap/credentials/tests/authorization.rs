@@ -136,3 +136,28 @@ fn authorization_update_keeps_administrator_and_stable_subjects_without_changing
     let valid = AuthorizationPolicy::from_value(json!([])).unwrap();
     assert_eq!(valid.allowed_capabilities(&package), Ok(&[][..]));
 }
+
+#[test]
+fn authorization_updates_require_the_complete_roster_in_any_order() {
+    let payload = configuration([
+        ("subject:a", HASHES[0]),
+        ("subject:b", HASHES[1]),
+        ("subject:c", &encode_hex(&credential_hash(&"3".repeat(64)))),
+    ]);
+    let (raw, trust) = signed_payload(&TEST_SEED, &payload);
+    let load = || BootstrapConfiguration::from_json(&raw, &trust).unwrap();
+    let (_, administrator, policy) = load().into_parts();
+    let update = |ids: &[&str]| {
+        let current = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        load().into_authorization_update(&administrator, &current)
+    };
+    assert_eq!(update(&["subject:c", "subject:a", "subject:b"]), Ok(policy));
+    for invalid in [
+        &["subject:a", "subject:b"][..],
+        &["subject:a", "subject:b", "subject:c", "subject:d"],
+        &["subject:a", "subject:b", "subject:a"],
+        &["subject:a", "subject:b", "subject:d"],
+    ] {
+        assert_eq!(update(invalid), Err("credential_subjects_changed"));
+    }
+}

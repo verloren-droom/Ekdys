@@ -1,8 +1,5 @@
-import { attachmentPageParts, parseJsonValue, WIDGET_ATTACHMENT_PAGE_PARTS, type JsonValue, type WidgetInput } from "@ekdys/plugin-sdk";
-import {
-  MAX_ATTACHMENT_COUNT, SMALL_ATTACHMENT_BYTES, attachmentPartCount, isAttachmentPart,
-  parseAttachmentFile, parseAttachmentReference, type AttachmentFile,
-} from "../shared/attachments.js";
+import { attachments, parseJsonValue, WIDGET_ATTACHMENT_PAGE_PARTS, type JsonValue, type WidgetInput } from "@ekdys/plugin-sdk";
+import { MAX_ATTACHMENT_COUNT, parseAttachmentFile, parseAttachmentReference, parseSmallAttachmentFile, type AttachmentFile } from "../shared/attachments.js";
 import { MAX_MESSAGES } from "../shared/limits.js";
 
 export const sendAttachment = "send-attachment";
@@ -46,14 +43,14 @@ export function attachmentAction(
     const page = match[3] !== undefined;
     if (page && part % WIDGET_ATTACHMENT_PAGE_PARTS !== 0) return null;
     const attachment = attachmentFor(id);
-    if (!attachment || !Number.isSafeInteger(part) || part >= attachmentPartCount(attachment.bytes)) return null;
+    if (!attachment || !Number.isSafeInteger(part) || part >= attachments.partCount(attachment.bytes)) return null;
     if (result === undefined) {
       return { ...request("attachment_read", { sequence: Number(id.slice(1)), slot: attachment.slot, part, ...(page ? { page } : {}) }),
         ...(input.account?.readAttachmentPart ? { readPart: part } : {}) };
     }
     const data = body?.data;
     if (result.status !== "read" || body?.part !== part || typeof data !== "string") return null;
-    if (page ? !attachmentPageParts(data, attachment.bytes, part) : !isAttachmentPart(data, attachment.bytes, part)) return null;
+    if (page ? !attachments.splitPage(data, { bytes: attachment.bytes, part }) : !attachments.isPart(data, { bytes: attachment.bytes, part })) return null;
     return { attachmentPart: data };
   }
 
@@ -86,7 +83,7 @@ export function attachmentAction(
     const [, , index, part] = command;
     if (command.length !== 4 || !files || typeof index !== "number" || !Number.isInteger(index) ||
         !files[index] || typeof part !== "number" || !Number.isSafeInteger(part) ||
-        part < 0 || part >= attachmentPartCount(files[index]!.bytes)) return null;
+        part < 0 || part >= attachments.partCount(files[index]!.bytes)) return null;
     if (result === undefined) return request("attachment_renew", { slot, token, index, part, ...(draft.pageParts ? { pageParts: draft.pageParts } : {}) });
     return body?.status === "renewed" ? { upload: draft } : null;
   }
@@ -97,8 +94,8 @@ export function attachmentAction(
     const file = files[index];
     const page = operation === "write-page";
     if (page !== (draft.pageParts === 8) || !file || typeof data !== "string" ||
-        !(page ? attachmentPageParts(data, file.bytes, part) : isAttachmentPart(data, file.bytes, part))) return null;
-    const preceding = part === 0 && index > 0 ? attachmentPartCount(files[index - 1]!.bytes) - 1 : undefined;
+        !(page ? attachments.splitPage(data, { bytes: file.bytes, part }) : attachments.isPart(data, { bytes: file.bytes, part }))) return null;
+    const preceding = part === 0 && index > 0 ? attachments.partCount(files[index - 1]!.bytes) - 1 : undefined;
     if (command.length !== (preceding === undefined ? 5 : 6) || previous !== preceding) return null;
     if (result === undefined) return stage("attachment_write_part", { slot, token, index, part, data, ...(page ? { page: true } : {}), ...(previous === undefined ? {} : { previous }) }, index, part);
     return body?.status === "staged" && body.index === index && body.part === part ? { upload: draft } : null;
@@ -106,11 +103,10 @@ export function attachmentAction(
   if (operation === "append") {
     const [, , index, part, bytes, data, sha256, name] = command;
     if (bytes === undefined || sha256 === undefined) return null;
-    const file = parseAttachmentFile({ bytes, sha256, ...(name === undefined ? {} : { name }) });
-    if (files !== undefined || command.length !== (name === undefined ? 7 : 8) ||
-        !file || file.bytes > SMALL_ATTACHMENT_BYTES ||
+    const file = parseSmallAttachmentFile({ bytes, sha256, ...(name === undefined ? {} : { name }) });
+    if (!file || files !== undefined || command.length !== (name === undefined ? 7 : 8) ||
         typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= count ||
-        typeof part !== "number" || !isAttachmentPart(data, file.bytes, part)) return null;
+        typeof part !== "number" || !attachments.isPart(data, { bytes: file.bytes, part })) return null;
     if (result === undefined) return stage("attachment_append", { slot, token, count, index, part, ...file, data }, index, part);
     return body?.status === "staged" && body.index === index && body.part === part ? { upload: draft } : null;
   }
@@ -122,7 +118,7 @@ export function attachmentAction(
   if (operation === "send") {
     if (result === undefined) return files === undefined
       ? request("attachment_send", { slot, token, count })
-      : request("attachment_publish", { slot, token, ...(draft.pageParts ? { pageParts: draft.pageParts } : {}), index: count - 1, part: attachmentPartCount(files[count - 1]!.bytes) - 1 });
+      : request("attachment_publish", { slot, token, ...(draft.pageParts ? { pageParts: draft.pageParts } : {}), index: count - 1, part: attachments.partCount(files[count - 1]!.bytes) - 1 });
     if (body?.status !== "sent" || !Array.isArray(body.receipts) || body.receipts.length !== count) return null;
     let previousSequence = 0;
     const receipts = [];

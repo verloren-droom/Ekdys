@@ -36,7 +36,13 @@ impl PluginSessions {
         widget_id: u64,
         background: bool,
     ) -> Result<Option<Zeroizing<String>>, &'static str> {
-        if widget_id == 0 || (!self.foreground && !background) {
+        if widget_id == 0
+            || (!self.foreground && !background)
+            || (background
+                && !package.manifest().permissions.iter().any(|permission| {
+                    permission.capability == ekdys_core::Capability::BackgroundRun
+                }))
+        {
             return Ok(None);
         }
         let plugin = &package.manifest().name;
@@ -57,9 +63,6 @@ impl PluginSessions {
                 return Ok(Some(Zeroizing::new(encode_hex(&*active.lease))));
             }
             self.leases.swap_remove(index);
-            return Ok(None);
-        }
-        if self.leases.len() >= protocol::MAX_SESSIONS {
             return Ok(None);
         }
         let mut lease = Zeroizing::new([0; 32]);

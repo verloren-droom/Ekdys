@@ -113,7 +113,7 @@ impl Invocation<'_> {
             return Err(ExecutorError::Spawn);
         }
         let frame = protocol::encode_request(program, input, mode)?;
-        self.report.request_frame_bytes = frame.len() + program.resource_bytes.len();
+        self.report.request_frame_bytes = frame.len();
         self.execution.prepared_us = Some(microseconds(started.elapsed()));
         self.stage = Stage::Spawn;
         self.report.stage = DeadlineStage::BeforeSpawn;
@@ -141,24 +141,22 @@ impl Invocation<'_> {
         let result = thread::scope(|scope| {
             // Windows requires the launching thread to keep servicing debug events.
             // Only the writer can block in the pipe, including during continuation.
-            let (interaction, reply) = match exchange {
-                Some(callback) => {
-                    let (tx, rx) = mpsc::sync_channel(1);
-                    (Some((callback, tx)), Some(rx))
-                }
-                None => (None, None),
+            let (sender, reply) = if interactive || !program.resources.is_empty() {
+                let (tx, rx) = mpsc::sync_channel(1);
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let dialogue = Dialogue {
+                program,
+                exchange,
+                sender,
             };
             let writer = thread::Builder::new().spawn_scoped(scope, || {
-                send_request(
-                    input,
-                    [&frame, program.resource_bytes],
-                    &written,
-                    reply,
-                    started,
-                )
+                send_request(input, &frame, &written, reply, started)
             });
             let result = if let Ok(writer) = &writer {
-                self.drive(&mut child, &mut output, &written, writer, interaction)
+                self.drive(&mut child, &mut output, &written, writer, dialogue)
             } else {
                 Err(ExecutorError::Transport)
             };
@@ -232,7 +230,7 @@ impl Invocation<'_> {
         output: &mut impl Read,
         written: &AtomicUsize,
         writer: &thread::ScopedJoinHandle<'_, Result<Duration, ExecutorError>>,
-        mut interaction: Option<Interaction<'_>>,
+        mut dialogue: Dialogue<'_, '_>,
     ) -> Result<Zeroizing<String>, ExecutorError> {
         let mut received = ResponseFrame::new();
         loop {
@@ -247,9 +245,9 @@ impl Invocation<'_> {
                 self.stage = Stage::RequestRead;
             }
             // An interaction can authorize a real operation. The complete original
-            // request, including its resources, must have gone through first.
+            // request must have gone through first.
             let progressed = if sent && !self.report.response_eof {
-                self.receive(output, &mut received, &mut interaction)?
+                self.receive(output, &mut received, &mut dialogue)?
             } else {
                 false
             };
@@ -271,7 +269,7 @@ impl Invocation<'_> {
                 }
             }
             if self.report.worker_exited && self.report.response_eof {
-                self.stage = if interaction.is_some() {
+                self.stage = if dialogue.exchange.is_some() {
                     Stage::RequestValidation
                 } else {
                     Stage::ResponseValidation
@@ -282,7 +280,7 @@ impl Invocation<'_> {
                     protocol::decode_response(received.bytes(), &mut self.execution.worker)
                         .map(Zeroizing::new);
                 self.execution.validation_finished_us = Some(microseconds(self.started.elapsed()));
-                if interaction.is_some() && result.is_ok() {
+                if dialogue.exchange.is_some() && result.is_ok() {
                     return Err(ExecutorError::Protocol);
                 }
                 return result;
@@ -294,23 +292,24 @@ impl Invocation<'_> {
         &mut self,
         output: &mut impl Read,
         received: &mut ResponseFrame,
-        interaction: &mut Option<Interaction<'_>>,
+        dialogue: &mut Dialogue<'_, '_>,
     ) -> Result<bool, ExecutorError> {
-        let read = received.read(output)?;
-        self.report.response_received = received.received();
-        self.report.response_frame_bytes = received.length();
+        let read = received.read(output, self.started, &mut self.report, self.execution)?;
         if read == Some(0) {
             self.stage = Stage::WorkerExit;
             self.report.response_eof = true;
             self.execution.response_eof_us = Some(microseconds(self.started.elapsed()));
             return Ok(true);
         }
-        if self.execution.response_complete_us.is_none()
-            && received.length() == Some(received.received())
-        {
+        if self.execution.response_complete_us.is_none() && received.complete() {
+            if let Some(data) = crate::resource::reply(dialogue.program, received.bytes()) {
+                received.reset(&mut self.report, self.execution);
+                dialogue.send(Reply::Resource(data?))?;
+                return Ok(true);
+            }
             if received.bytes().get(4) == Some(&protocol::INTERACTION) {
                 self.stage = Stage::RequestValidation;
-                let (callback, sender) = interaction.take().ok_or(ExecutorError::Protocol)?;
+                let callback = dialogue.exchange.take().ok_or(ExecutorError::Protocol)?;
                 let text = protocol::interaction_text(&received.bytes()[4..])?;
                 self.check()?;
                 let remaining = self
@@ -322,52 +321,75 @@ impl Invocation<'_> {
                 self.stage = Stage::ReplyWrite;
                 self.phase = self.deadline.min(Instant::now() + remaining);
                 self.check()?;
-                sender.send(reply).map_err(|_| ExecutorError::Transport)?;
+                dialogue.send(Reply::Interaction(reply))?;
+                if dialogue.program.resources.is_empty() {
+                    dialogue.sender = None;
+                }
                 self.stage = Stage::ResponseRead;
-                *received = ResponseFrame::new();
-                self.report.response_received = 0;
-                self.report.response_frame_bytes = None;
+                received.reset(&mut self.report, self.execution);
                 return Ok(true);
             }
+            dialogue.sender = None;
             self.stage = Stage::ResponseEof;
             self.execution.response_complete_us = Some(microseconds(self.started.elapsed()));
         }
-        self.execution.response_first_byte_us = received
-            .first_byte()
-            .map(|time| microseconds(time.duration_since(self.started)));
         Ok(read.is_some())
     }
 }
 
-type Interaction<'a> = (Exchange<'a>, mpsc::SyncSender<Zeroizing<String>>);
+struct Dialogue<'a, 'b> {
+    program: ekdys_core::PluginProgram<'a>,
+    exchange: Option<Exchange<'b>>,
+    sender: Option<mpsc::SyncSender<Reply>>,
+}
+
+enum Reply {
+    Resource(Zeroizing<Vec<u8>>),
+    Interaction(Zeroizing<String>),
+}
+
+impl Dialogue<'_, '_> {
+    fn send(&self, reply: Reply) -> Result<(), ExecutorError> {
+        self.sender
+            .as_ref()
+            .ok_or(ExecutorError::Protocol)?
+            .try_send(reply)
+            .map_err(|_| ExecutorError::Transport)
+    }
+}
 
 fn send_request(
     mut input: impl Write,
-    buffers: [&[u8]; 2],
+    mut pending: &[u8],
     written: &AtomicUsize,
-    reply: Option<mpsc::Receiver<Zeroizing<String>>>,
+    reply: Option<mpsc::Receiver<Reply>>,
     started: Instant,
 ) -> Result<Duration, ExecutorError> {
-    for mut pending in buffers {
-        while !pending.is_empty() {
-            match input.write(pending) {
-                Ok(0) => return Err(ExecutorError::WorkerExited),
-                Ok(count) => {
-                    written.fetch_add(count, Ordering::Relaxed);
-                    pending = &pending[count..];
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-                    return Err(ExecutorError::WorkerExited);
-                }
-                Err(_) => return Err(ExecutorError::Transport),
+    while !pending.is_empty() {
+        match input.write(pending) {
+            Ok(0) => return Err(ExecutorError::WorkerExited),
+            Ok(count) => {
+                written.fetch_add(count, Ordering::Relaxed);
+                pending = &pending[count..];
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                return Err(ExecutorError::WorkerExited);
+            }
+            Err(_) => return Err(ExecutorError::Transport),
+        }
+    }
+    let written_at = started.elapsed();
+    if let Some(replies) = reply {
+        for reply in replies {
+            match reply {
+                Reply::Resource(data) => input
+                    .write_all(&data)
+                    .map_err(|_| ExecutorError::Transport)?,
+                Reply::Interaction(text) => protocol::write_interaction(&mut input, &text)?,
             }
         }
     }
-    if let Some(reply) = reply {
-        let text = reply.recv().map_err(|_| ExecutorError::Cancelled)?;
-        protocol::write_interaction(&mut input, &text)?;
-    }
     drop(input);
-    Ok(started.elapsed())
+    Ok(written_at)
 }

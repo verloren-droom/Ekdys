@@ -1,5 +1,5 @@
 import { i18n } from "./i18n/messages.js";
-import { parseJsonValue, utf8Bytes, type WidgetInput, type WidgetSnapshot, type JsonValue }
+import { attachments, parseJsonValue, utf8Bytes, type WidgetInput, type WidgetFrame, type JsonValue }
   from "@ekdys/plugin-sdk";
 import { ATTACHMENT_MESSAGE, MAX_ATTACHMENT_COUNT, parseAttachmentReference, formatsFromMask } from "../shared/attachments.js";
 import { attachmentAction, readAttachment, sendAttachment } from "./attachments.js";
@@ -166,8 +166,7 @@ function window(
       const attachment = parseAttachmentReference(item.attachment);
       if (!attachment) fail();
       return { ...message, text: ATTACHMENT_MESSAGE, attachmentSlot: attachment.batchSlot ?? attachment.slot,
-        attachmentBytes: attachment.bytes, attachmentSha256: attachment.sha256,
-        ...(attachment.name === undefined ? {} : { attachmentName: attachment.name }) };
+        ...attachments.item(attachment) };
     }
     const highlights = highlightMentions(selected.key, body);
     if (item.reference === undefined) return { ...message, ...highlights, text: body };
@@ -234,7 +233,7 @@ function window(
 
 export function connected(
   input: WidgetInput,
-): WidgetSnapshot | { accountRequest: string } | { attachmentPart: string } | { attachmentStaged: true } | { actionRejected: true | "file_transfer_too_large" } {
+): WidgetFrame | { accountRequest: string } | { attachmentPart: string } | { attachmentStaged: true } | { actionRejected: true | "file_transfer_too_large" } {
   if (input.account === undefined) fail();
   const caller = sender(input.account.id);
   let state = input.state as State | null;
@@ -323,7 +322,7 @@ export function connected(
       nextPanel.details.members.filter(member => member.id !== caller)
         .map(({ id, name }) => ({ id, name }));
     const next = { ...conversation, groupPanel: nextPanel, entries, ...(members ? { members } : {}) };
-    return { widgetVersion: 1, state: next, view: groupView(nextPanel, group, caller) };
+    return { state: next, view: groupView(nextPanel, group, caller) };
   }
   const search = state?.search;
   const selectedMatch = action === selectMatch ? search?.matches.find(match => "m" + match.sequence === input.event?.value) : undefined;
@@ -342,7 +341,7 @@ export function connected(
       if (!("value" in result)) return rejected;
       page = searchPage(query, fields(parseJsonValue(result.value)));
     }
-    return { widgetVersion: 1, state: { ...state, search: page }, view: searchView(page) };
+    return { state: { ...state, search: page }, view: searchView(page) };
   }
   if (result === undefined) {
     if (syncing && (state?.search || state?.options)) return rejected;
@@ -549,8 +548,7 @@ export function appendSent(
     id, text: body, side: "outgoing", sender: accountName(receipt, caller),
     senderId: "user:" + caller, ...messageTime(sentAt),
     ...(attachment === undefined ? highlightMentions(state.selected, body) : {
-      attachmentBytes: attachment.bytes, attachmentSlot: attachment.batchSlot ?? attachment.slot, attachmentSha256: attachment.sha256,
-      ...(attachment.name === undefined ? {} : { attachmentName: attachment.name }),
+      attachmentSlot: attachment.batchSlot ?? attachment.slot, ...attachments.item(attachment),
     }),
   };
   if (original?.text != null && original.sender !== undefined && selection !== undefined) {

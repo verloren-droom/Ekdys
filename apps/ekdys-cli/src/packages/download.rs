@@ -6,8 +6,9 @@ use ekdys_core::{
     encoding::{encode_hex, parse_hex},
 };
 use ekdys_package::{
-    MAX_ARCHIVE_BYTES, MAX_SOURCE_BYTES, PLUGIN_MANIFEST_FILE, Package, source::Origin,
+    MAX_EXACT_BYTES, MAX_SOURCE_BYTES, PLUGIN_MANIFEST_FILE, Package, source::Origin,
 };
+use std::cell::Cell;
 
 const INVALID: &str = "package_source_invalid";
 
@@ -108,33 +109,46 @@ pub(crate) fn acquire_client(
     let address = resolve_public(host, control)?;
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = crate::https::configuration_with_roots(roots, None).map_err(https::error)?;
+    let request = |path, max| crate::https::Request {
+        host,
+        authority: host,
+        address,
+        port: 443,
+        path,
+        max,
+        expected: None,
+    };
     let fetch = |path: &str, max, file| {
         crate::https::get(
             crate::https::Request {
-                host,
-                authority: host,
-                address,
-                port: 443,
                 path,
-                max,
-                expected: None,
+                ..request("/", max)
             },
             &tls,
-            &Control { file, ..*control },
+            &control.download(file, 0, None),
         )
         .map_err(https::error)
     };
 
     let (package, archive_sha256) = if archive {
         control.stage(Stage::Archive)?;
-        let bytes = fetch(path, MAX_ARCHIVE_BYTES, Some(Stage::Archive))?;
+        let bytes = https::direct(
+            request(path, MAX_EXACT_BYTES),
+            &tls,
+            &control.download(Stage::Archive, 0, None),
+            None,
+        )?;
         control.stage(Stage::Verifying)?;
-        let (package, digest) = Package::load_archive_bytes(bytes, expected, &|| control.check())?;
+        let (package, digest) =
+            Package::load_archive_payload(bytes, expected, &|| control.advance())?;
         (package, Some(encode_hex(&digest)))
     } else {
         control.stage(Stage::Manifest)?;
-        let manifest = utf8(fetch(path, MAX_MANIFEST_BYTES, Some(Stage::Manifest))?)?;
+        let manifest = utf8(fetch(path, MAX_MANIFEST_BYTES, Stage::Manifest)?)?;
         let (directory, _) = public_path.rsplit_once('/').ok_or(INVALID)?;
+        // HTTPS renews the deadline during transfer. Only the subsequent
+        // resource index construction needs local progress notifications.
+        let building_index = Cell::new(false);
         let package = Package::read_with_resources(
             manifest,
             |manifest| {
@@ -145,16 +159,42 @@ pub(crate) fn acquire_client(
                 utf8(fetch(
                     &format!("{directory}/{}", manifest.main.filename()),
                     MAX_SOURCE_BYTES,
-                    Some(Stage::Source),
+                    Stage::Source,
                 )?)
             },
-            |bytes| {
+            |resources| {
                 control.stage(Stage::Resources)?;
-                fetch(
-                    &format!("{directory}/{}", ekdys_core::PLUGIN_RESOURCES_FILE),
-                    bytes,
-                    Some(Stage::Resources),
-                )
+                let total = resources.layout().total();
+                for part in resources.layout().packs() {
+                    let path = format!("{directory}/{}", part.name);
+                    let selected = control.download(Stage::Resources, part.offset, Some(total));
+                    crate::https::download(
+                        crate::https::Request {
+                            path: &path,
+                            ..request("/", part.bytes)
+                        },
+                        &tls,
+                        &selected,
+                        false,
+                        |body| {
+                            if body.length() != Some(part.bytes) {
+                                return Err("package_resources_invalid");
+                            }
+                            resources
+                                .receive(&part.name, part.bytes, |chunk| body.read_exact(chunk))
+                        },
+                    )
+                    .map_err(https::error)?;
+                }
+                building_index.set(true);
+                Ok(())
+            },
+            &|| {
+                if building_index.get() {
+                    control.advance()
+                } else {
+                    control.check()
+                }
             },
         )?;
         control.stage(Stage::Verifying)?;

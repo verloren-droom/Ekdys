@@ -1,5 +1,7 @@
-import { localizeWidget, MAX_WIDGET_ITEMS, MAX_WIDGET_LIST_VIEW_BYTES, utf8Bytes, type WidgetAction, type WidgetListItem, type WidgetNavigation,
-  type WidgetSnapshot, type WidgetText } from "@ekdys/plugin-sdk";
+import {
+  widgets, MAX_WIDGET_ITEMS, MAX_WIDGET_LIST_VIEW_BYTES, utf8Bytes, type WidgetAction, type WidgetListItem,
+  type WidgetNavigation, type WidgetFrame, type WidgetText,
+} from "@ekdys/plugin-sdk";
 import { MAX_ATTACHMENT_COUNT } from "../shared/attachments.js";
 import { MAX_TEXT_BYTES } from "../shared/limits.js";
 import { accountName } from "./account-name.js";
@@ -15,8 +17,8 @@ import { i18n, type Messages } from "./i18n/messages.js";
 
 type Text = WidgetText<Messages>;
 
-export function optionsView(state: State, target: Entry, notice?: "conversationLimit"): WidgetSnapshot {
-  const view = localizeWidget(i18n, text => {
+export function optionsView(state: State, target: Entry, notice?: "conversationLimit"): WidgetFrame {
+  const view = widgets.localize(i18n, text => {
     const actions: WidgetAction[] = [
       text.action(returnToChat, "backToConversation"),
     ];
@@ -44,7 +46,7 @@ export function optionsView(state: State, target: Entry, notice?: "conversationL
       dialog: {title: text("dialog.title", "conversationOptions"), closeAction: returnToChat, menu: true},
     };
   });
-  return {widgetVersion: 1, state, view};
+  return {state, view};
 }
 
 function navigation(state: State, toolbarActions: string[], text: Text): WidgetNavigation {
@@ -104,7 +106,7 @@ type Presentation = {
 
 // Keep cursors on the first and last visible items, including when captions,
 // quotes or escaped content leave space for fewer than the maximum row count.
-export function conversationView(state: State, options: Presentation = {}): WidgetSnapshot {
+export function conversationView(state: State, options: Presentation = {}): WidgetFrame {
   const { messages } = state;
   function render(count: number) {
     if (count === messages.length) return renderConversation(state, options);
@@ -136,10 +138,10 @@ export function conversationView(state: State, options: Presentation = {}): Widg
   }
 }
 
-function renderConversation(state: State, {notice, notify, local = false}: Presentation): WidgetSnapshot {
+function renderConversation(state: State, {notice, notify, local = false}: Presentation): WidgetFrame {
   const message = notice ?? (state.selected === null ? "chooseConversation" :
     state.messages.length === 0 ? "emptyConversation" : undefined);
-  const view = localizeWidget(i18n, text => {
+  const view = widgets.localize(i18n, text => {
     const actions: WidgetAction[] = [];
     if (notify) actions.push({
       ...text.action(notifyMessages, "newMessages"), device: "client.notification.show",
@@ -193,5 +195,5 @@ function renderConversation(state: State, {notice, notify, local = false}: Prese
       }}),
     };
   });
-  return {widgetVersion: 1, state, view};
+  return {state, view};
 }

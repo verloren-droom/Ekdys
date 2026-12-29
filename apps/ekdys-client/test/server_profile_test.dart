@@ -1,3 +1,5 @@
+import 'package:ekdys_client/plugin_package.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -343,6 +345,7 @@ class _DelayedProfileRuntime extends TestServerRuntime {
     String operation,
     Map<String, dynamic> fields, {
     List<Uint8List> body = const [],
+    PluginPayload? input,
     void Function()? beforeSend,
     void Function(PluginProgress)? onProgress,
   }) async {

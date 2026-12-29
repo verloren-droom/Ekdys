@@ -17,6 +17,7 @@ import 'plugin_logo.dart';
 import 'plugin_metadata.dart';
 import 'registration_mail_template.dart';
 import 'server_announcement.dart';
+import 'server_limits.dart';
 import 'server_plugin_selection.dart';
 
 export '../account/account_failure.dart';
@@ -189,7 +190,7 @@ final class AccountConnection extends ChangeNotifier {
   late final _history = _LoginHistory(_preferences);
   String? _submittedLoginName;
   bool _nativeBusy = false;
-  Completer<void>? _backgroundRead;
+  Completer<void>? _backgroundOperation;
   Completer<void>? _channelChange;
   SessionStorageIssue? _sessionStorageIssue;
   SessionStorageIssue? get sessionStorageIssue => _sessionStorageIssue;
@@ -638,7 +639,7 @@ final class AccountConnection extends ChangeNotifier {
     final previous = _profileStatus;
     final task = Future<bool>.microtask(() async {
       try {
-        if (_backgroundRead case final read?) await read.future;
+        if (_backgroundOperation case final read?) await read.future;
         if (_profileWrites[_preferences] case final write?) await write;
         if (check.cancelled) return false;
         await operation(_ServerProfiles(runtime, check));
@@ -786,7 +787,7 @@ final class AccountConnection extends ChangeNotifier {
       final initialAccount =
           switchTarget?._prefill ??
           await _history.prefill(selection.reference.digest);
-      if (_backgroundRead case final read?) await read.future;
+      if (_backgroundOperation case final read?) await read.future;
       if (_platform.cancelling case final cancellation?) await cancellation;
       if (_disposed || _attempt != attempt || session != previous) return false;
       final response = await _platform.request(operation, {
@@ -887,26 +888,29 @@ final class AccountConnection extends ChangeNotifier {
     }
   }
 
-  // Background reads reserve the same channel without toggling every account
-  // control. A foreground operation claims priority before waiting for the read.
+  // A foreground operation claims priority before waiting for the current
+  // automatic request. Ordinary background work skips an occupied channel.
+  Future<void>? get pendingAutomation => _backgroundOperation?.future;
+
   Future<T> _withNativeChannel<T>(
     Future<T> Function() work, {
     bool background = false,
   }) async {
     if (background) {
-      final read = _backgroundRead = Completer<void>();
+      assert(_backgroundOperation == null && !busy);
+      final pending = _backgroundOperation = Completer<void>();
       try {
         return await work();
       } finally {
-        _backgroundRead = null;
-        read.complete();
+        _backgroundOperation = null;
+        pending.complete();
       }
     }
     final attempt = _attempt;
     _nativeBusy = true;
     _changed();
     try {
-      if (_backgroundRead case final read?) await read.future;
+      if (_backgroundOperation case final read?) await read.future;
       return await work();
     } finally {
       if (_attempt == attempt) {
@@ -970,7 +974,10 @@ final class AccountConnection extends ChangeNotifier {
     required String? showing,
     required String? ack,
   }) async {
-    final value = await _announcement({'ack': ack, 'showing': showing});
+    final value = await _announcement({
+      'ack': ack,
+      'showing': showing,
+    }, automatic: true);
     return value == null ? null : AnnouncementDelivery.parse(value);
   }
 
@@ -986,17 +993,24 @@ final class AccountConnection extends ChangeNotifier {
     return value == null ? null : AnnouncementHistory.parse(value, rule);
   }
 
-  Future<Map?> _announcement(Map<String, Object?> request) async {
+  Future<Map?> _announcement(
+    Map<String, Object?> request, {
+    bool automatic = false,
+  }) async {
     final current = session;
-    if (current == null || administrator || busy) return null;
+    if (current == null ||
+        administrator ||
+        busy ||
+        (automatic && _backgroundOperation != null)) {
+      return null;
+    }
     return _withNativeChannel(() async {
       if (session != current) return null;
-      final value = await _platform.request(
-        AccountOperation.announcement,
-        request,
-      );
+      final value = await _platform
+          .request(AccountOperation.announcement, request)
+          .timeout(_nativeReplyTimeout);
       return session == current ? value : null;
-    });
+    }, background: automatic);
   }
 
   bool get hasWorkspaceSession =>
@@ -1006,62 +1020,130 @@ final class AccountConnection extends ChangeNotifier {
 
   Future<Map<String, dynamic>> workspace(
     int owner,
-    Map<String, Object?> request,
-  ) async {
+    Map<String, Object?> request, {
+    bool automatic = false,
+    VoidCallback? beforeSend,
+  }) {
     final operation = request['operation'];
     final deviceOperation =
         operation == 'presence' || operation == 'connection';
-    final waitForChannel =
-        operation == 'close' || (!deviceOperation && devices.syncing);
-    if (waitForChannel && busy && session == owner) {
+    return _workspaceChannel(
+      owner,
+      automatic: automatic,
+      waitForChannel:
+          operation == 'close' ||
+          operation == 'media_read' ||
+          request.containsKey('device') ||
+          (!deviceOperation && devices.syncing),
+      work: () => _sendWorkspace(
+        owner,
+        request,
+        deviceOperation: deviceOperation,
+        beforeSend: beforeSend,
+      ),
+    );
+  }
+
+  Future<void> releaseForeground(
+    int owner, {
+    required bool Function() needed,
+    required VoidCallback released,
+  }) async {
+    try {
+      await _workspaceChannel(
+        owner,
+        automatic: true,
+        waitForChannel: true,
+        work: () async {
+          if (!needed()) return;
+          // Settle the release before handing the channel back to a resumed
+          // action, even if the window is already visible again.
+          try {
+            final reply = await _sendWorkspace(owner, const {
+              'operation': 'release_foreground',
+            });
+            if (exactFields(reply, {'sequence', 'status'}) &&
+                reply['status'] == 'foreground_released') {
+              released();
+              return;
+            }
+          } on CliOperationError {
+            // The original account must retire an unconfirmed release.
+          }
+          await closeSession(owner);
+        },
+      );
+    } on Exception {
+      // Waiting for another operation failed before dispatch.
+      if (needed()) await closeSession(owner);
+    }
+  }
+
+  Future<T> _workspaceChannel<T>(
+    int owner, {
+    required bool automatic,
+    required bool waitForChannel,
+    required Future<T> Function() work,
+  }) async {
+    bool occupied() => busy || (automatic && _backgroundOperation != null);
+    if (waitForChannel && occupied() && session == owner) {
       final elapsed = Stopwatch()..start();
       const budget = Duration(seconds: 16);
-      while (!_disposed && busy && session == owner) {
+      while (!_disposed && occupied() && session == owner) {
         final remaining = budget - elapsed.elapsed;
         if (remaining <= Duration.zero) {
           throw TimeoutException('account_workspace_unavailable');
         }
         // Other workspaces wake together. Only the first can claim the native
         // channel; its siblings keep the original deadline for their next turn.
-        await (_channelChange ??= Completer<void>()).future.timeout(remaining);
+        final idle = busy
+            ? (_channelChange ??= Completer<void>()).future
+            : pendingAutomation!;
+        await idle.timeout(remaining);
       }
     }
-    if (_disposed ||
-        !(deviceOperation ? hasDeviceSession : hasWorkspaceSession) ||
-        session != owner ||
-        busy) {
+    if (_disposed || session != owner || occupied()) {
       throw const CliOperationError('account_workspace_unavailable');
     }
-    return _withNativeChannel(() async {
-      if (session != owner) {
-        throw const CliOperationError('account_workspace_unavailable');
+    return _withNativeChannel(work, background: automatic);
+  }
+
+  Future<Map<String, dynamic>> _sendWorkspace(
+    int owner,
+    Map<String, Object?> request, {
+    bool deviceOperation = false,
+    VoidCallback? beforeSend,
+  }) async {
+    if (session != owner ||
+        !(deviceOperation ? hasDeviceSession : hasWorkspaceSession)) {
+      throw const CliOperationError('account_workspace_unavailable');
+    }
+    final action = request['operation'] == 'action';
+    beforeSend?.call();
+    try {
+      final raw = await _platform
+          .workspace(owner, request)
+          .timeout(_nativeReplyTimeout);
+      if (_disposed || session != owner || raw == null) {
+        throw AccountFailure(
+          code: action
+              ? 'account_workspace_unknown'
+              : 'account_workspace_unavailable',
+        );
       }
-      final action = operation == 'action';
-      try {
-        final raw = await _platform
-            .workspace(owner, request)
-            .timeout(_nativeReplyTimeout);
-        if (_disposed || session != owner || raw == null) {
-          throw AccountFailure(
-            code: action
-                ? 'account_workspace_unknown'
-                : 'account_workspace_unavailable',
-          );
-        }
-        return decodeBoundedObject(raw, maxBytes: 16384, maxDepth: 12);
-      } on Exception catch (error) {
-        throw CliOperationError(switch (error) {
-          AccountFailure(
-            code: 'account_workspace_unavailable' ||
-                'account_workspace_unknown' ||
-                'gui_permission_state_unavailable',
-          ) =>
-            error.code,
-          _ when action => 'account_workspace_unknown',
-          _ => 'account_workspace_transport',
-        });
-      }
-    });
+      return decodeBoundedObject(raw, maxBytes: 16384, maxDepth: 12);
+    } on Exception catch (error) {
+      throw CliOperationError(switch (error) {
+        AccountFailure(
+          code: 'account_workspace_unavailable' ||
+              'account_workspace_unknown' ||
+              'gui_permission_state_unavailable',
+        ) =>
+          error.code,
+        _ when action => 'account_workspace_unknown',
+        _ => 'account_workspace_transport',
+      });
+    }
   }
 
   Future<T?> _ordinaryRequest<T>(
@@ -1195,6 +1277,10 @@ final class AccountConnection extends ChangeNotifier {
       return;
     }
     throw const FormatException('server_traffic_invalid');
+  }
+
+  Future<void> closeSession(int owner) async {
+    if (session == owner) await close();
   }
 
   Future<void> close() {
