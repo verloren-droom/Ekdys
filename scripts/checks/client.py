@@ -34,6 +34,14 @@ MACH_O_MAGICS = {b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', 
 
 def gradle_download_failed(log):
     text = log.read_text(errors='replace')
+    # The distribution download can redirect to Gradle's GitHub release.
+    if re.search(
+        r'java\.io\.IOException: Server returned HTTP response code: (?:408|429|500|502|503|504) for URL: '
+        r'https://(?:downloads\.gradle\.org/distributions|github\.com/gradle/gradle-distributions/releases/download/v[^/\s]+)'
+        r'/gradle-[^/\s]+-(?:bin|all)\.zip\n(?:[ \t]+at .+\n)*?[ \t]+at org\.gradle\.wrapper\.Download\.',
+        text,
+    ):
+        return True
     return ('Received status code 429 from server' in text or re.search(
         r"could not resolve plugin artifact '(?:com\.android\.application|"
         r"org\.gradle\.kotlin\.kotlin-dsl|org\.jetbrains\.kotlin\.[a-z][a-z.-]*):",
