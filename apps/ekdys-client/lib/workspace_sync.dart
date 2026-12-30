@@ -84,8 +84,13 @@ final class WorkspaceSync {
   }
 
   Future<void> _tick() async {
+    final now = _clock.elapsed;
+    if (now < _due) {
+      _timer = Timer(pollDelay(_due - now), _tick);
+      return;
+    }
     final revision = _revision;
-    _lastCheck = _clock.elapsed;
+    _lastCheck = now;
     _restAt = _lastCheck! + _interval ~/ 2;
     _lastCompletion = null;
     _due += _interval;

@@ -9,17 +9,59 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/server_connection.dart';
 
+final _defaults = {
+  for (final field in RuntimeLimit.values) field.name: field.index + 10,
+};
+
 void main() {
   test('runtime policy binds canonical limits to the observed revision', () {
     final all = {
-      for (final field in RuntimeLimit.values) field.name: maxServerLimit,
+      for (final field in RuntimeLimit.values) field.name: maxServerUint32,
     };
-    ServerRuntimePolicy parse(Object? limits, [int revision = 7]) =>
-        ServerRuntimePolicy.parse({'limits': limits, 'revision': revision});
+    final scope = '1' * 64;
+    ServerRuntimePolicy parse(
+      Object? limits, [
+      int revision = 7,
+      String? binding,
+    ]) => ServerRuntimePolicy.parse({
+      'scope': binding ?? scope,
+      'limits': limits,
+      'defaults': _defaults,
+      'revision': revision,
+    });
     final policy = parse(all);
     expect(policy.toWire(), all);
+    expect(policy.withLimits({}).toWire(), isEmpty);
+    expect(() => policy.defaults.clear(), throwsUnsupportedError);
+    ServerRuntimePolicy withDefaults(Object? defaults) =>
+        ServerRuntimePolicy.parse({
+          'scope': scope,
+          'revision': 7,
+          'limits': all,
+          'defaults': defaults,
+        });
+    expect(
+      withDefaults({..._defaults, 'workers': 42}).confirms(policy),
+      isTrue,
+    );
+    for (final defaults in [
+      null,
+      {},
+      {..._defaults}..remove('workers'),
+      {..._defaults, 'workers': 0},
+      {..._defaults, 'outboundQueue': 1},
+      {..._defaults, 'newBudget': 3},
+    ]) {
+      expect(() => withDefaults(defaults), throwsFormatException);
+    }
     expect(parse(all, 8).confirms(policy), isTrue);
     expect(parse(all, 9).confirms(policy), isFalse);
+    expect(parse(all, 7, '2' * 64).confirms(policy), isFalse);
+    expect(() => parse(all, 7, 'not-a-scope'), throwsFormatException);
+    expect(
+      () => ServerRuntimePolicy.parse({'limits': all, 'revision': 7}),
+      throwsFormatException,
+    );
     expect(parse({}, 8).confirms(policy), isFalse);
     expect(() => policy.limits.clear(), throwsUnsupportedError);
     for (final invalid in [
@@ -30,12 +72,12 @@ void main() {
       {'workers': null},
       {'workers': 0},
       {'outboundQueue': 1},
-      {'actorQueue': maxServerLimit + 1},
+      {'actorQueue': maxServerUint32 + 1},
     ]) {
       expect(() => parse(invalid), throwsFormatException);
     }
     expect(() => parse({}, -1), throwsFormatException);
-    expect(() => parse({}, maxServerLimit + 1), throwsFormatException);
+    expect(() => parse({}, maxServerUint32 + 1), throwsFormatException);
   });
 
   test('clearing a limit preserves independent changes and detects concurrent edits', () {
@@ -87,8 +129,9 @@ void main() {
         'userDirectory': true,
       };
       var revision = 0, writes = 0;
+      var scope = '1' * 64;
       var limits = <String, int>{};
-      var failRead = false;
+      var failRead = false, throttle = false;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'signInAdministrator') {
           return {
@@ -101,9 +144,26 @@ void main() {
         final action = call.arguments['action'];
         if (action == 'status') return status;
         final change = action['runtime-policy'] as Map;
+        if (throttle) {
+          return {
+            'state': 'rejected',
+            'code': 'management_rate_limited',
+            'retryAfterMs': 1001,
+          };
+        }
         if (change['operation'] == 'set') {
+          expect(
+            change.keys,
+            unorderedEquals(['operation', 'scope', 'revision', 'limits']),
+          );
           expect(change['revision'], revision);
+          expect(change['scope'], scope);
           writes++;
+          if (writes == 4) {
+            scope = '2' * 64;
+            limits = {'workers': 9};
+            return {'state': 'rejected', 'code': 'runtime_policy_changed'};
+          }
           revision++;
           if (writes == 1) {
             limits = {'workers': 6, 'actorQueue': 37};
@@ -120,7 +180,12 @@ void main() {
             throw PlatformException(code: 'account_management_timeout');
           }
         }
-        return {'revision': revision, 'limits': limits};
+        return {
+          'scope': scope,
+          'revision': revision,
+          'limits': limits,
+          'defaults': _defaults,
+        };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await account.saveServer(runtime.origin, Uint8List.fromList([123, 125]));
@@ -159,10 +224,18 @@ void main() {
       final save = find.widgetWithText(FilledButton, s.save);
       await tap(find.byKey(const ValueKey('open-runtime-policy')));
       expect(find.text(s.serverRuntimeHint), findsOneWidget);
+      for (final field in RuntimeLimit.values) {
+        final editor = tester.widget<TextField>(find.byKey(ValueKey(field)));
+        expect(editor.controller!.text, isEmpty);
+        expect(
+          editor.decoration!.hintText,
+          s.serverRuntimeAutomatic(_defaults[field.name]!),
+        );
+      }
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
       await enter(RuntimeLimit.outboundQueue, '1');
       expect(
-        find.text(s.serverRuntimeInvalid(minimum: 2, maximum: maxServerLimit)),
+        find.text(s.serverRuntimeInvalid(minimum: 2, maximum: maxServerUint32)),
         findsOneWidget,
       );
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
@@ -194,7 +267,10 @@ void main() {
         }
       }
       await tap(save);
-      expect(find.text(s.serverNetworkConflicts).hitTestable(), findsOneWidget);
+      expect(find.text(s.serverRuntimeHint), findsNothing);
+      expect(find.text(s.serverNetworkChanged).hitTestable(), findsOneWidget);
+      expect(find.text(s.serverNetworkCurrentValue('6')), findsOneWidget);
+      expect(find.text(s.serverNetworkDraftValue('3')), findsOneWidget);
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
       await tap(find.text(s.serverNetworkUseEdits));
       await tap(save);
@@ -212,6 +288,25 @@ void main() {
       await tap(save);
       expect(writes, 3);
       expect(limits, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      // Same revision, different directory. No part of the old draft is valid.
+      await tap(find.byKey(const ValueKey('open-runtime-policy')));
+      await enter(RuntimeLimit.selectionWorkers, '5');
+      await tap(save);
+      expect(find.text(s.serverNetworkScopeChanged), findsOneWidget);
+      expect(tester.widget<TextField>(workers).controller!.text, '9');
+      expect(tester.widget<TextField>(selection).controller!.text, isEmpty);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await enter(RuntimeLimit.actorQueue, '17');
+      throttle = true;
+      await tap(save);
+      expect(find.text(s.accountManagementRateLimited(2)), findsOneWidget);
+      expect(writes, 4);
+      await tester.pump(const Duration(seconds: 2));
+      throttle = false;
+      await tap(save);
+      expect(writes, 5);
+      expect(limits, {'workers': 9, 'actorQueue': 17});
       expect(find.byType(AlertDialog), findsNothing);
       expect(tester.takeException(), isNull);
     },

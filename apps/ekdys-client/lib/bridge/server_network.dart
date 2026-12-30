@@ -11,6 +11,7 @@ extension ServerPolicies on ServerManagement {
             ? {'operation': 'read'}
             : {
                 'operation': 'set',
+                'scope': update.scope,
                 'revision': update.revision,
                 'limits': update.toWire(),
               },
@@ -52,8 +53,8 @@ extension ServerPolicies on ServerManagement {
     );
   }
 
-  Future<Map<String, Object?>?> fileTransferPolicy({
-    ({int revision, bool enabled, String maxBytes})? update,
+  Future<ServerFilePolicy?> fileTransferPolicy({
+    ServerFilePolicy? update,
   }) async {
     if (_status['userDirectory'] != true) return null;
     return _request(
@@ -62,34 +63,66 @@ extension ServerPolicies on ServerManagement {
             ? {'operation': 'read'}
             : {
                 'operation': 'set',
+                'scope': update.scope,
                 'revision': update.revision,
                 'enabled': update.enabled,
-                'maxBytes': update.maxBytes,
+                'maxBytes': update.maxBytes.toString(),
               },
       },
       mayCommit: update != null,
       accept: (response) {
-        final bytes = response['maxBytes'];
+        final scope = response['scope'];
+        final bytes = parseFileTransferBytes(response['maxBytes']);
+        final enabled = response['enabled'];
         final revision = response['revision'];
-        if (response.length != 3 ||
-            response['enabled'] is! bool ||
+        if (response.length != 4 ||
+            scope is! String ||
+            !isSha256Hex(scope) ||
+            enabled is! bool ||
             revision is! int ||
             revision < 0 ||
-            revision > 0xffffffff ||
-            bytes is! String ||
-            !RegExp(r'^[1-9][0-9]{0,19}$').hasMatch(bytes) ||
-            BigInt.parse(bytes).bitLength > 64) {
+            revision > maxServerUint32 ||
+            bytes == null) {
           throw const FormatException('file_transfer_policy_invalid');
         }
         if (update != null &&
-            (bytes != update.maxBytes ||
-                response['enabled'] != update.enabled ||
+            (scope != update.scope ||
+                bytes != update.maxBytes ||
+                enabled != update.enabled ||
                 revision < update.revision ||
                 revision > update.revision + 1)) {
           throw const FormatException('file_transfer_policy_invalid');
         }
-        return response;
+        return (
+          scope: scope,
+          revision: revision,
+          enabled: enabled,
+          maxBytes: bytes,
+        );
       },
     );
   }
+}
+
+typedef ServerFilePolicy = ({
+  String scope,
+  int revision,
+  bool enabled,
+  BigInt maxBytes,
+});
+
+// Rust carries a positive u64 as decimal text on every platform.
+final _maxFileBytes = (BigInt.one << 64) - BigInt.one;
+final _maxFileDigits = _maxFileBytes.toString().length;
+
+BigInt? parseFileTransferBytes(Object? text, {int shift = 0}) {
+  if (text is! String || text.length > _maxFileDigits || shift < 0) return null;
+  final value = BigInt.tryParse(text, radix: 10);
+  if (value == null ||
+      value <= BigInt.zero ||
+      value.toString() != text ||
+      shift > _maxFileBytes.bitLength - value.bitLength) {
+    return null;
+  }
+  return value << shift;
 }

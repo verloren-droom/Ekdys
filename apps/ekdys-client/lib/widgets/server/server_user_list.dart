@@ -108,9 +108,7 @@ class _DirectoryState extends State<_Directory> {
             s.serverUsersUnavailable,
           AccountFailure(code: 'account_connection_failed') =>
             s.registrationMailConnectionFailed,
-          AccountFailure(code: 'account_management_timeout') =>
-            s.accountManagementTimeout,
-          _ => s.accountManagementFailed,
+          _ => s.managementFailure(error),
         },
         title: s.searchServerUsers,
         presentation: ErrorPresentation.timedToast,
@@ -132,12 +130,12 @@ class _DirectoryState extends State<_Directory> {
         session,
         ServerUserDetails(strings: s, details: details),
       );
-    } catch (_) {
+    } catch (error) {
       if (mounted && owner.session == session) {
         await showClientError(
           context,
           s,
-          s.operationFailed,
+          s.managementFailure(error, fallback: s.operationFailed),
           presentation: ErrorPresentation.timedToast,
         );
       }
@@ -178,7 +176,6 @@ class _DirectoryState extends State<_Directory> {
           key: const ValueKey('search-server-users'),
           label: s.searchServerUsers,
           controller: _search,
-          maxLength: 254,
           enabled: !busy,
           onSearch: () => _load(),
         ),
@@ -306,7 +303,12 @@ class ServerUserDetails extends StatelessWidget {
             ],
             if (addresses != null &&
                 (connections!['count'] as int) > addresses.length)
-              Text(s.serverUserConnectionCount(connections['count'] as int)),
+              Text(
+                s.serverUserConnectionCount(
+                  shown: addresses.length,
+                  count: connections['count'] as int,
+                ),
+              ),
             if (addresses != null)
               Text(s.serverUserSnapshot, style: theme.textTheme.bodySmall),
           ],

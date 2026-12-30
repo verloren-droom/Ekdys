@@ -14,12 +14,13 @@ use ekdys_server::accounts::{
     registration::RegistrationApprovals,
     users::{UserDirectoryKey, UserInspection},
 };
+use ekdys_server::connections::RateLimit;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
     ffi::OsString,
     io::{self, Read, Write},
-    num::NonZeroU64,
+    num::{NonZeroU16, NonZeroU64},
     os::fd::AsFd,
     path::Path,
     time::{Duration, Instant},
@@ -114,12 +115,12 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
             .map(str::to_owned)
     };
     let requests = text(requests)?
-        .parse::<u16>()
+        .parse::<NonZeroU16>()
         .map_err(|_| "management_arguments_invalid")?;
     let seconds = text(seconds)?
         .parse::<u16>()
         .map_err(|_| "management_arguments_invalid")?;
-    if !(1..=if password_only { 256 } else { 32 }).contains(&requests)
+    if requests.get() > if password_only { 256 } else { 32 }
         || !(1..=if password_only { 3600 } else { 900 }).contains(&seconds)
     {
         return Err("management_arguments_invalid");
@@ -218,7 +219,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     let listener = Listener::bind(listener_address, &network)?;
     let expires = started + Duration::from_secs(u64::from(seconds));
     let actual = listener.local_addr()?;
-    let accepted = usize::from(requests).max(32) * 2;
+    let accepted = usize::from(requests.get()).max(32) * 2;
     let mut service = if let Some(server) = password_server {
         Service::supervised_management_password(listener, server, expires, &cancelled, accepted)?
     } else {
@@ -249,7 +250,7 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
         journal: journal.ok(),
         // Leave at least half the configured budget for interactive administration.
         log_poll_ms: password_only
-            .then(|| (2 * REQUEST_WINDOW.as_millis() as u64).div_ceil(u64::from(requests))),
+            .then(|| (2 * REQUEST_WINDOW.as_millis() as u64).div_ceil(u64::from(requests.get()))),
         announcements,
         registration,
         native_update,
@@ -267,8 +268,8 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
     supervisor.record("supervisor-start", "completed", None);
     let result = (|| {
         let mut owner = Some(owner);
-        let mut remaining = requests;
-        let mut window = Instant::now();
+        let mut remaining = requests.get();
+        let mut rate = RateLimit::with_window(requests.into(), REQUEST_WINDOW);
         loop {
             if !password_only && remaining == 0 {
                 break;
@@ -307,24 +308,15 @@ pub(super) fn command(args: &[OsString]) -> Result<(), &'static str> {
                         }
                         return result;
                     }
-                    if password_only {
-                        if window.elapsed() >= REQUEST_WINDOW {
-                            remaining = requests;
-                            window = Instant::now();
-                        }
-                        if remaining == 0 {
-                            if matches!(action, Action::Logs(_)) {
-                                let wait = REQUEST_WINDOW.saturating_sub(window.elapsed());
-                                return Ok(
-                                    json!({"state":"rejected","code":"management_rate_limited",
-                                    "retryAfterMs":wait.as_millis() + 1}),
-                                );
-                            }
-                            return Ok(
-                                json!({"state":"rejected","code":"management_rate_limited"}),
-                            );
-                        }
-                        remaining -= 1;
+                    if password_only && let Err(wait) = rate.try_acquire(Instant::now()) {
+                        let millis = wait
+                            .as_nanos()
+                            .div_ceil(Duration::from_millis(1).as_nanos());
+                        return Ok(json!({
+                            "state": "rejected",
+                            "code": "management_rate_limited",
+                            "retryAfterMs": millis,
+                        }));
                     }
                     supervisor.execute_logged(action, &mut channel, &reading, current)
                 },
@@ -849,10 +841,14 @@ impl Supervisor {
                     return Ok(json!({"state":"rejected","code":"user_directory_unavailable"}));
                 };
                 match directory.manage_runtime_policy(&action, check) {
+                    Ok(mut receipt) => {
+                        receipt["defaults"] = json!(ekdys_server::net::RuntimeLimits::default());
+                        Ok(receipt)
+                    }
                     Err(code @ ("runtime_policy_changed" | "account_busy")) => {
                         Ok(json!({"state":"rejected","code":code}))
                     }
-                    result => result,
+                    Err(code) => Err(code),
                 }
             }
             Action::ProfileModeration(action) => {

@@ -34,7 +34,7 @@ Map<String, Object?> _parseManagementStatus(Map value) {
           bytes >= 0 &&
           bytes <= 9007199254740991 &&
           cpu >= 0 &&
-          cpu <= 0xffffffff,
+          cpu <= maxServerUint32,
     _ => false,
   };
   final maintenance = value.containsKey('maintenancePending');
@@ -81,6 +81,18 @@ final class ServerManagement {
     : _status = _parseManagementStatus(status);
 
   final AccountConnection _connection;
+
+  // One server budget covers all actions on this login. Keep a monotonic
+  // deadline without a timer or a listener for every management page.
+  late final _clock = _connection._managementClock()..start();
+  Duration? _retryAt;
+  Duration get retryAfter {
+    final deadline = _retryAt;
+    if (deadline == null) return Duration.zero;
+    final remaining = deadline - _clock.elapsed;
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
+
   final _logos = PluginLogos<(ServerPluginRole, String)>();
   Map<String, Object?> _status;
   Map<String, Object?> get status => _status;
@@ -119,7 +131,13 @@ final class ServerManagement {
         _connection.session != null &&
         _connection._selection == selection;
     if (selection == null || !current() || _connection.busy) return null;
-    if (background && _connection._backgroundOperation != null) return null;
+    if (background) {
+      if (_connection._backgroundOperation != null) return null;
+      final wait = retryAfter;
+      if (wait > Duration.zero) {
+        throw AccountFailure(code: 'management_rate_limited', retryAfter: wait);
+      }
+    }
     return _connection._withNativeChannel(() async {
       if (!current()) return null;
       try {
@@ -133,6 +151,22 @@ final class ServerManagement {
         if (!current()) return null;
         if (reply == null || reply.keys.any((key) => key is! String)) {
           throw const FormatException('account_response_invalid');
+        }
+        if (reply['state'] == 'rejected' &&
+            reply['code'] == 'management_rate_limited') {
+          final wait = reply['retryAfterMs'];
+          if (reply.length != 3 ||
+              wait is! int ||
+              wait <= 0 ||
+              wait > maxTimerMilliseconds) {
+            throw const FormatException('account_response_invalid');
+          }
+          final delay = Duration(milliseconds: wait);
+          _retryAt = _clock.elapsed + delay;
+          throw AccountFailure(
+            code: 'management_rate_limited',
+            retryAfter: delay,
+          );
         }
         if (reply['state'] == 'rejected' && reply.length == 2) {
           final code = cliErrorCode(reply['code']);

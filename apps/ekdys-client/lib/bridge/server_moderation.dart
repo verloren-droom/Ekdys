@@ -2,6 +2,7 @@ part of 'account_connection.dart';
 
 typedef AvatarReviewEntry = ({String user, String name, String id, int bytes});
 typedef ProfileModerationPolicy = ({
+  String scope,
   int revision,
   bool avatarReview,
   bool nicknameFilter,
@@ -59,6 +60,7 @@ extension ServerModeration on ServerManagement {
           ? {'operation': 'policy'}
           : {
               'operation': 'configure',
+              'scope': update.scope,
               'revision': update.revision,
               'avatar_review': update.avatarReview,
               'nickname_filter': update.nicknameFilter,
@@ -68,24 +70,28 @@ extension ServerModeration on ServerManagement {
       accept: (result) {
         if (result
             case {
+              'scope': final String scope,
               'revision': final int revision,
               'avatar_review': final bool avatar,
               'nickname_filter': final bool filter,
               'words': final List values,
             }
-            when result.length == 4 &&
+            when result.length == 5 &&
+                isSha256Hex(scope) &&
                 revision >= 0 &&
-                revision <= 0xffffffff &&
+                revision <= maxServerUint32 &&
                 values.length <= maxWords &&
                 values.every((word) => word is String)) {
           final received = List<String>.unmodifiable(values);
           if (validWords(received) &&
               (update == null ||
-                  (revision == update.revision + 1 &&
+                  (scope == update.scope &&
+                      revision == update.revision + 1 &&
                       avatar == update.avatarReview &&
                       filter == update.nicknameFilter &&
                       listEquals(received, words)))) {
             return (
+              scope: scope,
               revision: revision,
               avatarReview: avatar,
               nicknameFilter: filter,

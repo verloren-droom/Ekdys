@@ -1,6 +1,6 @@
 {
   "errorToastCount": "共 {count:int} 条错误",
-  "errorToastOverflow": "短时间内还有 {count:int} 条错误。请核对相关操作的状态。",
+  "errorToastOverflow": "另有 {count:int} 条错误，请核对操作结果。",
   "logActionAnnouncement": "公告管理",
   "logActionApplyNativeUpdate": "应用服务端更新",
   "logActionApprove": "通过",
@@ -49,7 +49,7 @@
   "logAllDates": "全部日期",
   "logChanged": "匹配的日志已变化，请重新检查后再清理。",
   "logCleanup": "清理日志",
-  "logCleanupPrompt": "将永久清理符合以下条件的 {value:int} 条日志，包含其他页的匹配记录。",
+  "logCleanupPrompt": "永久删除所有页面中匹配的 {value:int} 条日志？",
   "logCleanupUnknown": "清理中断，部分日志可能已删除。请刷新后重新核对。",
   "logCompleted": "成功",
   "logCount": "本页 {value:int} 条",

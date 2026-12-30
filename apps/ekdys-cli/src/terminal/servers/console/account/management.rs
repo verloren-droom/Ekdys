@@ -1,7 +1,7 @@
 //! Private human frontend for the same structured management client.
 use super::*;
 use ekdys_cli::servers::{AdministratorLogin, ServerAccess};
-use ekdys_peer::account::management::{Action, NativeUpdateSelection};
+use ekdys_peer::account::management::{Action, MAX_BYTES, NativeUpdateSelection};
 pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'static str> {
     let server = terminal.line("Local server ID: ", 64)?;
     let instance = terminal.line(
@@ -110,21 +110,27 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
             Action::Announcement(change)
         }
         "network-policy" => {
-            let input = terminal.line("Network policy JSON (read/set): ", 2048)?;
+            let input = terminal.line(
+                "Network policy JSON (read/set with scope and revision): ",
+                MAX_BYTES,
+            )?;
             let ekdys_core::JsonObject(change) =
                 serde_json::from_str(&input).map_err(|_| "network_policy_invalid")?;
             Action::NetworkPolicy(change)
         }
         "file-transfer-policy" => {
-            let input = terminal.line("File transfer policy JSON (read/set): ", 192)?;
+            let input = terminal.line(
+                "File transfer policy JSON (read/set with scope and revision): ",
+                MAX_BYTES,
+            )?;
             let ekdys_core::JsonObject(action) =
                 serde_json::from_str(&input).map_err(|_| "file_transfer_limit_invalid")?;
             Action::FileTransferPolicy(action)
         }
         "runtime-policy" => {
             let input = terminal.line(
-                "Runtime policy JSON (read/set, omit automatic limits): ",
-                ekdys_peer::account::management::MAX_BYTES,
+                "Runtime policy JSON (read/set with scope and revision, omit automatic limits): ",
+                MAX_BYTES,
             )?;
             let ekdys_core::JsonObject(action) =
                 serde_json::from_str(&input).map_err(|_| "runtime_policy_invalid")?;
@@ -132,8 +138,8 @@ pub(super) fn run(terminal: &Console, registry: &Registry) -> Result<(), &'stati
         }
         "profile-moderation" => {
             let input = terminal.line(
-                "Profile moderation request JSON (policy/configure/queue/preview/decide): ",
-                4096,
+                "Profile moderation request JSON (policy/configure with scope and revision/pending/queue/preview/decide): ",
+                MAX_BYTES,
             )?;
             let ekdys_core::JsonObject(action) =
                 serde_json::from_str(&input).map_err(|_| "profile_moderation_invalid")?;

@@ -193,6 +193,19 @@ fn fixed_rates_do_not_queue_bursts() {
 }
 
 #[test]
+fn rate_rejections_keep_the_same_window_and_exact_expiry() {
+    let window = Duration::from_secs(60);
+    let mut rate = RateLimit::with_window(NonZeroU32::MIN, window);
+    let start = rate.start;
+    let tick = Duration::from_nanos(1);
+    assert_eq!(rate.try_acquire(start), Ok(()));
+    assert_eq!(rate.try_acquire(start), Err(window));
+    assert_eq!(rate.try_acquire(start + window - tick), Err(tick));
+    assert_eq!(rate.try_acquire(start + window), Ok(()));
+    assert_eq!(rate.try_acquire(start + window + tick), Err(window - tick));
+}
+
+#[test]
 fn failed_spawn_releases_capacity_and_shutdown_drops_unclaimed_handoffs_once() {
     let stops = AtomicUsize::new(0);
     let pool = Pool::new(NonZeroU32::MIN, || {

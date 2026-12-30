@@ -9,6 +9,7 @@ import '../account/account_failure.dart';
 import '../bounded_json.dart';
 import '../display_text.dart';
 import '../platform/account_platform.dart';
+import '../polling.dart';
 import '../preferences.dart';
 import '../sha256.dart';
 import 'cli_connection.dart';
@@ -128,6 +129,7 @@ final class AccountConnection extends ChangeNotifier {
     required this.runtime,
     required this.capabilities,
     required AccountPreferences storage,
+    this._managementClock = Stopwatch.new,
   }) : _preferences = storage {
     if (supported) {
       _platform = AccountChannel(
@@ -174,6 +176,7 @@ final class AccountConnection extends ChangeNotifier {
   final CliConnection runtime;
   late final devices = AccountDevices(this);
   final AccountPreferences _preferences;
+  final Stopwatch Function() _managementClock;
   bool get serverAvailable => runtime.serverProfileAvailable;
   bool get canCheck => !_disposed && serverAvailable && !runtime.busy && !busy;
   bool get canConnect => canCheck && id == null;

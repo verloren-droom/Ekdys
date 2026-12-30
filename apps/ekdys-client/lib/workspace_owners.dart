@@ -27,6 +27,7 @@ final class WorkspaceOwners extends ChangeNotifier {
   bool _hidden = false;
   AccountConnection? _trayAccount;
   int? _releasing;
+  Future<void>? _closing;
   bool get hidden => _hidden;
   void setHidden(bool value, {AccountConnection? tray}) {
     _trayAccount = tray;
@@ -71,8 +72,7 @@ final class WorkspaceOwners extends ChangeNotifier {
           .where((owner) => owner.canReuse && accepts(owner))
           .firstOrNull;
 
-  // Closing a session can leave many empty bridges subscribed to the shared
-  // runtime. The first bridge owns that runtime and outlives all its siblings.
+  // The first bridge owns the shared runtime and outlives all its siblings.
   void releaseUnused(Set<ClientBridge> retained) {
     if (_unassigned.isEmpty) return;
     final primary = _listeners.keys.first;
@@ -167,6 +167,23 @@ final class WorkspaceOwners extends ChangeNotifier {
         currentRound: () => eligible[owner] == entry && currentRound(),
       );
     }
+  }
+
+  Future<void> close() {
+    if (_closing case final pending?) return pending;
+    // Disconnecting the shared runtime can notify every bridge synchronously.
+    final closing = Completer<void>();
+    _closing = closing.future;
+    closing.complete(_closeAll());
+    return closing.future;
+  }
+
+  Future<void> _closeAll() async {
+    _trayAccount = null;
+    // Capture the full set before closing the primary. Its disconnect cancels
+    // sibling requests, but the siblings still own their individual receipts.
+    final owners = all;
+    await Future.wait<void>([for (final owner in owners) owner.close()]);
   }
 
   @override

@@ -8,7 +8,7 @@ mod support;
 #[path = "peers/transport.rs"]
 mod transport;
 
-use ekdys_cli::host::peers::Selection;
+use ekdys_cli::host::peers::{MAX_PLUGIN_PEER_BYTES, Selection};
 use ekdys_cli::peers::{
     Control, Listener, MAX_PAYLOAD_BYTES, MAX_REVOCATION_BYTES, Reference, Revocations,
 };
@@ -16,7 +16,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener},
     sync::{
-        Arc,
+        Arc, PoisonError, RwLock, RwLockReadGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -46,7 +46,7 @@ fn real_async_sdk_binds_original_package_and_recovers_after_refusal_expiry_and_a
     for scenario in ["deny", "no-ui", "expired-approval", "abort-listen"] {
         let mut call = Cli::sdk(&pki, (1, 0), local(0), true, b"not released", scenario);
         if scenario == "abort-listen" {
-            let address = call.sdk_ready();
+            let address = call.ready();
             assert!(address.port() > 0);
         }
         // Synthetic terminal result, distinct from a product success frame.
@@ -64,12 +64,12 @@ fn real_async_sdk_binds_original_package_and_recovers_after_refusal_expiry_and_a
         );
         assert!(output.stdout.is_empty() && output.stderr.is_empty());
     }
-    for length in [0, 16384] {
+    for length in [0, MAX_PLUGIN_PEER_BYTES] {
         let body = vec![0xa5; length];
         let mut server = Cli::sdk(&pki, (1, 0), local(0), true, &body, "normal");
-        let address = server.sdk_ready();
+        let address = server.ready();
         let mut client = Cli::sdk(&pki, (0, 1), address, false, b"fresh sdk request", "normal");
-        assert_eq!(client.sdk_ready(), address);
+        assert_eq!(client.ready(), address);
         assert_eq!(client.receive(), body);
         assert_eq!(server.receive(), b"fresh sdk request");
         for output in [client.finish(), server.finish()] {
@@ -778,7 +778,7 @@ fn plugin_approval_is_current_host_owned_and_never_inherited() {
 
 #[test]
 fn approved_plugins_exchange_binary_then_cancel_and_recover() {
-    use ekdys_cli::host::peers::{MAX_PLUGIN_PEER_BYTES, Pending};
+    use ekdys_cli::host::peers::Pending;
     use ekdys_core::Consent;
     let pki = Pki::new();
     for length in [0, MAX_PLUGIN_PEER_BYTES] {
@@ -936,6 +936,17 @@ fn worker() -> ekdys_executor::WorkerCommand {
     ekdys_executor::WorkerCommand::new(path)
 }
 
+// Deliberate CPU spins can run together, but must not consume the two
+// interactive workers' wall-clock budget. Acquire before starting any clock or
+// process. No state is protected, so a failing test cannot poison the next one.
+static SPINNING_WORKERS: RwLock<()> = RwLock::new(());
+
+fn spinning_worker() -> RwLockReadGuard<'static, ()> {
+    SPINNING_WORKERS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 #[test]
 fn isolated_async_worker_early_runtime_errors_never_reach_approval_and_fresh_call_recovers() {
     use ekdys_cli::host::plugins::{ClientPlugins, PeerCall};
@@ -956,6 +967,7 @@ fn isolated_async_worker_early_runtime_errors_never_reach_approval_and_fresh_cal
             .unwrap();
         plugins.enable("dev.ekdys.peer").unwrap();
         let mut report = ExecutionReport::default();
+        let _spin = (expected == "deadline_exceeded").then(spinning_worker);
         let result = plugins.exchange_peer(
             PeerCall {
                 plugin: "dev.ekdys.peer",
@@ -988,12 +1000,16 @@ fn isolated_async_worker_early_runtime_errors_never_reach_approval_and_fresh_cal
 #[test]
 fn actual_isolated_async_plugin_resumes_after_host_tls_and_recovers_from_cancel() {
     let pki = Pki::new();
+    let _pause_spins = SPINNING_WORKERS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut cancelled = Cli::isolated(&pki, (1, 0), local(0), true, b"cancel");
     cancelled.approve_plugin(&pki, 0, b"cancel");
     cancelled.channel.shutdown(Shutdown::Write).unwrap();
     let output = cancelled.finish();
     assert!(!output.status.success() && output.stdout.is_empty());
-    for length in [0, 16384] {
+    for length in [0, MAX_PLUGIN_PEER_BYTES] {
+        eprintln!("isolated TLS exchange, listen_bytes={length}");
         let body: Vec<u8> = (0..length).map(|n| (n % 251) as u8).collect();
         let mut server = Cli::isolated(&pki, (1, 0), local(0), true, &body);
         let address = server.approve_plugin(&pki, 0, &body);
@@ -1036,6 +1052,7 @@ fn completed_peer_exchange_retains_worker_failure_cause_and_never_replays_before
             .install(client_package(CLIENT_MANIFEST, &source))
             .unwrap();
         plugins.enable("dev.ekdys.peer").unwrap();
+        let _spin = (cause == Some("deadline_exceeded")).then(spinning_worker);
         let started = Instant::now();
         let listener = Listener::bind(local(0), &Control::new(started, &no)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -1273,6 +1290,7 @@ fn client_worker_faults_are_reaped_and_approval_cannot_cross_runtime_owners() {
             ))
             .unwrap();
         plugins.enable("dev.ekdys.peer").unwrap();
+        let spin = spinning_worker();
         let started = Instant::now();
         let stop = || cancel && started.elapsed() > Duration::from_millis(25);
         let error = plugins
@@ -1288,6 +1306,7 @@ fn client_worker_faults_are_reaped_and_approval_cannot_cross_runtime_owners() {
                 &mut report,
             )
             .err();
+        drop(spin);
         assert_eq!(
             error,
             Some(if cancel {
@@ -1504,7 +1523,7 @@ fn client_package_worker_lifecycle_refuses_stale_wrong_mode_and_missing_authorit
 #[test]
 fn actual_cli_client_plugins_use_sdk_worker_then_exact_local_consent_before_tls() {
     let pki = Pki::new();
-    for length in [0, 16384] {
+    for length in [0, MAX_PLUGIN_PEER_BYTES] {
         let first = vec![0x80; length];
         let second = vec![0xff; length];
         let mut server = Cli::plugin(&pki, 1, 0, local(0), true, &second);

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../polling.dart';
@@ -66,10 +67,8 @@ class _EditorState extends State<_Editor> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _save(Map<PollPeriod, int> overrides) async {
     if (_saving || widget.preferences.busy) return;
-    final (overrides, errors) = _draft();
-    if (errors.isNotEmpty) return;
     setState(() => _saving = true);
     final s = widget.strings;
     try {
@@ -115,62 +114,73 @@ class _EditorState extends State<_Editor> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final (overrides, errors) = _draft();
-    return AlertDialog(
-      title: Text(s.syncIntervals),
-      scrollable: true,
-      insetPadding: const EdgeInsets.all(16),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 16,
-          children: [
-            Text(s.syncIntervalGuide),
-            for (final period in PollPeriod.values)
-              TextField(
-                key: ValueKey('sync-${period.name}'),
-                controller: _fields[period],
-                enabled: !_saving,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: switch (period) {
-                    PollPeriod.workspaceForeground => s.syncWorkspaceForeground,
-                    PollPeriod.workspaceBackground => s.syncWorkspaceBackground,
-                    PollPeriod.approvalForeground => s.syncApprovalForeground,
-                    PollPeriod.approvalBackground => s.syncApprovalBackground,
-                  },
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                  hintText: s.syncAutomaticSeconds(period.automatic(overrides)),
-                  errorText: errors[period],
-                  errorMaxLines: 4,
+    final canSave =
+        !_saving &&
+        errors.isEmpty &&
+        !mapEquals(overrides, widget.preferences.polling.overrides);
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(s.syncIntervals),
+        scrollable: true,
+        insetPadding: const EdgeInsets.all(16),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 16,
+            children: [
+              Text(s.syncIntervalGuide),
+              for (final period in PollPeriod.values)
+                TextField(
+                  key: ValueKey('sync-${period.name}'),
+                  controller: _fields[period],
+                  enabled: !_saving,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: switch (period) {
+                      PollPeriod.workspaceForeground =>
+                        s.syncWorkspaceForeground,
+                      PollPeriod.workspaceBackground =>
+                        s.syncWorkspaceBackground,
+                      PollPeriod.approvalForeground => s.syncApprovalForeground,
+                      PollPeriod.approvalBackground => s.syncApprovalBackground,
+                    },
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    hintText: s.syncAutomaticSeconds(
+                      period.automatic(overrides),
+                    ),
+                    errorText: errors[period],
+                    errorMaxLines: 4,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            key: const ValueKey('sync-reset'),
+            onPressed: _saving || overrides.isEmpty && errors.isEmpty
+                ? null
+                : () => setState(() {
+                    for (final field in _fields.values) {
+                      field.clear();
+                    }
+                  }),
+            child: Text(s.syncReset),
+          ),
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('sync-save'),
+            onPressed: canSave ? () => _save(overrides) : null,
+            child: Text(s.save),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          key: const ValueKey('sync-reset'),
-          onPressed: _saving
-              ? null
-              : () => setState(() {
-                  for (final field in _fields.values) {
-                    field.clear();
-                  }
-                }),
-          child: Text(s.syncReset),
-        ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: Text(s.cancel),
-        ),
-        FilledButton(
-          key: const ValueKey('sync-save'),
-          onPressed: _saving || errors.isNotEmpty ? null : _save,
-          child: Text(s.save),
-        ),
-      ],
     );
   }
 }

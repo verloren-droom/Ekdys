@@ -40,10 +40,24 @@ impl Profiles<'_> {
         check: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         let policy = PolicyRecord::new(self, Field::Runtime)?;
-        let RuntimePolicyAction::Set { revision, limits } = action else {
-            return Ok(json!(policy.load(decode)?));
+        let scope = encode_hex(&policy.record.binding);
+        let receipt = |settings: &Settings| {
+            json!({
+                "scope":scope, "revision":settings.revision, "limits":settings.limits
+            })
+        };
+        let RuntimePolicyAction::Set {
+            scope: expected,
+            revision,
+            limits,
+        } = action
+        else {
+            return Ok(receipt(&policy.load(decode)?));
         };
         limits.validate()?;
+        if *expected != scope {
+            return Err("runtime_policy_changed");
+        }
         check()?;
         moderation::write_policy(
             &policy.record.target.directory,
@@ -58,7 +72,7 @@ impl Profiles<'_> {
                         check()?;
                         policy.confirm_publication()?;
                     }
-                    return Ok(json!(current));
+                    return Ok(receipt(&current));
                 }
                 let next = Settings {
                     revision: revision
@@ -71,7 +85,7 @@ impl Profiles<'_> {
                 );
                 policy.record.write(&mut encoded, check)?;
                 policy.confirm_publication()?;
-                Ok(json!(next))
+                Ok(receipt(&next))
             },
         )
     }
@@ -100,16 +114,24 @@ mod tests {
         let owner = directory.init(&control);
         let hash = owner.selection().unwrap().record_hash;
         let profiles = Profiles::from(owner.active().unwrap());
+        let read = profiles
+            .manage_runtime_policy(&Read {}, &|| Ok(()))
+            .unwrap();
+        let scope = read["scope"].as_str().unwrap().to_owned();
         let change = |revision, limits| {
-            profiles.manage_runtime_policy(&Set { revision, limits }, &|| Ok(()))
+            profiles.manage_runtime_policy(
+                &Set {
+                    scope: scope.clone(),
+                    revision,
+                    limits,
+                },
+                &|| Ok(()),
+            )
         };
         let auto = RuntimePolicy::default();
         assert_eq!(owner.runtime_policy(), Ok(auto));
-        let initial = json!({"revision": 0, "limits": {}});
-        assert_eq!(
-            profiles.manage_runtime_policy(&Read {}, &|| Ok(())),
-            Ok(initial.clone())
-        );
+        let initial = json!({"scope": scope, "revision": 0, "limits": {}});
+        assert_eq!(read, initial);
         assert_eq!(change(0, auto), Ok(initial));
         let held =
             moderation::policy_lock(&profiles.target.directory, "runtime-policy.lock", false)
@@ -117,6 +139,7 @@ mod tests {
         assert_eq!(change(0, overrides()), Err("account_busy"));
         held.unlock().unwrap();
         let save = Set {
+            scope: scope.clone(),
             revision: 0,
             limits: overrides(),
         };
@@ -136,7 +159,7 @@ mod tests {
         let saved = change(0, overrides()).unwrap();
         assert_eq!(
             saved,
-            json!({"revision":1, "limits":{"workers":7, "selectionWorkers":3}})
+            json!({"scope":scope, "revision":1, "limits":{"workers":7, "selectionWorkers":3}})
         );
         assert_eq!(change(0, auto), Err("runtime_policy_changed"));
         assert_eq!(change(1, overrides()), Ok(saved.clone()));
@@ -150,14 +173,45 @@ mod tests {
             Ok(saved)
         );
         let reset = Set {
+            scope: scope.clone(),
             revision: 1,
             limits: auto,
         };
         assert_eq!(
             profiles.manage_runtime_policy(&reset, &|| Ok(())),
-            Ok(json!({"revision":2,"limits":{}}))
+            Ok(json!({"scope":scope,"revision":2,"limits":{}}))
         );
         assert_eq!(reopened.runtime_policy(), Ok(auto));
+    }
+
+    #[test]
+    fn identical_revisions_cannot_carry_a_runtime_edit_across_directories() {
+        let cancelled = AtomicBool::new(false);
+        let control = control(&cancelled);
+        let first = Directory::new();
+        let second = Directory::new();
+        let previous = first.init(&control);
+        let next = second.init(&control);
+        let old = Profiles::from(previous.active().unwrap())
+            .manage_runtime_policy(&Read {}, &|| Ok(()))
+            .unwrap();
+        let edit = Set {
+            scope: old["scope"].as_str().unwrap().to_owned(),
+            revision: 0,
+            limits: overrides(),
+        };
+        let current = Profiles::from(next.active().unwrap());
+        let before = current.manage_runtime_policy(&Read {}, &|| Ok(())).unwrap();
+        assert_eq!(before["revision"], old["revision"]);
+        assert_ne!(before["scope"], old["scope"]);
+        assert_eq!(
+            current.manage_runtime_policy(&edit, &|| Ok(())),
+            Err("runtime_policy_changed")
+        );
+        assert_eq!(
+            current.manage_runtime_policy(&Read {}, &|| Ok(())),
+            Ok(before)
+        );
     }
 
     #[test]
@@ -169,6 +223,7 @@ mod tests {
         let policy = PolicyRecord::new(&profiles, Field::Runtime).unwrap();
         let marker = profiles.path.with_file_name(&policy.marker);
         let save = |revision| Set {
+            scope: encode_hex(&policy.record.binding),
             revision,
             limits: overrides(),
         };

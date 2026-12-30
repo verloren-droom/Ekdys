@@ -4,8 +4,10 @@ use ekdys_peer::account::management::RuntimePolicy;
 use serde::{Deserialize, Deserializer, de};
 use std::num::NonZeroU32;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RuntimeLimits {
+    #[serde(flatten)]
     pub connections: connections::Limits,
     pub(super) logins_per_second: NonZeroU32,
     pub(super) messages_per_second: NonZeroU32,

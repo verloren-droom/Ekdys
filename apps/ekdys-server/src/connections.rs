@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Limits {
     pub workers: NonZeroU32,
     pub accepts_per_second: NonZeroU32,
@@ -23,14 +24,20 @@ pub(crate) fn parallelism() -> NonZeroU32 {
 /// A fixed window deliberately rejects bursts instead of buffering work.
 pub struct RateLimit {
     start: Instant,
+    window: Duration,
     used: u32,
     limit: u32,
 }
 
 impl RateLimit {
     pub fn new(limit: NonZeroU32) -> Self {
+        Self::with_window(limit, Duration::from_secs(1))
+    }
+
+    pub fn with_window(limit: NonZeroU32, window: Duration) -> Self {
         Self {
             start: Instant::now(),
+            window,
             used: 0,
             limit: limit.get(),
         }
@@ -42,15 +49,21 @@ impl RateLimit {
     }
 
     pub fn allow(&mut self, now: Instant) -> bool {
-        if now.duration_since(self.start) >= Duration::from_secs(1) {
+        self.try_acquire(now).is_ok()
+    }
+
+    /// Reject immediately and report the remaining window from the same clock sample.
+    pub fn try_acquire(&mut self, now: Instant) -> Result<(), Duration> {
+        let elapsed = now.duration_since(self.start);
+        if elapsed >= self.window {
             self.start = now;
             self.used = 0;
         }
         if self.used >= self.limit {
-            return false;
+            return Err(self.window - elapsed);
         }
         self.used += 1;
-        true
+        Ok(())
     }
 }
 

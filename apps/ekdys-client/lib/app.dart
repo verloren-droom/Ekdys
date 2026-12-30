@@ -136,6 +136,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   final _windows =
       <String, ({FlutterView view, String digest, ClientBridge owner})>{};
   final _openingWindows = <String, ClientBridge>{};
+  Completer<void>? _openingsDrained;
   InstalledPlugin? _workspaceEntry;
   ({String id, String digest, Key key})? _pluginToEnable;
   int _enableIntent = 0;
@@ -147,6 +148,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   List<ClientBridge> get _owners => _workspaces.all;
   int? _workspaceSession;
   ClientBridge? _foreground;
+  bool _releaseScheduled = false;
   bool _canDetach = false;
 
   ClientBridge get bridge => _foreground ?? widget.bridge;
@@ -159,6 +161,30 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   ClientBridge _ownerFor(InstalledPlugin plugin) =>
       _assignedOwner(plugin) ?? bridge;
 
+  void _releaseUnusedWorkspaces() {
+    if (_releaseScheduled || _endingSession) return;
+    _releaseScheduled = true;
+    // Coalesce synchronous disconnects and check window ownership after any
+    // handoff. Never dispose a bridge while it is notifying listeners.
+    scheduleMicrotask(() {
+      _releaseScheduled = false;
+      if (!mounted || _endingSession) return;
+      _workspaces.releaseUnused({
+        bridge,
+        ..._openingWindows.values,
+        for (final window in _windows.values) window.owner,
+      });
+    });
+  }
+
+  void _focusOwner(ClientBridge owner) {
+    final previous = bridge;
+    _foreground = owner;
+    if (previous != widget.bridge && previous.canReuse) {
+      _releaseUnusedWorkspaces();
+    }
+  }
+
   ClientBridge _chooseOwner(InstalledPlugin plugin, {bool focus = true}) {
     var owner = _assignedOwner(plugin);
     owner ??= _workspaces.availableWhere(
@@ -170,7 +196,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       _workspaces.add(owner);
     }
     final chosen = owner;
-    if (focus && chosen != bridge) setState(() => _foreground = chosen);
+    if (focus && chosen != bridge) setState(() => _focusOwner(chosen));
     return chosen;
   }
 
@@ -183,7 +209,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     final owner = _ownerFor(plugin);
     setState(() {
       _workspaceEntry = plugin;
-      if (owner.isActive(plugin)) _foreground = owner;
+      if (owner.isActive(plugin)) _focusOwner(owner);
     });
     _selectPage(ClientPage.workspace);
   }
@@ -524,21 +550,9 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _scheduleApprovalPoll();
     _scheduleWorkspaceSync(resuming: true);
     if (_workspaceSession != _accountConnection.session) {
-      final retiring = _workspaceSession != null;
       _workspaceSession = _accountConnection.session;
       for (final owner in _owners) {
         owner.accountChanged();
-      }
-      if (retiring) {
-        // Let synchronous bridge notifications finish before disposing a peer.
-        scheduleMicrotask(() {
-          if (!mounted) return;
-          _workspaces.releaseUnused({
-            bridge,
-            ..._openingWindows.values,
-            for (final window in _windows.values) window.owner,
-          });
-        });
       }
       // A hidden window may not render another frame before a tray click.
       _updateTray();
@@ -558,7 +572,10 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
   void _bridgeChanged(ClientBridge owner) {
     _scheduleWorkspaceSync();
     if (owner.status != BridgeStatus.active) _scheduleTraySuspension();
-    if (owner != bridge) return;
+    if (owner != bridge) {
+      if (owner != widget.bridge && owner.canReuse) _releaseUnusedWorkspaces();
+      return;
+    }
     _restoreServer();
     _updateTray();
     _scheduleConsentDialog();
@@ -575,7 +592,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       if (bridge.error ?? bridge.runtime.error case final code?) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final context = _navigator.currentContext;
-          if (!mounted || context == null) return;
+          if (!_canPresentWorkspace || context == null) return;
           unawaited(
             showClientError(
               context,
@@ -601,22 +618,29 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     }
   }
 
+  bool get _canPresentWorkspace => mounted && !_endingSession && !_suspending;
+
+  Future<void> _showWorkspaceFailure(Object error) async {
+    final context = _navigator.currentContext;
+    if (!_canPresentWorkspace || context == null) return;
+    await _showPluginError(
+      context,
+      error is CliOperationError ? error.code : 'gui_response_invalid',
+    );
+  }
+
   Future<bool> _separateWorkspace(ClientBridge owner) async {
+    if (!_canPresentWorkspace) return false;
     try {
-      return await owner.separate();
+      return await owner.separate() && _canPresentWorkspace;
     } catch (error) {
-      final context = _navigator.currentContext;
-      if (mounted && context != null) {
-        await _showPluginError(
-          context,
-          error is CliOperationError ? error.code : 'gui_response_invalid',
-        );
-      }
+      await _showWorkspaceFailure(error);
       return false;
     }
   }
 
   Future<void> _detachWorkspace(InstalledPlugin plugin, String title) async {
+    if (!_canPresentWorkspace) return;
     final existing = _windows[plugin.name];
     if (existing != null) {
       await _workspaceWindow.focus(existing.view.viewId);
@@ -625,20 +649,19 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (!_canDetach || _openingWindows.containsKey(plugin.name)) return;
     final owner = _chooseOwner(plugin, focus: false);
     _openingWindows[plugin.name] = owner;
+    final generation = owner.widgetGeneration;
+    bool current() =>
+        _canPresentWorkspace &&
+        generation == owner.widgetGeneration &&
+        owner.library.items.any(
+          (p) => p.name == plugin.name && p.sha256 == plugin.sha256,
+        );
     FlutterView? nativeView;
     try {
-      final generation = owner.widgetGeneration;
       if (owner.isActive(plugin) && !await _separateWorkspace(owner)) return;
+      if (!current()) return;
       nativeView = await _workspaceWindow.open(title);
-      if (nativeView == null ||
-          !mounted ||
-          _endingSession ||
-          generation != owner.widgetGeneration ||
-          !owner.library.items.any(
-            (p) => p.name == plugin.name && p.sha256 == plugin.sha256,
-          )) {
-        return;
-      }
+      if (nativeView == null || !current()) return;
       final view = nativeView;
       setState(() {
         _windows[plugin.name] = (
@@ -654,15 +677,16 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       });
       nativeView = null;
     } catch (error) {
-      if (mounted) {
-        await _showPluginError(
-          _navigator.currentContext!,
-          error is CliOperationError ? error.code : 'gui_response_invalid',
-        );
-      }
+      if (current()) await _showWorkspaceFailure(error);
     } finally {
-      if (nativeView != null) await _workspaceWindow.close(nativeView.viewId);
-      _openingWindows.remove(plugin.name);
+      try {
+        if (nativeView != null) await _workspaceWindow.close(nativeView.viewId);
+      } finally {
+        _openingWindows.remove(plugin.name);
+        if (_openingWindows.isEmpty) _openingsDrained?.complete();
+        if (owner.canReuse) _releaseUnusedWorkspaces();
+        _scheduleTraySuspension();
+      }
     }
   }
 
@@ -679,15 +703,17 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
             .where((p) => p.name == entry.key && p.sha256 == entry.value.digest)
             .firstOrNull;
         if (installed != null) {
-          _foreground = owner;
+          _focusOwner(owner);
           _workspaceEntry = installed;
           _page = ClientPage.workspace;
         }
       }
     });
+    if (owner.canReuse) _releaseUnusedWorkspaces();
   }
 
   void _libraryChanged() {
+    if (_endingSession) return;
     _scheduleTraySuspension();
     if (bridge.library.busy || bridge.library.catalogReadFailed) return;
     final selected = _workspaceEntry;
@@ -705,20 +731,22 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
         (p) => p.name == entry.key && p.sha256 == entry.value.digest,
       )) {
         setState(() => _windows.remove(entry.key));
+        if (entry.value.owner.canReuse) _releaseUnusedWorkspaces();
         unawaited(_workspaceWindow.close(entry.value.view.viewId));
       }
     }
   }
 
   void _scheduleConsentDialog() {
-    if (_consentSyncScheduled ||
+    if (!_canPresentWorkspace ||
+        _consentSyncScheduled ||
         (bridge.pendingConsent == null && _consentRoute == null)) {
       return;
     }
     _consentSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _consentSyncScheduled = false;
-      if (mounted) unawaited(_syncConsentDialog());
+      if (_canPresentWorkspace) unawaited(_syncConsentDialog());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -782,7 +810,8 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (!mounted || !identical(_consentRoute, route)) return;
     _consentRoute = null;
     _consentGeneration = null;
-    if (!identical(bridge, owner) ||
+    if (!_canPresentWorkspace ||
+        !identical(bridge, owner) ||
         generation != bridge.widgetGeneration ||
         _page != ClientPage.plugins) {
       return;
@@ -830,6 +859,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     bool review = false,
     bool reconnect = false,
   }) async {
+    if (_endingSession || _suspending) return;
     final window = _windows[plugin.name];
     if (window != null &&
         !review &&
@@ -925,7 +955,10 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _preferences.addListener(_preferencesChanged);
     _updates = ClientUpdates()..addListener(_preferencesChanged);
     _updates.transfer.addListener(_scheduleTraySuspension);
-    _workspaceWindow = WorkspaceWindow(_workspaceClosed);
+    _workspaceWindow = WorkspaceWindow(
+      _workspaceClosed,
+      onIdle: _scheduleTraySuspension,
+    );
     unawaited(
       _workspaceWindow.available().then((available) {
         if (mounted && available) setState(() => _canDetach = true);
@@ -934,6 +967,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     _keyboard = KeyboardPresence();
     _accountConnection = AccountConnection(
       capabilities: widget.accountCapabilities,
+      managementClock: WidgetsBinding.instance.samplingClock.stopwatch,
       runtime: bridge.runtime,
       storage: widget.accountStorage ?? SystemPreferences(),
     )..addListener(_accountChanged);
@@ -1186,26 +1220,31 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
 
   Future<void> _finishSession() => _sessionFinish ??= _closeSession();
 
+  Future<void> _closeWindows() => _workspaceWindow.shutdown(
+    _windows.values.map((window) => window.view.viewId),
+  );
+
   Future<void> _closeSession() async {
     _endingSession = true;
+    ++_enableIntent;
     _approvalPoll.stop();
     final updatesClosed = _updates.close();
     _navigator.currentState?.popUntil((route) => route.isFirst);
     _workspaceSync.stop();
     _clearReview(ClientNotification.avatarReview);
     _clearReview(ClientNotification.registration);
-    for (final window in _windows.values.toList()) {
-      await _workspaceWindow.close(window.view.viewId);
-    }
     Future<void> closeConnections() async {
       try {
         await _accountConnection.close();
       } finally {
-        await widget.bridge.close();
+        await _workspaces.close();
       }
     }
 
     await Future.wait([
+      if (_openingWindows.isNotEmpty)
+        (_openingsDrained = Completer<void>()).future,
+      _closeWindows(),
       updatesClosed,
       _preferences.flush(),
       _themes.flush(),
@@ -1254,7 +1293,8 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
       bridge.pendingConsent == null &&
       !_accountOpen &&
       !_accountPickerOpen &&
-      _openingWindows.isEmpty;
+      _openingWindows.isEmpty &&
+      !_workspaceWindow.closing;
 
   bool get _needsTrayInterface =>
       _windows.isNotEmpty ||
@@ -1315,9 +1355,7 @@ class _EkdysClientState extends State<EkdysClient> with WidgetsBindingObserver {
     if (widget.themes == null) _themes.dispose();
     _preferences.removeListener(_preferencesChanged);
     if (widget.preferences == null) _preferences.dispose();
-    for (final window in _windows.values) {
-      unawaited(_workspaceWindow.close(window.view.viewId));
-    }
+    if (!_endingSession) unawaited(_closeWindows());
     _workspaceWindow.dispose();
     _updates.removeListener(_preferencesChanged);
     _updates.transfer.removeListener(_scheduleTraySuspension);

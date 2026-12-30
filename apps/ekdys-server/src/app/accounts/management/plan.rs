@@ -73,30 +73,28 @@ impl Plan {
         let ekdys_core::JsonObject(plan): ekdys_core::JsonObject<Self> =
             serde_json::from_slice(raw).map_err(|_| "management_plan_invalid")?;
         if let Some(serve) = &plan.serve {
-            validate_arguments(serve, deployment)?;
-            start_packages(&mut native(serve))?;
+            start_packages(&mut plan_arguments(serve, deployment)?)?;
         }
         if let Some(publication) = &plan.publication {
             let mut serve = publication
                 .serve
                 .as_deref()
-                .map(|args| {
-                    validate_arguments(args, deployment)?;
-                    Ok(native(args))
-                })
+                .map(|args| plan_arguments(args, deployment))
                 .transpose()?;
             let next = serve.as_mut().map(start_packages).transpose()?;
-            validate_arguments(&publication.arguments, deployment)?;
-            let raw = native(&publication.arguments);
+            let raw = plan_arguments(&publication.arguments, deployment)?;
             let selected = ekdys_server::current::input::arguments(&raw)?
                 .ok_or("management_current_files_required")?;
-            match selected.first().and_then(|arg| arg.to_str()) {
-                Some("--publish-packages") => {
+            match selected {
+                [mode, ..] if mode == "--publish-packages" => {
                     if package_publication::selection(selected)?.1 != next {
                         return Err("management_package_selection_mismatch");
                     }
                 }
-                Some("--publish-credentials" | "--publish-authorization") if next.is_some() => {}
+                [mode, _config, _checkpoint, _root, _old_hash, _new_hash]
+                    if next.is_some()
+                        && (mode == "--publish-credentials"
+                            || mode == "--publish-authorization") => {}
                 _ => return Err("management_plan_invalid"),
             }
         }
@@ -251,15 +249,10 @@ impl PackageEntry {
     }
 }
 
-fn validate_arguments(args: &[String], deployment: &[u8; 32]) -> Result<(), &'static str> {
-    // The optional registration group adds a flag and four values.
-    let maximum = if args.first().is_some_and(|arg| arg == "--plugin-account") {
-        37
-    } else {
-        32
-    };
+fn plan_arguments(args: &[String], deployment: &[u8; 32]) -> Result<Vec<OsString>, &'static str> {
+    // The input frame bounds the plan. Each command parser checks its own
+    // argument groups, so optional account and startup settings can compose.
     if args.is_empty()
-        || args.len() > maximum
         || args
             .iter()
             .any(|a| a.is_empty() || a.len() > 4096 || a.contains(['\n', '\r', '\0']))
@@ -267,17 +260,17 @@ fn validate_arguments(args: &[String], deployment: &[u8; 32]) -> Result<(), &'st
         return Err("management_plan_invalid");
     }
     let raw = native(args);
-    let raw = if let Some((account, serve)) = plugin_application::split(&raw)? {
+    let command = if let Some((account, serve)) = plugin_application::split(&raw)? {
         plugin_application::binding(account)?;
         serve
     } else {
         &raw
     };
-    ekdys_server::current::input::arguments(raw)?.ok_or("management_current_files_required")?;
-    if raw[1].to_str().and_then(parse_hex::<32>) != Some(*deployment) {
+    ekdys_server::current::input::arguments(command)?.ok_or("management_current_files_required")?;
+    if command[1].to_str().and_then(parse_hex::<32>) != Some(*deployment) {
         return Err("management_deployment_mismatch");
     }
-    Ok(())
+    Ok(raw)
 }
 fn account_binding(raw: &[OsString]) -> Result<Option<([u8; 32], &str)>, &'static str> {
     plugin_application::split(raw)?
@@ -312,6 +305,10 @@ fn start_packages(raw: &mut Vec<OsString>) -> Result<startup::PackagePaths<'_>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(value: &Value) -> Result<Plan, &'static str> {
+        Plan::parse(&serde_json::to_vec(value).unwrap(), &[0xaa; 32])
+    }
 
     #[test]
     fn logo_checks_only_the_requested_role_and_distinguishes_a_failed_read() {
@@ -395,6 +392,74 @@ mod tests {
     }
 
     #[test]
+    fn complete_account_options_compose_with_protected_startup() {
+        let mut plan = json!({"serve": [
+            "--plugin-account", "/users", "a".repeat(64), "b".repeat(64),
+            "c".repeat(64), "chat", "--connection-limits", "11", "23",
+            "--announcements", "/notices", "--additional-source", "192.168.1.6",
+            "--publish-services", "--registration", "/mail", "d".repeat(64),
+            "/roots", "/approvals",
+            "--current-files", "a".repeat(64), "1", "e".repeat(64), "60",
+            "--serve", "--startup-provider", "1".repeat(64),
+            "--startup-credentials", "/startup", "2".repeat(64), "3".repeat(32), "/state",
+            "/cert", "/key", "/config", "/checkpoint", "/worker", "/app", "/extension"
+        ]});
+        parse(&plan).unwrap();
+        #[cfg(feature = "sqlcipher")]
+        {
+            let args = plan["serve"].as_array_mut().unwrap();
+            let storage = args
+                .iter()
+                .position(|a| a == "--startup-credentials")
+                .unwrap();
+            args.splice(
+                storage..storage,
+                ["--storage-credentials".into(), "/reference".into()],
+            );
+            parse(&plan).unwrap();
+        }
+        let args = plan["serve"].as_array_mut().unwrap();
+        let prefix = args
+            .iter()
+            .position(|arg| arg == "--current-files")
+            .unwrap();
+        args.insert(prefix, "extra".into());
+        assert_eq!(parse(&plan).err(), Some("account_input_invalid"));
+        let args = plan["serve"].as_array_mut().unwrap();
+        args.remove(prefix);
+        args.push("extra".into());
+        assert!(parse(&plan).is_err());
+    }
+
+    #[test]
+    fn publication_accepts_only_complete_credential_commands() {
+        for mode in ["--publish-credentials", "--publish-authorization"] {
+            let mut plan = json!({"serve": null, "publication": {
+                "arguments": [
+                    "--current-files", "a".repeat(64), "1", "b".repeat(64), "60",
+                    mode, "/config", "/checkpoint", "c".repeat(64), "d".repeat(64), "e".repeat(64)
+                ],
+                "serve": [
+                    "--current-files", "a".repeat(64), "2", "f".repeat(64), "60",
+                    "--serve", "--authorization-state", "/state", "1".repeat(64),
+                    "/cert", "/key", "/config", "/checkpoint", "c".repeat(64), "e".repeat(64),
+                    "/worker", "/app"
+                ]
+            }});
+            parse(&plan).unwrap();
+            plan["publication"]["arguments"]
+                .as_array_mut()
+                .unwrap()
+                .push("extra".into());
+            assert_eq!(parse(&plan).err(), Some("management_plan_invalid"));
+            let args = plan["publication"]["arguments"].as_array_mut().unwrap();
+            args.pop();
+            args.pop();
+            assert_eq!(parse(&plan).err(), Some("management_plan_invalid"));
+        }
+    }
+
+    #[test]
     fn plans_cannot_switch_deployment_or_inject_unbounded_arguments() {
         let mut args = vec![
             "--current-files".into(),
@@ -404,28 +469,29 @@ mod tests {
             "60".into(),
             "--serve".into(),
         ];
-        validate_arguments(&args, &[0xaa; 32]).unwrap();
+        plan_arguments(&args, &[0xaa; 32]).unwrap();
         assert_eq!(
-            validate_arguments(&args, &[0xcc; 32]),
+            plan_arguments(&args, &[0xcc; 32]),
             Err("management_deployment_mismatch")
         );
-        args.push("secret\ncommand".into());
-        assert_eq!(
-            validate_arguments(&args, &[0xaa; 32]),
-            Err("management_plan_invalid")
-        );
-        args.pop();
+        for argument in [String::new(), "secret\ncommand".into(), "a".repeat(4097)] {
+            args.push(argument);
+            assert_eq!(
+                plan_arguments(&args, &[0xaa; 32]),
+                Err("management_plan_invalid")
+            );
+            args.pop();
+        }
         args[0] = "--serve".into();
         assert_eq!(
-            validate_arguments(&args, &[0xaa; 32]),
+            plan_arguments(&args, &[0xaa; 32]),
             Err("management_current_files_required")
         );
     }
 
     #[test]
     fn empty_selection_must_be_explicit_and_agree_with_the_publication() {
-        let deployment = [0xaa; 32];
-        assert!(Plan::parse(br#"{"publication":null}"#, &deployment).is_err());
+        assert!(parse(&json!({"publication":null})).is_err());
 
         let args = vec![
             "--current-files".to_owned(),
@@ -445,13 +511,13 @@ mod tests {
         ];
         let mut plan =
             serde_json::json!({"serve":null,"publication":{"arguments":args,"serve":null}});
-        assert!(Plan::parse(&serde_json::to_vec(&plan).unwrap(), &deployment).is_ok());
+        parse(&plan).unwrap();
         plan["publication"]["arguments"]
             .as_array_mut()
             .unwrap()
             .push("application".into());
         assert_eq!(
-            Plan::parse(&serde_json::to_vec(&plan).unwrap(), &deployment).err(),
+            parse(&plan).err(),
             Some("management_package_selection_mismatch")
         );
     }

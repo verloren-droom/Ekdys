@@ -1,6 +1,6 @@
 // Generated from i18n sources. Do not edit.
-// Inputs: 8fa073255c9a76df4a5cdc8bb69053bd8a5a5114bc75af952c21e1727fbda63b
-// Body: 98b385d15f6f2e016c11e57fd1c9fddb2e1e48105d0a3e08ac7955ab5375199c
+// Inputs: df3365a72e7dd7ca427fa07b4e0bcd3e1f0a214342bd89a52cb5f75a523300a0
+// Body: 6416f09311c359122af66cf6a3de40a7c13ee43d387e1779e5e8299dfd169778
 // dart format off
 // ignore_for_file: unnecessary_brace_in_string_interps
 import 'dart:ui' show Locale;
@@ -29,7 +29,7 @@ abstract base class ClientMessages {
   // accounts
   String get account => const ['Account', '账号'][selectedLanguage.index];
   String get accountAdministratorRole => const ['Administrator', '管理员'][selectedLanguage.index];
-  String get accountAvatarFailed => const ['Couldn’t save the avatar. Try a PNG, JPEG, or GIF under 2 MB.', '无法保存头像。请选择不超过 2 MB 的 PNG、JPEG 或 GIF，然后重试。'][selectedLanguage.index];
+  String get accountAvatarFailed => const ['Avatar not saved. Choose a PNG, JPEG or GIF up to 2 MB.', '头像保存失败。请选 2 MB 以内的 PNG、JPEG 或 GIF。'][selectedLanguage.index];
   String get accountAvatarZoom => const ['Avatar zoom', '头像缩放'][selectedLanguage.index];
   String get accountChangeAvatar => const ['Change avatar', '更换头像'][selectedLanguage.index];
   String get accountChangePassword => const ['Change password', '修改密码'][selectedLanguage.index];
@@ -45,31 +45,35 @@ abstract base class ClientMessages {
     ClientLanguage.localeEn => 'Account ${account}',
     ClientLanguage.localeZh => '账号 ${account}',
   };
-  String get accountDeleteWarning => const ['Deleting this account permanently removes its profile, devices, and plugin data. Other users’ data is preserved.', '注销后，本账号的资料、设备和所属插件数据将永久删除。其他用户的数据会保留。'][selectedLanguage.index];
+  String get accountDeleteWarning => const ['Permanently delete this account’s profile, devices and plugin data? Other accounts are unaffected.', '本账号的资料、设备和插件数据将永久删除，其他账号不受影响。'][selectedLanguage.index];
   String get accountEmailRouteUnavailable => const ['Registration and password recovery are unavailable on this server.', '此服务器暂未开放注册和密码找回。'][selectedLanguage.index];
   String get accountForget => const ['Clear configuration', '清除配置'][selectedLanguage.index];
   String get accountForgotPassword => const ['Forgot password?', '忘记密码'][selectedLanguage.index];
   String get accountInvalidField => const ['Enter the complete value.', '请输入完整值。'][selectedLanguage.index];
   String get accountMailbox => const ['Email', '邮箱'][selectedLanguage.index];
   String get accountManagementFailed => const ['The management request did not complete. Refresh the service status.', '管理操作未完成，请重新读取当前服务状态。'][selectedLanguage.index];
+  String accountManagementRateLimited(int value) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Too many requests. Retry in ${value} s.',
+    ClientLanguage.localeZh => '管理请求过多，请在 ${value} 秒后重试。',
+  };
   String get accountManagementRechecking => const ['The result is uncertain. Checking the current state without resubmitting.', '操作结果未知，正在核对当前状态。不会重复提交。'][selectedLanguage.index];
   String get accountManagementTimeout => const ['The server management request timed out. Reopen this page to check its status.', '服务器管理请求超时。可以重新打开页面查询状态。'][selectedLanguage.index];
   String get accountManagementUnknown => const ['The result is unknown. Check the current state before retrying.', '操作结果未知。请查询当前状态后再决定是否重试。'][selectedLanguage.index];
   String get accountNickname => const ['Nickname', '昵称'][selectedLanguage.index];
   String get accountNicknameFailed => const ['The server declined this nickname. Choose a different name without blocked words.', '服务器未接受此昵称，请避开敏感词并更换昵称。'][selectedLanguage.index];
-  String get accountNicknameHint => const ['Up to 128 UTF-8 bytes. Leave blank to restore your default name.', '最多 128 个 UTF-8 字节，留空恢复默认昵称。'][selectedLanguage.index];
-  String get accountNicknameInvalid => const ['Use a visible name within 128 UTF-8 bytes, without outer spaces or a reserved administrator name.', '昵称须在 128 个 UTF-8 字节以内，不能用管理员名称、首尾空格或不可见字符。'][selectedLanguage.index];
+  String get accountNicknameHint => const ['Up to 128 UTF-8 bytes. Leave blank to reset.', '限 128 个 UTF-8 字节，留空恢复默认。'][selectedLanguage.index];
+  String get accountNicknameInvalid => const ['Up to 128 UTF-8 bytes. Avoid admin names, outer spaces and invisible characters.', '限 128 个 UTF-8 字节。禁用管理员名称、首尾空格和不可见字符。'][selectedLanguage.index];
   String get accountOrdinaryRole => const ['Standard user', '普通用户'][selectedLanguage.index];
   String get accountPassword => const ['Account password', '账号密码'][selectedLanguage.index];
   String get accountPasswordChangeFailed => const ['Could not start the password change.', '无法开始修改密码。'][selectedLanguage.index];
-  String get accountPasswordChangeUnknown => const ['The server may have updated your password. Try signing in before requesting another reset.', '服务器可能已更新密码。请先尝试登录，再决定是否需要重新找回。'][selectedLanguage.index];
+  String get accountPasswordChangeUnknown => const ['Your password may have changed. Try signing in first.', '密码可能已更新，请先尝试登录。'][selectedLanguage.index];
   String get accountPasswordChanged => const ['Password updated. Sign in again with your new password.', '密码已更新，请使用新密码重新登录。'][selectedLanguage.index];
   String get accountPasswordConfirm => const ['Confirm', '确认'][selectedLanguage.index];
   String get accountPasswordCurrent => const ['Current password', '当前密码'][selectedLanguage.index];
   String get accountPasswordMismatch => const ['The passwords do not match.', '两次输入的密码不一致。'][selectedLanguage.index];
   String get accountPasswordNew => const ['New password', '新密码'][selectedLanguage.index];
   String get accountPasswordRecoveryCode => const ['16-character recovery code', '16 位恢复码'][selectedLanguage.index];
-  String get accountPasswordRecoveryEnded => const ['The code was invalid or expired. Check the latest email before requesting a new code.', '验证码无效或已过期，请核对最新邮件，稍后可重新获取。'][selectedLanguage.index];
+  String get accountPasswordRecoveryEnded => const ['Invalid or expired code. Check the latest email.', '验证码无效或已过期，请查看最新邮件。'][selectedLanguage.index];
   String get accountPasswordRecoveryFailed => const ['Could not complete password recovery. Check the server connection and try again later.', '未能完成密码找回，请检查服务器连接后稍后再试。'][selectedLanguage.index];
   String get accountPasswordRecoveryInstructions => const ['Recovery requested. Check your inbox if this email can be used for recovery.', '已受理找回请求。如果该邮箱可用于找回，请查收验证码。'][selectedLanguage.index];
   String get accountPasswordRejected => const ['The current password could not be verified. Check the password or try again later.', '无法验证当前密码，请检查输入或稍后重试。'][selectedLanguage.index];
@@ -87,12 +91,12 @@ abstract base class ClientMessages {
   String get accountRegistrationCreated => const ['Account created. Sign in with your email and chosen password.', '账号已创建，请用邮箱和自设密码登录。'][selectedLanguage.index];
   String get accountRegistrationDeliveryUnknown => const ['Email delivery is unknown. Use the original code if you receive it.', '邮件投递结果未知。若已收到验证码，请使用原验证码。'][selectedLanguage.index];
   String get accountRegistrationEmail => const ['Email', '邮箱'][selectedLanguage.index];
-  String get accountRegistrationEmailUnavailable => const ['The server could not send your code. Try after the send interval or contact the administrator.', '服务器暂时无法发送验证码。请等发信间隔结束后再试，或联系管理员。'][selectedLanguage.index];
+  String get accountRegistrationEmailUnavailable => const ['Could not send the code. Try later or contact your administrator.', '验证码发送失败，请稍后重试或联系管理员。'][selectedLanguage.index];
   String get accountRegistrationFailed => const ['Registration could not continue. Check your email, code, and server connection.', '注册操作未完成，请核对邮箱、验证码及服务器连接。'][selectedLanguage.index];
   String get accountRegistrationMailNotConfigured => const ['The server has no configured email sender. Contact the administrator.', '服务器尚未配置发信服务，请联系管理员。'][selectedLanguage.index];
   String get accountRegistrationMailboxInUse => const ['This email is already registered. Sign in or use Forgot password.', '该邮箱已注册。请登录或使用「忘记密码」。'][selectedLanguage.index];
   String get accountRegistrationNotSubmitted => const ['No application was found for this client.', '未查到本客户端的申请。'][selectedLanguage.index];
-  String get accountRegistrationPending => const ['Application submitted. This page updates automatically when an administrator makes a decision.', '申请已提交。管理员处理后，此页会自动更新。'][selectedLanguage.index];
+  String get accountRegistrationPending => const ['Awaiting approval. This page updates automatically.', '等待管理员审批，结果会自动更新。'][selectedLanguage.index];
   String get accountRegistrationRejected => const ['The administrator rejected this application.', '管理员拒绝了此申请。'][selectedLanguage.index];
   String get accountRegistrationSendApplication => const ['Send application', '发送申请'][selectedLanguage.index];
   String get accountRegistrationSendCode => const ['Send verification code', '发送验证码'][selectedLanguage.index];
@@ -103,7 +107,7 @@ abstract base class ClientMessages {
   String get accountRegistrationWaiting => const ['Awaiting approval', '等待审批'][selectedLanguage.index];
   String get accountRole => const ['Account role', '账号角色'][selectedLanguage.index];
   String get accountSessionCheckFailed => const ['Couldn’t verify this sign-in.', '无法验证当前登录。'][selectedLanguage.index];
-  String get accountSessionSigningRequired => const ['This macOS build lacks the Keychain entitlement to save sign-in. Use your password after reopening.', '此 macOS 构建缺少保存登录状态所需的签名授权，重新打开客户端时请使用密码登录。'][selectedLanguage.index];
+  String get accountSessionSigningRequired => const ['This build lacks Keychain access. Sign in with your password after reopening.', '此版本缺少钥匙串授权，重启后需用密码登录。'][selectedLanguage.index];
   String get accountSessionStorageUnavailable => const ['Secure storage is unavailable. Sign-in cannot be saved or restored.', '系统安全存储不可用，无法保存或恢复登录状态。'][selectedLanguage.index];
   String get accountSessionVerified => const ['Sign-in verified', '登录验证通过'][selectedLanguage.index];
   String get accountSignInFailed => const ['Sign-in failed. Check the provisioned configuration and credentials.', '登录失败。请检查服务器配置和凭据。'][selectedLanguage.index];
@@ -112,9 +116,9 @@ abstract base class ClientMessages {
   String get accountSignOutUnconfirmed => const ['The local session ended. The server did not confirm sign-out.', '本地会话已关闭，服务器未确认退出。'][selectedLanguage.index];
   String get accountUpgradeComplete => const ['Sign-in saved to macOS Keychain.', '登录状态已保存到 macOS 钥匙串。'][selectedLanguage.index];
   String get accountUpgradeContinue => const ['Sign in and set up Keychain', '登录并启用钥匙串'][selectedLanguage.index];
-  String get accountUpgradeImportHint => const ['Import the server configuration from your administrator. If your preview build has Export configuration under Settings → Connection → Configure, you can also import the exported file.', '请导入管理员提供的服务器配置。如果预览版中有「设置 → 连接 → 配置 → 导出配置」，也可以使用该功能导出的文件。'][selectedLanguage.index];
+  String get accountUpgradeImportHint => const ['Import a server configuration from your administrator or an earlier export.', '导入管理员提供或自行导出的服务器配置。'][selectedLanguage.index];
   String get accountUpgradeLater => const ['Later', '稍后'][selectedLanguage.index];
-  String get accountUpgradeMessage => const ['Ekdys found your server configuration on this Mac. Sign in once with your existing account to save a new session in macOS Data Protection Keychain. Ekdys can restore it the next time you open the app.', '已找到此 Mac 上的服务器配置。使用原账号登录一次后，新的会话凭据将由 macOS 的 Data Protection Keychain 保管，下次打开 Ekdys 时可恢复登录。'][selectedLanguage.index];
+  String get accountUpgradeMessage => const ['Server settings found. Sign in with your existing account to save the session in macOS Keychain for next time.', '已找到服务器配置。用原账号登录后，macOS 钥匙串会保存会话，方便下次登录。'][selectedLanguage.index];
   String get accountUpgradeTitle => const ['Continue with your existing account', '继续使用原账号'][selectedLanguage.index];
   String avatarFrame(int n) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Frame ${n}',
@@ -124,7 +128,7 @@ abstract base class ClientMessages {
   String get avatarRejected => const ['Avatar declined', '头像未通过审核'][selectedLanguage.index];
   String get avatarReview => const ['Review avatar uploads', '头像审核'][selectedLanguage.index];
   String get avatarReviewEmpty => const ['No avatars awaiting review', '暂无待审头像'][selectedLanguage.index];
-  String get avatarReviewHint => const ['Publish new avatars after approval. Existing submissions stay in the queue when review is turned off.', '新头像审核通过后公开。关闭后，已有待审头像仍需处理。'][selectedLanguage.index];
+  String get avatarReviewHint => const ['New avatars require approval. Turning this off keeps pending reviews.', '新头像审核后公开。关闭后仍需处理待审头像。'][selectedLanguage.index];
   String get avatarReviewNotice => const ['New avatars are waiting for review in User management.', '有新的头像申请，请前往用户管理审核。'][selectedLanguage.index];
   String get avatarReviewQueue => const ['Pending avatars', '待审头像'][selectedLanguage.index];
   String get avatarSubmitted => const ['Avatar submitted for review.', '头像已提交，等待管理员审核。'][selectedLanguage.index];
@@ -165,7 +169,7 @@ abstract base class ClientMessages {
     ClientLanguage.localeEn => '${count} selected users',
     ClientLanguage.localeZh => '已选 ${count} 位用户',
   };
-  String get announcementRecipientUnavailable => const ['The selected accounts could not be verified. Refresh the user list and try again.', '无法确认所选账号当前可接收公告。请刷新用户列表后重试。'][selectedLanguage.index];
+  String get announcementRecipientUnavailable => const ['Could not verify recipients. Refresh the list and try again.', '无法确认收件账号，请刷新列表后重试。'][selectedLanguage.index];
   String get announcementRuleBusy => const ['The server is saving a receipt. Try the operation again.', '服务器正在保存公告回执，请稍后重试。'][selectedLanguage.index];
   String get announcementRuleCreated => const ['Announcement saved.', '公告已保存。'][selectedLanguage.index];
   String get announcementRuleLimit => const ['There are 12 announcements. Withdraw one before adding another.', '已达到 12 条公告，请先撤下一条。'][selectedLanguage.index];
@@ -243,7 +247,7 @@ abstract base class ClientMessages {
   String get hideSidebar => const ['Hide sidebar', '收起侧栏'][selectedLanguage.index];
   String get hideThisDevice => const ['Hide this device', '隐藏本机'][selectedLanguage.index];
   String get httpsRequestRecipient => const ['Subsequent requests', '后续请求地址'][selectedLanguage.index];
-  String get httpsSessionConsent => const ['Saving checks the key and keeps it for this workspace. Sending shares your input with the request destination and may incur charges.', '保存时会验证密钥。密钥仅在当前工作区使用。点击发送会把本次输入发给请求地址，可能产生费用。'][selectedLanguage.index];
+  String get httpsSessionConsent => const ['Saving verifies the key for this workspace only. Sending shares your input with the destination and may incur charges.', '保存时验证密钥，仅限本工作区使用。发送会将输入交给请求地址，可能收费。'][selectedLanguage.index];
   String get importServerForAccount => const ['Import server configuration', '导入服务器配置'][selectedLanguage.index];
   String get importTheme => const ['Import themes', '导入主题'][selectedLanguage.index];
   String get importWordList => const ['Import word list', '导入词表'][selectedLanguage.index];
@@ -262,10 +266,10 @@ abstract base class ClientMessages {
   String get nextAttachmentImage => const ['Next image', '下一张图片'][selectedLanguage.index];
   String get nextManagementPage => const ['Next page', '下一页'][selectedLanguage.index];
   String get nicknameFilter => const ['Filter nicknames', '昵称过滤'][selectedLanguage.index];
-  String get nicknameFilterHint => const ['Ask users to choose another nickname if it contains a blocked word.', '新昵称包含词表中的词时，提示用户更换昵称。'][selectedLanguage.index];
+  String get nicknameFilterHint => const ['Ask users to change nicknames that match the list.', '新昵称命中词表时提示更换。'][selectedLanguage.index];
   String get nicknameRejected => const ['Nickname declined. Your previous name is still visible.', '昵称未通过，已保留原昵称'][selectedLanguage.index];
   String get nicknameWords => const ['Blocked words (one per line)', '敏感词（每行一个）'][selectedLanguage.index];
-  String get nicknameWordsHint => const ['Up to 32 words, 48 UTF-8 bytes each. A match blocks the new nickname.', '最多 32 个词，每个不超过 48 字节。命中任一词即拦截新昵称。'][selectedLanguage.index];
+  String get nicknameWordsHint => const ['Up to 32 words of 48 UTF-8 bytes each. Any match blocks the name.', '最多 32 个词，每词限 48 字节。命中即拦截。'][selectedLanguage.index];
   String get nicknameWordsInvalid => const ['The list exceeds a limit or contains duplicate or invalid words.', '词表超过限制，或包含重复词或无效字符。'][selectedLanguage.index];
   String get noAnnouncement => const ['No announcement', '不发布公告'][selectedLanguage.index];
   String get noClientRelease => const ['No compatible client release is published yet.', '尚未发布兼容的客户端版本。'][selectedLanguage.index];
@@ -306,7 +310,7 @@ abstract base class ClientMessages {
   String get removeRecentAccount => const ['Remove from list', '移除记录'][selectedLanguage.index];
   String get removeRecentAccountDetail => const ['Remove this sign-in entry from this device? You can sign in again later.', '移除这条本机登录记录？再次使用时可重新登录。'][selectedLanguage.index];
   String get removeTheme => const ['Remove theme', '移除主题'][selectedLanguage.index];
-  String get replaceServerSession => const ['Replacing this configuration will disconnect the current account. Sign in to the new server after saving.', '替换配置将断开当前账号。保存后可登录新服务器。'][selectedLanguage.index];
+  String get replaceServerSession => const ['Changing servers disconnects your current account. Sign in again after saving.', '替换配置会断开当前账号，保存后可登录新服务器。'][selectedLanguage.index];
   String get requiredPermission => const ['Required to enable', '启用必需'][selectedLanguage.index];
   String get resetShortcuts => const ['Restore defaults', '恢复默认'][selectedLanguage.index];
   String get restartApplicationService => const ['Restart application service', '重启应用服务'][selectedLanguage.index];
@@ -344,14 +348,14 @@ abstract base class ClientMessages {
   String get stopApplicationService => const ['Stop application service', '停止应用服务'][selectedLanguage.index];
   String get system => const ['System', '跟随系统'][selectedLanguage.index];
   String get uninstallPlugin => const ['Uninstall', '卸载'][selectedLanguage.index];
-  String get uninstallPluginConsent => const ['Uninstalling clears this plugin’s permissions on this device for every account and for signed-out use. Reinstalling requires fresh consent.', '卸载将清除这个插件在本机所有账号及未登录时的授权。重新安装后需要重新授权。'][selectedLanguage.index];
+  String get uninstallPluginConsent => const ['Uninstalling clears this plugin’s permissions for all accounts and signed-out use on this device. Reinstalling requires new consent.', '卸载会清除此插件在本机所有账号及未登录时的授权，重装需重新授权。'][selectedLanguage.index];
   String get updateArchiveOpened => const ['Update package opened. Quit Ekdys before replacing the current version.', '更新包已打开，请退出应用后替换旧版。'][selectedLanguage.index];
   String get updateAvailable => const ['Update available:', '发现新版本：'][selectedLanguage.index];
   String get updateAvailableTitle => const ['Update available', '发现新版本'][selectedLanguage.index];
   String get updateCheckFailed => const ['Check failed. Please try again.', '检查失败，请稍后重试。'][selectedLanguage.index];
   String get updateInstallCancelled => const ['System installation was closed. You can install or save the package.', '已退出系统安装，可以继续安装或保存更新包。'][selectedLanguage.index];
-  String get updateInstallFailed => const ['The system could not install this package. Check that its signing identity matches the installed app.', '系统无法安装此更新包。请检查签名与已安装版本是否一致。'][selectedLanguage.index];
-  String get updateInstallPermission => const ['Allow Ekdys to install apps in system settings, then confirm the update.', '请在系统设置中允许 Ekdys 安装应用，并按提示确认更新。'][selectedLanguage.index];
+  String get updateInstallFailed => const ['Install failed. Check that both versions have the same signing identity.', '安装失败，请核对更新包和当前版本的签名。'][selectedLanguage.index];
+  String get updateInstallPermission => const ['Allow Ekdys to install apps, then confirm the update.', '请允许 Ekdys 安装应用，再确认更新。'][selectedLanguage.index];
   String get updateInstalled => const ['The system installed the update.', '系统已安装更新。'][selectedLanguage.index];
   String get updateNow => const ['Update now', '立即更新'][selectedLanguage.index];
   String get updateOpenFailed => const ['The system could not open the package. You can save it and open it manually.', '系统无法打开更新包。可将其保存后手动打开。'][selectedLanguage.index];
@@ -420,7 +424,7 @@ abstract base class ClientMessages {
   String get downloadFailed => const ['Download or save failed. Please try again.', '下载或保存失败，请重试。'][selectedLanguage.index];
   String get downloadPaused => const ['Download paused', '下载已暂停'][selectedLanguage.index];
   String get downloadPausedShort => const ['Paused', '已暂停'][selectedLanguage.index];
-  String get downloadSaved => const ['File size and SHA-256 matched the release metadata. Download saved.', '文件大小和 SHA-256 已与发行页记录核对，下载已保存。'][selectedLanguage.index];
+  String get downloadSaved => const ['Saved. Size and SHA-256 verified.', '已保存，大小和 SHA-256 校验通过。'][selectedLanguage.index];
   String get downloadingUpdate => const ['Downloading update', '正在下载更新'][selectedLanguage.index];
   String get recordShortcut => const ['Press keys', '按组合键'][selectedLanguage.index];
   String sendAttachmentCount(int count) => switch (selectedLanguage) {
@@ -438,8 +442,8 @@ abstract base class ClientMessages {
     ClientLanguage.localeZh => '共 ${count} 条错误',
   };
   String errorToastOverflow(int count) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Additional errors in a short time: ${count}. Check the affected operations.',
-    ClientLanguage.localeZh => '短时间内还有 ${count} 条错误。请核对相关操作的状态。',
+    ClientLanguage.localeEn => '${count} more errors. Check the affected operations.',
+    ClientLanguage.localeZh => '另有 ${count} 条错误，请核对操作结果。',
   };
   String get logActionAnnouncement => const ['Announcements', '公告管理'][selectedLanguage.index];
   String get logActionApplyNativeUpdate => const ['Apply server update', '应用服务端更新'][selectedLanguage.index];
@@ -490,8 +494,8 @@ abstract base class ClientMessages {
   String get logChanged => const ['Matching logs changed. Review the selection again.', '匹配的日志已变化，请重新检查后再清理。'][selectedLanguage.index];
   String get logCleanup => const ['Clear logs', '清理日志'][selectedLanguage.index];
   String logCleanupPrompt(int value) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Permanently remove ${value} matching events across all pages?',
-    ClientLanguage.localeZh => '将永久清理符合以下条件的 ${value} 条日志，包含其他页的匹配记录。',
+    ClientLanguage.localeEn => 'Permanently delete ${value} matching log entries across all pages?',
+    ClientLanguage.localeZh => '永久删除所有页面中匹配的 ${value} 条日志？',
   };
   String get logCleanupUnknown => const ['Cleaning stopped. Some events may have been removed. Refresh to review the remaining logs.', '清理中断，部分日志可能已删除。请刷新后重新核对。'][selectedLanguage.index];
   String get logCompleted => const ['Completed', '成功'][selectedLanguage.index];
@@ -549,13 +553,17 @@ abstract base class ClientMessages {
   String get devicesUnavailable => const ['This server does not offer a device list', '当前服务器未提供设备列表'][selectedLanguage.index];
   String get httpsCredential => const ['Access key', '访问密钥'][selectedLanguage.index];
   String get httpsCredentialCheckRecipient => const ['Access key validation', '密钥验证地址'][selectedLanguage.index];
+  String httpsCredentialInvalid(int limit) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Enter 1 to ${limit} printable ASCII characters without spaces.',
+    ClientLanguage.localeZh => '请输入 1 至 ${limit} 个可见 ASCII 字符。',
+  };
   String get permission => const ['Plugin permissions', '插件权限'][selectedLanguage.index];
   String get permissionClientAccountInvoke => const ['Use your signed-in account', '使用已登录的账号'][selectedLanguage.index];
-  String get permissionClientAccountInvokeDescription => const ['Send plugin requests to the selected server using your signed-in account and share the replies with this plugin.', '以你登录的账号向所选服务器发送插件请求，并将服务器的回复交给插件。'][selectedLanguage.index];
+  String get permissionClientAccountInvokeDescription => const ['Use your account to contact the selected server and share replies with the plugin.', '用当前账号请求所选服务器，并将回复交给插件。'][selectedLanguage.index];
   String get permissionClientBackgroundRun => const ['Allow background activity', '允许后台运行'][selectedLanguage.index];
-  String get permissionClientBackgroundRunDescription => const ['Let this plugin sync while the app is in the system tray, if the server allows it. System notifications require separate permission.', '在服务器允许时，插件可在应用收起到托盘后继续同步。显示系统通知需另行授权。'][selectedLanguage.index];
+  String get permissionClientBackgroundRunDescription => const ['Sync in the tray if the server allows it. Notifications need separate permission.', '服务器允许时可在托盘继续同步。系统通知需单独授权。'][selectedLanguage.index];
   String get permissionClientBluetoothScan => const ['Detect nearby Bluetooth broadcasts', '检测附近蓝牙广播'][selectedLanguage.index];
-  String get permissionClientBluetoothScanDescription => const ['Check once for nearby Bluetooth LE advertisements. The plugin receives only yes or no.', '仅检查本次扫描能否发现低功耗蓝牙广播。插件只会收到“有”或“无”。'][selectedLanguage.index];
+  String get permissionClientBluetoothScanDescription => const ['Scan once for Bluetooth LE broadcasts. The plugin gets only yes or no.', '扫描一次低功耗蓝牙广播，仅告知插件有无结果。'][selectedLanguage.index];
   String get permissionClientCameraCapture => const ['Take one photo', '拍一张照片'][selectedLanguage.index];
   String get permissionClientCameraCaptureDescription => const ['Capture one frame with the default camera. The plugin receives a small JPEG preview.', '使用默认相机拍摄一次，插件只收到压缩预览图。'][selectedLanguage.index];
   String get permissionClientClipboardRead => const ['Read clipboard text', '读取剪贴板文字'][selectedLanguage.index];
@@ -563,19 +571,19 @@ abstract base class ClientMessages {
   String get permissionClientClipboardWrite => const ['Write clipboard text', '写入剪贴板文字'][selectedLanguage.index];
   String get permissionClientClipboardWriteDescription => const ['Replace the contents of your clipboard with the text you confirm.', '用你确认的文字替换当前剪贴板内容。'][selectedLanguage.index];
   String get permissionClientFileRead => const ['Read a selected text file', '读取所选文本文件'][selectedLanguage.index];
-  String get permissionClientFileReadDescription => const ['Choose one TXT, CSV or JSON file each time. The plugin receives only its text, up to 1 KiB.', '每次由你选择一个 TXT、CSV 或 JSON 文件。插件只收到正文，最多 1 KiB。'][selectedLanguage.index];
+  String get permissionClientFileReadDescription => const ['Choose one TXT, CSV or JSON file per request. Share only its text, up to 1 KiB.', '每次自选一个 TXT、CSV 或 JSON 文件，仅共享正文，最多 1 KiB。'][selectedLanguage.index];
   String get permissionClientHapticsPulse => const ['Play haptic feedback', '触发一次振动'][selectedLanguage.index];
   String get permissionClientHapticsPulseDescription => const ['Ask the system to play one short haptic pulse.', '请求系统播放一次短促的触感反馈。'][selectedLanguage.index];
   String get permissionClientHttpsRequest => const ['Send HTTPS requests', '发起 HTTPS 请求'][selectedLanguage.index];
-  String get permissionClientHttpsRequestDescription => const ['Send request data to the destination you confirm and share the approved response with the plugin.', '将本次请求中的数据发送到你确认的接收方，并将允许的响应内容交给插件。'][selectedLanguage.index];
+  String get permissionClientHttpsRequestDescription => const ['Send data to the destination you confirm. Share only approved replies with the plugin.', '将请求数据发给你确认的接收方，向插件返回获准内容。'][selectedLanguage.index];
   String get permissionClientLocationApproximate => const ['Get approximate location', '获取大致位置'][selectedLanguage.index];
-  String get permissionClientLocationApproximateDescription => const ['Share one foreground location rounded to the nearest tenth of a degree.', '获取一次前台位置，插件收到的经纬度四舍五入到 0.1 度。'][selectedLanguage.index];
+  String get permissionClientLocationApproximateDescription => const ['Share one foreground location rounded to 0.1°.', '共享一次前台位置，经纬度四舍五入至 0.1 度。'][selectedLanguage.index];
   String get permissionClientMicrophoneRecord => const ['Record one second of audio', '录制一秒声音'][selectedLanguage.index];
   String get permissionClientMicrophoneRecordDescription => const ['Record one second with the default microphone and share the samples with this plugin.', '使用默认麦克风录制一秒，声音样本将交给当前插件。'][selectedLanguage.index];
   String get permissionClientNfcRead => const ['Read an NFC text tag', '读取 NFC 文本'][selectedLanguage.index];
-  String get permissionClientNfcReadDescription => const ['Read one text record of up to 256 bytes from the tag you present.', '读取本次贴近的 NFC 标签中的一条短文本，最多 256 字节。'][selectedLanguage.index];
+  String get permissionClientNfcReadDescription => const ['Read one text record of up to 256 bytes from the tag you present.', '读取你靠近的 NFC 标签中的一条文本，最多 256 字节。'][selectedLanguage.index];
   String get permissionClientNotificationShow => const ['Show system notifications', '显示系统通知'][selectedLanguage.index];
-  String get permissionClientNotificationShowDescription => const ['Show a generic notification from the client when the plugin reports activity.', '有新活动时，客户端显示通用提示。通知由客户端提供文案。'][selectedLanguage.index];
+  String get permissionClientNotificationShowDescription => const ['The client shows a generic notification for new activity.', '有新活动时，由客户端显示通用通知。'][selectedLanguage.index];
   String get permissionClientPeerConnect => const ['Connect directly to a device', '发起设备直连'][selectedLanguage.index];
   String get permissionClientPeerConnectDescription => const ['Starts a direct connection to the selected, approved device.', '向已选择并获准的设备发起直接连接。'][selectedLanguage.index];
   String get permissionClientPeerListen => const ['Accept a direct device connection', '接收设备直连'][selectedLanguage.index];
@@ -593,13 +601,13 @@ abstract base class ClientMessages {
   String get permissionHostEventRead => const ['Read app event contents', '读取应用事件内容'][selectedLanguage.index];
   String get permissionHostEventReadDescription => const ['Reads approved event contents from the specified app.', '读取指定应用中获准访问的事件内容。'][selectedLanguage.index];
   String get permissionHostEventSubscribe => const ['Subscribe to app events', '订阅应用事件'][selectedLanguage.index];
-  String get permissionHostEventSubscribeDescription => const ['Receive notifications of approved events from the specified app. Reading their contents requires separate access.', '接收指定应用中已获准事件的通知。读取事件正文需另行授权。'][selectedLanguage.index];
+  String get permissionHostEventSubscribeDescription => const ['Get approved event alerts from the selected app. Contents need separate access.', '接收指定应用的获准事件通知，正文需另行授权。'][selectedLanguage.index];
   String get permissionHostMediaDecode => const ['Generate media previews', '生成媒体预览'][selectedLanguage.index];
   String get permissionHostMediaDecodeDescription => const ['Decodes selected, approved media to produce a limited preview.', '解码已选定且获准访问的媒体，生成受限预览。'][selectedLanguage.index];
   String get permissionHostRecordRead => const ['Read temporary records', '读取临时记录'][selectedLanguage.index];
   String get permissionHostRecordReadDescription => const ['Reads this user’s temporary records for this plugin from host memory.', '读取此插件为当前用户保存在内存中的临时记录。'][selectedLanguage.index];
   String get permissionHostRecordWrite => const ['Write temporary records', '写入临时记录'][selectedLanguage.index];
-  String get permissionHostRecordWriteDescription => const ['Creates or updates this user’s temporary records for this plugin until the app stops or authorization is locked.', '为当前用户创建或更新此插件的临时记录。应用停用或授权锁定时清除。'][selectedLanguage.index];
+  String get permissionHostRecordWriteDescription => const ['Write this user’s temporary records until the app stops or authorization locks.', '写入当前用户的临时记录，应用停用或授权锁定时清除。'][selectedLanguage.index];
   String get permissionHostStatus => const ['View plugin status', '查看插件运行状态'][selectedLanguage.index];
   String get permissionHostStatusDescription => const ['Checks whether this plugin is enabled and reports its runtime status.', '查询此插件是否已启用以及当前运行状态。'][selectedLanguage.index];
   String get permissionHostStorageRead => const ['Read saved records', '读取已保存的记录'][selectedLanguage.index];
@@ -651,31 +659,31 @@ abstract base class ClientMessages {
   String get pluginAbout => const ['About', '关于'][selectedLanguage.index];
   String get pluginAccountNeedsPermission => const ['The plugin needs permission to use the signed-in account.', '插件尚未获准使用当前账号，请授权后重试。'][selectedLanguage.index];
   String get pluginAccountSessionEnded => const ['The account session has ended. Sign in again before reopening this plugin.', '账号会话已结束。请重新登录后再打开插件。'][selectedLanguage.index];
-  String get pluginAccountTransportFailed => const ['Could not communicate with the plugin service. Verify the server connection, then try again.', '无法与插件服务通信。请验证当前服务器连接后重试。'][selectedLanguage.index];
+  String get pluginAccountTransportFailed => const ['Cannot reach the plugin service. Check the server connection.', '插件服务连接失败，请检查服务器连接。'][selectedLanguage.index];
   String get pluginAccountUnavailable => const ['This account has not opened a connection for the plugin. Reconnect to try again.', '当前账号尚未建立此插件的连接。请重新连接。'][selectedLanguage.index];
-  String get pluginAccountWorkspaceUnavailable => const ['Could not open the plugin session for this account. Reconnect the plugin. If the account session expired, sign in again.', '无法打开当前账号的插件会话。请重连插件；如果登录已失效，请重新登录。'][selectedLanguage.index];
+  String get pluginAccountWorkspaceUnavailable => const ['Reconnect the plugin. Sign in again if your session expired.', '请重连插件。登录已过期时，请重新登录。'][selectedLanguage.index];
   String get pluginActionRejected => const ['Action was not applied. Check your input and try again.', '本次操作未执行，请检查输入后重试。'][selectedLanguage.index];
   String get pluginActions => const ['Plugin actions', '插件操作'][selectedLanguage.index];
   String get pluginAlreadyInstalled => const ['This plugin is already installed.', '此插件已安装。'][selectedLanguage.index];
   String get pluginArchive => const ['Plugin archive', '插件压缩包'][selectedLanguage.index];
-  String get pluginArchiveInvalid => const ['The file is not a valid Ekdys .tar.gz plugin archive.', '所选文件不符合 Ekdys 的 .tar.gz 插件归档格式。'][selectedLanguage.index];
-  String get pluginArchiveMismatch => const ['The .tar.gz file does not match the archive SHA-256 you supplied.', '所选 .tar.gz 文件与填写的归档 SHA-256 不匹配。'][selectedLanguage.index];
+  String get pluginArchiveInvalid => const ['Invalid Ekdys .tar.gz archive.', '无效的 Ekdys .tar.gz 插件包。'][selectedLanguage.index];
+  String get pluginArchiveMismatch => const ['Archive SHA-256 does not match the supplied value.', '压缩包与填写的 SHA-256 不符。'][selectedLanguage.index];
   String get pluginArchiveSha256 => const ['Archive file SHA-256', '归档文件 SHA-256'][selectedLanguage.index];
   String get pluginAuthor => const ['Author', '作者'][selectedLanguage.index];
   String get pluginAuthorizeAccount => const ['Authorize account access', '允许账号连接'][selectedLanguage.index];
   String get pluginBackendUnavailable => const ['This build has no engine for this plugin’s language.', '此版本未包含运行该插件语言的引擎。'][selectedLanguage.index];
   String get pluginCache => const ['Cache', '缓存'][selectedLanguage.index];
-  String get pluginCatalogResponseInvalid => const ['The CLI returned an invalid plugin library response. Reopen plugin management to reload the installed list.', 'CLI 返回的插件库数据格式有误。请重新打开插件管理，读取已安装列表。'][selectedLanguage.index];
-  String get pluginCatalogUnknown => const ['Could not confirm the change to the installed plugins. Check the plugin list before retrying.', '未能确认插件目录的变更，请核对已安装列表后再操作。'][selectedLanguage.index];
+  String get pluginCatalogResponseInvalid => const ['Invalid plugin list. Reopen plugin management.', '插件列表无效，请重新打开插件管理。'][selectedLanguage.index];
+  String get pluginCatalogUnknown => const ['Change unconfirmed. Check installed plugins before retrying.', '变更未确认，请先核对已安装列表。'][selectedLanguage.index];
   String get pluginChangeRefreshFailed => const ['The change was saved. Refresh the plugin list to see the result.', '插件变更已保存。请刷新插件列表查看结果。'][selectedLanguage.index];
-  String get pluginCleanupFailed => const ['Some plugin files could not be safely removed. Cleanup will retry when the plugin list refreshes or the app reopens.', '部分插件文件暂时无法安全清理，刷新插件列表或重新打开应用时会自动重试。'][selectedLanguage.index];
+  String get pluginCleanupFailed => const ['Some files remain. Cleanup retries on list refresh or app restart.', '部分文件清理失败，刷新列表或重启应用时自动重试。'][selectedLanguage.index];
   String get pluginClearCache => const ['Clear cache', '清空缓存'][selectedLanguage.index];
   String get pluginClearData => const ['Delete data', '删除数据'][selectedLanguage.index];
   String pluginConfirmClearDataLabel(String id) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Delete the data stored on this device for ${id}? This cannot be undone.',
     ClientLanguage.localeZh => '删除 ${id} 保存在此设备上的数据？此操作无法撤销。',
   };
-  String get pluginConnectionDenied => const ['The server declined this plugin session. Check that the server plugin is enabled and allows this account to connect.', '服务器拒绝了插件会话。请确认服务端插件已启用且允许当前账号连接。'][selectedLanguage.index];
+  String get pluginConnectionDenied => const ['Connection denied. Check that the server plugin is enabled and allows this account.', '连接被拒绝，请核对服务端插件状态和账号权限。'][selectedLanguage.index];
   String get pluginConnectionInactive => const ['No active plugin connection', '当前插件未建立长连接'][selectedLanguage.index];
   String get pluginConnectionSettings => const ['No active plugin connection. Open server settings', '当前插件未建立长连接，点击打开服务器设置'][selectedLanguage.index];
   String get pluginContent => const ['Plugin content', '插件内容'][selectedLanguage.index];
@@ -683,7 +691,7 @@ abstract base class ClientMessages {
   String get pluginContentSize => const ['Content size', '内容大小'][selectedLanguage.index];
   String get pluginDestinationExists => const ['The package destination already exists. Check the installed plugin list.', '包的目标位置已存在。请核对已安装插件列表。'][selectedLanguage.index];
   String get pluginDigestInvalid => const ['Enter a 64-character hexadecimal SHA-256.', '请输入 64 位十六进制 SHA-256。'][selectedLanguage.index];
-  String get pluginDigestMissing => const ['No expected digest was supplied. The client will record the package digest after checking its format and resources.', '未提供用于比对的预期摘要。客户端会检查包格式和资源，并记录实际包摘要。'][selectedLanguage.index];
+  String get pluginDigestMissing => const ['No expected digest. Format and resources will be checked and the actual digest recorded.', '未提供预期摘要。将检查格式和资源并记录实际摘要。'][selectedLanguage.index];
   String get pluginDigestVerified => const ['SHA-256 matches', 'SHA-256 校验通过'][selectedLanguage.index];
   String get pluginDirectory => const ['Plugin folder', '插件目录'][selectedLanguage.index];
   String get pluginDirectoryHint => const ['Folder containing plugin.json', '包含 plugin.json 的目录'][selectedLanguage.index];
@@ -696,25 +704,25 @@ abstract base class ClientMessages {
   String get pluginFileHint => const ['plugin.json, .tar.gz or .tgz archive', 'plugin.json 或 .tar.gz / .tgz 压缩包'][selectedLanguage.index];
   String get pluginFilePickerUnavailable => const ['The system file picker could not be opened.', '无法打开系统文件选择器。'][selectedLanguage.index];
   String get pluginFileSize => const ['File size', '文件大小'][selectedLanguage.index];
-  String get pluginFolderAccessRequired => const ['Select the folder containing plugin.json to grant access to its script and resources.', '请选择 plugin.json 所在目录，以读取同目录的脚本和资源。'][selectedLanguage.index];
+  String get pluginFolderAccessRequired => const ['Choose the folder containing plugin.json to access its script and resources.', '请选择 plugin.json 所在目录以读取脚本和资源。'][selectedLanguage.index];
   String get pluginImage => const ['Image', '图片'][selectedLanguage.index];
   String get pluginInspectDropHint => const ['Drop to inspect plugin', '松开以检查插件'][selectedLanguage.index];
-  String get pluginInspectionFailed => const ['Could not inspect this plugin. Select a .tar.gz or .tgz plugin archive, or the folder containing plugin.json.', '无法检查此插件。请选择 .tar.gz 或 .tgz 插件包，或包含 plugin.json 的目录。'][selectedLanguage.index];
+  String get pluginInspectionFailed => const ['Inspection failed. Choose a .tar.gz or .tgz archive or a folder containing plugin.json.', '检查失败。请选择 .tar.gz、.tgz 包或含 plugin.json 的目录。'][selectedLanguage.index];
   String get pluginInstallFailed => const ['Could not install the selected plugin.', '无法安装所选插件。'][selectedLanguage.index];
   String get pluginInstallNotice => const ['Choose a trusted source. You’ll review permissions when you enable the plugin.', '请确认插件来源可信。启用时会单独请求权限。'][selectedLanguage.index];
   String get pluginInstallUpdate => const ['Install update', '安装更新'][selectedLanguage.index];
   String get pluginInstalled => const ['Plugin installed', '插件已安装'][selectedLanguage.index];
   String get pluginInstalledUpdateUnavailable => const ['Checking updates for installed plugins is unavailable on this device.', '此设备暂不支持检查已安装插件的更新。'][selectedLanguage.index];
   String get pluginKeychainSigningRequired => const ['This build lacks the Keychain entitlement. Approve again after quitting.', '此构建无钥匙串授权，退出后需再次同意。'][selectedLanguage.index];
-  String get pluginLibraryBusy => const ['The client is still processing another operation. Try again when it finishes.', '客户端正在处理另一项操作。请等待当前操作结束后重试。'][selectedLanguage.index];
+  String get pluginLibraryBusy => const ['Another operation is in progress. Try again later.', '有操作正在进行，请稍后重试。'][selectedLanguage.index];
   String get pluginLibraryUnavailable => const ['Unable to complete the plug-in operation.', '无法完成插件操作。'][selectedLanguage.index];
   String get pluginListUnavailable => const ['Could not read the installed plugin list.', '未能读取已安装插件列表。'][selectedLanguage.index];
-  String get pluginLocalSelectionHint => const ['Plugin folder, plugin.json, .tar.gz or .tgz archive', '支持插件目录、plugin.json 和 .tar.gz / .tgz 压缩包'][selectedLanguage.index];
+  String get pluginLocalSelectionHint => const ['Plugin folder, plugin.json, .tar.gz or .tgz', '插件目录、plugin.json、.tar.gz 或 .tgz'][selectedLanguage.index];
   String get pluginManagement => const ['Plugin management', '插件管理'][selectedLanguage.index];
-  String get pluginManifestInvalid => const ['The plugin manifest could not be validated. Use the app and plugin packages from the same build.', '插件清单无法通过校验。请使用同次构建的应用和插件包。'][selectedLanguage.index];
+  String get pluginManifestInvalid => const ['Invalid manifest. Use the app and plugin from the same build.', '清单无效，请使用同次构建的应用和插件。'][selectedLanguage.index];
   String get pluginManifestProtectionFailed => const ['Could not protect the installed plugin manifest.', '无法将已安装插件的清单设为只读。'][selectedLanguage.index];
   String get pluginNetworkUrl => const ['Plugin download URL', '插件下载地址'][selectedLanguage.index];
-  String get pluginNetworkUrlHint => const ['GitHub Release, plugin.json, .tar.gz or .tgz link', '支持 GitHub Release、plugin.json 和 .tar.gz / .tgz 链接'][selectedLanguage.index];
+  String get pluginNetworkUrlHint => const ['GitHub Release, plugin.json, .tar.gz or .tgz link', 'GitHub Release、plugin.json、.tar.gz 或 .tgz 链接'][selectedLanguage.index];
   String get pluginNetworkUrlInvalid => const ['Enter a supported HTTPS plugin URL.', '请输入支持的 HTTPS 插件地址。'][selectedLanguage.index];
   String get pluginNotificationPrompt => const ['Open Ekdys to check a plugin notification.', '有一条插件通知。打开 Ekdys 查看。'][selectedLanguage.index];
   String get pluginNotificationTitle => const ['System notifications', '系统通知'][selectedLanguage.index];
@@ -722,17 +730,17 @@ abstract base class ClientMessages {
     ClientLanguage.localeEn => '${scope} (optional)',
     ClientLanguage.localeZh => '${scope}（可选）',
   };
-  String get pluginPackageMismatch => const ['The plugin package failed SHA-256 verification. Check its source and expected digest.', '插件包未通过 SHA-256 校验，请核对包来源与预期摘要。'][selectedLanguage.index];
+  String get pluginPackageMismatch => const ['SHA-256 mismatch. Check the source and expected digest.', 'SHA-256 校验失败，请核对来源和预期摘要。'][selectedLanguage.index];
   String get pluginPackageName => const ['Package name', '包名'][selectedLanguage.index];
-  String get pluginPackageNotSelected => const ['The client plugin package does not match the package SHA-256 selected by the server. Install the client plugin package supplied by your administrator, then reconnect.', '当前客户端插件包的 SHA-256 与服务端选定的插件包摘要不符。请安装部署方提供的客户端插件包，再重新连接。'][selectedLanguage.index];
+  String get pluginPackageNotSelected => const ['Plugin SHA-256 differs from the server’s selection. Install the operator’s client plugin and reconnect.', '插件 SHA-256 与服务器要求不符。请安装部署方提供的客户端插件后重连。'][selectedLanguage.index];
   String get pluginPackageRejected => const ['This client cannot install a plugin with this target.', '当前客户端不支持安装此目标类型的插件。'][selectedLanguage.index];
   String get pluginPackageTooLarge => const ['The manifest, script, expanded data or file length is outside the supported range.', '清单、脚本或解压后的数据超过安全范围，或文件长度无效。'][selectedLanguage.index];
   String get pluginPermissionBusy => const ['Another permission change is in progress. Try again when it finishes.', '另一项权限变更正在进行，请在完成后重试。'][selectedLanguage.index];
-  String get pluginPermissionChanged => const ['The saved permissions could not be verified. Review permissions before enabling the plugin.', '已保存的权限未通过校验。请在启用插件前重新查看权限。'][selectedLanguage.index];
+  String get pluginPermissionChanged => const ['Could not verify permissions. Review them before enabling.', '权限校验失败，启用前请重新核对。'][selectedLanguage.index];
   String get pluginPermissionLimit => const ['Saved permissions have reached their limit. Remove an unused approval and try again.', '保存的权限已达到上限，请撤销不再使用的授权后重试。'][selectedLanguage.index];
-  String get pluginPermissionRecordMissing => const ['System secure storage still has the verification record, but the encrypted permissions file is missing. Long-term approvals are unavailable.', '系统仍保管长期授权的校验信息，但加密授权文件缺失。已暂停使用长期授权。'][selectedLanguage.index];
-  String get pluginPermissionUnavailable => const ['Secure permission storage is unavailable. Check access to system secure storage, then try again.', '无法访问权限安全存储。请检查系统安全存储是否已解锁，然后重试。'][selectedLanguage.index];
-  String get pluginPermissionUnconfirmed => const ['The permission change could not be confirmed. Reopen Plugin permissions to check its state.', '无法确认权限变更是否已保存，请重新打开「插件权限」核对。'][selectedLanguage.index];
+  String get pluginPermissionRecordMissing => const ['Verification record found, encrypted permission file missing. Long-term approvals suspended.', '系统校验记录仍在，但加密文件缺失。长期授权已暂停。'][selectedLanguage.index];
+  String get pluginPermissionUnavailable => const ['Cannot read permissions. Unlock secure storage and try again.', '无法读取权限，请解锁系统安全存储后重试。'][selectedLanguage.index];
+  String get pluginPermissionUnconfirmed => const ['Save unconfirmed. Reopen Plugin permissions to check.', '保存未确认，请重新打开「插件权限」核对。'][selectedLanguage.index];
   String get pluginPreview => const ['Plugin preview', '插件预览'][selectedLanguage.index];
   String get pluginProgressArchive => const ['Downloading the release archive', '正在下载发布归档'][selectedLanguage.index];
   String get pluginProgressChecking => const ['Checking the plugin source', '正在检查更新源'][selectedLanguage.index];
@@ -748,15 +756,15 @@ abstract base class ClientMessages {
   String get pluginProgressVerifying => const ['Verifying the package', '正在校验插件包'][selectedLanguage.index];
   String get pluginReconnect => const ['Reconnect plugin', '重连插件'][selectedLanguage.index];
   String get pluginRefreshStorage => const ['Refresh sizes', '刷新用量'][selectedLanguage.index];
-  String get pluginReleaseSelectionRequired => const ['This repository has no unambiguous plugin selection. Paste the GitHub Release tag link for the plugin you want.', '此仓库无法自动确定唯一插件。请粘贴对应插件版本的 GitHub Release 标签链接。'][selectedLanguage.index];
+  String get pluginReleaseSelectionRequired => const ['Cannot identify a single plugin. Paste its GitHub Release tag link.', '无法确定插件，请粘贴对应版本的 GitHub Release 链接。'][selectedLanguage.index];
   String get pluginRepositoryUnsupported => const ['Automatic updates are unavailable for this repository host.', '此仓库站点暂不支持自动检查更新。'][selectedLanguage.index];
   String get pluginRequiredPermissionMissing => const ['Select all required permissions to enable this plugin.', '请勾选全部必选权限后启用此插件。'][selectedLanguage.index];
   String get pluginResourceMismatch => const ['A plugin resource does not match its SHA-256 in the manifest.', '插件资源与清单中的 SHA-256 不一致。'][selectedLanguage.index];
   String get pluginResourcesInvalid => const ['The resource bundle size does not match the manifest.', '插件资源的总大小与清单不一致。'][selectedLanguage.index];
   String get pluginResourcesMissing => const ['The plugin package is missing resources declared in its manifest.', '插件包缺少清单中声明的资源。'][selectedLanguage.index];
-  String get pluginRuntimeInterrupted => const ['Lost the connection to the CLI. Check the installed plugin list before retrying.', '与 CLI 的连接已中断。请先核对已安装插件列表，再决定是否重试。'][selectedLanguage.index];
+  String get pluginRuntimeInterrupted => const ['CLI disconnected. Check the installed list before retrying.', 'CLI 连接中断，请先核对已安装列表。'][selectedLanguage.index];
   String get pluginRuntimeUnsupported => const ['Runtime unavailable for this plugin', '当前运行时不支持此插件'][selectedLanguage.index];
-  String get pluginServiceUnavailable => const ['This sign-in service does not offer plugin sessions. Ask the administrator to check the account and application deployment.', '当前登录服务未接入插件会话。请联系管理员核对账号与应用是否使用同一服务。'][selectedLanguage.index];
+  String get pluginServiceUnavailable => const ['Plugin sessions unavailable. Ask your administrator to check the deployment.', '当前服务不支持插件会话，请联系管理员核对部署。'][selectedLanguage.index];
   String get pluginSettings => const ['Plugin settings', '插件设置'][selectedLanguage.index];
   String get pluginSettingsUnavailable => const ['Plugin settings are unavailable.', '插件设置当前不可用。'][selectedLanguage.index];
   String get pluginSha256 => const ['Package SHA-256', '插件包 SHA-256'][selectedLanguage.index];
@@ -778,10 +786,10 @@ abstract base class ClientMessages {
   String get pluginUninstallCleanupFailed => const ['The plugin was removed from the catalog. Some package files could not be cleaned up.', '插件已从安装列表移除，部分包文件未能清理。'][selectedLanguage.index];
   String get pluginUpdateCheckFailed => const ['Could not check for plugin updates. Try again later.', '无法检查插件更新，请稍后重试。'][selectedLanguage.index];
   String get pluginUpdateCleanupFailed => const ['The update is installed. Some files from the previous package could not be cleaned up.', '新版已安装。旧包的部分文件未能清理。'][selectedLanguage.index];
-  String get pluginUpdateConsent => const ['Updating clears this plugin’s permissions on this device for every account and for signed-out use. Enabling the update requires fresh consent.', '确认更新将清除这个插件在本机所有账号及未登录时的授权。启用新版时需要重新授权。'][selectedLanguage.index];
+  String get pluginUpdateConsent => const ['Updating clears this plugin’s permissions for all accounts and signed-out use on this device. The new version needs fresh consent.', '更新会清除此插件在本机所有账号及未登录时的授权，新版需重新授权。'][selectedLanguage.index];
   String get pluginUpdateCurrent => const ['No package changes found.', '未发现插件包变更。'][selectedLanguage.index];
   String get pluginUpdateSourceMismatch => const ['The source differs from the installed package. Verify the source before reinstalling.', '插件来源与已安装的包不一致。请核对来源后重新安装。'][selectedLanguage.index];
-  String get pluginUpdateStale => const ['The update no longer matches the installed package or the selected candidate. Check again.', '当前安装或候选包与上次检查结果不一致。请重新检查更新。'][selectedLanguage.index];
+  String get pluginUpdateStale => const ['The installed or selected plugin changed. Check for updates again.', '插件包已变化，请重新检查更新。'][selectedLanguage.index];
   String get pluginUpdateUnavailable => const ['This plugin has no automatic update channel.', '此插件没有可用的自动更新渠道。'][selectedLanguage.index];
   String pluginUpdateVersionLabel({required String version, required String tag}) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Version ${version} · tag ${tag}',
@@ -790,7 +798,7 @@ abstract base class ClientMessages {
   String get pluginUpdated => const ['Plugin updated', '插件已更新'][selectedLanguage.index];
   String get pluginVerificationWarning => const ['Check the expected digests', '请核对预期摘要'][selectedLanguage.index];
   String get pluginVersion => const ['Version', '版本号'][selectedLanguage.index];
-  String get pluginWorkspaceUnknown => const ['The connection ended before the action could be confirmed. Check the conversation before trying again.', '连接在操作确认前中断。请先查看会话，确认结果后再操作。'][selectedLanguage.index];
+  String get pluginWorkspaceUnknown => const ['Disconnected before confirmation. Check the conversation before retrying.', '连接中断，结果未知。请先查看会话再操作。'][selectedLanguage.index];
   String get plugins => const ['Plugins', '插件'][selectedLanguage.index];
   String get sendPluginInput => const ['Send', '发送'][selectedLanguage.index];
   String get showPluginBadge => const ['Show navigation badge', '显示导航角标'][selectedLanguage.index];
@@ -809,9 +817,9 @@ abstract base class ClientMessages {
   String get registrationMailBusy => const ['The server is processing another registration request. Try again shortly.', '服务器正在处理另一项注册请求，请稍后重试。'][selectedLanguage.index];
   String get registrationMailChanged => const ['The template changed on the server. Reload before saving again.', '服务器上的模板已被修改。请重新读取后再保存。'][selectedLanguage.index];
   String get registrationMailCodeHint => const ['Keep {{code}} where the verification code should appear.', '在需要显示验证码的位置保留 {{code}}。'][selectedLanguage.index];
-  String get registrationMailConnectionFailed => const ['Could not reach the administrator service. Check the server connection and sign-in state, then reopen this window.', '无法连接管理员服务。请检查服务器配置和登录状态，再重新打开此窗口。'][selectedLanguage.index];
+  String get registrationMailConnectionFailed => const ['Cannot reach the admin service. Check your server settings and sign-in.', '管理服务连接失败，请核对服务器配置和登录状态。'][selectedLanguage.index];
   String get registrationMailDomains => const ['Allowed email domains', '允许的邮箱域名'][selectedLanguage.index];
-  String get registrationMailDomainsHelp => const ['Enter domains on separate lines. Leave blank to allow all.', '每行填一个域名。留空允许所有邮箱域名。'][selectedLanguage.index];
+  String get registrationMailDomainsHelp => const ['One domain per line. Leave blank to allow all.', '每行一个域名，留空不限。'][selectedLanguage.index];
   String get registrationMailDomainsInvalid => const ['Enter up to 16 different valid email domains.', '请输入最多 16 个不同的有效邮箱域名。'][selectedLanguage.index];
   String get registrationMailDomainsSaved => const ['Allowed email domains saved.', '已保存允许的邮箱域名。'][selectedLanguage.index];
   String get registrationMailPreview => const ['Preview with sample code', '预览 · 示例验证码'][selectedLanguage.index];
@@ -821,16 +829,16 @@ abstract base class ClientMessages {
   String get registrationMailSender => const ['Sender email', '发信邮箱'][selectedLanguage.index];
   String get registrationMailSenderAddress => const ['Email address', '邮箱地址'][selectedLanguage.index];
   String get registrationMailSenderChanged => const ['The sender settings changed. Reload before saving again.', '发信邮箱已被修改。请重新读取后再保存。'][selectedLanguage.index];
-  String get registrationMailSenderHelp => const ['Saving checks your credentials and sender address with the configured SMTP relay. No message is sent during verification.', '保存前会连接部署选定的 SMTP 服务，验证授权信息和发件地址。验证期间不会发送邮件。'][selectedLanguage.index];
+  String get registrationMailSenderHelp => const ['Saving verifies SMTP credentials and the sender address without sending mail.', '保存前验证 SMTP 凭据和发件地址，不发送邮件。'][selectedLanguage.index];
   String get registrationMailSenderInvalid => const ['Check the email address and SMTP authorization.', '请检查邮箱地址和 SMTP 授权信息。'][selectedLanguage.index];
   String get registrationMailSenderPassword => const ['SMTP app password', 'SMTP 授权码'][selectedLanguage.index];
   String get registrationMailSenderPending => const ['Sender credentials required', '待设置发信凭据'][selectedLanguage.index];
   String get registrationMailSenderSaveConfirmed => const ['Sender credentials saved to the server', '发信凭据已保存到服务器'][selectedLanguage.index];
   String get registrationMailSenderSaved => const ['Sender credentials configured', '已配置发信凭据'][selectedLanguage.index];
   String get registrationMailSenderToken => const ['SMTP OAuth access token', 'SMTP OAuth 访问令牌'][selectedLanguage.index];
-  String get registrationMailSenderUnavailable => const ['This deployment has no managed SMTP service. The server operator must configure the SMTP endpoint and TLS trust first.', '当前部署尚未启用可管理的 SMTP 服务。请由部署方先配置 SMTP 地址和 TLS 信任。'][selectedLanguage.index];
-  String get registrationMailSenderUnknown => const ['The server did not confirm the save. Reload to check the sender configuration.', '发信凭据的保存结果未确认。请重新读取服务器上的配置。'][selectedLanguage.index];
-  String get registrationMailSenderUnverified => const ['The sender could not be verified. Your existing settings were kept. Check the SMTP authorization and whether the server can reach its configured relay.', '未能验证发信邮箱，原设置已保留。请核对 SMTP 授权信息，并确认服务器能连接所选中继。'][selectedLanguage.index];
+  String get registrationMailSenderUnavailable => const ['Ask the operator to configure the SMTP address and TLS trust first.', '请部署方先配置 SMTP 地址和 TLS 信任。'][selectedLanguage.index];
+  String get registrationMailSenderUnknown => const ['Save unconfirmed. Reload the sender settings.', '保存未确认，请重新读取发信配置。'][selectedLanguage.index];
+  String get registrationMailSenderUnverified => const ['Verification failed. Previous settings kept. Check the SMTP credentials and connection.', '验证失败，原设置已保留。请核对 SMTP 凭据和连接。'][selectedLanguage.index];
   String get registrationMailSubject => const ['Subject', '邮件主题'][selectedLanguage.index];
   String get registrationMailSubjectInvalid => const ['Enter a visible subject on one line, up to 96 UTF-8 bytes.', '主题须为单行可见文字，最多 96 个 UTF-8 字节。'][selectedLanguage.index];
   String get registrationMailTemplate => const ['Verification email', '验证码邮件'][selectedLanguage.index];
@@ -842,8 +850,8 @@ abstract base class ClientMessages {
   String get registrationRequestMissing => const ['This request is no longer pending. Refreshing the list.', '这条申请已不在待审批列表中，正在刷新列表。'][selectedLanguage.index];
   String get registrationUnknownDevice => const ['Device platform unavailable', '设备平台未提供'][selectedLanguage.index];
   String reviewPartial({required int done, required int total}) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Confirmed ${done} of ${total} decisions. Check the pending list before continuing.',
-    ClientLanguage.localeZh => '已确认完成 ${done}/${total} 项。请核对待审列表后再处理其余头像。',
+    ClientLanguage.localeEn => 'Confirmed ${done} of ${total}. Review pending items before continuing.',
+    ClientLanguage.localeZh => '已确认 ${done}/${total} 项。请先核对待审列表。',
   };
   String reviewSelected(int n) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Review selected (${n})',
@@ -853,7 +861,7 @@ abstract base class ClientMessages {
     ClientLanguage.localeEn => 'Select first ${n}',
     ClientLanguage.localeZh => '选择前 ${n} 项',
   };
-  String get wordImportInvalid => const ['Choose a JSON file with a words array within the word and length limits.', '无法读取词表，请选择包含 words 数组且符合词数和长度限制的 JSON 文件。'][selectedLanguage.index];
+  String get wordImportInvalid => const ['Choose a JSON file with a words array within the count and length limits.', '请选择含 words 数组且词数、长度合规的 JSON 文件。'][selectedLanguage.index];
   String wordImportPartial({required int done, required int total}) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Confirmed ${done} of ${total} words. Check the current list.',
     ClientLanguage.localeZh => '已确认 ${done}/${total} 个词，请核对当前词表。',
@@ -861,7 +869,7 @@ abstract base class ClientMessages {
 
   // review
   String get excerptAttach => const ['Attach selection', '引用所选内容'][selectedLanguage.index];
-  String get excerptRangeHelp => const ['Choose the first and last line, or tap once for a single line.', '点击第一行和最后一行选择范围，引用单行只需点一次。'][selectedLanguage.index];
+  String get excerptRangeHelp => const ['Tap the first and last lines, or tap once for one line.', '点选首尾行，单行点一次即可。'][selectedLanguage.index];
   String get excerptRecipient => const ['Send to', '发送至'][selectedLanguage.index];
   String get excerptRemove => const ['Remove excerpt', '移除片段'][selectedLanguage.index];
   String get excerptSelect => const ['Attach a file excerpt', '引用文件片段'][selectedLanguage.index];
@@ -886,7 +894,7 @@ abstract base class ClientMessages {
   };
   String get reviewMismatch => const ['The target text differs from this suggestion. Choose the matching version.', '文件原文与建议不匹配。请选择对应版本。'][selectedLanguage.index];
   String get reviewReplace => const ['Open another review?', '开始新的审阅？'][selectedLanguage.index];
-  String get reviewReplaceDetail => const ['Previously applied edits will stay in their file. This will close their undo history.', '已应用的修改会保留在原文件中，本次审阅的撤回记录将关闭。'][selectedLanguage.index];
+  String get reviewReplaceDetail => const ['Applied edits stay in the file. This review’s undo history will be cleared.', '已应用的修改会保留，本次撤回记录将清除。'][selectedLanguage.index];
   String get reviewRestart => const ['Start review again', '重新审阅'][selectedLanguage.index];
   String get reviewRestore => const ['Reconsider', '重新考虑'][selectedLanguage.index];
   String get reviewSaveCopy => const ['Save a copy', '保存副本'][selectedLanguage.index];
@@ -905,6 +913,7 @@ abstract base class ClientMessages {
   String get applicationServiceRunning => const ['Application service running', '应用服务运行中'][selectedLanguage.index];
   String get applicationServiceStopped => const ['Application service stopped', '应用服务已停止'][selectedLanguage.index];
   String get managementInvalidKeySearch => const ['Enter up to 32 hexadecimal characters.', '请输入最多 32 位十六进制字符。'][selectedLanguage.index];
+  String get managementValueTooLong => const ['Shorten this value.', '内容过长，请缩短。'][selectedLanguage.index];
   String get operationAnnouncement => const ['Operation announcement', '操作公告'][selectedLanguage.index];
   String get operationCancelled => const ['Cancelled', '已撤销'][selectedLanguage.index];
   String get operationChanged => const ['The plan or service changed. Refresh before continuing.', '计划或服务状态已改变，请刷新后再操作。'][selectedLanguage.index];
@@ -912,7 +921,7 @@ abstract base class ClientMessages {
     ClientLanguage.localeEn => 'Display receipts ${seen} / ${total}',
     ClientLanguage.localeZh => '已确认展示 ${seen} / ${total}',
   };
-  String get operationDeliveryHelp => const ['Runs once after publication and a display receipt from every selected account. Offline accounts stay pending. You can edit or cancel the plan.', '到达发布时间且所选账号全部确认展示后执行一次。离线账号会继续等待，计划可编辑或撤销。'][selectedLanguage.index];
+  String get operationDeliveryHelp => const ['Runs once after the scheduled time and all display receipts arrive. Waits for offline accounts. You can edit or cancel.', '到达发布时间且所有目标账号确认展示后执行一次。离线时等待，可编辑或撤销。'][selectedLanguage.index];
   String get operationFailed => const ['Incomplete. Check the server state.', '未完成，请核对服务器状态。'][selectedLanguage.index];
   String get operationFinished => const ['Completed', '已执行'][selectedLanguage.index];
   String get operationLifetime => const ['Choose a time within the current supervisor lifetime.', '所选时间超出当前服务监督期限，请选择更早的时间。'][selectedLanguage.index];
@@ -939,7 +948,6 @@ abstract base class ClientMessages {
   String get serverFileLimitHint => const ['Applies to all users on this server', '适用于此服务器上的所有用户'][selectedLanguage.index];
   String get serverFileLimitSwitch => const ['Limit individual file size', '限制单个文件大小'][selectedLanguage.index];
   String get serverFileMaxSize => const ['Maximum file size', '最大文件大小'][selectedLanguage.index];
-  String get serverFilePolicyChanged => const ['Settings changed. Reopen to edit the latest value.', '设置已更新，请重新打开后修改'][selectedLanguage.index];
   String get serverFileSizeInvalid => const ['Enter a valid positive whole number', '请输入有效的正整数'][selectedLanguage.index];
   String get serverFileTooLarge => const ['File exceeds the server limit. Transfer stopped.', '文件超过服务器传输上限，已停止传输'][selectedLanguage.index];
   String get serverFileUnlimited => const ['No per-file size limit', '已关闭单文件大小限制'][selectedLanguage.index];
@@ -959,33 +967,38 @@ abstract base class ClientMessages {
   String get serverMemory => const ['Memory usage', '内存占用'][selectedLanguage.index];
   String get serverNativeUpdate => const ['Server updates', '服务端更新'][selectedLanguage.index];
   String get serverNetworkAllow => const ['IP allowlist', 'IP 白名单'][selectedLanguage.index];
-  String get serverNetworkChanged => const ['The server rules changed. Review the updated values before saving.', '服务器规则已更新，请核对后再保存。'][selectedLanguage.index];
-  String get serverNetworkConflicts => const ['Both sides changed these settings. The server values are shown. Your other edits are preserved.', '以下设置双方均有修改。当前显示服务器的值，其他无冲突的编辑已保留。'][selectedLanguage.index];
+  String get serverNetworkChanged => const ['Review the updated server settings.', '服务器设置已变更，请核对。'][selectedLanguage.index];
   String serverNetworkCurrentValue(String value) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Server value — ${value}',
-    ClientLanguage.localeZh => '服务器当前值为 ${value}',
+    ClientLanguage.localeZh => '服务器值为 ${value}',
   };
   String get serverNetworkDeny => const ['IP blocklist', 'IP 黑名单'][selectedLanguage.index];
   String serverNetworkDraftValue(String value) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Your edit — ${value}',
-    ClientLanguage.localeZh => '你的修改为 ${value}',
+    ClientLanguage.localeEn => 'My edit — ${value}',
+    ClientLanguage.localeZh => '我的修改为 ${value}',
   };
   String get serverNetworkEmpty => const ['Empty list', '空列表'][selectedLanguage.index];
-  String get serverNetworkHint => const ['Enter one IPv4 address or CIDR network per line, up to 32 per list. The blocklist takes priority. An empty allowlist admits other addresses.', '每行一个 IPv4 地址或 CIDR 网段，每份名单最多 32 项。黑名单优先。白名单留空时允许其他地址。'][selectedLanguage.index];
+  String serverNetworkHint(int count) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'One IPv4 address or CIDR per line, up to ${count} per list. The blocklist takes priority. A blank allowlist permits all other addresses.',
+    ClientLanguage.localeZh => '每行一个 IPv4 地址或 CIDR，每份名单限 ${count} 项。黑名单优先，白名单留空则放行其余地址。',
+  };
   String get serverNetworkInvalid => const ['Check addresses, network prefixes, duplicates and the number of entries.', '请检查地址、网段、重复项或条目数量。'][selectedLanguage.index];
-  String get serverNetworkLimitInvalid => const ['Enter a whole number from 1 to 4294967295. The per-IP limit cannot exceed the total.', '请输入 1 到 4294967295 之间的整数，单个 IP 的上限不能超过总上限。'][selectedLanguage.index];
+  String serverNetworkLimitInvalid(int maximum) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Enter an integer from 1 to ${maximum}. The per-IP limit cannot exceed the total.',
+    ClientLanguage.localeZh => '请输入 1 至 ${maximum} 的整数。单个 IP 上限不可超过总上限。',
+  };
   String get serverNetworkPerIp => const ['Per-IP connection limit', '单个 IP 连接上限'][selectedLanguage.index];
   String get serverNetworkPolicy => const ['Network access control', '网络访问控制'][selectedLanguage.index];
-  String get serverNetworkReadFailed => const ['Could not verify the current rules. Your edits are still here.', '暂时无法核对当前规则，已保留你的编辑。'][selectedLanguage.index];
-  String get serverNetworkRetry => const ['Read current rules', '读取当前规则'][selectedLanguage.index];
-  String get serverNetworkScope => const ['Limits apply per service process. Saving affects new application connections. Existing connections can continue.', '每个服务进程独立计数。保存后对新业务连接生效，已建立的连接可继续使用。'][selectedLanguage.index];
-  String get serverNetworkScopeChanged => const ['The deployment changed. These are the new server’s rules.', '部署已更换，当前显示新服务器的规则。'][selectedLanguage.index];
+  String get serverNetworkReadFailed => const ['Could not read the settings. Your edits are intact.', '无法读取设置，已保留修改。'][selectedLanguage.index];
+  String get serverNetworkRetry => const ['Read again', '重新读取'][selectedLanguage.index];
+  String get serverNetworkScope => const ['Limits are per process and apply only to new connections.', '各服务进程独立计数，仅影响新连接。'][selectedLanguage.index];
+  String get serverNetworkScopeChanged => const ['Account directory changed. New settings loaded.', '账号目录已切换，已载入新设置。'][selectedLanguage.index];
   String get serverNetworkTotal => const ['Total connection limit', '总连接上限'][selectedLanguage.index];
-  String get serverNetworkUnknown => const ['The save result is unknown. Review the current server values and your edits before saving again.', '保存结果未知，已读取服务器规则。再次保存前请核对当前内容和你的修改。'][selectedLanguage.index];
+  String get serverNetworkUnknown => const ['Save unconfirmed. Check the server values before saving again.', '保存结果未知，请核对后再保存。'][selectedLanguage.index];
   String get serverNetworkUnlimited => const ['Allow any number of total connections', '不限制总连接数'][selectedLanguage.index];
-  String get serverNetworkUseCurrent => const ['Use server values', '使用服务器的值'][selectedLanguage.index];
+  String get serverNetworkUseCurrent => const ['Use server values', '采用服务器值'][selectedLanguage.index];
   String get serverNetworkUseEdits => const ['Keep my edits', '保留我的修改'][selectedLanguage.index];
-  String get serverNetworkVerified => const ['The server now has these values. The original save could not be confirmed.', '当前服务器规则与所填内容一致，原保存操作的结果仍无法确认。'][selectedLanguage.index];
+  String get serverNetworkVerified => const ['Server values match your edits. The original save is unconfirmed.', '服务器值与修改一致，原保存结果仍未知。'][selectedLanguage.index];
   String get serverNotConfigured => const ['Server not configured', '未配置服务器'][selectedLanguage.index];
   String get serverPluginChanges => const ['Plugin changes', '插件变更'][selectedLanguage.index];
   String get serverPluginCheckUpdate => const ['Open deployment plan', '查看发布计划'][selectedLanguage.index];
@@ -993,33 +1006,33 @@ abstract base class ClientMessages {
   String get serverPluginClientBinding => const ['Client plugin package SHA-256', '客户端插件包 SHA-256'][selectedLanguage.index];
   String get serverPluginClientBindingChange => const ['Client plugin binding change', '客户端插件绑定变更'][selectedLanguage.index];
   String serverPluginConfirmClearData(String id) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Delete the server data for ${id}? This affects every account using the plugin and cannot be undone.',
-    ClientLanguage.localeZh => '删除 ${id} 保存在服务器上的数据？这会影响所有使用此插件的账号，且无法撤销。',
+    ClientLanguage.localeEn => 'Permanently delete server data for ${id}? This affects all accounts using the plugin.',
+    ClientLanguage.localeZh => '永久删除 ${id} 的服务器数据？所有使用此插件的账号都会受影响。',
   };
   String get serverPluginConfirmPublication => const ['Apply the plugin changes shown in this deployment plan.', '确认应用此部署计划中列出的插件变更。'][selectedLanguage.index];
   String get serverPluginDataRetained => const ['Server data is retained', '保留服务端数据'][selectedLanguage.index];
   String get serverPluginInventoryUnavailable => const ['Could not verify the server packages', '无法核对服务端的插件包'][selectedLanguage.index];
   String get serverPluginManagement => const ['Server plugins', '插件管理'][selectedLanguage.index];
-  String get serverPluginNoUpdate => const ['No verified deployment update is staged. Have the deployment owner check the source and prepare a signed plan.', '尚无可发布的更新。请由部署方核对更新来源并准备签名计划。'][selectedLanguage.index];
+  String get serverPluginNoUpdate => const ['No update is ready. Ask the operator to check the source and stage a signed plan.', '暂无更新。请部署方核对来源并准备签名计划。'][selectedLanguage.index];
   String serverPluginPartial(int count) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => '${count} changes applied. Review the server permissions before retrying.',
-    ClientLanguage.localeZh => '已执行 ${count} 项变更。请重新核对服务器权限后再操作。',
+    ClientLanguage.localeEn => 'Applied ${count} changes. Check server permissions before retrying.',
+    ClientLanguage.localeZh => '已执行 ${count} 项。请先核对服务器权限。',
   };
   String get serverPluginPlanChanged => const ['The publication conditions changed. Refresh the status and verify the plan.', '发布条件已变化，请刷新状态并核对计划。'][selectedLanguage.index];
   String get serverPluginPlanDigest => const ['Publication plan SHA-256', '发布计划 SHA-256'][selectedLanguage.index];
   String get serverPluginPlanHelp => const ['Enter the publication plan digest from the deployment operator.', '填写部署方提供的发布计划摘要。'][selectedLanguage.index];
   String get serverPluginPlanMismatch => const ['This digest does not match the server\'s pending plan.', '摘要与服务器待发布计划不符。'][selectedLanguage.index];
   String get serverPluginPlanUnavailable => const ['No plugin is ready to publish. The deployment operator must prepare the package and signed plan.', '暂无待发布的插件。请由部署方准备插件包和签名计划。'][selectedLanguage.index];
-  String get serverPluginPublished => const ['Plugin published. Start the service from Server management when the deployment plan is ready.', '插件已发布。部署计划就绪后，可在服务器管理中启动服务。'][selectedLanguage.index];
+  String get serverPluginPublished => const ['Plugin published. Start the service when the deployment plan is ready.', '插件已发布。部署计划就绪后即可启动服务。'][selectedLanguage.index];
   String get serverPluginSourceRejected => const ['The update source rejected the request. Confirm that the build branch and plugin package are publicly available.', '更新源拒绝了请求。请确认构建分支和插件包已公开发布。'][selectedLanguage.index];
   String get serverPluginStageUpdate => const ['Have the deployment owner verify this candidate and prepare a signed plan.', '请由部署方核对这个候选包并准备签名发布计划。'][selectedLanguage.index];
-  String get serverPluginStopRequired => const ['Publishing stops the application service and disconnects its plugins. Start it again and review permissions after publication.', '发布时将停止应用服务并断开插件连接。发布完成后需重新启动并授权。'][selectedLanguage.index];
+  String get serverPluginStopRequired => const ['Publishing stops the service and disconnects plugins. Restart and authorize them afterward.', '发布会停止服务并断开插件连接，之后需重启并授权。'][selectedLanguage.index];
   String get serverPluginStorageChanged => const ['The plugin or server changed. Reopen Storage.', '插件或服务器状态已变化，请重新打开存储。'][selectedLanguage.index];
   String get serverPluginStorageInUse => const ['Stop the plugin to delete data', '停用插件后可删除'][selectedLanguage.index];
   String get serverPluginStorageMemory => const ['Releases idle memory', '可释放闲置内存'][selectedLanguage.index];
   String get serverPluginStorageRetained => const ['This store contains event receipts that must be retained.', '此存储包含必须保留的事件记录，无法删除。'][selectedLanguage.index];
   String get serverPluginStorageUnavailable => const ['Could not read storage for this server plugin.', '无法读取此插件的服务器存储。'][selectedLanguage.index];
-  String get serverPluginUninstallPlanRequired => const ['No signed removal plan is staged for this plugin. Stage a plan that removes it to confirm the operation here.', '此插件暂无签名卸载计划。准备包含此插件移除的计划后，可在这里确认卸载。'][selectedLanguage.index];
+  String get serverPluginUninstallPlanRequired => const ['Stage a signed removal plan for this plugin first.', '请先为此插件准备签名卸载计划。'][selectedLanguage.index];
   String get serverPluginUpdate => const ['Update plugin', '更新插件'][selectedLanguage.index];
   String serverPluginUpdateReadyLabel(String version) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Signed deployment plan ready · ${version}',
@@ -1030,29 +1043,32 @@ abstract base class ClientMessages {
   String get serverProfileRestoreFailed => const ['Could not restore the saved server configuration.', '无法读取已保存的服务器配置。'][selectedLanguage.index];
   String get serverProfileSaved => const ['Server configuration saved', '服务器配置已保存'][selectedLanguage.index];
   String get serverProfileStoreFailed => const ['Could not save or clear the server configuration.', '无法保存或清除服务器配置。'][selectedLanguage.index];
-  String get serverReplacedCloseFailed => const ['Configuration saved. Closing the previous connection could not be confirmed. Restart the client before signing in.', '新配置已保存。旧连接关闭结果未能确认，请重新启动客户端后登录。'][selectedLanguage.index];
+  String get serverReplacedCloseFailed => const ['Settings saved. Could not confirm the old connection closed. Restart the client before signing in.', '配置已保存，旧连接关闭未确认。请重启客户端再登录。'][selectedLanguage.index];
   String get serverRuntimeAccepts => const ['New connections per second', '每秒新连接数'][selectedLanguage.index];
-  String get serverRuntimeActorQueue => const ['Processing queue capacity', '处理队列容量'][selectedLanguage.index];
-  String get serverRuntimeAutomatic => const ['Automatic', '自动'][selectedLanguage.index];
+  String get serverRuntimeActorQueue => const ['Processing queue size', '处理队列容量'][selectedLanguage.index];
+  String serverRuntimeAutomatic(int value) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Automatic · ${value}',
+    ClientLanguage.localeZh => '自动 · ${value}',
+  };
   String get serverRuntimeCompute => const ['Concurrency', '并发'][selectedLanguage.index];
   String get serverRuntimeConnections => const ['Connections', '连接'][selectedLanguage.index];
-  String get serverRuntimeHint => const ['Leave fields blank for automatic allocation. Changes take effect the next time the account plugin service starts.', '留空时由服务器自动分配。保存后在账号插件服务下次启动时生效。'][selectedLanguage.index];
+  String get serverRuntimeHint => const ['Leave blank for automatic limits. Changes apply at next startup.', '留空自动设置，下次启动服务时生效。'][selectedLanguage.index];
   String get serverRuntimeInboundRate => const ['Incoming bytes per second', '每秒接收字节数'][selectedLanguage.index];
   String serverRuntimeInvalid({required int minimum, required int maximum}) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Enter a whole number from ${minimum} to ${maximum}',
-    ClientLanguage.localeZh => '请输入 ${minimum} 到 ${maximum} 之间的整数',
+    ClientLanguage.localeEn => 'Enter an integer from ${minimum} to ${maximum}',
+    ClientLanguage.localeZh => '请输入 ${minimum} 至 ${maximum} 的整数',
   };
-  String get serverRuntimeLogins => const ['HTTP logins per second', '每秒 HTTP 登录次数'][selectedLanguage.index];
+  String get serverRuntimeLogins => const ['HTTP logins per second', '每秒 HTTP 登录数'][selectedLanguage.index];
   String get serverRuntimeMessageRate => const ['Messages per second', '每秒消息数'][selectedLanguage.index];
-  String get serverRuntimeMessages => const ['Per WebSocket connection', '单个 WebSocket 连接'][selectedLanguage.index];
-  String get serverRuntimeOutboundQueue => const ['Outgoing queue per connection', '每个连接的发送队列容量'][selectedLanguage.index];
+  String get serverRuntimeMessages => const ['Per WebSocket connection', '每个 WebSocket 连接'][selectedLanguage.index];
+  String get serverRuntimeOutboundQueue => const ['Send queue per connection', '单连接发送队列容量'][selectedLanguage.index];
   String get serverRuntimePolicy => const ['Runtime limits', '运行预算'][selectedLanguage.index];
   String get serverRuntimeQueues => const ['Queues', '队列'][selectedLanguage.index];
-  String get serverRuntimeReset => const ['Set all to automatic', '全部恢复自动'][selectedLanguage.index];
-  String get serverRuntimeSaved => const ['Limits saved. They take effect the next time the account plugin service starts.', '运行预算已保存，账号插件服务下次启动时生效。'][selectedLanguage.index];
+  String get serverRuntimeReset => const ['Reset to automatic', '恢复自动'][selectedLanguage.index];
+  String get serverRuntimeSaved => const ['Saved. Changes apply at next startup.', '已保存，下次启动服务时生效。'][selectedLanguage.index];
   String get serverRuntimeSelectionWorkers => const ['Parallel evaluations', '并行计算数'][selectedLanguage.index];
   String get serverRuntimeUnavailable => const ['Server connection is unavailable on this installation.', '当前安装包无法建立服务器连接。'][selectedLanguage.index];
-  String get serverRuntimeWorkers => const ['Connection workers', '连接工作线程数'][selectedLanguage.index];
+  String get serverRuntimeWorkers => const ['Connection workers', '连接线程数'][selectedLanguage.index];
   String get serverServiceInterruptsConnections => const ['Users connected to the application service will be disconnected.', '当前连接到应用服务的用户将断开。'][selectedLanguage.index];
   String serverUpdateAvailable(String version) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Server update available · v${version}',
@@ -1071,9 +1087,9 @@ abstract base class ClientMessages {
   String get serverUpdateRecovery => const ['The installation requires recovery. Run the updater\'s recovery command on the server.', '安装需要恢复。请在服务器上运行更新恢复命令。'][selectedLanguage.index];
   String get serverUpdateStopFirst => const ['Stop the application service before installing.', '停止应用服务后即可安装。'][selectedLanguage.index];
   String get serverUpdateUnsigned => const ['There is no signed update package for this server.', '当前没有适用于此服务器的签名更新包。'][selectedLanguage.index];
-  String serverUserConnectionCount(int count) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Showing the first 8 of ${count} connections.',
-    ClientLanguage.localeZh => '共有 ${count} 个连接，显示前 8 个。',
+  String serverUserConnectionCount({required int shown, required int count}) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Showing the first ${shown} of ${count} connections.',
+    ClientLanguage.localeZh => '显示前 ${shown} 个连接，共 ${count} 个。',
   };
   String get serverUserConnections => const ['Current account connection IPs', '当前账号连接 IP'][selectedLanguage.index];
   String get serverUserDeleted => const ['Deleted', '已注销'][selectedLanguage.index];
@@ -1104,7 +1120,7 @@ abstract base class ClientMessages {
   String get launchAtLogin => const ['Launch at login', '开机自启动'][selectedLanguage.index];
   String get launchAtLoginApproval => const ['Awaiting approval. Allow Ekdys in Login Items in System Settings.', '待批准。请在系统设置的「登录项」中允许 Ekdys。'][selectedLanguage.index];
   String get launchAtLoginConflict => const ['A startup entry with this name already exists. Check your system settings.', '系统中已有同名启动项，请在系统设置中检查。'][selectedLanguage.index];
-  String get launchAtLoginDescription => const ['Open Ekdys automatically when you sign in to your computer.', '登录系统后自动打开 Ekdys。'][selectedLanguage.index];
+  String get launchAtLoginDescription => const ['Open Ekdys when you sign in.', '登录系统后自动打开 Ekdys。'][selectedLanguage.index];
   String get launchAtLoginNotFound => const ['The system could not find this app\'s login item. Turn on the switch to try registering it.', '系统尚未识别此应用，可以打开开关尝试注册。'][selectedLanguage.index];
   String get launchAtLoginSaveFailed => const ['The system startup entry could not be changed. Try again.', '未能更改系统启动项，请重试。'][selectedLanguage.index];
   String get launchAtLoginTemporaryLocation => const ['Move Ekdys to Applications and reopen it from there.', '请将 Ekdys 移到「应用程序」，从那里重新打开。'][selectedLanguage.index];
@@ -1132,14 +1148,14 @@ abstract base class ClientMessages {
     ClientLanguage.localeZh => '自动 · ${seconds} 秒',
   };
   String syncBackgroundMinimum(int seconds) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Use at least ${seconds} seconds or leave blank.',
-    ClientLanguage.localeZh => '请填写至少 ${seconds} 秒，或留空。',
+    ClientLanguage.localeEn => 'Enter at least ${seconds} seconds or leave blank.',
+    ClientLanguage.localeZh => '至少 ${seconds} 秒，或留空。',
   };
   String get syncCustom => const ['Custom', '自定义'][selectedLanguage.index];
-  String get syncIntervalGuide => const ['Enter seconds or leave blank for automatic timing. Checks slow down under load. Background checks run no more often than foreground checks.', '以秒为单位，留空使用自动值。负载较高时会延长等待，后台检查不会比前台更频繁。'][selectedLanguage.index];
+  String get syncIntervalGuide => const ['Enter seconds or leave blank for automatic timing.', '按秒设置，留空自动调整。'][selectedLanguage.index];
   String syncIntervalInvalid(int maximum) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'Enter a whole number from 1 to ${maximum}.',
-    ClientLanguage.localeZh => '请输入 1 到 ${maximum} 之间的整数。',
+    ClientLanguage.localeEn => 'Enter an integer from 1 to ${maximum}.',
+    ClientLanguage.localeZh => '请输入 1 至 ${maximum} 的整数。',
   };
   String get syncIntervals => const ['Sync and review intervals', '同步与审批间隔'][selectedLanguage.index];
   String get syncReset => const ['Restore automatic timing', '恢复自动'][selectedLanguage.index];
@@ -1148,7 +1164,7 @@ abstract base class ClientMessages {
   String get themeApplied => const ['Applied', '已应用'][selectedLanguage.index];
   String get themeCleanupFailed => const ['Theme saved; some unused images could not be removed.', '主题已保存，部分旧图片未能清理。'][selectedLanguage.index];
   String get themeInvalid => const ['Invalid theme or resource limits exceeded. Current appearance kept.', '主题无效或资源超过限制，当前外观未更改。'][selectedLanguage.index];
-  String get themeLoadFailed => const ['Saved themes could not be read. Using the default appearance without overwriting the saved data.', '已保存的主题无法读取，暂用默认外观；原保存内容未覆盖。'][selectedLanguage.index];
+  String get themeLoadFailed => const ['Using the default appearance. Your saved theme could not be read and was left intact.', '主题读取失败，暂用默认外观。原主题已保留。'][selectedLanguage.index];
   String get themeMode => const ['Theme mode', '主题模式'][selectedLanguage.index];
   String get themeSaveFailed => const ['The theme operation could not be completed. The current theme was kept. Please try again.', '无法完成主题操作，当前主题未更改。请重试。'][selectedLanguage.index];
   String get themesAlreadyImported => const ['These themes are already in the list', '这些主题已在列表中'][selectedLanguage.index];
@@ -1198,7 +1214,7 @@ abstract base class ClientMessages {
   String get themeControlGroup => const ['Control type', '控件类型'][selectedLanguage.index];
   String get themeControlHeader => const ['Page header', '页头'][selectedLanguage.index];
   String get themeControlHeight => const ['Minimum height', '最小高度'][selectedLanguage.index];
-  String get themeControlHint => const ['Choose a control to style in this mode. Automatic uses the system or base theme.', '选择控件，调整当前明暗模式下的样式。「自动」沿用系统或基础主题的设置。'][selectedLanguage.index];
+  String get themeControlHint => const ['Automatic follows the system or base theme.', '「自动」沿用系统或基础主题的样式。'][selectedLanguage.index];
   String get themeControlHintColor => const ['Hint text', '提示文字'][selectedLanguage.index];
   String get themeControlHoverBackground => const ['Hover background', '悬停背景'][selectedLanguage.index];
   String get themeControlHoverForeground => const ['Hover foreground', '悬停前景'][selectedLanguage.index];
@@ -1269,10 +1285,10 @@ abstract base class ClientMessages {
   String get themeImageHorizontal => const ['Horizontal position', '水平位置'][selectedLanguage.index];
   String get themeImageInvalid => const ['Choose a supported static PNG or JPEG image.', '请选择符合大小要求的静态 PNG 或 JPEG 图片。'][selectedLanguage.index];
   String get themeImageOpacity => const ['Image opacity', '图片不透明度'][selectedLanguage.index];
-  String get themeImageScope => const ['All windows use the same image. Its appearance can vary by window scope.', '图片文件由所有窗口共用，可以在不同范围调整显示方式。'][selectedLanguage.index];
+  String get themeImageScope => const ['Windows share the same image but can display it differently.', '所有窗口共用图片，可分别调整显示方式。'][selectedLanguage.index];
   String get themeImageUnavailable => const ['Theme images are unavailable. You can still use colors and gradients.', '当前无法使用主题图片，仍可使用配色和渐变。'][selectedLanguage.index];
   String get themeImageVertical => const ['Vertical position', '垂直位置'][selectedLanguage.index];
-  String get themeImagesFull => const ['There is not enough space for theme images. Remove unused image themes or choose a smaller image.', '主题图片空间不足。请移除不用的图片主题，或选择更小的图片。'][selectedLanguage.index];
+  String get themeImagesFull => const ['Remove unused image themes or choose a smaller image to free up space.', '空间不足，请移除闲置图片主题或换用小图。'][selectedLanguage.index];
   String get themeImportTooLarge => const ['The selected files exceed the import limit. Use smaller files or import in batches.', '所选文件超出导入容量，请减小文件或分批导入。'][selectedLanguage.index];
   String get themeIncomingBubble => const ['Incoming message', '接收气泡'][selectedLanguage.index];
   String get themeIncomingSample => const ['Hello!', '你好！'][selectedLanguage.index];
@@ -1281,8 +1297,8 @@ abstract base class ClientMessages {
   String get themeInvalidColor => const ['Enter six hex digits.', '请输入 6 位十六进制色值。'][selectedLanguage.index];
   String get themeLabelScale => const ['Label size', '标签大小'][selectedLanguage.index];
   String get themeLayer => const ['Customize for', '适用范围'][selectedLanguage.index];
-  String get themeLayerHint => const ['Inherits the settings for all windows. Change only the values you need.', '继承全部窗口的设置，只需调整有差异的项目。'][selectedLanguage.index];
-  String get themeLightDarkHint => const ['These colors only apply to the selected light or dark mode.', '以下配色只应用于当前选择的明暗模式。'][selectedLanguage.index];
+  String get themeLayerHint => const ['Other values follow the settings for all windows.', '未修改的项目沿用全部窗口的设置。'][selectedLanguage.index];
+  String get themeLightDarkHint => const ['Applies only to this light or dark mode.', '仅应用于当前明暗模式。'][selectedLanguage.index];
   String get themeLimitReached => const ['Remove an unused theme before saving another.', '主题数量已达上限，请先移除未使用的主题。'][selectedLanguage.index];
   String get themeMotion => const ['Motion', '动效'][selectedLanguage.index];
   String get themeName => const ['Theme name', '主题名称'][selectedLanguage.index];
@@ -1333,7 +1349,7 @@ abstract base class ClientMessages {
     ClientLanguage.localeZh => '${duration} 毫秒',
   };
   String get themeValue => const ['Brightness', '亮度'][selectedLanguage.index];
-  String get themeVariableHint => const ['Editing a variable updates all styles that reference it. Values reflect the current mode and window scope.', '修改变量会同步更新引用它的样式。这里显示当前模式和窗口范围生效的值。'][selectedLanguage.index];
+  String get themeVariableHint => const ['Changes apply to every style that uses this variable.', '修改会同步到引用此变量的样式。'][selectedLanguage.index];
   String get themeVariableInvalid => const ['This value is invalid for a style that uses it. Check its type and range.', '这个值不适用于引用它的样式，请检查类型和取值范围。'][selectedLanguage.index];
   String get themeVariables => const ['Variables', '变量'][selectedLanguage.index];
 }

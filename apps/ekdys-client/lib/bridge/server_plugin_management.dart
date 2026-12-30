@@ -1,5 +1,12 @@
 part of 'account_connection.dart';
 
+String? encodePluginCommand(Map<String, String> command) {
+  const maxBytes = 176;
+  if (command.values.any((value) => value.length > maxBytes)) return null;
+  final encoded = jsonEncode(command);
+  return utf8.encode(encoded).length <= maxBytes ? encoded : null;
+}
+
 Map<String, Object?> decodePluginCommand(
   Map<String, Object?> response, {
   bool readOnly = false,
@@ -222,9 +229,9 @@ extension ServerPluginManagement on ServerManagement {
     required String plugin,
     required Map<String, String> command,
   }) async {
-    final value = jsonEncode(command);
+    final value = encodePluginCommand(command);
     final readOnly = command['operation'] == 'describe';
-    if (utf8.encode(value).length > 176) {
+    if (value == null) {
       throw const FormatException('management_plugin_command_invalid');
     }
     return _request(

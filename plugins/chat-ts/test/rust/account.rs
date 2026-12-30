@@ -396,9 +396,13 @@ fn account_contact_search_projects_current_custom_avatar() {
         use ekdys_peer::account::management::ProfileModeration;
         let active = fixture.owner.active().unwrap();
         let profiles = profile::Profiles::from(active);
+        let policy = profiles
+            .manage(&ProfileModeration::Policy, &active.users, &|| Ok(()))
+            .unwrap();
         profiles
             .manage(
                 &ProfileModeration::Configure {
+                    scope: policy["scope"].as_str().unwrap().to_owned(),
                     revision: 0,
                     avatar_review: true,
                     nickname_filter: true,

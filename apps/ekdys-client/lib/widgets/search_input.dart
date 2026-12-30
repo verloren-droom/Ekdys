@@ -8,7 +8,6 @@ class SearchInput extends StatelessWidget {
     this.onChanged,
     this.onSearch,
     this.enabled = true,
-    this.maxLength,
   });
 
   final String label;
@@ -16,13 +15,11 @@ class SearchInput extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSearch;
   final bool enabled;
-  final int? maxLength;
 
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
     enabled: enabled,
-    maxLength: maxLength,
     onChanged: onChanged,
     onSubmitted: onSearch == null ? null : (_) => onSearch!(),
     textInputAction: TextInputAction.search,
@@ -30,7 +27,6 @@ class SearchInput extends StatelessWidget {
     enableSuggestions: false,
     decoration: InputDecoration(
       hintText: label,
-      counterText: maxLength == null ? null : '',
       prefixIcon: onSearch == null
           ? const Icon(Icons.search, size: 20)
           : IconButton(

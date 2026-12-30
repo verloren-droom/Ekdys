@@ -402,6 +402,7 @@ void main() {
     PresentationPreferences? preferences,
     required FutureOr<int> Function() registrations,
     required FutureOr<List<String>> Function() avatars,
+    FutureOr<Map<String, Object>?> Function(String kind)? intercept,
     Future<void> Function()? presence,
   }) async {
     final runtime = TestServerRuntime()
@@ -443,6 +444,10 @@ void main() {
       }
       if (call.method != 'manageAdministrator') return null;
       final action = call.arguments['action'] as Map;
+      if (intercept != null) {
+        final reply = await intercept(action.keys.single as String);
+        if (reply != null) return reply;
+      }
       if (action.containsKey('registration')) {
         return {'state': 'pending-count', 'pending': await registrations()};
       }
@@ -516,6 +521,111 @@ void main() {
       expect((registrations, avatars), (5, 6));
       change(AppLifecycleState.inactive);
       change(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('longer intervals defer unissued reads even mid-round', (
+    tester,
+  ) async {
+    final settings = PresentationPreferences();
+    addTearDown(settings.dispose);
+    await settings.savePolling(
+      PollingSettings({PollPeriod.approvalForeground: 5}),
+    );
+    var registrations = 0, avatars = 0;
+    final pending = Completer<int>();
+    await mountReviews(
+      tester,
+      preferences: settings,
+      registrations: () => ++registrations == 2 ? pending.future : 0,
+      avatars: () {
+        avatars++;
+        return [];
+      },
+    );
+    await tester.pump(const Duration(seconds: 5));
+    expect((registrations, avatars), (2, 1));
+    await settings.savePolling(
+      PollingSettings({PollPeriod.approvalForeground: 60}),
+    );
+    pending.complete(0);
+    await tester.pump(const Duration(seconds: 54));
+    expect((registrations, avatars), (2, 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect((registrations, avatars), (2, 2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'one admin quota survives visibility and interval edits without starving a review',
+    (tester) async {
+      final settings = PresentationPreferences();
+      addTearDown(settings.dispose);
+      final pending = Completer<Map<String, Object>?>();
+      final reads = <String>[];
+      const limited = {
+        'state': 'rejected',
+        'code': 'management_rate_limited',
+        'retryAfterMs': 12000,
+      };
+      messenger.setMockMethodCallHandler(client, (call) async => true);
+      final bridge = await mountReviews(
+        tester,
+        preferences: settings,
+        registrations: () => 0,
+        avatars: () => [],
+        intercept: (kind) {
+          reads.add(kind);
+          return switch (reads.length) {
+            2 => pending.future,
+            4 => limited,
+            _ => null,
+          };
+        },
+      );
+      const registration = 'registration', avatar = 'profile-moderation';
+      expect(reads, [registration, avatar]);
+      final change = tester.binding.handleAppLifecycleStateChanged;
+      change(AppLifecycleState.inactive);
+      change(AppLifecycleState.hidden);
+      pending.complete(limited);
+      await tester.pump();
+      await settings.savePolling(
+        PollingSettings({
+          PollPeriod.approvalForeground: 1,
+          PollPeriod.approvalBackground: 2,
+        }),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      change(AppLifecycleState.inactive);
+      change(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 6));
+      expect(reads, [registration, avatar]);
+      await expectLater(
+        bridge.account!.management!.logs(background: true),
+        throwsA(
+          isA<AccountFailure>().having(
+            (e) => e.code,
+            'code',
+            'management_rate_limited',
+          ),
+        ),
+      );
+      expect(reads, [registration, avatar]);
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads, [registration, avatar, avatar, registration]);
+      await tester.pump(const Duration(seconds: 11));
+      expect(reads, hasLength(4));
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads, [
+        registration,
+        avatar,
+        avatar,
+        registration,
+        registration,
+        avatar,
+      ]);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

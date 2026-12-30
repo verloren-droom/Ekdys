@@ -17,7 +17,7 @@
   "announcementPublishedAt": "发布时间",
   "announcementReadFailed": "无法读取公告，请刷新后重试。",
   "announcementRecipientCount": "已选 {count:int} 位用户",
-  "announcementRecipientUnavailable": "无法确认所选账号当前可接收公告。请刷新用户列表后重试。",
+  "announcementRecipientUnavailable": "无法确认收件账号，请刷新列表后重试。",
   "announcementRuleBusy": "服务器正在保存公告回执，请稍后重试。",
   "announcementRuleCreated": "公告已保存。",
   "announcementRuleLimit": "已达到 12 条公告，请先撤下一条。",

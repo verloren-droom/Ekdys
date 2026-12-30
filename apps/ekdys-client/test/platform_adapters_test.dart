@@ -204,6 +204,58 @@ void main() {
     },
   );
 
+  test('window titles validate before the host can truncate them', () async {
+    const channel = MethodChannel('app.ekdys/workspace-window');
+    final window = WorkspaceWindow((_) {});
+    addTearDown(window.dispose);
+    final titles = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'open');
+      titles.add(call.arguments as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final title = '本地化工作区名称' * 32;
+    for (final value in ['', 'invalid\u0000title', title]) {
+      await window.open(value);
+    }
+    expect(titles, [title]);
+  });
+
+  test(
+    'a shared window close reports one redacted failure and drains',
+    () async {
+      const channel = MethodChannel('app.ekdys/workspace-window');
+      final errors = captureCleanupErrors();
+      final window = WorkspaceWindow((_) {});
+      addTearDown(window.dispose);
+      final requests = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'close');
+        requests.add(call.arguments as int);
+        if (call.arguments == 23) {
+          throw PlatformException(code: 'failed', message: 'private title');
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final closing = window.close(23);
+      expect(window.close(23), same(closing));
+      await window.shutdown([23, 24]);
+      expect(requests, [23, 24]);
+      expect(window.closing, isFalse);
+      expect(
+        errors.single.exceptionAsString(),
+        contains('workspace_close_failed'),
+      );
+      expect(
+        errors.single.exceptionAsString(),
+        isNot(contains('private title')),
+      );
+      expect(errors.single.stack, isNotNull);
+    },
+  );
+
   test('the panel connection takes precedence over a late tray menu', () async {
     const channel = MethodChannel('app.ekdys/desktop');
     final menu = Completer<bool>();

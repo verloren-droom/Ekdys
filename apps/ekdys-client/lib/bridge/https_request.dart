@@ -6,6 +6,14 @@ import '../bounded_json.dart';
 import '../platform/request_transport.dart';
 
 const httpsRequestOperation = 'client.https.request';
+
+const maxHttpsCredentialBytes = 1024;
+
+bool validHttpsCredential(List<int> value) =>
+    value.isNotEmpty &&
+    value.length <= maxHttpsCredentialBytes &&
+    value.every((b) => b >= 33 && b <= 126);
+
 typedef HttpsTarget = ({
   String package,
   String scope,
@@ -76,6 +84,7 @@ class HttpsRequestSession {
   ExcerptDestination? _excerptRecipient;
   ExcerptDestination? get excerptRecipient => _excerptRecipient;
   HttpsRequestCall? _active;
+  bool get active => _active != null;
 
   HttpsRequestCall begin(Duration Function() remaining) {
     _active?.cancel();
@@ -309,9 +318,7 @@ final class HttpsRequestCall {
       if (current) throw TimeoutException('prepare');
       return interrupted;
     }
-    if (candidate.isEmpty ||
-        candidate.length > 1024 ||
-        candidate.any((b) => b < 33 || b > 126)) {
+    if (!validHttpsCredential(candidate)) {
       candidate.fillRange(0, candidate.length, 0);
       return {'status': 'cancelled'};
     }

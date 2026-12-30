@@ -235,6 +235,7 @@ void main() {
         if (action case {'profile-moderation': {'operation': 'policy'}}) {
           policyReads++;
           return {
+            'scope': 'a' * 64,
             'revision': 0,
             'avatar_review': false,
             'nickname_filter': true,
@@ -336,6 +337,18 @@ void main() {
 
       expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
       final deny = find.widgetWithText(TextField, s.serverNetworkDeny);
+      // A valid prefix must never become a saveable rule when a paste is cut short.
+      final padded = '192.0.2.1\n${' ' * 1100}';
+      await tester.enterText(deny, '${padded}invalid');
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(deny).controller!.text,
+        '${padded}invalid',
+      );
+      expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
+      await tester.enterText(deny, '${padded}192.0.2.2');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNotNull);
       await tester.enterText(deny, '192.0.2.1/24');
       await tester.pump();
       expect(find.text(s.serverNetworkInvalid), findsOneWidget);
@@ -352,7 +365,10 @@ void main() {
       expect(tester.widget<TextField>(perIp).controller!.text, '4');
       await tester.enterText(perIp, '513');
       await tester.pump();
-      expect(find.text(s.serverNetworkLimitInvalid), findsOneWidget);
+      expect(
+        find.text(s.serverNetworkLimitInvalid(maxServerUint32)),
+        findsOneWidget,
+      );
       expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
       await tester.enterText(perIp, '256');
       await tester.pump();

@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -146,7 +145,6 @@ class _NetworkEditor extends ServerPolicyEditor<ServerNetworkPolicy> {
       autocorrect: false,
       enableSuggestions: false,
       keyboardType: TextInputType.multiline,
-      inputFormatters: [LengthLimitingTextInputFormatter(1024)],
       decoration: InputDecoration(
         labelText: label,
         border: const OutlineInputBorder(),
@@ -165,7 +163,9 @@ class _NetworkEditor extends ServerPolicyEditor<ServerNetworkPolicy> {
           decoration: InputDecoration(
             labelText: label,
             border: const OutlineInputBorder(),
-            errorText: valid ? null : s.serverNetworkLimitInvalid,
+            errorText: valid
+                ? null
+                : s.serverNetworkLimitInvalid(maxServerUint32),
             errorMaxLines: 3,
           ),
           onChanged: (text) => setState(() {
@@ -178,8 +178,9 @@ class _NetworkEditor extends ServerPolicyEditor<ServerNetworkPolicy> {
           }),
         );
     return dialog(
+      scope: original.scope,
       title: s.serverNetworkPolicy,
-      hint: s.serverNetworkHint,
+      hint: s.serverNetworkHint(maxServerNetworks),
       width: 440,
       update:
           !changed ||

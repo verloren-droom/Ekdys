@@ -1,6 +1,6 @@
 {
   "errorToastCount": "Errors to review: {count:int}",
-  "errorToastOverflow": "Additional errors in a short time: {count:int}. Check the affected operations.",
+  "errorToastOverflow": "{count:int} more errors. Check the affected operations.",
   "logActionAnnouncement": "Announcements",
   "logActionApplyNativeUpdate": "Apply server update",
   "logActionApprove": "Approve",
@@ -49,7 +49,7 @@
   "logAllDates": "All dates",
   "logChanged": "Matching logs changed. Review the selection again.",
   "logCleanup": "Clear logs",
-  "logCleanupPrompt": "Permanently remove {value:int} matching events across all pages?",
+  "logCleanupPrompt": "Permanently delete {value:int} matching log entries across all pages?",
   "logCleanupUnknown": "Cleaning stopped. Some events may have been removed. Refresh to review the remaining logs.",
   "logCompleted": "Completed",
   "logCount": "{value:int} on this page",

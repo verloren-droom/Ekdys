@@ -41,7 +41,7 @@
   "downloadFailed": "下载或保存失败，请重试。",
   "downloadPaused": "下载已暂停",
   "downloadPausedShort": "已暂停",
-  "downloadSaved": "文件大小和 SHA-256 已与发行页记录核对，下载已保存。",
+  "downloadSaved": "已保存，大小和 SHA-256 校验通过。",
   "downloadingUpdate": "正在下载更新",
   "recordShortcut": "按组合键",
   "sendAttachmentCount": "发送（{count:int}）",

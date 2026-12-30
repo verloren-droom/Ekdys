@@ -396,7 +396,9 @@ fn startup_provider_argument(
 pub(super) fn run(arguments: &[std::ffi::OsString]) -> Result<(), ServerError> {
     if matches!(arguments, [mode] if mode == "--help-account-plugins") {
         return write_stdout(format_args!(
-            "ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION [--announcements FILE] \
+            "ekdys-server --plugin-account USERS DEPLOYMENT USER_HASH CLIENT_PACKAGE_SHA256 ACTION \
+             [--connection-limits WORKERS ACCEPTS_PER_SECOND] [--announcements FILE] \
+             [--additional-source IPV4] [--publish-services] \
              [--registration MAIL_FILE MAIL_HASH TRUST_ROOTS_PEM APPROVAL_FILE] \
              --current-files DEPLOYMENT REVISION MANIFEST_HASH SECONDS \
              --serve [STORAGE_OPTIONS] CERT KEY CONFIG CHECKPOINT ROOT CONFIG_HASH WORKER APP [EXT]\n"

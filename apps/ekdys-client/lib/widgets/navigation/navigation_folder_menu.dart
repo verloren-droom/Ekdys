@@ -242,7 +242,6 @@ class _NavigationFolderDialogState extends State<NavigationFolderDialog> {
               key: const ValueKey('navigation-folder-name'),
               initialValue: _text,
               autofocus: true,
-              maxLength: 24,
               onChanged: (value) => setState(() => _text = value),
               onFieldSubmitted: (_) => save(),
               decoration: InputDecoration(labelText: s.navigationFolderName),

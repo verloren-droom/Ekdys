@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../display_text.dart';
+import 'server_limits.dart';
 
 const registrationMailCode = '{{code}}';
 const maxMailSubjectBytes = 96;
@@ -66,7 +67,9 @@ RegistrationMailTemplateState parseRegistrationMailTemplate(
         'default': final Object defaultTemplate,
         'custom': final bool custom,
       }
-      when receipt.length == 5 && revision >= 0 && revision <= 0xffffffff) {
+      when receipt.length == 5 &&
+          revision >= 0 &&
+          revision <= maxServerUint32) {
     final active = parse(template);
     final defaults = parse(defaultTemplate);
     if ((!custom && active != defaults) || (revision == 0 && custom)) invalid();

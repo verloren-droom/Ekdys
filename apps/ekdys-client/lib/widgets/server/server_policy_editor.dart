@@ -48,9 +48,7 @@ Future<void> editServerPolicy<T extends Object>(
       await showClientError(
         context,
         s,
-        error is AccountFailure && error.code == 'account_management_timeout'
-            ? s.accountManagementTimeout
-            : s.operationFailed,
+        s.managementFailure(error, fallback: s.operationFailed),
         presentation: ErrorPresentation.timedToast,
       );
     }
@@ -64,14 +62,14 @@ abstract class ServerPolicyDialog<T extends Object> extends StatefulWidget {
     this.send, {
     super.key,
     required this.changedCode,
-    required this.unknownCode,
+    this.unknownCode,
   });
 
   final ClientStrings strings;
   final T settings;
   final PolicyRequest<T> send;
   final String changedCode;
-  final String unknownCode;
+  final String? unknownCode;
 }
 
 /// A pending write permits only a read. Each policy owns its validity and
@@ -112,7 +110,8 @@ abstract class ServerPolicyEditor<T extends Object>
         _pending = (draft: draft, unknown: unknown);
         await _readCurrent();
       } else {
-        notice = widget.strings.operationFailed;
+        final s = widget.strings;
+        notice = s.managementFailure(error, fallback: s.operationFailed);
       }
     } on FormatException {
       if (mounted) notice = widget.strings.operationFailed;
@@ -127,8 +126,12 @@ abstract class ServerPolicyEditor<T extends Object>
     T? latest;
     try {
       latest = await widget.send();
-    } on AccountFailure {
+    } on AccountFailure catch (error) {
       // Keep the draft locked until the administrator can verify the server.
+      if (error.retryAfter != null) {
+        notice = widget.strings.managementFailure(error);
+        return;
+      }
     } on FormatException {
       // An invalid receipt cannot confirm or discard a write.
     }
@@ -167,6 +170,7 @@ abstract class ServerPolicyEditor<T extends Object>
   }
 
   Widget dialog({
+    required String scope,
     required String title,
     required String hint,
     required double width,
@@ -182,12 +186,14 @@ abstract class ServerPolicyEditor<T extends Object>
         title: Text(title),
         content: SizedBox(
           width: width,
+          // Retire input method sessions and undo history on a directory change.
           child: Column(
+            key: ValueKey(scope),
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 12,
             children: [
-              Text(hint),
+              if (notice == null) Text(hint),
               if (_saving) const LinearProgressIndicator(),
               if (notice case final message?)
                 Semantics(
@@ -242,10 +248,10 @@ class ServerPolicyConflicts extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 12,
     children: [
-      Text(strings.serverNetworkConflicts),
       for (final field in fields)
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(field.label, style: Theme.of(context).textTheme.titleSmall),
             Text(strings.serverNetworkCurrentValue(field.current)),

@@ -25,6 +25,7 @@ class WorkspaceWindows final : public std::enable_shared_from_this<WorkspaceWind
   class Workspace;
   flutter::EncodableValue Open(const flutter::EncodableValue* title);
   void Close(Workspace& window);
+  void Release(int64_t id);
 
   const HWND main_;
   const FlutterDesktopEngineRef engine_;

@@ -22,7 +22,7 @@ import tempfile
 import time
 
 from scripts import ROOT
-from scripts.ekdys_tools.processes import cleanup_process_group
+from scripts.ekdys_tools.processes import cleanup_process_group, run_process_group
 from scripts.ekdys_tools.server_fixture import RFC1918_NETWORKS, default_lan_address
 
 import server as chat
@@ -32,7 +32,7 @@ WINDOW_SECONDS = 1800
 SETUP_SECONDS = 120
 RENEW_SECONDS = 600
 READY_SECONDS = 30
-ADMIN_TEST = "publication::packages::management::manual::temporary_administrator"
+ADMIN_FIXTURE = "publication::packages::management::manual"
 
 
 @contextmanager
@@ -144,7 +144,10 @@ def stop_admin(child, socket_path):
 
 
 def fixture_error(child, message):
-    stdout, stderr = child.communicate()
+    return fixture_report(message, *child.communicate())
+
+
+def fixture_report(message, stdout, stderr):
     # Only static locations and bounded error codes can leave the private test process.
     data = stdout + stderr
     locations = re.findall(rb"panicked at ([a-zA-Z0-9_./-]+:[0-9]+:[0-9]+)", data)
@@ -175,21 +178,51 @@ def wait_ready(child, path):
             time.sleep(0.05)
 
 
+def admin_environment(directory, cli, worker, package, address, seconds, mailbox):
+    return {
+        **os.environ,
+        "TMPDIR": str(directory.parent),
+        "EKDYS_TEST_LOCAL_ADDRESS": address,
+        "EKDYS_TEST_CLI": str(cli),
+        "EKDYS_TEST_ADMIN_SOCKET": str(directory / "control.sock"),
+        "EKDYS_TEST_ADMIN_SECONDS": str(seconds),
+        "EKDYS_TEST_ADMIN_MAILBOX": mailbox,
+        "EKDYS_STORAGE_TEST_WORKER": str(worker),
+        "EKDYS_TEST_CHAT_SERVER": str(package),
+    }
+
+
+def verify_management_budget(directory, startup, cli, worker, package, address, seconds, mailbox):
+    directory.mkdir(mode=0o700)
+    test = f"{ADMIN_FIXTURE}::administrator_actions_share_one_retry_deadline"
+    (stdout, stderr), status, outlived = run_process_group(
+        [startup, "--ignored", "--exact", test],
+        lambda child: child.communicate(timeout=seconds + READY_SECONDS),
+        env=admin_environment(directory, cli, worker, package, address, seconds, mailbox),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if outlived:
+        raise RuntimeError("administrator_fixture_descendants_outlived_owner")
+    if status or b"test result: ok. 1 passed" not in stdout:
+        raise fixture_report("administrator_budget_failed", stdout, stderr)
+
+
 @contextmanager
 def administrator(directory, startup, cli, worker, package, address, seconds, *,
                   mailbox, chat_probe=None, chat_source=None, smtp=None):
     socket_path = directory / "control.sock"
+    env = admin_environment(directory, cli, worker, package, address, seconds, mailbox)
+    if chat_probe:
+        env["EKDYS_TEST_CHAT_CLIENT"] = str(package.with_name("client"))
+        env["EKDYS_TEST_ACCOUNT_GUI_PROBE"] = str(chat_probe)
+    if chat_source:
+        env["EKDYS_TEST_ADDITIONAL_CHAT_SOURCE"] = str(chat_source)
+    if smtp:
+        env["EKDYS_TEST_SMTP_ENDPOINT"] = str(smtp[0])
+        env["EKDYS_TEST_SMTP_ROOTS"] = str(smtp[1])
     child = subprocess.Popen(
-        [startup, "--ignored", "--exact", ADMIN_TEST],
-        env={**os.environ, "TMPDIR": str(directory.parent), "EKDYS_TEST_LOCAL_ADDRESS": address,
-             "EKDYS_TEST_CLI": str(cli), "EKDYS_TEST_ADMIN_SOCKET": str(socket_path),
-             "EKDYS_TEST_ADMIN_SECONDS": str(seconds), "EKDYS_TEST_ADMIN_MAILBOX": mailbox,
-             "EKDYS_STORAGE_TEST_WORKER": str(worker),
-             "EKDYS_TEST_CHAT_SERVER": str(package),
-             **({"EKDYS_TEST_CHAT_CLIENT": str(package.with_name("client")), "EKDYS_TEST_ACCOUNT_GUI_PROBE": str(chat_probe)} if chat_probe else {}),
-             **({"EKDYS_TEST_ADDITIONAL_CHAT_SOURCE": str(chat_source)} if chat_source else {}),
-             **({"EKDYS_TEST_SMTP_ENDPOINT": str(smtp[0]), "EKDYS_TEST_SMTP_ROOTS": str(smtp[1])} if smtp else {})},
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        [startup, "--ignored", "--exact", f"{ADMIN_FIXTURE}::temporary_administrator"],
+        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
     )
     try:
@@ -246,6 +279,10 @@ def serve(destination, bins, cli, startup, native_probe, node, *,
             server, worker = (bins / name for name in ("ekdys-server", "ekdys-worker"))
             package = ROOT / "plugins" / "chat-ts" / "dist" / "server"
             if preflight:
+                verify_management_budget(
+                    temporary / "budget", startup, cli, worker, package, local_address,
+                    admin_seconds, mailbox,
+                )
                 # Recovery uses an independent supervisor. Finish it before starting
                 # the timed fixture so its setup cannot consume the acceptance window.
                 recovery_dir = temporary / "recovery"

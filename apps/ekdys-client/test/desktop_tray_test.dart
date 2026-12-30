@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:ekdys_client/account/account_action.dart';
 import 'package:ekdys_client/bridge/account_connection.dart';
 import 'package:ekdys_client/bridge/plugin_progress.dart';
+import 'package:ekdys_client/bridge/registration_mail_template.dart';
 import 'package:ekdys_client/desktop_tray.dart';
 import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/platform/system_notifications.dart';
@@ -535,6 +536,7 @@ void main() {
                 return {'submissions': <String>[]};
               }
               return {
+                'scope': 'a' * 64,
                 'revision': 0,
                 'avatar_review': false,
                 'nickname_filter': true,
@@ -921,6 +923,18 @@ void main() {
       await tap(find.text(enabledId));
       final title = find.byKey(const ValueKey('announcement-title'));
       await tester.ensureVisible(title);
+      final longTitle = 'A' * 65;
+      await tester.enterText(title, longTitle);
+      await tester.pump();
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: title, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        longTitle,
+      );
       await tester.enterText(title, 'Service update');
       final message = find.byKey(const ValueKey('announcement-content'));
       await tester.ensureVisible(message);
@@ -1305,7 +1319,10 @@ void main() {
       );
       await tap(domains);
       expect(tester.widget<TextFormField>(domainInput).initialValue, '');
-      await tester.enterText(domainInput, 'QQ.COM\n163.com, yeah.net');
+      await tester.enterText(
+        domainInput,
+        'QQ.COM\n163.com,${' ' * 2400}yeah.net',
+      );
       await tap(find.byKey(const ValueKey('registration-mail-domains-save')));
       expect(mailDomains, ['163.com', 'qq.com', 'yeah.net']);
       await tap(domains);
@@ -1329,6 +1346,9 @@ void main() {
       expect(tester.widget<FilledButton>(saveSender).onPressed, isNull);
       expect(tester.widget<TextField>(senderAuth).obscureText, isTrue);
       await tester.enterText(senderEmail, 'new@example.test');
+      await tester.enterText(senderAuth, 'x' * 257);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(saveSender).onPressed, isNull);
       await tester.enterText(senderAuth, 'synthetic-auth');
       await tap(find.byTooltip(strings.showInput));
       expect(tester.widget<TextField>(senderAuth).obscureText, isFalse);
@@ -1356,6 +1376,14 @@ void main() {
       final body = find.byKey(const ValueKey('registration-mail-body'));
       final saveMail = find.widgetWithText(FilledButton, strings.save);
       expect(find.text('Enter 12345678.'), findsOneWidget);
+      final oversized = '{{code}}${'x' * maxMailBodyBytes}';
+      await tester.enterText(body, oversized);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(body).controller!.text, oversized);
+      await tap(saveMail);
+      expect(find.text(strings.registrationMailBodyInvalid), findsOneWidget);
+      await tap(find.widgetWithText(TextButton, strings.close));
+      expect(mailRevision, 0);
       await tester.enterText(body, 'Missing code');
       await tester.pumpAndSettle();
       expect(find.text(strings.registrationMailBodyInvalid), findsNothing);
@@ -1422,6 +1450,13 @@ void main() {
       await pluginAction(strings.serverPluginClientBindingChange);
       expect(page, ClientPage.serverPluginInstallation);
       final planInput = find.byKey(const ValueKey('server-plugin-plan'));
+      await tester.enterText(planInput, '${publicationDigest}0');
+      await tester.pumpAndSettle();
+      final publish = find.widgetWithText(
+        FilledButton,
+        strings.publishServerPlugin,
+      );
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
       await tester.enterText(planInput, publicationDigest);
       await tester.pumpAndSettle();
       await tap(find.widgetWithText(FilledButton, strings.publishServerPlugin));

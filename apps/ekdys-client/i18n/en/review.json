@@ -1,6 +1,6 @@
 {
   "excerptAttach": "Attach selection",
-  "excerptRangeHelp": "Choose the first and last line, or tap once for a single line.",
+  "excerptRangeHelp": "Tap the first and last lines, or tap once for one line.",
   "excerptRecipient": "Send to",
   "excerptRemove": "Remove excerpt",
   "excerptSelect": "Attach a file excerpt",
@@ -19,7 +19,7 @@
   "reviewLinesLabel": "Lines {start:int}–{end:int}",
   "reviewMismatch": "The target text differs from this suggestion. Choose the matching version.",
   "reviewReplace": "Open another review?",
-  "reviewReplaceDetail": "Previously applied edits will stay in their file. This will close their undo history.",
+  "reviewReplaceDetail": "Applied edits stay in the file. This review’s undo history will be cleared.",
   "reviewRestart": "Start review again",
   "reviewRestore": "Reconsider",
   "reviewSaveCopy": "Save a copy",

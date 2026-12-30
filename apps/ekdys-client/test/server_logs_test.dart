@@ -25,6 +25,7 @@ void main() {
         ..administrator = true;
       final account = AccountConnection(
         capabilities: testAccountCapabilities,
+        managementClock: tester.binding.samplingClock.stopwatch,
         runtime: runtime,
         storage: TestServerPreferences(),
       );

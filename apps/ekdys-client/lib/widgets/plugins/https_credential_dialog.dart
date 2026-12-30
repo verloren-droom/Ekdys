@@ -46,7 +46,7 @@ class _CredentialDialog extends StatefulWidget {
 class _CredentialDialogState extends State<_CredentialDialog> {
   final field = TextEditingController();
   bool visible = false;
-  bool valid = false;
+  bool get valid => validHttpsCredential(field.text.codeUnits);
   void save() {
     if (valid) Navigator.pop(context, Uint8List.fromList(field.text.codeUnits));
   }
@@ -86,23 +86,19 @@ class _CredentialDialogState extends State<_CredentialDialog> {
               autocorrect: false,
               enableSuggestions: false,
               enableIMEPersonalizedLearning: false,
-              maxLength: 1024,
               decoration: InputDecoration(
                 labelText: s.httpsCredential,
-                counterText: '',
+                errorText: field.text.isNotEmpty && !valid
+                    ? s.httpsCredentialInvalid(maxHttpsCredentialBytes)
+                    : null,
+                errorMaxLines: 3,
                 suffixIcon: IconButton(
                   tooltip: visible ? s.hideInput : s.showInput,
                   icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
                   onPressed: () => setState(() => visible = !visible),
                 ),
               ),
-              onChanged: (value) {
-                final next =
-                    value.isNotEmpty &&
-                    value.length <= 1024 &&
-                    value.codeUnits.every((v) => v >= 33 && v <= 126);
-                if (next != valid) setState(() => valid = next);
-              },
+              onChanged: (_) => setState(() {}),
               onSubmitted: (_) => save(),
             ),
           ],

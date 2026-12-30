@@ -31,6 +31,10 @@ impl RuntimePolicy {
     pub fn validate(&self) -> Result<(), &'static str> {
         check_outbound(self.outbound_queue).map(|_| ())
     }
+
+    pub fn deserialize_object<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        JsonObject::<Self>::deserialize(d).map(|object| object.0)
+    }
 }
 
 // Explicit null must not silently clear a limit. Only omission selects automatic sizing.
@@ -49,17 +53,12 @@ fn check_outbound(value: Option<NonZeroU32>) -> Result<Option<NonZeroU32>, &'sta
     Ok(value)
 }
 
-impl RuntimePolicy {
-    pub fn deserialize_object<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        JsonObject::<Self>::deserialize(d).map(|object| object.0)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "lowercase", deny_unknown_fields)]
 pub enum RuntimePolicyAction {
     Read {},
     Set {
+        scope: String,
         revision: u32,
         #[serde(deserialize_with = "RuntimePolicy::deserialize_object")]
         limits: RuntimePolicy,
@@ -74,6 +73,7 @@ mod tests {
 
     #[test]
     fn runtime_policy_round_trips_only_explicit_limits_and_requires_confirmation_for_writes() {
+        let scope = "a".repeat(64);
         let read = json!({"runtime-policy": {"operation": "read"}});
         let explicit = json!({
             "workers": 1, "acceptsPerSecond": 2, "loginsPerSecond": 3,
@@ -82,9 +82,9 @@ mod tests {
         });
         for document in [
             read,
-            json!({"runtime-policy": {"operation":"set", "revision":1, "limits":explicit}}),
-            json!({"runtime-policy": {"operation":"set", "revision":2, "limits":{}}}),
-            json!({"runtime-policy": {"operation":"set", "revision":3, "limits":{"workers": 1}}}),
+            json!({"runtime-policy": {"operation":"set", "scope":scope, "revision":1, "limits":explicit}}),
+            json!({"runtime-policy": {"operation":"set", "scope":scope, "revision":2, "limits":{}}}),
+            json!({"runtime-policy": {"operation":"set", "scope":scope, "revision":3, "limits":{"workers": 1}}}),
         ] {
             let action: Action = serde_json::from_value(document.clone()).unwrap();
             assert_eq!(
@@ -101,6 +101,7 @@ mod tests {
 
     #[test]
     fn runtime_policy_rejects_malformed_overrides_instead_of_resetting_them() {
+        let scope = "a".repeat(64);
         for limits in [
             Value::Null,
             json!([]),
@@ -113,22 +114,30 @@ mod tests {
             json!({"actorQueue": "4"}),
             json!({"accepts_per_second": 4}),
         ] {
-            let value = json!({"operation":"set","revision":0,"limits":limits});
+            let value = json!({"operation":"set","scope":scope,"revision":0,"limits":limits});
             assert!(serde_json::from_value::<RuntimePolicyAction>(value).is_err());
         }
         for invalid in [
             r#"{"operation":"read","limits":{}}"#,
-            r#"{"operation":"set","revision":0}"#,
-            r#"{"operation":"set","limits":{}}"#,
-            r#"{"operation":"set","revision":0,"limits":{"workers":1,"workers":2}}"#,
+            r#"{"operation":"set","revision":0,"limits":{}}"#,
+            r#"{"operation":"set","scope":"a","revision":0}"#,
+            r#"{"operation":"set","scope":"a","limits":{}}"#,
+            r#"{"operation":"set","scope":"a","revision":0,"limits":{"workers":1,"workers":2}}"#,
         ] {
             assert!(serde_json::from_str::<RuntimePolicyAction>(invalid).is_err());
         }
+        let unbound = Action::RuntimePolicy(RuntimePolicyAction::Set {
+            scope: "invalid".into(),
+            revision: 0,
+            limits: RuntimePolicy::default(),
+        });
+        assert_eq!(Request::new(unbound).err(), Some("runtime_policy_invalid"));
         let limits = RuntimePolicy {
             outbound_queue: Some(NonZeroU32::MIN),
             ..Default::default()
         };
         let write = Action::RuntimePolicy(RuntimePolicyAction::Set {
+            scope,
             revision: 0,
             limits,
         });

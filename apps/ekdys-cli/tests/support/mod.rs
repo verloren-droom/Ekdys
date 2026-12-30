@@ -1,6 +1,6 @@
 #[path = "../../../../tests/support/peer_pki.rs"]
 mod pki;
-use ekdys_cli::peers::{Control, Listener};
+use ekdys_cli::peers::{Control, Listener, MAX_PAYLOAD_BYTES};
 pub use pki::{Pki, SCOPE, hash};
 use std::{
     io::{Read, Write},
@@ -161,14 +161,7 @@ impl Cli {
         )
     }
     pub fn approve_events(&mut self, pki: &Pki) -> SocketAddrV4 {
-        let mut header = [0; 5];
-        self.channel.read_exact(&mut header).unwrap();
-        assert_eq!(header[0], 4);
-        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-        assert!(length <= 4096);
-        let mut bytes = vec![0; length];
-        self.channel.read_exact(&mut bytes).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let value = self.receive_json(4);
         assert_eq!(value["operation"], "local.events.listen");
         assert_eq!(value["application"]["id"], "dev.ekdys.chat");
         assert_eq!(value["peerSha256"], pki.pin(0));
@@ -177,9 +170,7 @@ impl Cli {
         assert_eq!(value["admission"]["maxAccepted"], 64);
         assert_eq!(value["admission"]["maxPending"], 4);
         assert_eq!(value["admission"]["connectionDeadlineMs"], 3000);
-        let mut challenge = [0; 32];
-        self.channel.read_exact(&mut challenge).unwrap();
-        self.allow(&challenge)
+        self.confirm_approval()
     }
     pub fn event_request(pki: &Pki, address: SocketAddrV4, request: &[u8]) -> Self {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -221,24 +212,15 @@ impl Cli {
         )
     }
     pub fn approve_event_request(&mut self, pki: &Pki, request: &[u8]) {
-        let mut header = [0; 5];
-        self.channel.read_exact(&mut header).unwrap();
-        assert_eq!(header[0], 4);
-        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-        assert!(length <= 4096);
-        let mut bytes = vec![0; length];
-        self.channel.read_exact(&mut bytes).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let value = self.receive_json(4);
         assert_eq!(value["plugin"], "dev.ekdys.peer");
         assert_eq!(value["peerSha256"], pki.pin(1));
         assert_eq!(value["scope"], ekdys_peer::events::SCOPE);
         assert_eq!(value["payloadSha256"], hash(request));
-        let mut challenge = [0; 32];
-        self.channel.read_exact(&mut challenge).unwrap();
-        self.allow(&challenge);
+        self.confirm_approval();
     }
     pub fn event_summary(&mut self) -> serde_json::Value {
-        serde_json::from_slice(&self.receive_tag(9)).unwrap()
+        self.receive_json(9)
     }
     /// Actual public async SDK -> trusted adapter -> CLI -> Host -> TLS.
     pub fn sdk(
@@ -363,15 +345,10 @@ impl Cli {
             child: Some(child),
         }
     }
-    pub fn sdk_ready(&mut self) -> SocketAddrV4 {
+    #[track_caller]
+    pub fn ready(&mut self) -> SocketAddrV4 {
         let mut ready = [0; 7];
-        if let Err(error) = self.channel.read_exact(&mut ready) {
-            let output = self.finish();
-            panic!(
-                "synthetic SDK controller: {error}; {:?}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        self.read_part(2, "ready", &mut ready);
         assert_eq!(ready[0], 2);
         SocketAddrV4::new(
             Ipv4Addr::new(ready[1], ready[2], ready[3], ready[4]),
@@ -536,23 +513,25 @@ impl Cli {
         }
     }
     pub fn record_proposal(&mut self) -> serde_json::Value {
-        serde_json::from_slice(&self.receive_tag(6)).unwrap()
+        self.receive_json(6)
     }
     pub fn confirm_record(&mut self) -> serde_json::Value {
         let mut challenge = [0; 32];
-        self.channel.read_exact(&mut challenge).unwrap();
+        self.read_part(6, "challenge", &mut challenge);
         self.channel.write_all(&challenge).unwrap();
-        serde_json::from_slice(&self.receive_tag(7)).unwrap()
+        self.receive_json(7)
     }
     pub fn approve(&mut self) -> SocketAddrV4 {
         let mut challenge = [0; 33];
-        self.channel.read_exact(&mut challenge).unwrap();
+        self.read_part(1, "challenge", &mut challenge);
         assert_eq!(challenge[0], 1);
         self.allow(&challenge[1..])
     }
+    #[track_caller]
     pub fn approve_plugin(&mut self, pki: &Pki, remote: usize, body: &[u8]) -> SocketAddrV4 {
         self.approve_plugin_device(pki, remote, body, None)
     }
+    #[track_caller]
     pub fn approve_plugin_device(
         &mut self,
         pki: &Pki,
@@ -560,26 +539,7 @@ impl Cli {
         body: &[u8],
         device: Option<&ekdys_cli::peers::device::DeviceDetails>,
     ) -> SocketAddrV4 {
-        let mut header = [0; 5];
-        if let Err(error) = self.channel.read_exact(&mut header) {
-            let mut child = self.child.take().unwrap();
-            let status = child.try_wait().unwrap();
-            let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
-            // Only a static CLI error code may be printed. Unexpected output
-            // is identified by digest; synthetic protocol bodies stay private.
-            let code = static_diagnostic(&output.stderr);
-            panic!(
-                "peer approval header: {error}; exit_before_cleanup={status:?}; static_code={code:?}; stderr_sha256={}",
-                hash(&output.stderr)
-            );
-        }
-        assert_eq!(header[0], 4);
-        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-        assert!(length <= 4096);
-        let mut data = vec![0; length];
-        self.channel.read_exact(&mut data).unwrap();
-        let description: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let description = self.receive_json(4);
         assert_eq!(description["plugin"], "dev.ekdys.peer");
         assert_eq!(description["peerSha256"], pki.pin(remote));
         assert_eq!(description["scope"], SCOPE);
@@ -606,45 +566,62 @@ impl Cli {
             )
         );
         assert!(!description["packageSha256"].as_str().unwrap().is_empty());
+        self.confirm_approval()
+    }
+    #[track_caller]
+    fn confirm_approval(&mut self) -> SocketAddrV4 {
         let mut challenge = [0; 32];
-        self.channel.read_exact(&mut challenge).unwrap();
+        self.read_part(4, "challenge", &mut challenge);
         self.allow(&challenge)
     }
+    #[track_caller]
     fn allow(&mut self, challenge: &[u8]) -> SocketAddrV4 {
         self.channel.write_all(challenge).unwrap();
-        let mut ready = [0; 7];
-        self.channel.read_exact(&mut ready).unwrap();
-        assert_eq!(ready[0], 2);
-        SocketAddrV4::new(
-            Ipv4Addr::new(ready[1], ready[2], ready[3], ready[4]),
-            u16::from_be_bytes([ready[5], ready[6]]),
-        )
+        self.ready()
     }
+    #[track_caller]
     pub fn receive(&mut self) -> Vec<u8> {
-        self.receive_tag(3)
+        self.receive_tag(3, MAX_PAYLOAD_BYTES)
     }
+    #[track_caller]
     pub fn receive_plugin(&mut self) -> serde_json::Value {
-        serde_json::from_slice(&self.receive_tag(5)).unwrap()
+        self.receive_json(5)
     }
-    fn receive_tag(&mut self, tag: u8) -> Vec<u8> {
+    #[track_caller]
+    fn receive_json(&mut self, tag: u8) -> serde_json::Value {
+        let limit = if tag == 4 {
+            4096
+        } else {
+            ekdys_core::MAX_JSON_BYTES
+        };
+        serde_json::from_slice(&self.receive_tag(tag, limit)).unwrap()
+    }
+    #[track_caller]
+    fn receive_tag(&mut self, tag: u8, limit: usize) -> Vec<u8> {
         let mut header = [0; 5];
-        if let Err(error) = self.channel.read_exact(&mut header) {
+        self.read_part(tag, "header", &mut header);
+        assert_eq!(header[0], tag);
+        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
+        assert!(length <= limit);
+        let mut data = vec![0; length];
+        self.read_part(tag, "body", &mut data);
+        data
+    }
+    #[track_caller]
+    fn read_part(&mut self, tag: u8, part: &'static str, buf: &mut [u8]) {
+        if let Err(error) = self.channel.read_exact(buf) {
             let mut child = self.child.take().unwrap();
             let status = child.try_wait().unwrap();
             let _ = child.kill();
             let output = child.wait_with_output().unwrap();
             let code = static_diagnostic(&output.stderr);
+            let role = if self.listening { "listen" } else { "connect" };
             panic!(
-                "peer result header tag={tag}: {error}; exit_before_cleanup={status:?}; static_code={code:?}; stderr_sha256={}",
+                "peer {role} tag={tag} {part} ({} bytes): {error}; exit_before_cleanup={status:?}; static_code={code:?}; stderr_sha256={}",
+                buf.len(),
                 hash(&output.stderr)
             );
         }
-        assert_eq!(header[0], tag);
-        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-        assert!(length <= 65536);
-        let mut data = vec![0; length];
-        self.channel.read_exact(&mut data).unwrap();
-        data
     }
     pub fn finish(&mut self) -> Output {
         self.child.take().unwrap().wait_with_output().unwrap()

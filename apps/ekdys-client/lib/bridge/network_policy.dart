@@ -1,3 +1,5 @@
+import 'dart:convert' show LineSplitter;
+
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../sha256.dart';
@@ -35,13 +37,13 @@ typedef ConnectionLimits = ({int? total, int perIp});
 bool validConnectionLimits(ConnectionLimits limits) {
   final (:total, :perIp) = limits;
   return perIp > 0 &&
-      perIp <= maxServerLimit &&
-      (total == null || (total >= perIp && total <= maxServerLimit));
+      perIp <= maxServerUint32 &&
+      (total == null || (total >= perIp && total <= maxServerUint32));
 }
 
 List<String>? parseNetworkList(String input) {
   final networks = <String>{};
-  for (final line in input.split('\n')) {
+  for (final line in LineSplitter.split(input)) {
     final value = line.trim();
     if (value.isEmpty) continue;
     final network = canonicalServerNetwork(value);
@@ -106,7 +108,7 @@ final class ServerNetworkPolicy {
         when value.length == 3 &&
             isSha256Hex(scope) &&
             revision >= 0 &&
-            revision <= 0xffffffff &&
+            revision <= maxServerUint32 &&
             rules.length == 4) {
       if (rules
           case {

@@ -103,18 +103,6 @@ extension ServerLogQueries on ServerManagement {
     background: background,
     accept: (reply) {
       const invalid = FormatException('account_response_invalid');
-      if (reply
-          case {
-            'state': 'rejected',
-            'code': 'management_rate_limited',
-            'retryAfterMs': final int wait,
-          }
-          when reply.length == 3 && wait > 0) {
-        throw AccountFailure(
-          code: 'management_rate_limited',
-          retryAfter: Duration(milliseconds: wait),
-        );
-      }
       if (current != null &&
           before == null &&
           reply.length == 1 &&
@@ -133,7 +121,8 @@ extension ServerLogQueries on ServerManagement {
           }
           when reply.length == 7 &&
               revision >= 0 &&
-              (pollAfter == null || pollAfter > 0) &&
+              (pollAfter == null ||
+                  pollAfter > 0 && pollAfter <= maxTimerMilliseconds) &&
               page >= 0 &&
               (before == null || page < before) &&
               (page == 0) == entries.isEmpty &&

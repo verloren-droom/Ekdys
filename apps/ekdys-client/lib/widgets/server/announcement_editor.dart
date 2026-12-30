@@ -128,7 +128,6 @@ class _AnnouncementEditorState extends State<AnnouncementEditor> {
           initialValue: _title,
           key: const ValueKey('announcement-title'),
           enabled: !widget.busy,
-          maxLength: maxAnnouncementTitleBytes,
           decoration: InputDecoration(
             labelText: s.announcementTitle,
             border: const OutlineInputBorder(),
@@ -144,7 +143,6 @@ class _AnnouncementEditorState extends State<AnnouncementEditor> {
           enabled: !widget.busy,
           minLines: 4,
           maxLines: 7,
-          maxLength: AnnouncementStyle.dialog.maxBytes,
           decoration: InputDecoration(
             alignLabelWithHint: true,
             labelText: s.announcementText,

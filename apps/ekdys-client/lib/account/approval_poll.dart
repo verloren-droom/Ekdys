@@ -13,31 +13,18 @@ final class _Review {
   bool muted = false;
   Duration? started;
   Duration? finished;
-  Duration? _retryAt;
   int _failures = 0;
 
   Duration due(Duration interval) {
     final start = started;
     if (start == null) return Duration.zero;
-    // A server deadline takes precedence over local backoff. Without one,
-    // add one base interval per consecutive failure, keeping retries aligned
-    // with healthy categories without an arbitrary retry ceiling.
-    final retry = _retryAt;
-    final cadence = retry == null ? interval * (_failures + 1) : interval;
-    final next = nextPoll(start, finished, cadence);
-    return retry != null && retry > next ? retry : next;
+    // Add a base interval per failure, aligned with healthy categories.
+    return nextPoll(start, finished, interval * (_failures + 1));
   }
 
-  void success() {
-    _failures = 0;
-    _retryAt = null;
-  }
+  void success() => _failures = 0;
 
-  void failed(Object error, StackTrace stack, Duration now) {
-    _retryAt = switch (error) {
-      AccountFailure(retryAfter: final delay?) => now + delay,
-      _ => null,
-    };
+  void failed(StackTrace stack) {
     // Preserve the last confirmed count and report only the first failure in
     // a streak. Platform exceptions may contain personal data.
     if (++_failures == 1) {
@@ -69,7 +56,7 @@ final class ApprovalPoll {
   PollIntervals _intervals;
   Duration get _interval =>
       _hidden ? _intervals.background : _intervals.foreground;
-  final _checks = <ClientNotification, _Review>{};
+  var _checks = <ClientNotification, _Review>{};
   Timer? _timer;
   ServerManagement? _owner;
   bool _hidden = false;
@@ -147,26 +134,27 @@ final class ApprovalPoll {
     final next = checks
         .map((check) => check.due(interval))
         .reduce((a, b) => a < b ? a : b);
+    final due = next - _clock.elapsed;
+    final wait = owner.retryAfter;
     _timer = Timer(
-      pollDelay(next - _clock.elapsed),
-      () => _read(owner, checks, interval),
+      pollDelay(wait > due ? wait : due),
+      () => _read(owner, checks),
     );
   }
 
-  Future<void> _read(
-    ServerManagement owner,
-    List<_Review> checks,
-    Duration interval,
-  ) async {
+  Future<void> _read(ServerManagement owner, List<_Review> checks) async {
     _timer = null;
     final revision = _revision;
     Duration? roundStarted;
-    bool current() => _revision == revision && !_account.busy;
+    bool current() =>
+        _revision == revision &&
+        !_account.busy &&
+        owner.retryAfter == Duration.zero;
     _reading = true;
     try {
       for (final check in checks) {
         if (!current()) break;
-        if (check.due(interval) > _clock.elapsed) continue;
+        if (check.due(_interval) > _clock.elapsed) continue;
         while (current()) {
           if (_account.pendingAutomation case final pending?) {
             await pending;
@@ -183,8 +171,10 @@ final class ApprovalPoll {
           if (_account.pendingAutomation == null) break;
         }
         if (!current()) break;
-        if (check.muted) continue;
-        check.started = roundStarted ??= _clock.elapsed;
+        // A settings edit can move the due time while the channel or the
+        // permission check is pending. Only issued reads own an attempt.
+        if (check.muted || check.due(_interval) > _clock.elapsed) continue;
+        roundStarted ??= _clock.elapsed;
         try {
           if (check.kind == ClientNotification.registration) {
             await owner.refreshRegistrationCount();
@@ -193,8 +183,16 @@ final class ApprovalPoll {
           }
           check.success();
         } catch (error, stack) {
-          if (_revision == revision) check.failed(error, stack, _clock.elapsed);
+          if (_checks[check.kind] != check) break;
+          if (error is AccountFailure && error.retryAfter != null) {
+            // A rejected read consumed no slot. Give it first chance when the
+            // window reopens, even if only one action fits in each window.
+            _checks = {check.kind: check, ..._checks};
+            break;
+          }
+          check.failed(stack);
         }
+        check.started = roundStarted;
       }
     } finally {
       // Share the whole round's cost so a slow reply cannot split the next

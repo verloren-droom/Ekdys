@@ -7,6 +7,7 @@ import 'package:ekdys_client/navigation/client_page.dart';
 import 'package:ekdys_client/strings.dart';
 import 'package:ekdys_client/widgets/server/profile_moderation.dart';
 import 'package:ekdys_client/widgets/server/server_admin_dialog.dart';
+import 'package:ekdys_client/widgets/server/server_file_transfer.dart';
 import 'package:ekdys_client/widgets/server/server_registration_panel.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,6 +216,48 @@ void main() {
     );
 
     test(
+      'only exact rate-limit receipts defer automation for this login',
+      () async {
+        final requests = <Object>[];
+        Object reply = {};
+        respond = (action) async {
+          requests.add(action);
+          return reply;
+        };
+        const rejected = {
+          'state': 'rejected',
+          'code': 'management_rate_limited',
+        };
+        for (final invalid in [
+          rejected,
+          for (final wait in [0, -1, 0x100000000, '10', 1.5, null])
+            {...rejected, 'retryAfterMs': wait},
+          {...rejected, 'retryAfterMs': 30000, 'extra': true},
+          {...rejected, 'code': 'account_busy', 'retryAfterMs': 30000},
+        ]) {
+          reply = invalid;
+          await expectLater(management.logs(), throwsFormatException);
+        }
+        reply = {...rejected, 'retryAfterMs': 30000};
+        final rateLimited = throwsA(
+          isA<AccountFailure>()
+              .having((e) => e.code, 'code', 'management_rate_limited')
+              .having((e) => e.retryAfter, 'wait', isNotNull),
+        );
+        await expectLater(management.logs(), rateLimited);
+        final sent = requests.length;
+        await expectLater(management.refreshRegistrationCount(), rateLimited);
+        await expectLater(management.refreshAvatarSubmissions(), rateLimited);
+        expect(requests, hasLength(sent));
+        await connection.close();
+        expect(await connection.signIn({}), isTrue);
+        reply = {'state': 'pending-count', 'pending': 1};
+        expect(await connection.management!.refreshRegistrationCount(), 1);
+        expect(requests, hasLength(sent + 1));
+      },
+    );
+
+    test(
       'background counts yield to active management without duplicate reads',
       () async {
         final started = Completer<void>();
@@ -251,13 +294,16 @@ void main() {
       'moderation policy snapshots words and confirms the full next revision',
       () async {
         final words = ['Hello', '一二'];
+        final scope = 'a' * 64;
         final update = (
+          scope: scope,
           revision: 4,
           avatarReview: true,
           nicknameFilter: false,
           words: words,
         );
-        const receipt = {
+        final receipt = {
+          'scope': scope,
           'revision': 5,
           'avatar_review': true,
           'nickname_filter': false,
@@ -276,10 +322,12 @@ void main() {
         final result = management.profileModerationPolicy(update: update);
         words.clear();
         final policy = (await result)!;
+        expect(policy.scope, scope);
         expect(policy.revision, 5);
         expect(policy.words, receipt['words']);
         expect(policy.words.clear, throwsUnsupportedError);
         for (final changed in [
+          {'scope': 'b' * 64},
           {'revision': 4},
           {'revision': 6},
           {'avatar_review': false},
@@ -293,6 +341,7 @@ void main() {
           await expectLater(
             management.profileModerationPolicy(
               update: (
+                scope: policy.scope,
                 revision: 4,
                 avatarReview: true,
                 nicknameFilter: false,
@@ -300,6 +349,17 @@ void main() {
               ),
             ),
             unknown,
+          );
+        }
+        for (final invalid in [
+          {...receipt}..remove('scope'),
+          {...receipt, 'scope': 'a' * 63},
+          {...receipt, 'scope': 'z' * 64},
+        ]) {
+          respond = (_) async => invalid;
+          await expectLater(
+            management.profileModerationPolicy(),
+            throwsFormatException,
           );
         }
         for (final invalid in [
@@ -380,6 +440,7 @@ void main() {
           requests.add(operation);
           return switch (operation) {
             'policy' => {
+              'scope': 'a' * 64,
               'revision': requests.length > 1 ? 1 : 0,
               'avatar_review': requests.length > 1,
               'nickname_filter': false,
@@ -417,6 +478,68 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(s.avatarReviewEmpty), findsOneWidget);
         expect(requests, ['policy', 'configure', 'policy', 'queue']);
+      },
+    );
+
+    testWidgets(
+      'moderation retires queue and words when an equal-revision directory changes',
+      (tester) async {
+        final s = ClientStrings.resolve(const Locale('en'));
+        var scope = 'a' * 64;
+        var writes = 0;
+        respond = (action) async {
+          final job = (action as Map)['profile-moderation'] as Map;
+          if (job['operation'] == 'queue') {
+            return {'items': <Object>[], 'next': null};
+          }
+          final policy = {
+            'scope': scope,
+            'revision': 0,
+            'avatar_review': false,
+            'nickname_filter': false,
+            'words': [writes == 0 ? 'previous' : 'current'],
+          };
+          if (job['operation'] == 'policy') return policy;
+          expect(job, {
+            ...policy,
+            'operation': 'configure',
+            'avatar_review': true,
+          });
+          if (++writes == 1) {
+            scope = 'b' * 64;
+            return {'state': 'rejected', 'code': 'profile_policy_changed'};
+          }
+          return {...policy, 'avatar_review': true, 'revision': 1};
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ProfileModerationPanel(
+                  connection: connection,
+                  strings: s,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(s.avatarReviewQueue));
+        await tester.pumpAndSettle();
+        expect(find.text(s.avatarReviewEmpty), findsOneWidget);
+        final toggle = find.byKey(const ValueKey(Icons.portrait_outlined));
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(writes, 1);
+        expect(find.text(s.profileModerationChanged), findsOneWidget);
+        await tester.tap(find.text(s.close));
+        await tester.pumpAndSettle();
+        expect(find.text(s.avatarReviewEmpty), findsNothing);
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(writes, 2);
+        expect(tester.widget<Switch>(toggle).value, isTrue);
       },
     );
 
@@ -597,6 +720,7 @@ void main() {
           requests.add(operation);
           if (operation == 'configure' || requests.length == 3) return {};
           return {
+            'scope': 'a' * 64,
             'revision': 0,
             'avatar_review': false,
             'nickname_filter': false,
@@ -818,10 +942,30 @@ void main() {
     );
 
     test('mail domain saves require the normalized selection', () async {
+      respond = (_) => fail('invalid domains reached the server');
+      for (final invalid in [
+        ['a.test', 'A.test'],
+        ['a.test', '*.test'],
+        ['K.test'],
+      ]) {
+        expect(
+          () => management.registrationMailDomains(update: invalid),
+          throwsA(
+            isA<AccountFailure>().having(
+              (error) => error.code,
+              'code',
+              'registration_mail_domains_invalid',
+            ),
+          ),
+        );
+      }
       const domains = ['QQ.COM', '163.com'];
       respond = (action) async {
         expect(action, {
-          'registration': {'operation': 'set-mail-domains', 'domains': domains},
+          'registration': {
+            'operation': 'set-mail-domains',
+            'domains': ['163.com', 'qq.com'],
+          },
         });
         return {
           'state': 'mail-domains',
@@ -858,11 +1002,59 @@ void main() {
     test(
       'file transfer saves verify the selected limit and revision',
       () async {
-        const update = (revision: 7, enabled: true, maxBytes: '1024');
-        const receipt = {'revision': 8, 'enabled': true, 'maxBytes': '1024'};
-        respond = (_) async => receipt;
-        expect(await management.fileTransferPolicy(update: update), receipt);
+        final scope = 'a' * 64;
+        final update = (
+          scope: scope,
+          revision: 7,
+          enabled: true,
+          maxBytes: BigInt.from(1024),
+        );
+        final receipt = {
+          'scope': scope,
+          'revision': 8,
+          'enabled': true,
+          'maxBytes': '1024',
+        };
+        respond = (action) async {
+          expect(action, {
+            'file-transfer-policy': {
+              ...receipt,
+              'operation': 'set',
+              'revision': 7,
+            },
+          });
+          return receipt;
+        };
+        expect(await management.fileTransferPolicy(update: update), (
+          scope: scope,
+          revision: 8,
+          enabled: true,
+          maxBytes: update.maxBytes,
+        ));
         for (final result in [
+          {...receipt}..remove('scope'),
+          {...receipt, 'scope': 'a' * 63},
+          {...receipt, 'scope': 'z' * 64},
+          for (final invalid in [
+            '0',
+            '01',
+            '-1',
+            '1 ',
+            (BigInt.one << 64).toString(),
+          ])
+            {...receipt, 'maxBytes': invalid},
+        ]) {
+          respond = (_) async => result;
+          await expectLater(
+            management.fileTransferPolicy(),
+            throwsFormatException,
+          );
+        }
+        final maximum = (BigInt.one << 64) - BigInt.one;
+        respond = (_) async => {...receipt, 'maxBytes': maximum.toString()};
+        expect((await management.fileTransferPolicy())!.maxBytes, maximum);
+        for (final result in [
+          {...receipt, 'scope': 'b' * 64},
           {...receipt, 'revision': 9},
           {...receipt, 'maxBytes': '2048'},
           {...receipt, 'enabled': false},
@@ -888,6 +1080,100 @@ void main() {
             ),
           ),
         );
+      },
+    );
+
+    testWidgets(
+      'file transfer editor discards edits across directories and never retries a write',
+      (tester) async {
+        final s = ClientStrings.resolve(const Locale('en'));
+        var scope = 'a' * 64;
+        var revision = 0;
+        var bytes = '1024';
+        final operations = <String>[];
+        respond = (action) async {
+          final job = (action as Map)['file-transfer-policy'] as Map;
+          operations.add(job['operation'] as String);
+          if (job['operation'] == 'set') {
+            expect(job['scope'], scope);
+            expect(job['revision'], revision);
+            expect(job['enabled'], isTrue);
+            if (operations.length == 2) {
+              expect(job['maxBytes'], '2048');
+              scope = 'b' * 64;
+              bytes = '3';
+              return {
+                'state': 'rejected',
+                'code': 'file_transfer_policy_changed',
+              };
+            }
+            expect(job['maxBytes'], '5');
+            if (revision++ == 0) {
+              bytes = '4';
+              return {
+                'state': 'rejected',
+                'code': 'file_transfer_policy_changed',
+              };
+            }
+            bytes = '5';
+          }
+          return {
+            'scope': scope,
+            'revision': revision,
+            'enabled': true,
+            'maxBytes': bytes,
+          };
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => editServerFileLimit(context, connection, s),
+                  child: Text(s.serverFileLimit),
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> tap(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.text(s.serverFileLimit));
+        final save = find.widgetWithText(FilledButton, s.save);
+        final input = find.byType(TextField);
+        String value() => tester.widget<TextField>(input).controller!.text;
+        expect(value(), '1');
+        final previousEditor = tester.state(find.byType(EditableText));
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        await tester.enterText(input, (BigInt.one << 64).toString());
+        await tester.pumpAndSettle();
+        expect(find.text(s.serverFileSizeInvalid), findsOneWidget);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        await tester.enterText(input, '2');
+        await tester.pumpAndSettle();
+        await tap(save);
+        expect(operations, ['read', 'set', 'read']);
+        expect(find.text(s.serverNetworkScopeChanged), findsOneWidget);
+        expect(find.text(s.serverNetworkUseEdits), findsNothing);
+        expect(value(), '3');
+        expect(previousEditor.mounted, isFalse);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        await tester.enterText(input, '5');
+        await tester.pumpAndSettle();
+        await tap(save);
+        expect(value(), '4');
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        await tap(find.text(s.serverNetworkUseEdits));
+        expect(value(), '5');
+        expect(operations, ['read', 'set', 'read', 'set', 'read']);
+        await tap(save);
+        expect(operations, ['read', 'set', 'read', 'set', 'read', 'set']);
+        expect(find.byType(AlertDialog), findsNothing);
       },
     );
 

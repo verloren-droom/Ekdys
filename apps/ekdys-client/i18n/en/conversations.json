@@ -41,7 +41,7 @@
   "downloadFailed": "Download or save failed. Please try again.",
   "downloadPaused": "Download paused",
   "downloadPausedShort": "Paused",
-  "downloadSaved": "File size and SHA-256 matched the release metadata. Download saved.",
+  "downloadSaved": "Saved. Size and SHA-256 verified.",
   "downloadingUpdate": "Downloading update",
   "recordShortcut": "Press keys",
   "sendAttachmentCount": "Send ({count:int})",

@@ -1993,6 +1993,7 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
       final operations = <String>[];
+      final strings = ClientStrings.resolve(const Locale('en'));
       const device = MethodChannel('app.ekdys/device');
       const notification = 'client.notification.show';
       final delivery = <String>[];
@@ -2003,7 +2004,6 @@ void main() {
         expectSync(call.arguments['capability'], notification);
         if (call.method == 'authorize') return {'status': 'authorized'};
         if (call.method == 'perform') {
-          final strings = ClientStrings.resolve(const Locale('en'));
           expectSync(call.arguments['notification'], [
             strings.pluginNotificationTitle,
             strings.pluginNotificationPrompt,
@@ -2231,12 +2231,7 @@ void main() {
         bridge.pluginConnectionIssue,
         PluginConnectionIssue.packageNotSelected,
       );
-      expect(
-        find.textContaining(
-          'The client plugin package does not match the package SHA-256',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text(strings.pluginPackageNotSelected), findsOneWidget);
       denied = false;
       await tester.tap(find.byKey(const ValueKey('plugin-account-setup')));
       await tester.pumpAndSettle();
@@ -3883,6 +3878,9 @@ void main() {
           null;
       await tap('navigation-settings');
       await tap('sync-intervals');
+      expect(canSave(), isFalse);
+      final reset = find.byKey(const ValueKey('sync-reset'));
+      expect(tester.widget<TextButton>(reset).onPressed, isNull);
       for (final value in ['0', '-2', '1.5', '${PollPeriod.maxSeconds + 1}']) {
         await enter(PollPeriod.workspaceForeground, value);
         expect(canSave(), isFalse);
@@ -3904,6 +3902,7 @@ void main() {
         PollPeriod.approvalBackground: 22,
       });
       await tap('sync-intervals');
+      expect(canSave(), isFalse);
       await enter(PollPeriod.workspaceBackground, '');
       await tap('sync-save');
       final reloaded = (await load()).polling;
@@ -3914,12 +3913,68 @@ void main() {
       expect(reloaded.workspaces.background.inSeconds, 45);
       await tap('sync-intervals');
       await tap('sync-reset');
+      expect(canSave(), isTrue);
+      expect(tester.widget<TextButton>(reset).onPressed, isNull);
       expect(preferences.polling.overrides, isNotEmpty);
       await tap('sync-save');
       expect((await load()).polling.overrides, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('pending sync changes survive back, dismissal and save failure', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final preferences = PresentationPreferences(
+      persist: (_, _) => pending.future,
+    );
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      EkdysClient(
+        bridge: ClientBridge(connection: _InstallConnection()),
+        preferences: preferences,
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final key in ['navigation-settings', 'sync-intervals']) {
+      final entry = find.byKey(ValueKey(key));
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+    }
+
+    final field = find.byKey(const ValueKey('sync-workspaceForeground'));
+    final save = find.byKey(const ValueKey('sync-save'));
+    await tester.enterText(field, '45');
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pump();
+    expect(preferences.busy, isTrue);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await tester.tapAt(const Offset(1, 1));
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget);
+    pending.completeError(StateError('write_failed'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Could not save this preference'),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(preferences.polling.overrides, isEmpty);
+    expect(tester.widget<TextField>(field).controller!.text, '45');
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('sync settings publish only durable, valid intervals', () async {
     final store = _PreferenceStore();

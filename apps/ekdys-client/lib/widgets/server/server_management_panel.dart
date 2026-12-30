@@ -9,6 +9,7 @@ import '../../bridge/server_plugin_selection.dart';
 import '../../display_text.dart';
 import '../../navigation/client_page.dart';
 import '../../navigation/navigation_badge.dart';
+import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_menu_item.dart';
 import '../client_notice.dart';
@@ -121,8 +122,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
       final message = switch (error) {
         AccountFailure(code: 'account_connection_failed') =>
           s.registrationMailConnectionFailed,
-        AccountFailure(code: 'account_management_timeout') =>
-          s.accountManagementTimeout,
         AccountFailure(code: 'account_management_unknown') =>
           s.accountManagementUnknown,
         AccountFailure(code: 'announcement_schedule_elapsed') =>
@@ -144,7 +143,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               'management_stop_required',
         ) =>
           s.serverPluginPlanChanged,
-        _ => s.accountManagementFailed,
+        _ => s.managementFailure(error),
       };
       await showClientError(
         context,
@@ -1331,7 +1330,6 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
             TextField(
               key: const ValueKey('server-plugin-plan'),
               enabled: !busy && !pending,
-              maxLength: 64,
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(labelText: s.serverPluginPlanDigest),
@@ -1358,7 +1356,7 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
                   onPressed:
                       busy ||
                           pending ||
-                          digest.length != 64 ||
+                          !isSha256Hex(digest) ||
                           (changes.isEmpty && !bindingChanged)
                       ? null
                       : () async {

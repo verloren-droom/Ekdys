@@ -17,7 +17,7 @@
   "announcementPublishedAt": "Published at",
   "announcementReadFailed": "Unable to read announcements. Refresh to try again.",
   "announcementRecipientCount": "{count:int} selected users",
-  "announcementRecipientUnavailable": "The selected accounts could not be verified. Refresh the user list and try again.",
+  "announcementRecipientUnavailable": "Could not verify recipients. Refresh the list and try again.",
   "announcementRuleBusy": "The server is saving a receipt. Try the operation again.",
   "announcementRuleCreated": "Announcement saved.",
   "announcementRuleLimit": "There are 12 announcements. Withdraw one before adding another.",

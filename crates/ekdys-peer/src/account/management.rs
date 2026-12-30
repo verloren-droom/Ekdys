@@ -250,6 +250,7 @@ pub enum ProfileModeration {
     Policy,
     Pending,
     Configure {
+        scope: String,
         revision: u32,
         avatar_review: bool,
         nickname_filter: bool,
@@ -275,6 +276,7 @@ pub enum ProfileModeration {
 pub enum FileTransferPolicy {
     Read,
     Set {
+        scope: String,
         revision: u32,
         enabled: bool,
         #[serde(rename = "maxBytes")]
@@ -309,7 +311,9 @@ impl ProfileModeration {
     fn validate(&self) -> Result<(), &'static str> {
         let valid = match self {
             Self::Policy | Self::Pending => true,
-            Self::Configure { words, .. } => valid_nickname_words(words),
+            Self::Configure { scope, words, .. } => {
+                parse_hex::<32>(scope).is_some() && valid_nickname_words(words)
+            }
             Self::Queue { after } => after
                 .as_deref()
                 .is_none_or(|id| parse_user_id(id).is_some()),
@@ -605,15 +609,21 @@ fn validate_action(action: &Action) -> Result<(), &'static str> {
         },
         Action::Registration(change) => change.validate(),
         Action::NetworkPolicy(crate::admission::Change::Set { scope, rules, .. }) => {
-            ekdys_core::encoding::parse_hex::<32>(scope).ok_or("network_policy_invalid")?;
+            parse_hex::<32>(scope).ok_or("network_policy_invalid")?;
             rules.validate()
         }
-        Action::FileTransferPolicy(FileTransferPolicy::Set { max_bytes, .. }) => {
+        Action::FileTransferPolicy(FileTransferPolicy::Set {
+            scope, max_bytes, ..
+        }) => {
+            parse_hex::<32>(scope).ok_or("file_transfer_limit_invalid")?;
             file_transfer_bytes(max_bytes)
                 .map(|_| ())
                 .ok_or("file_transfer_limit_invalid")
         }
-        Action::RuntimePolicy(RuntimePolicyAction::Set { limits, .. }) => limits.validate(),
+        Action::RuntimePolicy(RuntimePolicyAction::Set { scope, limits, .. }) => {
+            parse_hex::<32>(scope).ok_or("runtime_policy_invalid")?;
+            limits.validate()
+        }
         Action::UserDetails { user } if parse_user_id(user).is_none() => {
             Err("account_management_user_invalid")
         }
@@ -835,6 +845,43 @@ pub fn execute_public(
 #[cfg(test)]
 mod response_tests {
     use super::*;
+
+    #[test]
+    fn policy_writes_require_the_exact_scope_from_a_directory_read() {
+        use serde_json::json;
+        for (policy, mut update, invalid) in [
+            (
+                "file-transfer-policy",
+                json!({
+                    "operation":"set", "revision":0, "enabled":true, "maxBytes":"4096"
+                }),
+                "file_transfer_limit_invalid",
+            ),
+            (
+                "profile-moderation",
+                json!({
+                    "operation":"configure", "revision":0, "avatar_review":true, "nickname_filter":false, "words":[]
+                }),
+                "profile_moderation_invalid",
+            ),
+        ] {
+            let action = |value: &serde_json::Value| {
+                serde_json::from_value::<Action>(json!({(policy):value}))
+            };
+            assert!(action(&update).is_err());
+            for bad in ["a".repeat(63), "x".repeat(64), "a".repeat(65)] {
+                update["scope"] = bad.into();
+                assert_eq!(Request::new(action(&update).unwrap()).err(), Some(invalid));
+            }
+            update["scope"] = "a".repeat(64).into();
+            let change = action(&update).unwrap();
+            let request = Request::new(change.clone()).unwrap();
+            assert_eq!(
+                Request::parse(&request.bytes().unwrap()).unwrap().action,
+                change
+            );
+        }
+    }
 
     #[test]
     fn participant_pages_use_the_attachment_budget_in_both_directions() {

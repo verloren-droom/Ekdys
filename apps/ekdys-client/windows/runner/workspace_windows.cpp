@@ -5,6 +5,7 @@
 
 #include <bit>
 #include <utility>
+#include <vector>
 
 #include "utf8.h"
 
@@ -29,6 +30,7 @@ class WorkspaceWindows::Workspace final : public Win32Window {
       : Win32Window(Role::workspace), owner_(owner) {}
 
   bool closing = false;
+  std::vector<std::unique_ptr<flutter::MethodResult<Value>>> close_results;
 
  protected:
   bool OnCreate() override {
@@ -74,10 +76,14 @@ WorkspaceWindows::WorkspaceWindows(Win32Window& main, FlutterDesktopEngineRef en
       if (IsWindowEnabled(main_)) Win32Window::Activate(main_);
     } else if (method == "focus" || method == "close") {
       const auto it = children_.find(args ? args->TryGetLongValue().value_or(-1) : -1);
-      if (it != children_.end() && !it->second->closing) {
+      if (it != children_.end()) {
         if (method == "close") {
+          // A system close may already be waiting for the last Flutter frame.
+          it->second->close_results.push_back(std::move(result));
           Close(*it->second);
-        } else if (IsWindowVisible(main_) && IsWindowEnabled(main_)) {
+          return;
+        }
+        if (!it->second->closing && IsWindowVisible(main_) && IsWindowEnabled(main_)) {
           Win32Window::Activate(it->second->GetHandle());
         }
       }
@@ -91,7 +97,11 @@ WorkspaceWindows::WorkspaceWindows(Win32Window& main, FlutterDesktopEngineRef en
 
 WorkspaceWindows::~WorkspaceWindows() {
   channel_.SetMethodCallHandler(nullptr);
-  for (const auto& entry : children_) drops_.Detach(entry.first);
+  while (!children_.empty()) {
+    const auto id = children_.begin()->first;
+    drops_.Detach(id);
+    Release(id);
+  }
 }
 
 Value WorkspaceWindows::Open(const Value* title) {
@@ -120,13 +130,21 @@ void WorkspaceWindows::Close(Workspace& window) {
 
   // The application may exit before Dart finishes retiring the last frame.
   auto release = [owner = weak_from_this(), id]() {
-    if (auto windows = owner.lock()) windows->children_.erase(id);
+    if (auto windows = owner.lock()) windows->Release(id);
   };
   channel_.InvokeMethod("detach", std::make_unique<Value>(id),
       std::make_unique<flutter::MethodResultFunctions<Value>>(
           [release](const Value*) { release(); },
           [release](const auto&, const auto&, const Value*) { release(); },
           release));
+}
+
+void WorkspaceWindows::Release(int64_t id) {
+  auto it = children_.find(id);
+  if (it == children_.end()) return;
+  auto replies = std::move(it->second->close_results);
+  children_.erase(it);
+  for (auto& reply : replies) reply->Success();
 }
 
 HWND WorkspaceWindows::Active() const {

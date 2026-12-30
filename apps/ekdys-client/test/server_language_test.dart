@@ -93,6 +93,58 @@ void main() {
     expect(decodePluginCommand(receipt), isEmpty);
   });
 
+  testWidgets('plugin edits validate the complete encoded command', (
+    tester,
+  ) async {
+    final calls = <Map<String, String>>[];
+    final s = ClientStrings.resolve(const Locale('en'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerPluginAdministration(
+            current: () => true,
+            command: (command) async {
+              calls.add(command);
+              if (command['operation'] != 'describe') {
+                return {'entries': <String>[]};
+              }
+              final view = _description('en');
+              final section = (view['sections']! as List).single as Map;
+              section['actions'] = ['members', 'mute'];
+              section['rows'] = <String>[];
+              return view;
+            },
+            busy: false,
+            allowImport: false,
+            strings: s,
+            showDetails: false,
+            onOpenDetails: () => fail('unexpected details'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mute en'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextFormField);
+    final save = find.widgetWithText(FilledButton, s.save);
+    for (final text in ['名' * 50, '"' * 78]) {
+      await tester.enterText(field, text);
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsOneWidget);
+      expect(find.text(s.managementValueTooLong), findsOneWidget);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      expect(calls, hasLength(2));
+    }
+    final value = 'a' * 100;
+    await tester.enterText(field, value);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(calls[2], {'operation': 'mute', 'value': value});
+    expect(calls.last, {'operation': 'members'});
+  });
+
   testWidgets('language changes refresh only the active description', (
     tester,
   ) async {

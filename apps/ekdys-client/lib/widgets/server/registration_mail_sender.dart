@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -21,7 +20,6 @@ class RegistrationMailSender extends StatefulWidget {
 
 class _RegistrationMailSenderState extends State<RegistrationMailSender>
     with WidgetsBindingObserver {
-  static final _mailboxPattern = RegExp(r'^[!-?A-~]+@[!-?A-~]+$');
   static final _authorizationPattern = RegExp(r'^[!-~]+$');
   final _mailbox = TextEditingController();
   final _authorization = TextEditingController();
@@ -110,11 +108,10 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
           s.registrationMailSenderUnverified,
         'registration_mail_sender_invalid' => s.registrationMailSenderInvalid,
         'registration_approval_busy' => s.registrationMailBusy,
-        'account_management_timeout' => s.accountManagementTimeout,
         'account_connection_failed' => s.registrationMailConnectionFailed,
         _ when changed => s.registrationMailSenderChanged,
         _ when unknown => s.registrationMailSenderUnknown,
-        _ => s.accountManagementFailed,
+        _ => s.managementFailure(error),
       }, title: s.registrationMailSender);
     } finally {
       if (mounted) setState(() => _working = false);
@@ -129,13 +126,12 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
     final limit = state?.oauth == true ? 3072 : 256;
     final mailbox = _mailbox.text.trim();
     final authorization = _authorization.text;
-    final canSave =
-        !_working &&
-        state != null &&
-        mailbox.length <= 254 &&
-        _mailboxPattern.hasMatch(mailbox) &&
+    final validMailbox = AccountConnection.validAccountMailbox(mailbox);
+    final validAuthorization =
         authorization.length <= limit &&
         _authorizationPattern.hasMatch(authorization);
+    final canSave =
+        !_working && state != null && validMailbox && validAuthorization;
 
     return PopScope<bool>(
       canPop: !_working,
@@ -181,7 +177,6 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
                   enabled: !_working,
                   autocorrect: false,
                   enableSuggestions: false,
-                  inputFormatters: [LengthLimitingTextInputFormatter(254)],
                   onChanged: (_) => setState(() {}),
                 ),
                 TextField(
@@ -212,11 +207,13 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
                   autocorrect: false,
                   enableSuggestions: false,
                   autofillHints: null,
-                  inputFormatters: [LengthLimitingTextInputFormatter(limit)],
                   onChanged: (_) => setState(() {}),
                 ),
                 Text(
-                  s.registrationMailSenderHelp,
+                  (mailbox.isNotEmpty && !validMailbox ||
+                          authorization.isNotEmpty && !validAuthorization)
+                      ? s.registrationMailSenderInvalid
+                      : s.registrationMailSenderHelp,
                   style: theme.textTheme.bodySmall,
                 ),
               ],

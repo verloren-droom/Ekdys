@@ -188,11 +188,30 @@ void main() {
         'open',
       ]);
 
+      // Keep the bridge until its own release finishes, then drop the
+      // listener without waiting for the entire account to sign out.
+      final release = gates['close'] = Completer<void>();
+      final stopping = sibling.stop();
+      await tester.pump();
+      expect(sibling.busy, isTrue);
+      release.complete();
+      await stopping;
+      await tester.pumpAndSettle();
+      expect(sibling.canReuse, isFalse);
+      expect(selected.isActive(third), isTrue);
+
+      await tap('plugin-switch-${second.name}');
+      await tap('navigation-plugins');
+      final replacement = ownerOf(second);
+      expect(replacement, isNot(same(sibling)));
+      expect(replacement.isActive(second), isTrue);
+      await tap('navigation-${third.name}');
+      await tap('navigation-plugins');
       await session.close();
       await tester.pumpAndSettle();
       expect(root.canReuse, isTrue);
       expect(selected.canReuse, isTrue);
-      expect(sibling.canReuse, isFalse);
+      expect(replacement.canReuse, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

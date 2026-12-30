@@ -146,6 +146,7 @@ class ClientBridge extends ChangeNotifier {
       plugin.isEmpty &&
       _widgetId == null &&
       _workspaceRequest == null &&
+      !_httpsSession.active &&
       _devices.draining == null &&
       !_attachmentBusy &&
       view == null;
@@ -841,6 +842,7 @@ class ClientBridge extends ChangeNotifier {
       return true;
     } finally {
       _changingInstallation = false;
+      if (canReuse) _changed();
     }
   }
 
@@ -874,6 +876,7 @@ class ClientBridge extends ChangeNotifier {
       return failure;
     } finally {
       _changingInstallation = false;
+      if (canReuse) _changed();
     }
   }
 
@@ -2123,6 +2126,8 @@ class ClientBridge extends ChangeNotifier {
   }
 
   Future<void> close() async {
+    // A sibling owns its widget and pending calls, never the shared process.
+    if (_sharedLibrary != null) return stop();
     try {
       if (_workspace == null) {
         _clear();

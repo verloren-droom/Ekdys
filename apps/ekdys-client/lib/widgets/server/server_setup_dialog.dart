@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
@@ -697,16 +696,15 @@ class _ServerProfileFields extends StatefulWidget {
 }
 
 class _ServerProfileFieldsState extends State<_ServerProfileFields> {
-  static const _limits = {
-    'origin': AccountConnection.maxOriginLength,
-    'address': 15,
-    'certificate': 64,
-    'roots': 32768,
-    'crls': 32768,
-    'crl_sha256': 64,
-  };
   late final _inputs = {
-    for (final name in _limits.keys)
+    for (final name in const [
+      'origin',
+      'address',
+      'certificate',
+      'roots',
+      'crls',
+      'crl_sha256',
+    ])
       name: TextEditingController(text: _initial(name)),
   };
 
@@ -795,7 +793,6 @@ class _ServerProfileFieldsState extends State<_ServerProfileFields> {
         'origin' || 'address' => TextInputType.url,
         _ => TextInputType.text,
       },
-      inputFormatters: [LengthLimitingTextInputFormatter(_limits[name])],
       decoration: InputDecoration(labelText: label),
       onChanged: (_) => _changed(name),
     );

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../platform/bundled_cli_command.dart';
@@ -410,7 +409,6 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
     enableSuggestions: false,
     keyboardType: TextInputType.url,
     textInputAction: TextInputAction.next,
-    inputFormatters: [LengthLimitingTextInputFormatter(1024)],
     decoration: InputDecoration(
       labelText: s.pluginNetworkUrl,
       prefixIcon: const Icon(Icons.link, size: 20),

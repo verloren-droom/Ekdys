@@ -688,6 +688,12 @@ void main() {
           matching: find.widgetWithText(TextButton, 'Close'),
         ),
       );
+      final invalid = '${original['certificate']}0';
+      await tester.enterText(field('certificate'), invalid);
+      expect(
+        tester.widget<TextFormField>(field('certificate')).controller!.text,
+        invalid,
+      );
       for (final key in ['certificate', 'roots', 'crls', 'crl_sha256']) {
         await tester.ensureVisible(field(key));
         await tester.enterText(field(key), original[key]!);

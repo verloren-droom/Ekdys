@@ -1,13 +1,11 @@
-import '../client_notice.dart';
-
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../bridge/registration_mail_template.dart';
 import '../../strings.dart';
+import '../client_notice.dart';
 import '../page_layout.dart';
 
 class RegistrationMailEditor extends StatefulWidget {
@@ -142,9 +140,6 @@ class _RegistrationMailEditorState extends State<RegistrationMailEditor> {
                   key: const ValueKey('registration-mail-subject'),
                   controller: _subject,
                   readOnly: busy,
-                  inputFormatters: [
-                    LengthLimitingTextInputFormatter(maxMailSubjectBytes),
-                  ],
                   decoration: InputDecoration(
                     labelText: s.registrationMailSubject,
                     border: const OutlineInputBorder(),
@@ -159,9 +154,6 @@ class _RegistrationMailEditorState extends State<RegistrationMailEditor> {
                   readOnly: busy,
                   minLines: 5,
                   maxLines: 8,
-                  inputFormatters: [
-                    LengthLimitingTextInputFormatter(maxMailBodyBytes),
-                  ],
                   decoration: InputDecoration(
                     labelText: s.registrationMailBody,
                     alignLabelWithHint: true,

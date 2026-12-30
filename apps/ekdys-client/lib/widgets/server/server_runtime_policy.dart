@@ -60,6 +60,11 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
     ServerRuntimePolicy draft, {
     required bool unknown,
   }) {
+    final s = widget.strings;
+    if (latest.scope != original.scope) {
+      _display(latest.limits);
+      return s.serverNetworkScopeChanged;
+    }
     if (latest.revision < original.revision ||
         latest.revision == original.revision &&
             !mapEquals(latest.limits, original.limits)) {
@@ -74,7 +79,6 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
       conflicts[field] = draft.limits[field];
     }
     _display(result.merged);
-    final s = widget.strings;
     if (!unknown) return s.serverNetworkChanged;
     return mapEquals(latest.limits, draft.limits)
         ? s.serverNetworkVerified
@@ -111,6 +115,8 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
       }
     }
     final canSave = invalid.isEmpty && !mapEquals(limits, original.limits);
+    String automatic(RuntimeLimit field) =>
+        s.serverRuntimeAutomatic(original.defaults[field]!);
     Widget input(RuntimeLimit field) => TextField(
       key: ValueKey(field),
       controller: inputs[field],
@@ -121,12 +127,12 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
       decoration: InputDecoration(
         labelText: _label(field),
         floatingLabelBehavior: FloatingLabelBehavior.always,
-        hintText: s.serverRuntimeAutomatic,
+        hintText: automatic(field),
         border: const OutlineInputBorder(),
         errorText: invalid.contains(field)
             ? s.serverRuntimeInvalid(
                 minimum: field.minimum,
-                maximum: maxServerLimit,
+                maximum: maxServerUint32,
               )
             : null,
         errorMaxLines: 3,
@@ -160,6 +166,7 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
     const gap = 12.0;
     final fieldWidth = MediaQuery.textScalerOf(context).scale(252);
     return dialog(
+      scope: original.scope,
       title: s.serverRuntimePolicy,
       hint: s.serverRuntimeHint,
       width: fieldWidth * 2 + gap,
@@ -173,10 +180,8 @@ class _RuntimeEditor extends ServerPolicyEditor<ServerRuntimePolicy> {
                 (
                   label: _label(field),
                   current:
-                      original.limits[field]?.toString() ??
-                      s.serverRuntimeAutomatic,
-                  edited:
-                      conflicts[field]?.toString() ?? s.serverRuntimeAutomatic,
+                      original.limits[field]?.toString() ?? automatic(field),
+                  edited: conflicts[field]?.toString() ?? automatic(field),
                 ),
             ],
             useCurrent: () => setState(conflicts.clear),

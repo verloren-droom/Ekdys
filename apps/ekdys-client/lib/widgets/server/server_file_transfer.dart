@@ -1,80 +1,56 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
 import '../../strings.dart';
-import '../client_notice.dart';
 import '../settings/settings_row.dart';
+import 'server_policy_editor.dart';
 
 Future<void> editServerFileLimit(
   BuildContext context,
   AccountConnection connection,
   ClientStrings s,
-) async {
-  final session = connection.session;
-  try {
-    final settings = await connection.management?.fileTransferPolicy();
-    if (!context.mounted || settings == null || connection.session != session) {
-      return;
-    }
-    final selection = await showDialog<({bool enabled, String bytes})>(
-      context: context,
-      builder: (_) => _LimitDialog(settings: settings, strings: s),
-    );
-    if (selection == null ||
-        !context.mounted ||
-        connection.session != session) {
-      return;
-    }
-    final saved = await connection.management?.fileTransferPolicy(
-      update: (
-        revision: settings['revision'] as int,
-        enabled: selection.enabled,
-        maxBytes: selection.bytes,
-      ),
-    );
-    if (context.mounted && saved != null && connection.session == session) {
-      showClientSuccess(context, s.operationSaved);
-    }
-  } catch (error) {
-    if (context.mounted && connection.session == session) {
-      await showClientError(context, s, switch (error) {
-        AccountFailure(code: 'file_transfer_policy_changed') =>
-          s.serverFilePolicyChanged,
-        AccountFailure(code: 'account_management_unknown') =>
-          s.accountManagementUnknown,
-        _ => s.operationFailed,
-      }, presentation: ErrorPresentation.timedToast);
-    }
-  }
-}
+) => editServerPolicy<ServerFilePolicy>(
+  context,
+  connection,
+  s,
+  request: (management, update) =>
+      management.fileTransferPolicy(update: update),
+  editor: _LimitDialog.new,
+  savedMessage: s.operationSaved,
+);
 
-class _LimitDialog extends StatefulWidget {
-  const _LimitDialog({required this.settings, required this.strings});
-  final Map<String, Object?> settings;
-  final ClientStrings strings;
+class _LimitDialog extends ServerPolicyDialog<ServerFilePolicy> {
+  const _LimitDialog(super.strings, super.settings, super.send)
+    : super(changedCode: 'file_transfer_policy_changed');
 
   @override
-  State<_LimitDialog> createState() => _LimitDialogState();
+  ServerPolicyEditor<ServerFilePolicy> createState() => _LimitEditor();
 }
 
-class _LimitDialogState extends State<_LimitDialog> {
+class _LimitEditor extends ServerPolicyEditor<ServerFilePolicy> {
   static const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
-  late final BigInt original;
-  late final TextEditingController amount;
+  final amount = TextEditingController();
   late bool enabled;
   int unit = 0;
+  ServerFilePolicy? conflict;
+
+  @override
+  bool get hasConflicts => conflict != null;
 
   @override
   void initState() {
     super.initState();
-    original = BigInt.parse(widget.settings['maxBytes'] as String);
-    enabled = widget.settings['enabled'] as bool;
+    _display(original);
+  }
+
+  void _display(ServerFilePolicy policy) {
+    enabled = policy.enabled;
+    unit = 0;
     while (unit + 1 < units.length &&
-        original % (BigInt.one << ((unit + 1) * 10)) == BigInt.zero) {
+        policy.maxBytes % (BigInt.one << ((unit + 1) * 10)) == BigInt.zero) {
       unit++;
     }
-    amount = TextEditingController(text: (original >> (unit * 10)).toString());
+    amount.text = (policy.maxBytes >> (unit * 10)).toString();
   }
 
   @override
@@ -84,75 +60,119 @@ class _LimitDialogState extends State<_LimitDialog> {
   }
 
   @override
+  String? reconcile(
+    ServerFilePolicy latest,
+    ServerFilePolicy draft, {
+    required bool unknown,
+  }) {
+    final s = widget.strings;
+    if (latest.scope != original.scope) {
+      _display(latest);
+      return s.serverNetworkScopeChanged;
+    }
+    if (latest.revision < original.revision ||
+        latest.revision == original.revision && latest != original) {
+      return null;
+    }
+    // The switch and size represent one policy. Never combine a concurrent
+    // change to the size with a local change to the switch.
+    bool matches(ServerFilePolicy policy) =>
+        latest.enabled == policy.enabled && latest.maxBytes == policy.maxBytes;
+    if (!matches(original)) {
+      if (!matches(draft)) conflict = draft;
+      _display(latest);
+    }
+    if (!unknown) return s.serverNetworkChanged;
+    return matches(draft) ? s.serverNetworkVerified : s.serverNetworkUnknown;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    final n = BigInt.tryParse(amount.text);
-    final bytes = n == null || n <= BigInt.zero ? null : n << (unit * 10);
-    final valid = bytes != null && bytes.bitLength <= 64;
-    return AlertDialog(
-      title: Text(s.serverFileLimit),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SettingsSwitchRow(
-              switchKey: const ValueKey('server-file-limit-switch'),
-              label: s.serverFileLimitSwitch,
-              help: s.serverFileLimitHint,
-              detail: enabled ? null : Text(s.serverFileUnlimited),
-              value: enabled,
-              onChanged: (value) => setState(() => enabled = value),
-            ),
-            if (enabled)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: amount,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(20),
-                      ],
-                      decoration: InputDecoration(
-                        labelText: s.serverFileMaxSize,
-                        errorText: valid ? null : s.serverFileSizeInvalid,
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  DropdownButton<int>(
-                    value: unit,
-                    items: [
-                      for (var i = 0; i < units.length; i++)
-                        DropdownMenuItem(value: i, child: Text(units[i])),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => unit = value);
-                    },
-                  ),
-                ],
+    final bytes = enabled
+        ? parseFileTransferBytes(amount.text, shift: unit * 10)
+        : original.maxBytes;
+    final changed = enabled != original.enabled || bytes != original.maxBytes;
+    String describe(ServerFilePolicy policy) =>
+        policy.enabled ? '${policy.maxBytes} B' : s.serverFileUnlimited;
+    return dialog(
+      scope: original.scope,
+      title: s.serverFileLimit,
+      hint: s.serverFileLimitHint,
+      width: 360,
+      update: changed && bytes != null
+          ? () => (
+              scope: original.scope,
+              revision: original.revision,
+              enabled: enabled,
+              maxBytes: bytes,
+            )
+          : null,
+      fields: [
+        if (conflict case final draft?)
+          ServerPolicyConflicts(
+            strings: s,
+            fields: [
+              (
+                label: s.serverFileLimit,
+                current: describe(original),
+                edited: describe(draft),
               ),
-          ],
+            ],
+            useCurrent: () => setState(() => conflict = null),
+            useEdits: () => setState(() {
+              _display(draft);
+              conflict = null;
+            }),
+          ),
+        SettingsSwitchRow(
+          switchKey: const ValueKey('server-file-limit-switch'),
+          label: s.serverFileLimitSwitch,
+          detail: enabled ? null : Text(s.serverFileUnlimited),
+          value: enabled,
+          onChanged: editable
+              ? (value) => setState(() {
+                  enabled = value;
+                  notice = null;
+                })
+              : null,
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(s.cancel),
-        ),
-        FilledButton(
-          onPressed: enabled && !valid
-              ? null
-              : () => Navigator.pop(context, (
-                  enabled: enabled,
-                  bytes: (valid ? bytes : original).toString(),
-                )),
-          child: Text(s.save),
-        ),
+        if (enabled)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: amount,
+                  enabled: editable,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: s.serverFileMaxSize,
+                    errorText: bytes == null ? s.serverFileSizeInvalid : null,
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: (_) => setState(() => notice = null),
+                ),
+              ),
+              const SizedBox(width: 12),
+              DropdownButton<int>(
+                value: unit,
+                items: [
+                  for (var i = 0; i < units.length; i++)
+                    DropdownMenuItem(value: i, child: Text(units[i])),
+                ],
+                onChanged: editable
+                    ? (value) {
+                        if (value == null) return;
+                        setState(() {
+                          unit = value;
+                          notice = null;
+                        });
+                      }
+                    : null,
+              ),
+            ],
+          ),
       ],
     );
   }

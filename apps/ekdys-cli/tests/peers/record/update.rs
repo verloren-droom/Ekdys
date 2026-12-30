@@ -278,7 +278,7 @@ fn real_cli_pairing_update_reopens_new_certificates_for_sync_and_async_consumers
             paired(&path, current, address, false, b"paired async request")
         };
         if asynchronous {
-            assert_eq!(client.sdk_ready(), address);
+            assert_eq!(client.ready(), address);
             assert_eq!(client.receive(), b"new certificate reply");
         } else {
             client.approve_plugin(&next, 1, b"paired async request");

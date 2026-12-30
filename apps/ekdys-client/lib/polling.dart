@@ -1,3 +1,6 @@
+// All supported timer backends can represent a signed 32-bit millisecond delay.
+const maxTimerMilliseconds = 0x7fffffff;
+
 /// A missing override follows the app's default, including future changes.
 enum PollPeriod {
   workspaceForeground(12),
@@ -10,7 +13,8 @@ enum PollPeriod {
   final PollPeriod? foreground;
 
   // Keep a base delay representable by timers with signed millisecond waits.
-  static const maxSeconds = 0x7fffffff ~/ Duration.millisecondsPerSecond;
+  static const maxSeconds =
+      maxTimerMilliseconds ~/ Duration.millisecondsPerSecond;
   static bool valid(int seconds) => seconds > 0 && seconds <= maxSeconds;
 
   int minimum(Map<PollPeriod, int> values) {
@@ -97,9 +101,12 @@ Duration nextPoll(
 }
 
 /// Timers truncate fractional milliseconds. Round up so a nearly due check
-/// cannot reschedule itself in a zero-delay loop.
+/// cannot reschedule itself in a zero-delay loop. Long backoffs are armed in
+/// segments. Callers with longer deadlines recheck them after every segment.
 Duration pollDelay(Duration wait) {
   if (wait <= Duration.zero) return Duration.zero;
+  const segment = Duration(milliseconds: maxTimerMilliseconds);
+  if (wait >= segment) return segment;
   return Duration(
     milliseconds:
         (wait.inMicroseconds - 1) ~/ Duration.microsecondsPerMillisecond + 1,

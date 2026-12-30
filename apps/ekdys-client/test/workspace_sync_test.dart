@@ -23,6 +23,31 @@ void main() {
     expect(pollDelay(const Duration(microseconds: 1)).inMilliseconds, 1);
   });
 
+  testWidgets('long waits use timer segments without issuing early checks', (
+    tester,
+  ) async {
+    const segment = Duration(milliseconds: maxTimerMilliseconds);
+    const remainder = Duration(milliseconds: 1);
+    final interval = segment + remainder;
+    expect(pollDelay(interval), segment);
+    final scheduler = WorkspaceSync(
+      tester.binding.clock.stopwatch(),
+      intervals: PollIntervals(foreground: interval, background: interval),
+    );
+    addTearDown(scheduler.stop);
+    var checks = 0;
+    scheduler.start(
+      background: false,
+      sync: (current) async {
+        checks++;
+      },
+    );
+    await tester.pump(segment);
+    expect(checks, 0);
+    await tester.pump(remainder);
+    expect(checks, 1);
+  });
+
   testWidgets(
     'editing an interval during a batch preserves the round and its rest',
     (tester) async {

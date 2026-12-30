@@ -70,12 +70,10 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
       ) =>
         s.profileModerationChanged,
       AccountFailure(code: 'account_busy') => s.profileModerationBusy,
-      AccountFailure(code: 'account_management_timeout') =>
-        s.accountManagementTimeout,
       AccountFailure(code: 'account_management_unknown') =>
         s.accountManagementRechecking,
       FormatException(message: 'words') => s.nicknameWordsInvalid,
-      _ => s.accountManagementFailed,
+      _ => s.managementFailure(error),
     };
     return showClientError(
       context,
@@ -94,7 +92,8 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
     final save = review != null || filter != null || words != null;
     final update = save
         ? (
-            revision: previous!.revision,
+            scope: previous!.scope,
+            revision: previous.revision,
             avatarReview: review ?? previous.avatarReview,
             nicknameFilter: filter ?? previous.nicknameFilter,
             words: words ?? previous.words,
@@ -110,7 +109,11 @@ class _ProfileModerationPanelState extends State<ProfileModerationPanel> {
               error.code != 'account_management_unknown')) {
         rethrow;
       }
-      setState(() => _settings = null);
+      setState(() {
+        _settings = null;
+        _queueOpen = false;
+        _clearQueue();
+      });
       await reloadAdminPanel(notice: _report(error), read: _policy);
     }
   }

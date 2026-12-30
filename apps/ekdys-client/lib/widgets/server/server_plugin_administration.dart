@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../account/account_failure.dart';
+import '../../bridge/account_connection.dart'
+    show AccountFailure, encodePluginCommand;
 import '../../display_text.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
@@ -148,9 +149,9 @@ class _ServerPluginAdministrationState
         final code = error is AccountFailure ? error.code : null;
         final s = widget.strings;
         final message = switch (code) {
-          'user_directory_busy' => widget.strings.serverUsersBusy,
-          'user_directory_unavailable' => widget.strings.serverUsersUnavailable,
-          _ => widget.strings.accountManagementFailed,
+          'user_directory_busy' => s.serverUsersBusy,
+          'user_directory_unavailable' => s.serverUsersUnavailable,
+          _ => s.managementFailure(error),
         };
         setState(() {
           _retry = true;
@@ -365,8 +366,7 @@ class _ServerPluginAdministrationState
           await showDialog<String>(
             context: context,
             builder: (_) => _ManagementValue(
-              title: op.label,
-              field: op.field!,
+              operation: op,
               strings: s,
               initial: op.setting == null
                   ? ''
@@ -795,14 +795,12 @@ class _Report extends StatelessWidget {
 
 class _ManagementValue extends StatefulWidget {
   const _ManagementValue({
-    required this.title,
-    required this.field,
+    required this.operation,
     required this.strings,
     required this.initial,
   });
 
-  final String title;
-  final String field;
+  final _Operation operation;
   final String initial;
   final ClientStrings strings;
 
@@ -814,24 +812,34 @@ class _ManagementValueState extends State<_ManagementValue> {
   late String _value = widget.initial;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: TextFormField(
-      initialValue: widget.initial,
-      autofocus: true,
-      maxLength: 64,
-      decoration: InputDecoration(labelText: widget.field),
-      onChanged: (value) => setState(() => _value = value.trim()),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(widget.strings.cancel),
+  Widget build(BuildContext context) {
+    final op = widget.operation;
+    final tooLong =
+        encodePluginCommand({'operation': op.id, 'value': _value}) == null;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(op.label),
+      content: TextFormField(
+        initialValue: widget.initial,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: op.field,
+          errorText: tooLong ? widget.strings.managementValueTooLong : null,
+        ),
+        onChanged: (value) => setState(() => _value = value.trim()),
       ),
-      FilledButton(
-        onPressed: _value.isEmpty ? null : () => Navigator.pop(context, _value),
-        child: Text(widget.strings.save),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.strings.cancel),
+        ),
+        FilledButton(
+          onPressed: _value.isEmpty || tooLong
+              ? null
+              : () => Navigator.pop(context, _value),
+          child: Text(widget.strings.save),
+        ),
+      ],
+    );
+  }
 }

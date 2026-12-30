@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/account_connection.dart';
+import '../../polling.dart';
 import '../../strings.dart';
 import '../search_input.dart';
 import 'server_admin_dialog.dart';
@@ -33,7 +34,6 @@ class _ServerLogsState extends State<ServerLogs> {
   bool _visible = true;
   bool _routeActive = true;
   int _idleReads = 0;
-  Duration? _retryAfter;
   String? _liveError;
   final _search = TextEditingController();
   final _scroll = ScrollController();
@@ -107,16 +107,17 @@ class _ServerLogsState extends State<ServerLogs> {
     if (!_canRead || _reading != null) return;
     final interval = _page?.pollAfter;
     if (interval == null && _page != null) return;
-    final delay = _retryAfter ?? interval ?? const Duration(seconds: 2);
+    final delay = interval ?? const Duration(seconds: 2);
     // The server reserves management capacity. Idle feeds and slow transports use less.
     final idle = Duration(milliseconds: 500 << _idleReads);
-    _timer = Timer(delay > idle ? delay : idle, () {
+    final cadence = delay > idle ? delay : idle;
+    final wait = _management.retryAfter;
+    _timer = Timer(pollDelay(wait > cadence ? wait : cadence), () {
       if (!_canRead) return;
-      if (widget.connection.busy) {
+      if (widget.connection.busy || _management.retryAfter > Duration.zero) {
         _schedule();
         return;
       }
-      _retryAfter = null;
       _reading = _readLatest().whenComplete(() {
         _reading = null;
         _schedule();
@@ -154,7 +155,6 @@ class _ServerLogsState extends State<ServerLogs> {
     if (error is! AccountFailure) return fallback;
     switch (error.code) {
       case 'management_rate_limited':
-        if (error.retryAfter case final delay?) _retryAfter = delay;
         return s.logRateLimited;
       case 'management_log_expired':
         return s.logExpired;
@@ -187,7 +187,6 @@ class _ServerLogsState extends State<ServerLogs> {
       _loading = true;
       _error = null;
       _liveError = null;
-      _retryAfter = null;
       _idleReads = 0;
       _atTop = true;
       if (direction == 0) {

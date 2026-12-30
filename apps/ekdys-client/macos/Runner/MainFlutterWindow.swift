@@ -463,7 +463,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
       result(nil)
     case "open":
       guard supportsWorkspaceWindow, canPresentWorkspace,
-            let title = call.arguments as? String, !title.isEmpty, title.utf8.count <= 512,
+            let title = call.arguments as? String, !title.isEmpty, !title.utf8.contains(0),
             let main = contentViewController as? FlutterViewController else {
         result(nil)
         return

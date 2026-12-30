@@ -24,6 +24,21 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "manual LAN fixture with a private output directory"]
 fn temporary_administrator() {
+    fixture(Scenario::Interactive);
+}
+
+#[test]
+#[ignore = "LAN management budget with a private output directory"]
+fn administrator_actions_share_one_retry_deadline() {
+    fixture(Scenario::ExhaustBudget);
+}
+
+enum Scenario {
+    Interactive,
+    ExhaustBudget,
+}
+
+fn fixture(scenario: Scenario) {
     let exe = PathBuf::from(std::env::var_os("EKDYS_TEST_CLI").expect("explicit CLI"));
     assert!(exe.is_absolute() && exe.is_file());
     let socket =
@@ -42,7 +57,15 @@ fn temporary_administrator() {
     let user_mailbox = std::env::var("EKDYS_TEST_USER_MAILBOX")
         .unwrap_or_else(|_| crate::accounts::devices::FIXTURE_MAILBOX.into());
     assert!(ekdys_peer::account::email::valid_mailbox(&user_mailbox));
-    run(&exe, &socket, parent, seconds, &mailbox, &user_mailbox);
+    run(
+        &exe,
+        &socket,
+        parent,
+        seconds,
+        &mailbox,
+        &user_mailbox,
+        scenario,
+    );
 }
 
 fn check_runtime_policy(operator: &impl Fn(&Action) -> Value) {
@@ -50,31 +73,71 @@ fn check_runtime_policy(operator: &impl Fn(&Action) -> Value) {
     use std::num::NonZeroU32;
 
     let read = Action::RuntimePolicy(RuntimePolicyAction::Read {});
-    let set =
-        |revision, limits| Action::RuntimePolicy(RuntimePolicyAction::Set { revision, limits });
+    // The host may see a different CPU allocation between requests. Verify
+    // the complete defaults separately from the persisted settings.
+    let policy = |action: &Action| {
+        let mut receipt = operator(action);
+        let automatic = receipt.as_object_mut().unwrap().remove("defaults").unwrap();
+        let expected = json!(ekdys_server::net::RuntimeLimits::default());
+        assert!(
+            automatic
+                .as_object()
+                .unwrap()
+                .keys()
+                .eq(expected.as_object().unwrap().keys())
+        );
+        serde_json::from_value::<RuntimePolicy>(automatic)
+            .unwrap()
+            .validate()
+            .unwrap();
+        receipt
+    };
+    let initial = policy(&read);
+    let scope = initial["scope"].as_str().unwrap();
+    let set = |scope: &str, revision, limits| {
+        Action::RuntimePolicy(RuntimePolicyAction::Set {
+            scope: scope.to_owned(),
+            revision,
+            limits,
+        })
+    };
     let limits = RuntimePolicy {
         workers: NonZeroU32::new(7),
         selection_workers: NonZeroU32::new(3),
         ..Default::default()
     };
-    assert_eq!(operator(&read), json!({"revision":0,"limits":{}}));
-    let saved = operator(&set(0, limits));
+    assert_eq!(initial, json!({"scope":scope, "revision":0, "limits":{}}));
+    // Same revision, different directory. The failed edit must not advance it.
+    let other = if scope.starts_with('0') { "1" } else { "0" }.repeat(scope.len());
     assert_eq!(
-        saved,
-        json!({"revision":1,"limits":{"workers":7,"selectionWorkers":3}})
-    );
-    assert_eq!(
-        operator(&set(0, RuntimePolicy::default()))["code"],
+        operator(&set(&other, 0, limits))["code"],
         "runtime_policy_changed"
     );
-    assert_eq!(operator(&read), saved);
+    let saved = policy(&set(scope, 0, limits));
     assert_eq!(
-        operator(&set(1, RuntimePolicy::default())),
-        json!({"revision":2,"limits":{}})
+        saved,
+        json!({"scope":scope,"revision":1,"limits":{"workers":7,"selectionWorkers":3}})
+    );
+    assert_eq!(
+        operator(&set(scope, 0, RuntimePolicy::default()))["code"],
+        "runtime_policy_changed"
+    );
+    assert_eq!(policy(&read), saved);
+    assert_eq!(
+        policy(&set(scope, 1, RuntimePolicy::default())),
+        json!({"scope":scope,"revision":2,"limits":{}})
     );
 }
 
-fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, user_mailbox: &str) {
+fn run(
+    exe: &Path,
+    socket: &Path,
+    parent: &Path,
+    seconds: u16,
+    mailbox: &str,
+    user_mailbox: &str,
+    scenario: Scenario,
+) {
     let local = std::env::var("EKDYS_TEST_LOCAL_ADDRESS")
         .ok()
         .map(|address| address.parse::<Ipv4Addr>().expect("exact IPv4"));
@@ -187,7 +250,10 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
             directory.path().to_str().unwrap(),
             &deployment_id,
             admin.record_hash,
-            "256",
+            match scenario {
+                Scenario::Interactive => "256",
+                Scenario::ExhaustBudget => "1",
+            },
             &seconds.to_string(),
             "--password-only",
             "--login-mailbox",
@@ -312,6 +378,28 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     .unwrap();
     let operator =
         |action: &Action| request(json!({"resume":setup.as_str()}), action, true).unwrap();
+    if matches!(scenario, Scenario::ExhaustBudget) {
+        // The authenticated status request already consumed the one slot.
+        let mut prior = u64::MAX;
+        for action in [
+            Action::Registration(registration::Change::GetPendingCount),
+            Action::Logs(Default::default()),
+            Action::Stop,
+        ] {
+            let reply = operator(&action);
+            let wait = reply["retryAfterMs"].as_u64().unwrap();
+            assert!((1..=prior).contains(&wait));
+            assert_eq!(
+                reply,
+                json!({"state":"rejected","code":"management_rate_limited","retryAfterMs":wait})
+            );
+            prior = wait;
+        }
+        drop(channel);
+        let (output, timed_out) = child.finish(Duration::from_secs(5)).unwrap();
+        assert!(!timed_out && (output.status.success() || output.stderr == b"peer_cancelled\n"));
+        return;
+    }
     let mut supply =
         |channel: &mut BufReader<UnixStream>, event: Value| match event["state"].as_str() {
             Some("current-files") => {
@@ -535,12 +623,14 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         use ekdys_peer::account::management::FileTransferPolicy;
         let read = Action::FileTransferPolicy(FileTransferPolicy::Read);
         let initial = operator(&read);
+        let scope = initial["scope"].as_str().unwrap();
         assert_eq!(
             initial,
-            json!({"enabled":true,"revision":0,"maxBytes":"1073741824"})
+            json!({"scope":scope,"enabled":true,"revision":0,"maxBytes":"1073741824"})
         );
         let set = |revision, enabled, bytes: &str| {
             Action::FileTransferPolicy(FileTransferPolicy::Set {
+                scope: scope.to_owned(),
                 revision,
                 enabled,
                 max_bytes: bytes.to_owned(),
@@ -549,7 +639,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         let disabled = operator(&set(0, false, "4294967315"));
         assert_eq!(
             disabled,
-            json!({"enabled":false,"revision":1,"maxBytes":"4294967315"})
+            json!({"scope":scope,"enabled":false,"revision":1,"maxBytes":"4294967315"})
         );
         assert_eq!(
             operator(&set(0, true, "3"))["code"],
@@ -559,7 +649,7 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
         let restored = operator(&set(1, true, "1073741824"));
         assert_eq!(
             restored,
-            json!({"enabled":true,"revision":2,"maxBytes":"1073741824"})
+            json!({"scope":scope,"enabled":true,"revision":2,"maxBytes":"1073741824"})
         );
     }
     if mail.is_some() {
@@ -638,6 +728,9 @@ fn run(exe: &Path, socket: &Path, parent: &Path, seconds: u16, mailbox: &str, us
     assert_eq!(status["userDirectory"], true);
     use ekdys_peer::account::management::ProfileModeration;
     let profile_policy = operator(&Action::ProfileModeration(ProfileModeration::Policy));
+    assert!(
+        ekdys_core::encoding::parse_hex::<32>(profile_policy["scope"].as_str().unwrap()).is_some()
+    );
     assert_eq!(profile_policy["avatar_review"], false);
     assert_eq!(profile_policy["nickname_filter"], true);
     assert!(

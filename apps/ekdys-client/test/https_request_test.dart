@@ -2,10 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ekdys_client/bridge/cli_connection.dart';
 import 'package:ekdys_client/bridge/client_bridge.dart';
 import 'package:ekdys_client/bridge/https_request.dart';
+import 'package:ekdys_client/bridge/plugin_library.dart';
+import 'package:ekdys_client/bridge/plugin_progress.dart';
 import 'package:ekdys_client/platform/request_transport.dart';
+import 'package:ekdys_client/plugin_package.dart';
+import 'package:ekdys_client/strings.dart';
+import 'package:ekdys_client/widgets/plugins/https_credential_dialog.dart';
+import 'package:ekdys_client/workspace_owners.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _lifetime = Duration(seconds: 10);
 const _origin = 'https://example.net';
@@ -75,6 +84,58 @@ final class _Transport implements RequestTransport {
   }
 }
 
+final class _RequestRuntime extends CliConnection {
+  _RequestRuntime(this.requestLauncher) {
+    status = RuntimeStatus.ready;
+    capabilities = {'widget.echo'};
+  }
+
+  @override
+  final RequestLauncher requestLauncher;
+  int _sequence = 0;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String operation,
+    Map<String, dynamic> fields, {
+    List<Uint8List> body = const [],
+    PluginPayload? input,
+    void Function()? beforeSend,
+    void Function(PluginProgress)? onProgress,
+  }) async {
+    final id = ++_sequence;
+    if (operation == 'plugin_enable') {
+      return {
+        'sequence': id,
+        'widgetId': id,
+        'status': 'view',
+        'plugin': 'dev.test.p$id',
+        'revision': 1,
+        'lifetimeSeconds': 1800,
+        'view': {
+          'text': 'Workspace',
+          'actions': [
+            {'id': 'configure', 'label': 'Configure', 'https': '{}'},
+            {'id': 'read', 'label': 'Read', 'device': 'client.clipboard.read'},
+          ],
+        },
+      };
+    }
+    expect(operation, 'action');
+    final https = fields['action'] == 'configure';
+    return {
+      'sequence': id,
+      'widgetId': fields['widgetId'],
+      'revision': fields['revision'],
+      'status': 'device_request',
+      'request': id.toRadixString(16).padLeft(32, '0'),
+      'capability': https ? httpsRequestOperation : 'client.clipboard.read',
+      'timeoutMs': _lifetime.inMilliseconds,
+      if (https) ...{'text': '{}', 'package': _package},
+    };
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late HttpsRequestSession session;
@@ -88,6 +149,37 @@ void main() {
   tearDown(() async {
     session.clear();
     await session.closeActive();
+  });
+
+  testWidgets('an overlong paste cannot save a shortened HTTPS key', (
+    tester,
+  ) async {
+    final strings = ClientStrings.resolve(const Locale('en'));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    final cancelled = Completer<void>();
+    final result = showHttpsCredential(
+      tester.element(find.byType(Scaffold)),
+      strings,
+      (package: _package, scope: 'test', recipient: _catalog, label: 'Catalog'),
+      _selected,
+      cancelled.future,
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    final save = find.widgetWithText(FilledButton, strings.save);
+    await tester.enterText(field, 'x' * (maxHttpsCredentialBytes + 1));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(
+      find.text(strings.httpsCredentialInvalid(maxHttpsCredentialBytes)),
+      findsOneWidget,
+    );
+    await tester.enterText(field, 'x' * maxHttpsCredentialBytes);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    cancelled.complete();
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
   });
 
   HttpsRequestCall begin() => session.begin(() => remaining);
@@ -342,6 +434,86 @@ void main() {
       expect(bytes, everyElement(0));
     },
   );
+
+  for (final failed in [false, true]) {
+    test(
+      'exit drains all siblings and closes the shared CLI once (failure $failed)',
+      () async {
+        const channel = MethodChannel('app.ekdys/device');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final authorized = Completer<Object>();
+        final release = Completer<void>();
+        var cancels = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'available') return true;
+          if (call.method == 'authorize') return authorized.future;
+          expect(call.method, 'cancel');
+          cancels++;
+          await release.future;
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final transport = _Transport('configure')..closing = Completer<void>();
+        final runtime = _RequestRuntime(transport.launch);
+        final main = ClientBridge(connection: runtime)
+          ..httpsCredential = (_, _, cancelled, _) async {
+            await cancelled;
+            return null;
+          }
+          ..confirmDevice = (_, _, _, _) async => true;
+        final remote = ClientBridge.forWindow(main);
+        final device = ClientBridge.forWindow(main);
+        final owners = WorkspaceOwners((_) {})
+          ..add(main)
+          ..add(remote)
+          ..add(device);
+        addTearDown(owners.dispose);
+        await remote.enable(
+          InstalledPlugin('dev.test.p1', '0.1.1', 'a' * 64, true),
+        );
+        await device.enable(
+          InstalledPlugin('dev.test.p2', '0.1.1', 'b' * 64, true),
+        );
+        final requests = [
+          remote.dispatch(remote.view!.actions.first),
+          device.dispatch(device.view!.actions.last),
+        ];
+        await pumpEventQueue();
+        expect(transport.starts, 1);
+        final closing = owners.close();
+        expect(owners.close(), same(closing));
+        var done = false;
+        final checked = expectLater(
+          closing,
+          failed ? throwsStateError : completes,
+        ).whenComplete(() => done = true);
+        await pumpEventQueue();
+        expect(runtime.generation, 1);
+        expect(transport.closes, 1);
+        expect(cancels, 1);
+        owners.releaseUnused({});
+        expect(owners.all, [main, remote, device]);
+        expect(done, isFalse);
+        if (failed) {
+          transport.closing!.completeError(
+            StateError('synthetic_cleanup_failure'),
+          );
+        } else {
+          transport.closing!.complete();
+        }
+        await pumpEventQueue();
+        expect(done, isFalse);
+        release.complete();
+        await checked;
+        authorized.complete({'status': 'authorized'});
+        await Future.wait(requests);
+        owners.releaseUnused({});
+        expect(owners.all, [main]);
+        expect(runtime.generation, 1);
+      },
+    );
+  }
 
   test('bridge close waits for one outstanding request cleanup', () async {
     final transport = _Transport('configure')..closing = Completer();

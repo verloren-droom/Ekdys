@@ -113,12 +113,13 @@ Future<void> main() async {
     await _verifyDocumentReview();
     if (!await windows.available()) throw StateError('Missing window support');
     final first = await open('First workspace');
-    final second = await open('Second workspace');
+    final second = await open('第二个工作区' * 40);
     stdout.writeln('Both workspace views opened');
     await windows.focus(first);
     await windows.close(first);
-    await waitFor(() => closed.isNotEmpty);
-    if (closed.single != first || views.value.single.viewId != second) {
+    if (closed.length != 1 ||
+        closed.single != first ||
+        views.value.single.viewId != second) {
       throw StateError('Closing the first workspace affected the second');
     }
     await windows.close(first);
@@ -127,12 +128,10 @@ Future<void> main() async {
     await windows.focus(second);
     await windows.close(second);
     stdout.writeln('Both close requests returned');
-    await waitFor(
-      () => binding.platformDispatcher.views.length == 1 && closed.length >= 2,
-    );
     if (closed.length != 2 || closed.last != second || views.value.isNotEmpty) {
       throw StateError('Unexpected close events $closed');
     }
+    await waitFor(() => binding.platformDispatcher.views.length == 1);
     stdout.writeln('Both workspace views closed and the main view survived');
     await open('Workspace open at application exit');
     await verifyDesktopNotifications();

@@ -455,7 +455,7 @@ fn real_cli_signed_device_create_update_and_async_consumer_match_independent_ide
     let address = server.approve();
     let mut client =
         Cli::sdk_device_paired(&next, address, &path, &expected, (&public, "2"), "normal");
-    assert_eq!(client.sdk_ready(), address);
+    assert_eq!(client.ready(), address);
     assert_eq!(client.receive(), b"device SDK reply");
     assert_eq!(server.receive(), b"paired async request");
     for output in [client.finish(), server.finish()] {

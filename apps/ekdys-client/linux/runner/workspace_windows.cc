@@ -3,7 +3,6 @@
 #include <epoxy/egl.h>
 
 #include <algorithm>
-#include <cstring>
 #include <map>
 #include <utility>
 #include <vector>
@@ -24,9 +23,19 @@ void release_flutter_context() {
 }
 
 void destroy_workspace(GtkWindow* window) {
+  // Keep the close requests attached through the destroy signal. Both a
+  // normal detach and main-window teardown must finish them exactly once.
+  g_autoptr(GtkWindow) owner = GTK_WINDOW(g_object_ref(window));
   gdk_gl_context_clear_current();
   gtk_widget_destroy(GTK_WIDGET(window));
   release_flutter_context();
+  g_autoptr(GPtrArray) replies = static_cast<GPtrArray*>(
+      g_object_steal_data(G_OBJECT(owner), kClosing));
+  if (!replies) return;
+  for (guint i = 0; i < replies->len; ++i) {
+    auto* call = FL_METHOD_CALL(g_ptr_array_index(replies, i));
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
 }
 
 class WorkspaceWindows {
@@ -116,9 +125,17 @@ class WorkspaceWindows {
 
   // GTK destroys the renderer even if Flutter is still compositing a frame.
   // Hide immediately, but keep the view alive until Dart retires that frame.
-  void Close(GtkWindow* window) {
-    if (g_object_get_data(G_OBJECT(window), kClosing)) return;
-    g_object_set_data(G_OBJECT(window), kClosing, GINT_TO_POINTER(1));
+  void Close(GtkWindow* window, FlMethodCall* request = nullptr) {
+    auto* replies = static_cast<GPtrArray*>(g_object_get_data(G_OBJECT(window), kClosing));
+    const bool closing = replies != nullptr;
+    if (!closing) {
+      replies = g_ptr_array_new_with_free_func(g_object_unref);
+      g_object_set_data_full(G_OBJECT(window), kClosing, replies, [](gpointer data) {
+        g_ptr_array_unref(static_cast<GPtrArray*>(data));
+      });
+    }
+    if (request) g_ptr_array_add(replies, g_object_ref(request));
+    if (closing) return;
     auto* view = FL_VIEW(gtk_bin_get_child(GTK_BIN(window)));
     g_autoptr(FlValue) value = fl_value_new_int(fl_view_get_id(view));
     gtk_widget_hide(GTK_WIDGET(window));
@@ -131,7 +148,7 @@ class WorkspaceWindows {
     g_autoptr(GtkWindow) window = GTK_WINDOW(data);
     g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
         FL_METHOD_CHANNEL(channel), result, nullptr);
-    if (gtk_widget_get_realized(GTK_WIDGET(window))) destroy_workspace(window);
+    if (g_object_get_data(G_OBJECT(window), kClosing)) destroy_workspace(window);
   }
 
   static gboolean CloseRequested(GtkWindow* window, GdkEvent*, gpointer data) {
@@ -143,7 +160,7 @@ class WorkspaceWindows {
     if (!gtk_widget_get_mapped(GTK_WIDGET(main_)) || !title ||
         fl_value_get_type(title) != FL_VALUE_TYPE_STRING) return nullptr;
     const auto* text = fl_value_get_string(title);
-    if (!*text || std::strlen(text) > 512) return nullptr;
+    if (!*text) return nullptr;
 
     auto* window = GTK_WINDOW(gtk_application_window_new(gtk_window_get_application(main_)));
     gtk_window_set_title(window, text);
@@ -185,11 +202,13 @@ class WorkspaceWindows {
     } else if (g_str_equal(method, "focus") || g_str_equal(method, "close")) {
       if (args && fl_value_get_type(args) == FL_VALUE_TYPE_INT) {
         auto it = self.children_.find(fl_value_get_int(args));
-        if (it != self.children_.end() &&
-            !g_object_get_data(G_OBJECT(it->second), kClosing)) {
-          if (g_str_equal(method, "close"))
-            self.Close(it->second);
-          else if (gtk_widget_get_visible(GTK_WIDGET(self.main_)))
+        if (it != self.children_.end()) {
+          if (g_str_equal(method, "close")) {
+            self.Close(it->second, call);
+            return;
+          }
+          if (!g_object_get_data(G_OBJECT(it->second), kClosing) &&
+              gtk_widget_get_visible(GTK_WIDGET(self.main_)))
             gtk_window_present(it->second);
         }
       }

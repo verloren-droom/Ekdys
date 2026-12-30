@@ -46,7 +46,7 @@ fn async_sdk_reopens_encrypted_pairing_then_tombstone_refuses_without_listening(
     let mut server = Cli::new(&pki, 1, 0, local(0), true, b"paired async reply");
     let address = server.approve();
     let mut client = Cli::sdk_paired(&pki, address, &path, &expected, "normal");
-    assert_eq!(client.sdk_ready(), address);
+    assert_eq!(client.ready(), address);
     assert_eq!(client.receive(), b"paired async reply");
     assert_eq!(server.receive(), b"paired async request");
     for output in [client.finish(), server.finish()] {

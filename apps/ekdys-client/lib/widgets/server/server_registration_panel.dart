@@ -111,9 +111,8 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             s.accountManagementRechecking,
           'registration_request_missing' => s.registrationRequestMissing,
           'account_connection_failed' => s.registrationMailConnectionFailed,
-          'account_management_timeout' => s.accountManagementTimeout,
           'registration_approval_busy' => s.registrationMailBusy,
-          _ => s.accountManagementFailed,
+          _ => s.managementFailure(error),
         },
         presentation: write
             ? ErrorPresentation.dialog
@@ -172,7 +171,6 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
                 initialValue: input,
                 minLines: 3,
                 maxLines: 8,
-                maxLength: 2304,
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
@@ -225,7 +223,7 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
             s.registrationMailBusy,
           AccountFailure(code: 'account_management_unknown') =>
             s.accountManagementUnknown,
-          _ => s.accountManagementFailed,
+          _ => s.managementFailure(error),
         });
       }
     } finally {

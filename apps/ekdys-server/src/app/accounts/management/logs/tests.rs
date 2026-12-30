@@ -6,6 +6,7 @@ fn runtime_policy_log_identifies_the_operation_without_recording_limits_or_revis
     use management::{Action, RuntimePolicy, RuntimePolicyAction};
     let read = Action::RuntimePolicy(RuntimePolicyAction::Read {});
     let write = Action::RuntimePolicy(RuntimePolicyAction::Set {
+        scope: "a".repeat(64),
         revision: 42,
         limits: RuntimePolicy {
             workers: std::num::NonZeroU32::new(1234),

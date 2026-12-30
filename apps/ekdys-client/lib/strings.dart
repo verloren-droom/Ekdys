@@ -18,6 +18,16 @@ final class ClientStrings extends ClientMessages {
   const ClientStrings(super.selectedLanguage) : _requestedTag = null;
   const ClientStrings._matched(super.selectedLanguage, this._requestedTag);
   final String? _requestedTag;
+  String managementFailure(Object error, {String? fallback}) => switch (error) {
+    AccountFailure(code: 'management_rate_limited', retryAfter: final wait?) =>
+      accountManagementRateLimited(
+        (wait.inMilliseconds - 1) ~/ Duration.millisecondsPerSecond + 1,
+      ),
+    AccountFailure(code: 'account_management_timeout') =>
+      accountManagementTimeout,
+    _ => fallback ?? accountManagementFailed,
+  };
+
   String get localeTag => _requestedTag ?? selectedLanguage.tag;
 
   factory ClientStrings.resolve(Locale locale) =>

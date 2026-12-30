@@ -169,11 +169,14 @@ enum AccountManagement {
     if let details = envelope["user-details"] {
       return details.count == 1 && (details["user"] as? String).map(AccountExchange.validSubject) == true
     }
+    func scopedRevision(_ change: [String: Any]) -> Bool {
+      guard let scope = change["scope"] as? String else { return false }
+      return AccountChannel.hex(scope, length: 32) != nil && unsigned32(change["revision"]) != nil
+    }
     if let change = envelope["network-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
       guard change["operation"] as? String == "set", change.count == 4,
-            let scope = change["scope"] as? String, AccountChannel.hex(scope, length: 32) != nil,
-            unsigned32(change["revision"]) != nil,
+            scopedRevision(change),
             let rules = change["rules"] as? [String: Any], rules.count == 4,
             let perIP = unsigned32(rules["maxPerIp"]), perIP > 0,
             rules["maxConnections"] is NSNull || unsigned32(rules["maxConnections"]).map({ $0 >= perIP }) == true,
@@ -183,15 +186,13 @@ enum AccountManagement {
     }
     if let change = envelope["runtime-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
-      guard change["operation"] as? String == "set", change.count == 3,
-            unsigned32(change["revision"]) != nil, change["limits"] is [String: Any]
-      else { return false }
-      return true
+      return change["operation"] as? String == "set" && change.count == 4 &&
+        scopedRevision(change) && change["limits"] is [String: Any]
     }
     if let change = envelope["file-transfer-policy"] {
       if change["operation"] as? String == "read" { return change.count == 1 }
-      guard change["operation"] as? String == "set", change.count == 4,
-            unsigned32(change["revision"]) != nil,
+      guard change["operation"] as? String == "set", change.count == 5,
+            scopedRevision(change),
             change["enabled"] is Bool, let text = change["maxBytes"] as? String,
             let limit = UInt64(text), limit > 0, String(limit) == text else { return false }
       return true
@@ -200,7 +201,7 @@ enum AccountManagement {
       switch change["operation"] as? String {
       case "policy", "pending": return change.count == 1
       case "configure":
-        guard change.count == 5, unsigned32(change["revision"]) != nil,
+        guard change.count == 6, scopedRevision(change),
               change["avatar_review"] is Bool, change["nickname_filter"] is Bool,
               let words = change["words"] as? [String] else { return false }
         return words.count <= 32 && words.allSatisfy { (1...48).contains($0.utf8.count) }

@@ -1,15 +1,18 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 
-const maxServerLimit = 0xffffffff;
+import '../sha256.dart';
+
+/// Unsigned 32-bit values in the server management protocol.
+const maxServerUint32 = 0xffffffff;
 
 int? parseServerLimit(String text, {int minimum = 1}) {
-  if (text.isEmpty || text.length > maxServerLimit.toString().length) {
+  if (text.isEmpty || text.length > maxServerUint32.toString().length) {
     return null;
   }
   final value = int.tryParse(text, radix: 10);
   return value != null &&
           value >= minimum &&
-          value <= maxServerLimit &&
+          value <= maxServerUint32 &&
           value.toString() == text
       ? value
       : null;
@@ -32,50 +35,69 @@ enum RuntimeLimit {
 
 typedef RuntimeLimits = Map<RuntimeLimit, int>;
 
-/// Only explicit overrides cross the wire. Missing fields use server defaults.
+/// Only explicit overrides are sent back. Defaults describe the server at read time.
 final class ServerRuntimePolicy {
-  ServerRuntimePolicy._(this.revision, RuntimeLimits limits)
-    : limits = Map.unmodifiable(limits) {
+  ServerRuntimePolicy._(
+    this.scope,
+    this.revision,
+    RuntimeLimits limits,
+    this.defaults,
+  ) : limits = Map.unmodifiable(limits) {
     if (revision < 0 ||
-        revision > maxServerLimit ||
-        limits.entries.any(
-          (e) => e.value < e.key.minimum || e.value > maxServerLimit,
-        )) {
+        revision > maxServerUint32 ||
+        limits.entries
+            .followedBy(defaults.entries)
+            .any((e) => e.value < e.key.minimum || e.value > maxServerUint32)) {
       throw const FormatException('runtime_policy_invalid');
     }
   }
 
+  final String scope;
   final int revision;
   final RuntimeLimits limits;
+  final RuntimeLimits defaults;
 
   factory ServerRuntimePolicy.parse(Map<String, Object?> value) {
     const invalid = FormatException('runtime_policy_invalid');
+    final scope = value['scope'];
     final revision = value['revision'];
-    final raw = value['limits'];
-    if (value.length != 2 ||
-        revision is! int ||
-        raw is! Map ||
-        raw.length > RuntimeLimit.values.length) {
+    if (value.length != 4 ||
+        scope is! String ||
+        !isSha256Hex(scope) ||
+        revision is! int) {
       throw invalid;
     }
-    final limits = <RuntimeLimit, int>{};
-    for (final entry in raw.entries) {
-      final field = RuntimeLimit._byName[entry.key];
-      final amount = entry.value;
-      if (field == null || amount is! int) throw invalid;
-      limits[field] = amount;
+    RuntimeLimits decode(Object? raw) {
+      if (raw is! Map || raw.length > RuntimeLimit.values.length) throw invalid;
+      final result = <RuntimeLimit, int>{};
+      for (final entry in raw.entries) {
+        final field = RuntimeLimit._byName[entry.key];
+        final amount = entry.value;
+        if (field == null || amount is! int) throw invalid;
+        result[field] = amount;
+      }
+      return result;
     }
-    return ServerRuntimePolicy._(revision, limits);
+
+    final defaults = decode(value['defaults']);
+    if (defaults.length != RuntimeLimit.values.length) throw invalid;
+    return ServerRuntimePolicy._(
+      scope,
+      revision,
+      decode(value['limits']),
+      Map.unmodifiable(defaults),
+    );
   }
 
   ServerRuntimePolicy withLimits(RuntimeLimits next) =>
-      ServerRuntimePolicy._(revision, next);
+      ServerRuntimePolicy._(scope, revision, next, defaults);
 
   Map<String, int> toWire() => {
     for (final entry in limits.entries) entry.key.name: entry.value,
   };
 
   bool confirms(ServerRuntimePolicy update) =>
+      scope == update.scope &&
       (revision == update.revision || revision == update.revision + 1) &&
       mapEquals(limits, update.limits);
 }

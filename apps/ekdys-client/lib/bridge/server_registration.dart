@@ -73,7 +73,7 @@ extension ServerRegistration on ServerManagement {
             }
             when receipt.length == 5 &&
                 revision > 0 &&
-                revision <= 0xffffffff &&
+                revision <= maxServerUint32 &&
                 AccountConnection.validAccountMailbox(mailbox)) {
           if (update != null &&
               (mailbox != update.mailbox ||
@@ -117,14 +117,26 @@ extension ServerRegistration on ServerManagement {
     );
   }
 
+  static const _maxDomains = 16;
+
   Future<List<String>?> registrationMailDomains({List<String>? update}) {
+    if (update != null &&
+        (update.length > _maxDomains ||
+            update.any(
+              (domain) => domain.codeUnits.any((unit) => unit > 0x7f),
+            ))) {
+      throw const AccountFailure(code: 'registration_mail_domains_invalid');
+    }
     final requested = update?.map((domain) => domain.toLowerCase()).toList()
       ?..sort();
+    if (requested != null && !_validDomains(requested)) {
+      throw const AccountFailure(code: 'registration_mail_domains_invalid');
+    }
     return _registration(
-      update == null
+      requested == null
           ? {'operation': 'get-mail-domains'}
-          : {'operation': 'set-mail-domains', 'domains': update},
-      mayCommit: update != null,
+          : {'operation': 'set-mail-domains', 'domains': requested},
+      mayCommit: requested != null,
       accept: (response) {
         if (response
             case {'state': 'mail-domains', 'domains': final List domains}
@@ -265,7 +277,7 @@ extension ServerRegistration on ServerManagement {
   static final _domainLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
 
   static bool _validDomains(List domains) {
-    if (domains.length > 16) return false;
+    if (domains.length > _maxDomains) return false;
     var bytes = 0;
     var previous = '';
     for (final domain in domains) {

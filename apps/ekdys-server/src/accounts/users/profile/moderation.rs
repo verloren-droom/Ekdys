@@ -33,6 +33,15 @@ impl Default for Policy {
 }
 
 impl Policy {
+    fn read(record: &Record) -> Result<Self, &'static str> {
+        record
+            .read()?
+            .as_deref()
+            .map(|bytes| Self::decode(bytes))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
         serde_json::from_slice::<Self>(bytes)
             .ok()
@@ -84,6 +93,14 @@ impl TransferSettings {
             .transpose()
             .map(Option::unwrap_or_default)
     }
+}
+
+// The record's scope identifies the directory and policy, independent of
+// mutable account data or service restarts. Keep it out of stored settings.
+fn policy_receipt(record: &Record, settings: &impl Serialize) -> Value {
+    let mut receipt = json!(settings);
+    receipt["scope"] = encode_hex(&record.binding).into();
+    receipt
 }
 
 // A zero frame duration distinguishes a moderation header from published raw frames.
@@ -314,8 +331,11 @@ impl<'a> Profiles<'a> {
     ) -> Result<Value, &'static str> {
         let record = self.record("", Field::FileTransfer)?;
         match action {
-            management::FileTransferPolicy::Read => Ok(json!(TransferSettings::read(&record)?)),
+            management::FileTransferPolicy::Read => {
+                Ok(policy_receipt(&record, &TransferSettings::read(&record)?))
+            }
             management::FileTransferPolicy::Set {
+                scope,
                 revision,
                 enabled,
                 max_bytes,
@@ -323,6 +343,9 @@ impl<'a> Profiles<'a> {
                 &record.target.directory,
                 "file-transfer-policy.lock",
                 || {
+                    if scope != &encode_hex(&record.binding) {
+                        return Err("file_transfer_policy_changed");
+                    }
                     let existing = TransferSettings::read(&record)?;
                     if *revision != existing.revision {
                         return Err("file_transfer_policy_changed");
@@ -331,7 +354,7 @@ impl<'a> Profiles<'a> {
                         return Err("file_transfer_limit_invalid");
                     }
                     if existing.enabled == *enabled && existing.max_bytes == *max_bytes {
-                        return Ok(json!(existing));
+                        return Ok(policy_receipt(&record, &existing));
                     }
                     let next = TransferSettings {
                         revision: revision
@@ -344,19 +367,14 @@ impl<'a> Profiles<'a> {
                         serde_json::to_vec(&next).map_err(|_| "file_transfer_limit_invalid")?,
                     );
                     record.write(&mut bytes, check)?;
-                    Ok(json!(next))
+                    Ok(policy_receipt(&record, &next))
                 },
             ),
         }
     }
 
     pub(super) fn policy(&self) -> Result<Policy, &'static str> {
-        self.record("", Field::Policy)?
-            .read()?
-            .as_deref()
-            .map(|bytes| Policy::decode(bytes))
-            .transpose()
-            .map(Option::unwrap_or_default)
+        Policy::read(&self.record("", Field::Policy)?)
     }
 
     pub(super) fn submit(
@@ -478,14 +496,21 @@ impl<'a> Profiles<'a> {
         use ProfileModeration::*;
         let missing = "profile_submission_changed";
         match action {
-            Policy => Ok(json!(self.policy()?)),
+            Policy => {
+                let record = self.record("", Field::Policy)?;
+                Ok(policy_receipt(&record, &self::Policy::read(&record)?))
+            }
             Configure {
+                scope,
                 revision,
                 avatar_review,
                 nickname_filter,
                 words,
             } => self.locked(|| {
-                if self.policy()?.revision != *revision {
+                let record = self.record("", Field::Policy)?;
+                if scope != &encode_hex(&record.binding)
+                    || self::Policy::read(&record)?.revision != *revision
+                {
                     return Err("profile_policy_changed");
                 }
                 let next = self::Policy {
@@ -499,8 +524,8 @@ impl<'a> Profiles<'a> {
                 let mut bytes = Zeroizing::new(
                     serde_json::to_vec(&next).map_err(|_| "profile_moderation_invalid")?,
                 );
-                self.record("", Field::Policy)?.write(&mut bytes, check)?;
-                Ok(json!(next))
+                record.write(&mut bytes, check)?;
+                Ok(policy_receipt(&record, &next))
             }),
             Pending => {
                 let mut submissions = Vec::new();
@@ -675,6 +700,59 @@ mod tests {
     use crate::accounts::users::tests::{Directory, Mail, activate, control};
     use std::sync::atomic::AtomicBool;
 
+    #[test]
+    fn equal_revisions_cannot_carry_transfer_or_profile_edits_to_another_directory() {
+        use management::FileTransferPolicy::{Read, Set};
+        use management::ProfileModeration::{Configure, Policy};
+
+        let cancelled = AtomicBool::new(false);
+        let control = control(&cancelled);
+        let (first, second) = (Directory::new(), Directory::new());
+        let (left, right) = (first.init(&control), second.init(&control));
+        let source = Profiles::from(left.active().unwrap());
+        let target = Profiles::from(right.active().unwrap());
+        let check = || Ok(());
+        let file = source.manage_transfer(&Read, &check).unwrap();
+        let profile = source.manage(&Policy, &[], &check).unwrap();
+        let file_change = Set {
+            scope: file["scope"].as_str().unwrap().to_owned(),
+            revision: 0,
+            enabled: false,
+            max_bytes: "8192".into(),
+        };
+        let profile_change = Configure {
+            scope: profile["scope"].as_str().unwrap().to_owned(),
+            revision: 0,
+            avatar_review: true,
+            nickname_filter: false,
+            words: vec![],
+        };
+        assert_ne!(file["scope"], profile["scope"]);
+        assert_eq!(
+            target.manage_transfer(&file_change, &check),
+            Err("file_transfer_policy_changed")
+        );
+        assert_eq!(
+            target.manage(&profile_change, &[], &check),
+            Err("profile_policy_changed")
+        );
+        assert_eq!(
+            target.manage_transfer(&Read, &check).unwrap()["revision"],
+            0
+        );
+        assert_eq!(target.manage(&Policy, &[], &check).unwrap()["revision"], 0);
+        assert_eq!(
+            source.manage_transfer(&file_change, &check).unwrap()["scope"],
+            file["scope"]
+        );
+        assert_eq!(
+            source.manage(&profile_change, &[], &check).unwrap()["scope"],
+            profile["scope"]
+        );
+        left.close().unwrap();
+        right.close().unwrap();
+    }
+
     #[cfg(feature = "sqlcipher")]
     #[test]
     fn server_file_transfer_policy_rechecks_live_limit_and_persists_switch() {
@@ -686,9 +764,11 @@ mod tests {
         let hash = owner.selection().unwrap().record_hash;
         let profiles = Profiles::from(owner.active().unwrap());
         let read = profiles.transfer_reader().unwrap();
+        let initial = profiles.manage_transfer(&Read, &|| Ok(())).unwrap();
         let change = |revision, enabled, max: &str| {
             profiles.manage_transfer(
                 &Set {
+                    scope: initial["scope"].as_str().unwrap().to_owned(),
                     revision,
                     enabled,
                     max_bytes: max.into(),
@@ -738,7 +818,9 @@ mod tests {
         let store = Profiles::from(active);
         let check = || Ok(());
         let manage = |action| store.manage(&action, &active.users, &check);
+        let initial = manage(ProfileModeration::Policy).unwrap();
         let configure = |revision, avatar_review, nickname_filter| ProfileModeration::Configure {
+            scope: initial["scope"].as_str().unwrap().to_owned(),
             revision,
             avatar_review,
             nickname_filter,
