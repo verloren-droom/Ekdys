@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/plugin_inspection.dart';
-import '../../platform/plugin_file_picker.dart';
 import '../../l10n/locale.dart';
+import '../../platform/plugin_file_picker.dart';
 import '../../strings.dart';
 
 class LocalPluginPicker extends StatelessWidget {
@@ -30,12 +30,7 @@ class LocalPluginPicker extends StatelessWidget {
         directory == PluginDirectorySelection.folder;
     final choose = onChoose;
     final selected = selection;
-    Widget row(
-      IconData icon,
-      String title,
-      String detail, {
-      bool folder = false,
-    }) => InkWell(
+    Widget row(IconData icon, String title, {bool folder = false}) => InkWell(
       onTap: choose == null ? null : () => choose(folder: folder),
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 12),
@@ -43,27 +38,7 @@ class LocalPluginPicker extends StatelessWidget {
           spacing: 12,
           children: [
             Icon(icon, color: colors.primary),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 2,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleSmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    detail,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
             Icon(Icons.chevron_right, color: colors.onSurfaceVariant, size: 20),
           ],
         ),
@@ -84,25 +59,12 @@ class LocalPluginPicker extends StatelessWidget {
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                row(
-                  Icons.insert_drive_file_outlined,
-                  strings.choosePluginFile,
-                  strings.pluginFileHint,
-                ),
+                row(Icons.insert_drive_file_outlined, strings.choosePluginFile),
                 const Divider(height: 1),
-                row(
-                  Icons.folder_outlined,
-                  strings.chooseFolder,
-                  strings.pluginDirectoryHint,
-                  folder: true,
-                ),
+                row(Icons.folder_outlined, strings.chooseFolder, folder: true),
               ],
             )
-          : row(
-              Icons.folder_open_outlined,
-              strings.chooseLocalPlugin,
-              strings.pluginLocalSelectionHint,
-            ),
+          : row(Icons.folder_open_outlined, strings.chooseLocalPlugin),
     );
   }
 }

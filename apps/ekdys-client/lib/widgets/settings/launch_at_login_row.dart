@@ -82,8 +82,7 @@ class _LaunchAtLoginRowState extends State<LaunchAtLoginRow> {
       switchKey: const ValueKey('settings-launch-at-login'),
       icon: Icons.power_settings_new_rounded,
       label: strings.launchAtLogin,
-      help: strings.launchAtLoginDescription,
-      helpDetail: detail,
+      help: detail,
       helpNeedsAttention:
           detail != null &&
           (status != LaunchAtLoginStatus.notFound || _saveFailed),

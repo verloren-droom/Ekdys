@@ -1326,13 +1326,15 @@ class _ServerManagementPanelState extends State<ServerManagementPanel> {
               Text(s.serverPluginInventoryUnavailable)
             else
               ...changedPackages(context),
-            Text(s.serverPluginPlanHelp),
             TextField(
               key: const ValueKey('server-plugin-plan'),
               enabled: !busy && !pending,
               autocorrect: false,
               enableSuggestions: false,
-              decoration: InputDecoration(labelText: s.serverPluginPlanDigest),
+              decoration: InputDecoration(
+                labelText: s.serverPluginPlanDigest,
+                hintText: s.serverPluginPlanHelp,
+              ),
               onChanged: (value) => setState(() => _publicationDigest = value),
             ),
             if (running) Text(s.serverPluginStopRequired),

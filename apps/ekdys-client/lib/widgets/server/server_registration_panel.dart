@@ -7,6 +7,7 @@ import '../../navigation/client_page.dart';
 import '../../navigation/navigation_badge.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 import '../navigation/navigation_badge.dart';
 import '../page_layout.dart';
 import '../settings/settings_row.dart';
@@ -162,24 +163,27 @@ class _RegistrationApprovalsState extends State<RegistrationApprovals> {
         session,
         Builder(
           builder: (context) => AlertDialog(
-            title: Text(s.registrationMailDomains),
+            title: HelpLabel(
+              message: s.registrationMailDomainsHelp,
+              child: Text(s.registrationMailDomains),
+            ),
             scrollable: true,
             content: SizedBox(
               width: 420,
-              child: TextFormField(
-                key: const ValueKey('registration-mail-domains-input'),
-                initialValue: input,
-                minLines: 3,
-                maxLines: 8,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: s.registrationMailDomains,
-                  hintText: 'qq.com\n163.com\nyeah.net',
-                  helperText: s.registrationMailDomainsHelp,
-                  helperMaxLines: 3,
+              child: Semantics(
+                label: s.registrationMailDomains,
+                child: TextFormField(
+                  key: const ValueKey('registration-mail-domains-input'),
+                  initialValue: input,
+                  minLines: 3,
+                  maxLines: 8,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    hintText: 'example.com\nexample.org',
+                  ),
+                  onChanged: (value) => input = value,
                 ),
-                onChanged: (value) => input = value,
               ),
             ),
             actions: [

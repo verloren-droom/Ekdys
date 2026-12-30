@@ -1,12 +1,12 @@
-import '../client_notice.dart';
-
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/server_announcement.dart';
 import '../../bridge/account_connection.dart';
+import '../../bridge/server_announcement.dart';
 import '../../strings.dart';
+import '../client_notice.dart';
+import '../help_label.dart';
 import 'announcement_surface.dart';
 import 'server_user_list.dart';
 
@@ -278,13 +278,15 @@ class _AnnouncementEditorState extends State<AnnouncementEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
-        Text(
-          widget.maintenance
-              ? s.operationAnnouncement
-              : s.createAnnouncementRule,
-          style: theme.textTheme.titleLarge,
+        HelpLabel(
+          message: widget.maintenance ? s.operationDeliveryHelp : null,
+          child: Text(
+            widget.maintenance
+                ? s.operationAnnouncement
+                : s.createAnnouncementRule,
+            style: theme.textTheme.titleLarge,
+          ),
         ),
-        if (widget.maintenance) Text(s.operationDeliveryHelp),
         LayoutBuilder(
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(14) / 14;

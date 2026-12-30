@@ -5,6 +5,7 @@ import '../../strings.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_reader.dart';
+import '../help_label.dart';
 import 'theme_color_picker.dart';
 import 'theme_value_field.dart';
 
@@ -116,7 +117,7 @@ class ThemeEditorFields extends StatelessWidget {
     );
   }
 
-  List<Widget> _palette(BuildContext context) {
+  List<Widget> _palette() {
     final colors = data.colorScheme;
     final mode = data.brightness.name;
     final seed = appearance.seedColor;
@@ -135,7 +136,6 @@ class ThemeEditorFields extends StatelessWidget {
         ],
       ),
       const Divider(),
-      Text(s.themeLightDarkHint, style: Theme.of(context).textTheme.bodySmall),
       for (final (id, label, value) in [
         ('primary', s.themePrimary, colors.primary),
         ('surface', s.themeSurface, colors.surface),
@@ -262,7 +262,7 @@ class ThemeEditorFields extends StatelessWidget {
     ];
   }
 
-  List<Widget> _background(BuildContext context) {
+  List<Widget> _background() {
     final s = strings;
     final backdrop = appearance.backdrop;
     final stops = backdrop.gradient?.colors;
@@ -348,18 +348,19 @@ class ThemeEditorFields extends StatelessWidget {
         ),
       ],
       const Divider(),
-      if (pickImage != null && draft.layer != null)
-        Text(s.themeImageScope, style: Theme.of(context).textTheme.bodySmall),
       if (pickImage != null)
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            OutlinedButton.icon(
-              key: const ValueKey('theme-image'),
-              icon: const Icon(Icons.image_outlined),
-              label: Text(s.themePickImage),
-              onPressed: pickImage,
+            HelpLabel(
+              message: draft.layer == null ? null : s.themeImageScope,
+              child: OutlinedButton.icon(
+                key: const ValueKey('theme-image'),
+                icon: const Icon(Icons.image_outlined),
+                label: Text(s.themePickImage),
+                onPressed: pickImage,
+              ),
             ),
             if (hasImage)
               TextButton(
@@ -425,12 +426,11 @@ class ThemeEditorFields extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 8,
     children: switch (section) {
-      ThemeSection.colors => _palette(context),
-      ThemeSection.variables => [Text(strings.themeVariableHint)],
-      ThemeSection.controls => [Text(strings.themeControlHint)],
+      ThemeSection.colors => _palette(),
+      ThemeSection.variables || ThemeSection.controls => const [],
       ThemeSection.layout => _layout(),
       ThemeSection.type => _type(),
-      ThemeSection.backdrop => _background(context),
+      ThemeSection.backdrop => _background(),
       ThemeSection.motion => [
         if (MediaQuery.disableAnimationsOf(context))
           Text(strings.themeReduceMotion),

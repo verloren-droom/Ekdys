@@ -8,6 +8,7 @@ import '../../bridge/https_request.dart';
 import '../../display_text.dart';
 import '../../platform/selected_file.dart';
 import '../../strings.dart';
+import '../help_label.dart';
 import '../overflow_label.dart';
 
 /// Local preview; only the explicitly confirmed lines are returned to the composer.
@@ -117,7 +118,10 @@ class _ExcerptPickerState extends State<ExcerptPicker> {
           );
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
-      title: Text(s.excerptSelect),
+      title: HelpLabel(
+        message: s.excerptRangeHelp,
+        child: Text(s.excerptSelect),
+      ),
       backgroundColor: colors.surface,
       content: SizedBox(
         width: 600,
@@ -126,8 +130,6 @@ class _ExcerptPickerState extends State<ExcerptPicker> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             OverflowLabel(widget.name, style: theme.textTheme.titleSmall),
-            const SizedBox(height: 6),
-            Text(s.excerptRangeHelp, style: theme.textTheme.bodySmall),
             const SizedBox(height: 8),
             Expanded(
               child: ListView.builder(

@@ -138,6 +138,16 @@ void main() {
       final preview = key('preview');
       expect(preview, findsNothing);
       await captureWidgetScreenshot(tester, frame, 'theme-desktop');
+      final s = ClientStrings.resolve(const Locale('en'));
+      expect(find.text(s.themeLayerHint), findsNothing);
+      expect(find.text(s.themeLightDarkHint), findsNothing);
+      await tester.tap(find.byTooltip(s.themeLayerHint));
+      await tester.pumpAndSettle();
+      expect(find.text(s.themeLayerHint), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text(s.themeLayerHint), findsNothing);
+      expect(writes, 0);
       await tap(tester, 'swatch-#237657');
       expect(preview, findsNothing);
       await tap(tester, 'toggle-preview');
@@ -177,6 +187,7 @@ void main() {
       );
       await tap(tester, 'layer-compact');
       await tap(tester, 'section-layout');
+      expect(find.byTooltip(s.themeLightDarkHint), findsNothing);
       tester.widget<Slider>(key('slider-controls.cards.radius')).onChanged!(28);
       await tester.pumpAndSettle();
       await tap(tester, 'save');

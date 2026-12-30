@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/account_connection.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 import 'server_admin_dialog.dart';
 
 typedef PolicyRequest<T> = Future<T?> Function([T? update]);
@@ -183,7 +184,7 @@ abstract class ServerPolicyEditor<T extends Object>
       child: AlertDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.all(16),
-        title: Text(title),
+        title: HelpLabel(message: hint, child: Text(title)),
         content: SizedBox(
           width: width,
           // Retire input method sessions and undo history on a directory change.
@@ -193,7 +194,6 @@ abstract class ServerPolicyEditor<T extends Object>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 12,
             children: [
-              if (notice == null) Text(hint),
               if (_saving) const LinearProgressIndicator(),
               if (notice case final message?)
                 Semantics(

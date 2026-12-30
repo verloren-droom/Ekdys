@@ -5,6 +5,7 @@ import '../../polling.dart';
 import '../../presentation_preferences.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 import 'settings_action_button.dart';
 import 'settings_row.dart';
 
@@ -121,7 +122,10 @@ class _EditorState extends State<_Editor> {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
-        title: Text(s.syncIntervals),
+        title: HelpLabel(
+          message: s.syncIntervalGuide,
+          child: Text(s.syncIntervals),
+        ),
         scrollable: true,
         insetPadding: const EdgeInsets.all(16),
         content: SizedBox(
@@ -130,7 +134,6 @@ class _EditorState extends State<_Editor> {
             mainAxisSize: MainAxisSize.min,
             spacing: 16,
             children: [
-              Text(s.syncIntervalGuide),
               for (final period in PollPeriod.values)
                 TextField(
                   key: ValueKey('sync-${period.name}'),
@@ -151,6 +154,9 @@ class _EditorState extends State<_Editor> {
                     hintText: s.syncAutomaticSeconds(
                       period.automatic(overrides),
                     ),
+                    suffixText: _fields[period]!.text.isEmpty
+                        ? null
+                        : s.syncSecondsUnit,
                     errorText: errors[period],
                     errorMaxLines: 4,
                   ),

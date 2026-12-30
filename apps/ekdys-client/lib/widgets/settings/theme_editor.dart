@@ -9,6 +9,7 @@ import '../../theme/theme.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_library.dart';
 import '../../theme/theme_package.dart';
+import '../help_label.dart';
 import 'theme_control_fields.dart';
 import 'theme_editor_fields.dart';
 import 'theme_editor_toolbar.dart';
@@ -195,7 +196,10 @@ class _ThemeEditorState extends State<ThemeEditor> {
           decoration: InputDecoration(labelText: s.themeName),
           onChanged: (_) => setState(() => _error = null),
         ),
-        Text(s.themeLayer, style: theme.textTheme.labelLarge),
+        HelpLabel(
+          message: s.themeLayerHint,
+          child: Text(s.themeLayer, style: theme.textTheme.labelLarge),
+        ),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -213,8 +217,6 @@ class _ThemeEditorState extends State<ThemeEditor> {
               ),
           ],
         ),
-        if (_draft.layer != null)
-          Text(s.themeLayerHint, style: theme.textTheme.bodySmall),
         Wrap(
           spacing: 4,
           runSpacing: 4,
@@ -229,37 +231,49 @@ class _ThemeEditorState extends State<ThemeEditor> {
               if (_renderer.appearance.variables.isNotEmpty)
                 (ThemeSection.variables, s.themeVariables),
             ])
-              Semantics(
-                selected: section == _section,
-                child: TextButton(
-                  key: ValueKey('theme-section-${section.name}'),
-                  style: TextButton.styleFrom(
-                    backgroundColor: section == _section
-                        ? theme.colorScheme.secondaryContainer
-                        : null,
-                    foregroundColor: section == _section
-                        ? theme.colorScheme.onSecondaryContainer
-                        : theme.colorScheme.onSurfaceVariant,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+              HelpLabel(
+                message: section != _section
+                    ? null
+                    : switch (section) {
+                        ThemeSection.colors => s.themeLightDarkHint,
+                        ThemeSection.controls => s.themeControlHint,
+                        ThemeSection.variables => s.themeVariableHint,
+                        _ => null,
+                      },
+                child: Semantics(
+                  selected: section == _section,
+                  child: TextButton(
+                    key: ValueKey('theme-section-${section.name}'),
+                    style: TextButton.styleFrom(
+                      backgroundColor: section == _section
+                          ? theme.colorScheme.secondaryContainer
+                          : null,
+                      foregroundColor: section == _section
+                          ? theme.colorScheme.onSecondaryContainer
+                          : theme.colorScheme.onSurfaceVariant,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () => setState(() => _section = section),
+                    child: Text(label),
                   ),
-                  onPressed: () => setState(() => _section = section),
-                  child: Text(label),
                 ),
               ),
           ],
         ),
-        ThemeEditorFields(
-          draft: _draft,
-          strings: s,
-          data: _renderer,
-          section: _section,
-          onChange: _change,
-          pickImage: widget.library.assets == null ? null : _pick,
-          removeImage: () => _refresh(() {
-            _picture = null;
-            _draft.images = {..._draft.images}..remove('background');
-          }),
-        ),
+        if (_section != ThemeSection.controls &&
+            _section != ThemeSection.variables)
+          ThemeEditorFields(
+            draft: _draft,
+            strings: s,
+            data: _renderer,
+            section: _section,
+            onChange: _change,
+            pickImage: widget.library.assets == null ? null : _pick,
+            removeImage: () => _refresh(() {
+              _picture = null;
+              _draft.images = {..._draft.images}..remove('background');
+            }),
+          ),
       ],
     );
   }
@@ -415,11 +429,6 @@ class _ThemeEditorState extends State<ThemeEditor> {
                                       ? null
                                       : () => _save(copy: true),
                                   child: Text(s.themeSaveCopy),
-                                )
-                              else if (_unconfirmed == null && !narrow)
-                                Text(
-                                  s.themeProtected,
-                                  style: theme.textTheme.bodySmall,
                                 ),
                               if (_unconfirmed != null)
                                 FilledButton.icon(

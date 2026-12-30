@@ -1226,6 +1226,19 @@ void main() {
       expect(find.byKey(const ValueKey('plugin-input-sha256')), findsOneWidget);
       expect(find.text(strings.choosePluginFile), findsOneWidget);
       expect(find.text(strings.chooseFolder), findsOneWidget);
+      expect(find.text(strings.pluginLocalSelectionHint), findsNothing);
+      await tester.tap(find.byTooltip(strings.pluginLocalSelectionHint));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.pluginLocalSelectionHint), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      if (!inspectOnly) {
+        await tester.tap(find.text(strings.networkPlugin));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip(strings.pluginLocalSelectionHint), findsNothing);
+        expect(find.byTooltip(strings.pluginNetworkUrlHint), findsOneWidget);
+        expect(find.text(strings.pluginNetworkUrlHint), findsNothing);
+      }
       await tester.tap(find.text(strings.cancel));
       await tester.pumpAndSettle();
       expect(find.byType(AddPluginDialog), findsNothing);
@@ -3879,6 +3892,15 @@ void main() {
       await tap('navigation-settings');
       await tap('sync-intervals');
       expect(canSave(), isFalse);
+      final s = ClientStrings.resolve(const Locale('en'));
+      expect(find.text(s.syncIntervalGuide), findsNothing);
+      await tester.tap(find.byTooltip(s.syncIntervalGuide));
+      await tester.pumpAndSettle();
+      expect(find.text(s.syncIntervalGuide), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.text(s.syncIntervalGuide), findsNothing);
+      expect(canSave(), isFalse);
       final reset = find.byKey(const ValueKey('sync-reset'));
       expect(tester.widget<TextButton>(reset).onPressed, isNull);
       for (final value in ['0', '-2', '1.5', '${PollPeriod.maxSeconds + 1}']) {
@@ -3887,6 +3909,7 @@ void main() {
       }
       await enter(PollPeriod.workspaceForeground, '45');
       expect(find.text('Automatic · 45 s'), findsOneWidget);
+      expect(find.text(s.syncSecondsUnit), findsOneWidget);
       await enter(PollPeriod.workspaceBackground, '44');
       expect(canSave(), isFalse);
       await enter(PollPeriod.workspaceBackground, '65');
@@ -4657,11 +4680,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(toggle).value, isFalse);
       expect(privacyChanges, [false]);
-      final help = find.byKey(
-        const ValueKey<(Key, String)>((
-          ValueKey('settings-screen-privacy'),
-          'help',
-        )),
+      final help = find.byTooltip(
+        ClientStrings.resolve(const Locale('en')).screenPrivacyScene,
       );
       await tester.tap(help);
       await tester.pumpAndSettle();

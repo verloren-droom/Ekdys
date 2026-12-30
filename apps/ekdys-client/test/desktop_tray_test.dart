@@ -1343,6 +1343,11 @@ void main() {
       );
       final saveSender = find.widgetWithText(FilledButton, strings.save);
       expect(find.text(strings.registrationMailSenderPending), findsOneWidget);
+      expect(find.text(strings.registrationMailSenderHelp), findsNothing);
+      expect(
+        find.byTooltip(strings.registrationMailSenderHelp),
+        findsOneWidget,
+      );
       expect(tester.widget<FilledButton>(saveSender).onPressed, isNull);
       expect(tester.widget<TextField>(senderAuth).obscureText, isTrue);
       await tester.enterText(senderEmail, 'new@example.test');

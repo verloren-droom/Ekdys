@@ -12,6 +12,7 @@ import '../../platform/selected_file.dart' show SelectionFailure;
 import '../../sha256.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 import 'local_plugin_picker.dart';
 import 'plugin_package_dialogs.dart';
 import 'plugin_progress_indicator.dart';
@@ -413,8 +414,6 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
       labelText: s.pluginNetworkUrl,
       prefixIcon: const Icon(Icons.link, size: 20),
       hintText: 'https://',
-      helperText: s.pluginNetworkUrlHint,
-      helperMaxLines: 3,
       errorMaxLines: 3,
     ),
     validator: (value) => switch (Uri.tryParse(value?.trim() ?? '')) {
@@ -463,7 +462,15 @@ class _AddPluginDialogState extends State<AddPluginDialog> {
         if (popped) _closePicker();
       },
       child: AlertDialog(
-        title: Text(title),
+        title: HelpLabel(
+          message: switch ((_network, _selection, _directory)) {
+            (true, _, _) => s.pluginNetworkUrlHint,
+            (_, != null, _) => null,
+            (_, _, null) => s.pluginFileHint,
+            _ => s.pluginLocalSelectionHint,
+          },
+          child: Text(title),
+        ),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         scrollable: true,
         content: SizedBox(

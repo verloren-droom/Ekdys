@@ -334,7 +334,13 @@ void main() {
 
       Finder button(String label) => find.widgetWithText(FilledButton, label);
       await tap(find.text(s.serverNetworkPolicy));
-
+      final hint = s.serverNetworkHint(maxServerNetworks);
+      expect(find.text(hint), findsNothing);
+      await tap(find.byTooltip(hint));
+      expect(find.text(hint), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text(hint), findsNothing);
       expect(tester.widget<FilledButton>(button(s.save)).onPressed, isNull);
       final deny = find.widgetWithText(TextField, s.serverNetworkDeny);
       // A valid prefix must never become a saveable rule when a paste is cut short.

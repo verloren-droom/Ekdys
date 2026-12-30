@@ -1,6 +1,6 @@
 // Generated from i18n sources. Do not edit.
-// Inputs: df3365a72e7dd7ca427fa07b4e0bcd3e1f0a214342bd89a52cb5f75a523300a0
-// Body: 6416f09311c359122af66cf6a3de40a7c13ee43d387e1779e5e8299dfd169778
+// Inputs: 1e18b42add4a66b9a375acd7d0104dfe8d6015e44a8c9f92f780765793521df4
+// Body: e935508b2f3c7a86d2454230375828f49de9f4f0e80cf76cf1bf155091506505
 // dart format off
 // ignore_for_file: unnecessary_brace_in_string_interps
 import 'dart:ui' show Locale;
@@ -269,7 +269,10 @@ abstract base class ClientMessages {
   String get nicknameFilterHint => const ['Ask users to change nicknames that match the list.', '新昵称命中词表时提示更换。'][selectedLanguage.index];
   String get nicknameRejected => const ['Nickname declined. Your previous name is still visible.', '昵称未通过，已保留原昵称'][selectedLanguage.index];
   String get nicknameWords => const ['Blocked words (one per line)', '敏感词（每行一个）'][selectedLanguage.index];
-  String get nicknameWordsHint => const ['Up to 32 words of 48 UTF-8 bytes each. Any match blocks the name.', '最多 32 个词，每词限 48 字节。命中即拦截。'][selectedLanguage.index];
+  String nicknameWordsHint({required int count, required int bytes}) => switch (selectedLanguage) {
+    ClientLanguage.localeEn => 'Up to ${count} words, each up to ${bytes} UTF-8 bytes.',
+    ClientLanguage.localeZh => '最多 ${count} 个词，每词不超过 ${bytes} 个 UTF-8 字节。',
+  };
   String get nicknameWordsInvalid => const ['The list exceeds a limit or contains duplicate or invalid words.', '词表超过限制，或包含重复词或无效字符。'][selectedLanguage.index];
   String get noAnnouncement => const ['No announcement', '不发布公告'][selectedLanguage.index];
   String get noClientRelease => const ['No compatible client release is published yet.', '尚未发布兼容的客户端版本。'][selectedLanguage.index];
@@ -694,7 +697,6 @@ abstract base class ClientMessages {
   String get pluginDigestMissing => const ['No expected digest. Format and resources will be checked and the actual digest recorded.', '未提供预期摘要。将检查格式和资源并记录实际摘要。'][selectedLanguage.index];
   String get pluginDigestVerified => const ['SHA-256 matches', 'SHA-256 校验通过'][selectedLanguage.index];
   String get pluginDirectory => const ['Plugin folder', '插件目录'][selectedLanguage.index];
-  String get pluginDirectoryHint => const ['Folder containing plugin.json', '包含 plugin.json 的目录'][selectedLanguage.index];
   String get pluginDisabled => const ['Plugin is disabled', '插件未启用'][selectedLanguage.index];
   String get pluginDiskFull => const ['There is not enough free space. Free up some space and try again.', '可用空间不足。请释放一些空间后重试。'][selectedLanguage.index];
   String get pluginDropHint => const ['Drop to add plugin', '松开以添加插件'][selectedLanguage.index];
@@ -717,7 +719,7 @@ abstract base class ClientMessages {
   String get pluginLibraryBusy => const ['Another operation is in progress. Try again later.', '有操作正在进行，请稍后重试。'][selectedLanguage.index];
   String get pluginLibraryUnavailable => const ['Unable to complete the plug-in operation.', '无法完成插件操作。'][selectedLanguage.index];
   String get pluginListUnavailable => const ['Could not read the installed plugin list.', '未能读取已安装插件列表。'][selectedLanguage.index];
-  String get pluginLocalSelectionHint => const ['Plugin folder, plugin.json, .tar.gz or .tgz', '插件目录、plugin.json、.tar.gz 或 .tgz'][selectedLanguage.index];
+  String get pluginLocalSelectionHint => const ['Choose a folder containing plugin.json, a plugin.json file, or a .tar.gz or .tgz archive.', '选择含 plugin.json 的目录、plugin.json 文件或 .tar.gz、.tgz 压缩包。'][selectedLanguage.index];
   String get pluginManagement => const ['Plugin management', '插件管理'][selectedLanguage.index];
   String get pluginManifestInvalid => const ['Invalid manifest. Use the app and plugin from the same build.', '清单无效，请使用同次构建的应用和插件。'][selectedLanguage.index];
   String get pluginManifestProtectionFailed => const ['Could not protect the installed plugin manifest.', '无法将已安装插件的清单设为只读。'][selectedLanguage.index];
@@ -979,8 +981,8 @@ abstract base class ClientMessages {
   };
   String get serverNetworkEmpty => const ['Empty list', '空列表'][selectedLanguage.index];
   String serverNetworkHint(int count) => switch (selectedLanguage) {
-    ClientLanguage.localeEn => 'One IPv4 address or CIDR per line, up to ${count} per list. The blocklist takes priority. A blank allowlist permits all other addresses.',
-    ClientLanguage.localeZh => '每行一个 IPv4 地址或 CIDR，每份名单限 ${count} 项。黑名单优先，白名单留空则放行其余地址。',
+    ClientLanguage.localeEn => 'One IPv4 or CIDR per line, up to ${count} per list. Blocked addresses always take priority. An empty allowlist lets all others in. Limits apply per process to new connections only.',
+    ClientLanguage.localeZh => '每行一个 IPv4 地址或 CIDR，每份名单限 ${count} 项。黑名单优先，白名单留空则放行其余地址。连接数按进程计算，仅对新连接生效。',
   };
   String get serverNetworkInvalid => const ['Check addresses, network prefixes, duplicates and the number of entries.', '请检查地址、网段、重复项或条目数量。'][selectedLanguage.index];
   String serverNetworkLimitInvalid(int maximum) => switch (selectedLanguage) {
@@ -991,7 +993,6 @@ abstract base class ClientMessages {
   String get serverNetworkPolicy => const ['Network access control', '网络访问控制'][selectedLanguage.index];
   String get serverNetworkReadFailed => const ['Could not read the settings. Your edits are intact.', '无法读取设置，已保留修改。'][selectedLanguage.index];
   String get serverNetworkRetry => const ['Read again', '重新读取'][selectedLanguage.index];
-  String get serverNetworkScope => const ['Limits are per process and apply only to new connections.', '各服务进程独立计数，仅影响新连接。'][selectedLanguage.index];
   String get serverNetworkScopeChanged => const ['Account directory changed. New settings loaded.', '账号目录已切换，已载入新设置。'][selectedLanguage.index];
   String get serverNetworkTotal => const ['Total connection limit', '总连接上限'][selectedLanguage.index];
   String get serverNetworkUnknown => const ['Save unconfirmed. Check the server values before saving again.', '保存结果未知，请核对后再保存。'][selectedLanguage.index];
@@ -1020,7 +1021,7 @@ abstract base class ClientMessages {
   };
   String get serverPluginPlanChanged => const ['The publication conditions changed. Refresh the status and verify the plan.', '发布条件已变化，请刷新状态并核对计划。'][selectedLanguage.index];
   String get serverPluginPlanDigest => const ['Publication plan SHA-256', '发布计划 SHA-256'][selectedLanguage.index];
-  String get serverPluginPlanHelp => const ['Enter the publication plan digest from the deployment operator.', '填写部署方提供的发布计划摘要。'][selectedLanguage.index];
+  String get serverPluginPlanHelp => const ['Provided by the deployment operator', '由部署方提供'][selectedLanguage.index];
   String get serverPluginPlanMismatch => const ['This digest does not match the server\'s pending plan.', '摘要与服务器待发布计划不符。'][selectedLanguage.index];
   String get serverPluginPlanUnavailable => const ['No plugin is ready to publish. The deployment operator must prepare the package and signed plan.', '暂无待发布的插件。请由部署方准备插件包和签名计划。'][selectedLanguage.index];
   String get serverPluginPublished => const ['Plugin published. Start the service when the deployment plan is ready.', '插件已发布。部署计划就绪后即可启动服务。'][selectedLanguage.index];
@@ -1052,7 +1053,7 @@ abstract base class ClientMessages {
   };
   String get serverRuntimeCompute => const ['Concurrency', '并发'][selectedLanguage.index];
   String get serverRuntimeConnections => const ['Connections', '连接'][selectedLanguage.index];
-  String get serverRuntimeHint => const ['Leave blank for automatic limits. Changes apply at next startup.', '留空自动设置，下次启动服务时生效。'][selectedLanguage.index];
+  String get serverRuntimeHint => const ['Leave blank for automatic limits. Changes apply at next startup.', '留空自动设置，下次启动生效。'][selectedLanguage.index];
   String get serverRuntimeInboundRate => const ['Incoming bytes per second', '每秒接收字节数'][selectedLanguage.index];
   String serverRuntimeInvalid({required int minimum, required int maximum}) => switch (selectedLanguage) {
     ClientLanguage.localeEn => 'Enter an integer from ${minimum} to ${maximum}',
@@ -1120,7 +1121,6 @@ abstract base class ClientMessages {
   String get launchAtLogin => const ['Launch at login', '开机自启动'][selectedLanguage.index];
   String get launchAtLoginApproval => const ['Awaiting approval. Allow Ekdys in Login Items in System Settings.', '待批准。请在系统设置的「登录项」中允许 Ekdys。'][selectedLanguage.index];
   String get launchAtLoginConflict => const ['A startup entry with this name already exists. Check your system settings.', '系统中已有同名启动项，请在系统设置中检查。'][selectedLanguage.index];
-  String get launchAtLoginDescription => const ['Open Ekdys when you sign in.', '登录系统后自动打开 Ekdys。'][selectedLanguage.index];
   String get launchAtLoginNotFound => const ['The system could not find this app\'s login item. Turn on the switch to try registering it.', '系统尚未识别此应用，可以打开开关尝试注册。'][selectedLanguage.index];
   String get launchAtLoginSaveFailed => const ['The system startup entry could not be changed. Try again.', '未能更改系统启动项，请重试。'][selectedLanguage.index];
   String get launchAtLoginTemporaryLocation => const ['Move Ekdys to Applications and reopen it from there.', '请将 Ekdys 移到「应用程序」，从那里重新打开。'][selectedLanguage.index];
@@ -1159,6 +1159,7 @@ abstract base class ClientMessages {
   };
   String get syncIntervals => const ['Sync and review intervals', '同步与审批间隔'][selectedLanguage.index];
   String get syncReset => const ['Restore automatic timing', '恢复自动'][selectedLanguage.index];
+  String get syncSecondsUnit => const ['s', '秒'][selectedLanguage.index];
   String get syncWorkspaceBackground => const ['Plugin sync · Background', '插件同步 · 后台'][selectedLanguage.index];
   String get syncWorkspaceForeground => const ['Plugin sync · Foreground', '插件同步 · 前台'][selectedLanguage.index];
   String get themeApplied => const ['Applied', '已应用'][selectedLanguage.index];
@@ -1298,7 +1299,7 @@ abstract base class ClientMessages {
   String get themeLabelScale => const ['Label size', '标签大小'][selectedLanguage.index];
   String get themeLayer => const ['Customize for', '适用范围'][selectedLanguage.index];
   String get themeLayerHint => const ['Other values follow the settings for all windows.', '未修改的项目沿用全部窗口的设置。'][selectedLanguage.index];
-  String get themeLightDarkHint => const ['Applies only to this light or dark mode.', '仅应用于当前明暗模式。'][selectedLanguage.index];
+  String get themeLightDarkHint => const ['Except for the base color, edits apply only to the current light or dark mode.', '基础色以外的配色仅应用于当前明暗模式。'][selectedLanguage.index];
   String get themeLimitReached => const ['Remove an unused theme before saving another.', '主题数量已达上限，请先移除未使用的主题。'][selectedLanguage.index];
   String get themeMotion => const ['Motion', '动效'][selectedLanguage.index];
   String get themeName => const ['Theme name', '主题名称'][selectedLanguage.index];
@@ -1322,7 +1323,6 @@ abstract base class ClientMessages {
   String get themePreviewAction => const ['Open', '打开'][selectedLanguage.index];
   String get themePreviewCaption => const ['A sample of your workspace', '工作区示例'][selectedLanguage.index];
   String get themePrimary => const ['Primary', '主色'][selectedLanguage.index];
-  String get themeProtected => const ['The default theme stays unchanged.', '默认主题会保留。'][selectedLanguage.index];
   String get themeReduceMotion => const ['Reduced motion is on. Animations remain off.', '系统已开启减少动态效果，动画将保持关闭。'][selectedLanguage.index];
   String get themeReload => const ['Reload themes', '重新读取主题'][selectedLanguage.index];
   String get themeRemoveImage => const ['Remove image', '移除图片'][selectedLanguage.index];

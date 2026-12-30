@@ -426,7 +426,6 @@ void main() {
         final launchHelp = find.byTooltip(strings.launchAtLoginNotFound);
         await tester.tap(launchHelp);
         await tester.pumpAndSettle();
-        expect(find.text(strings.launchAtLoginDescription), findsOneWidget);
         expect(find.text(strings.launchAtLoginNotFound), findsOneWidget);
         await captureWidgetScreenshot(
           tester,

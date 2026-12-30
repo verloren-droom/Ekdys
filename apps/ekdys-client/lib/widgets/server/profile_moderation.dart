@@ -7,6 +7,7 @@ import '../../bridge/account_connection.dart';
 import '../../navigation/navigation_badge.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 import '../navigation/navigation_badge.dart';
 import '../settings/settings_row.dart';
 import 'server_admin_dialog.dart';
@@ -560,7 +561,13 @@ class _NicknameWordsState extends State<_NicknameWords> {
     final s = widget.strings;
     return AlertDialog(
       scrollable: true,
-      title: Text(s.editNicknameWords),
+      title: HelpLabel(
+        message: s.nicknameWordsHint(
+          count: ServerModeration.maxWords,
+          bytes: ServerModeration.maxWordBytes,
+        ),
+        child: Text(s.editNicknameWords),
+      ),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -570,11 +577,7 @@ class _NicknameWordsState extends State<_NicknameWords> {
               controller: _draft,
               minLines: 3,
               maxLines: 7,
-              decoration: InputDecoration(
-                labelText: s.nicknameWords,
-                helperText: s.nicknameWordsHint,
-                helperMaxLines: 3,
-              ),
+              decoration: InputDecoration(labelText: s.nicknameWords),
             ),
             TextButton.icon(
               onPressed: _picking ? null : _import,

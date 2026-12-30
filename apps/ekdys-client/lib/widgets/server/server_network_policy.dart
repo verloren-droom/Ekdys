@@ -235,10 +235,6 @@ class _NetworkEditor extends ServerPolicyEditor<ServerNetworkPolicy> {
         ),
         if (!unlimited) limit(s.serverNetworkTotal, totalLimit, validTotal),
         limit(s.serverNetworkPerIp, perIpLimit, validPerIp),
-        Text(
-          s.serverNetworkScope,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
       ],
     );
   }

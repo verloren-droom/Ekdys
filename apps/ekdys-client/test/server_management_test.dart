@@ -1144,6 +1144,8 @@ void main() {
         }
 
         await tap(find.text(s.serverFileLimit));
+        expect(find.byTooltip(s.serverFileLimitHint), findsOneWidget);
+        expect(find.text(s.serverFileLimitHint), findsNothing);
         final save = find.widgetWithText(FilledButton, s.save);
         final input = find.byType(TextField);
         String value() => tester.widget<TextField>(input).controller!.text;

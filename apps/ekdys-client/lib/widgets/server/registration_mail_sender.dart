@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/account_connection.dart';
 import '../../strings.dart';
 import '../client_notice.dart';
+import '../help_label.dart';
 
 class RegistrationMailSender extends StatefulWidget {
   const RegistrationMailSender({
@@ -136,7 +137,10 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
     return PopScope<bool>(
       canPop: !_working,
       child: AlertDialog(
-        title: Text(s.registrationMailSender),
+        title: HelpLabel(
+          message: s.registrationMailSenderHelp,
+          child: Text(s.registrationMailSender),
+        ),
         scrollable: true,
         content: SizedBox(
           width: 400,
@@ -209,13 +213,17 @@ class _RegistrationMailSenderState extends State<RegistrationMailSender>
                   autofillHints: null,
                   onChanged: (_) => setState(() {}),
                 ),
-                Text(
-                  (mailbox.isNotEmpty && !validMailbox ||
-                          authorization.isNotEmpty && !validAuthorization)
-                      ? s.registrationMailSenderInvalid
-                      : s.registrationMailSenderHelp,
-                  style: theme.textTheme.bodySmall,
-                ),
+                if (mailbox.isNotEmpty && !validMailbox ||
+                    authorization.isNotEmpty && !validAuthorization)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      s.registrationMailSenderInvalid,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ),
               ],
               if (_unavailable) Text(s.registrationMailSenderUnavailable),
               if (_working) const LinearProgressIndicator(),

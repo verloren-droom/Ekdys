@@ -68,14 +68,8 @@ void main() {
 
     await openSettings(tester);
     final strings = ClientStrings.resolve(const Locale('en'));
-    expect(find.text(strings.launchAtLoginDescription), findsNothing);
-    await tester.tap(find.byIcon(Icons.help_outline_rounded));
-    await tester.pumpAndSettle();
-    expect(find.text(strings.launchAtLoginDescription), findsOneWidget);
-    expect(find.byType(AlertDialog), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.text(strings.launchAtLoginDescription), findsNothing);
+    expect(find.byIcon(Icons.help_outline_rounded), findsNothing);
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
     expect(tester.widget<Switch>(control).value, isFalse);
     final title = find.text(strings.launchAtLogin);
     final titleCenter = tester.getCenter(title);

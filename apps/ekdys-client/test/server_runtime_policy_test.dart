@@ -223,7 +223,28 @@ void main() {
 
       final save = find.widgetWithText(FilledButton, s.save);
       await tap(find.byKey(const ValueKey('open-runtime-policy')));
-      expect(find.text(s.serverRuntimeHint), findsOneWidget);
+      final help = find.byTooltip(s.serverRuntimeHint);
+      final heading = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(s.serverRuntimePolicy),
+      );
+      expect(find.text(s.serverRuntimeHint), findsNothing);
+      for (final width in [980.0, 360.0]) {
+        tester.view.physicalSize = Size(width, 640);
+        await tester.pumpAndSettle();
+        final text = tester.getRect(heading);
+        final button = tester.getRect(
+          find.ancestor(of: help, matching: find.byType(IconButton)),
+        );
+        expect(button.left, closeTo(text.right, 1));
+        expect(button.center.dy, closeTo(text.center.dy, 1));
+        await tap(help);
+        expect(find.text(s.serverRuntimeHint), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text(s.serverRuntimeHint), findsNothing);
+        expect(writes, 0);
+      }
       for (final field in RuntimeLimit.values) {
         final editor = tester.widget<TextField>(find.byKey(ValueKey(field)));
         expect(editor.controller!.text, isEmpty);

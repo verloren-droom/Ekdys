@@ -76,7 +76,7 @@
   "nicknameFilterHint": "Ask users to change nicknames that match the list.",
   "nicknameRejected": "Nickname declined. Your previous name is still visible.",
   "nicknameWords": "Blocked words (one per line)",
-  "nicknameWordsHint": "Up to 32 words of 48 UTF-8 bytes each. Any match blocks the name.",
+  "nicknameWordsHint": "Up to {count:int} words, each up to {bytes:int} UTF-8 bytes.",
   "nicknameWordsInvalid": "The list exceeds a limit or contains duplicate or invalid words.",
   "noAnnouncement": "No announcement",
   "noClientRelease": "No compatible client release is published yet.",
